@@ -25,6 +25,7 @@ export {
   type ValueEffects,
   type WrittenEffects,
 } from "./effects.js";
+export { stripPts, STRIPPED } from "./pts.js";
 export { createNames } from "./names.js";
 export { distance } from "./spelling.js";
 export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";

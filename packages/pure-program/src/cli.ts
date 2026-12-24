@@ -3,10 +3,12 @@ import { parseArgs } from "node:util";
 import { convert } from "./convert.js";
 import { generateLibraries } from "./libraries.js";
 import { generateOwn } from "./own-package.js";
+import { strip } from "./strip.js";
 
 const HELP = `Usage: pure-program generate <folder or library...> [--out <folder>]
        pure-program generate --all [--out <folder>]
        pure-program convert <file...> [--out <file>]
+       pure-program strip [<folder or file>...]
 
 Writes effect files, which say what the functions of a package do besides
 returning a value. ESLint then reads those instead of the code.
@@ -23,7 +25,9 @@ returning a value. ESLint then reads those instead of the code.
 
   pure-program convert effects/index.ts   Writes effects/index.d.pts, with the
                                  same declarations as signatures.
-  pure-program convert react.d.pts        The other way around: writes react.json.`;
+  pure-program convert react.d.pts        The other way around: writes react.json.
+  pure-program strip src         Writes ordinary TypeScript next to each .pts file
+                                 in this folder, with tags in place of the facts.`;
 
 /** What starts like a path is a folder, as in `npm install`. */
 const isFolder = (name: string): boolean => /^(?:\.|\/|[a-z]:[\\/])/i.test(name);
@@ -40,6 +44,10 @@ export const main = (args: readonly string[], folder: string, print: (line: stri
     if (command === "convert" && names.length > 0 && !values.help && !values.all) {
       if (names.length > 1 && values.out !== undefined) throw new Error("--out is for one file");
       for (const name of names) convert(folder, name, values.out, print);
+      return 0;
+    }
+    if (command === "strip" && !values.help && !values.all && values.out === undefined) {
+      strip(folder, names.length > 0 ? names : ["."], print);
       return 0;
     }
     // Without a name, it is not clear what to do.
