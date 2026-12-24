@@ -63,7 +63,7 @@ test("reads the source of a package without a build step", async () => {
 test("the folder can be another one", () => {
   const repo = createMonorepo();
   expect(repo.run(["generate", "./packages/dates"])).toMatchObject({ code: 0 });
-  expect(repo.json("packages/dates/dist/clock.effects.json").functions.now).toEqual({ effects: ["time"], callbacks: { "*": { runs: "later" } }, returns: "primitive" });
+  expect(repo.json("packages/dates/dist/clock.effects.json").functions.now).toEqual({ effects: ["time"], params: { "*": { runs: "later" } }, returns: "primitive" });
   expect(repo.run(["generate", "."])).toEqual({ code: 1, output: expect.stringContaining('have no "effects"') });
   expect(repo.run(["generate", "./nothing"])).toEqual({ code: 1, output: expect.stringContaining("There is no package.json in ") });
 });

@@ -159,7 +159,7 @@ describe("globals", () => {
     [{ "Math.random": { effects: ["sideeffect"] } }, "effects is missing or not valid"],
     [{ fetch: { effects: ["network", "throws"] } }, "add throws: true"],
     [{ fetch: { effects: ["network"], throw: true } }, "throw is missing or not valid"],
-    [{ "Math.random": { effects: [], callbacks: {} } }, "callbacks is missing or not valid"],
+    [{ "Math.random": { effects: [], params: {} } }, "params is missing or not valid"],
   ])("%j is an error", async (globals, message) => {
     await expect(lint(`export {};`, every(), { effects: { globals } })).rejects.toThrow(message);
   });

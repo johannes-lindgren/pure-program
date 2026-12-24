@@ -144,8 +144,8 @@ test.each([
   [{ effect: [] }, "effects is missing or not valid in the entry for roll"],
   [{ effects: [], mutate: [0] }, "mutate is missing or not valid in the entry for roll"],
   [{ effects: ["sideEfect"] }, "effects is missing or not valid in the entry for roll"],
-  [{ effects: [], callbacks: { a: { runs: "now" } } }, "callbacks is missing or not valid in the entry for roll"],
-  [{ effects: [], result: { effects: [], kept: [0] } }, "result is missing or not valid in the entry for roll"],
+  [{ effects: [], params: { a: { runs: "now" } } }, "params.a is missing or not valid in the entry for roll"],
+  [{ effects: [], returns: { effects: [], kept: [0] } }, "returns.kept is missing or not valid in the entry for roll"],
 ])("a mistake in a file is an error: %j", async (entry, message) => {
   const repo = createMonorepo(`import { roll } from "math"; roll();`);
   repo.generate("--all");
@@ -219,7 +219,7 @@ test("works in a repository with one package, with npm", async () => {
   expect(output).toContain('import effects from "./effects/index.js";');
   expect(output).not.toContain("install");
   expect(repo.json("package.json").devDependencies).toBeUndefined();
-  expect(repo.read("effects/@scope/math.ts")).toContain(`one: { effects: [], callbacks: { "*": { runs: "later" } }, returns: "primitive" },`);
+  expect(repo.read("effects/@scope/math.ts")).toContain(`one: { effects: [], params: { "*": { runs: "later" } }, returns: "primitive" },`);
   expect(repo.read("effects/index.ts")).toContain(`import scopeMath from "#@scope/math";`);
   expect(await repo.lint("src/main.ts")).toEqual([]);
 }, 60_000);

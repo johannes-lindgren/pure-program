@@ -18,7 +18,9 @@ export {
   type ImportEffects,
   type LibraryEffects,
   type MadeEffects,
-  type ResultEffects,
+  type ObjectEffects,
+  type ParameterEffects,
+  type ValueEffects,
 } from "./effects.js";
 export { distance } from "./spelling.js";
 export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";
@@ -27,6 +29,6 @@ export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";
 export type { Call } from "./syntax.js";
 export { DEFAULT_NAMES } from "./builtins.js";
-export { hasAllow, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
+export { hasAllow, hasAllowInside, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
 export { analyze, isFunctionDefinition, type Explanation, type FunctionNode } from "./typescript-host.js";
 export { isInSetup, isVueFile, readVueFile } from "./vue.js";

@@ -7,7 +7,7 @@
  * whoever keeps it for later has a side effect of its own.
  */
 import ts from "typescript";
-import { calleeOf, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments } from "./callees.js";
+import { argumentsGiven, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments } from "./callees.js";
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import {
@@ -155,6 +155,8 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
     return others.length === 0 ? CREATED : others.includes(undefined) ? undefined : allOwners(question, others as ts.Expression[]);
   }
   if (ts.isParameter(declaration)) return ownersOfParameter(question, declaration);
+  const given = ts.isBindingElement(declaration) ? ownersOfGiven(question, node) : undefined;
+  if (given) return given;
   // `group` in `for (const [name, group] of Object.entries(styles))`
   const styles = ts.isBindingElement(declaration) && isWithin(declaration, run) && !isInGenerator(declaration) ? objectOfEntry(context, declaration) : undefined;
   if (styles) return answerOnce(question, declaration, () => ownersInside(question, styles, node));
@@ -217,6 +219,8 @@ const ownersOfParameter = (question: Question, parameter: ts.ParameterDeclaratio
     if (results) return allOwners(question, results);
     const list = listOfCallback(context, parameter);
     if (list) return ownersInside(question, list, parameter.name);
+    const given = ownersOfGiven(question, parameter.name);
+    if (given) return given;
     const passed = passedByWrapper(context, parameter);
     if (passed && parameter.parent !== run) return allOwners(question, passed);
     // A rest parameter is a new list.
@@ -225,6 +229,36 @@ const ownersOfParameter = (question: Question, parameter: ts.ParameterDeclaratio
   if (!own || others.length === 0) return own;
   const rest = allOwners(question, others);
   return rest && new Set([...own, ...rest]);
+};
+
+/** Whether this is a parameter of a function, or something inside of it: `api.items` in `(api) => ...`. */
+const isPartOfParameter = ({ checker }: Context, expression: ts.Expression, run: Run): boolean => {
+  let node = unwrap(expression);
+  while (isPropertyOrElement(node)) node = unwrap(node.expression);
+  const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  const whole = declaration && ts.isBindingElement(declaration) ? ts.walkUpBindingElementsAndPatterns(declaration) : declaration;
+  return whole !== undefined && ts.isParameter(whole) && whole.parent === run;
+};
+
+/** For something that a described function gives: its entry can say whose object it is. */
+const ownersOfGiven = ({ context, env, ...question }: Question, node: ts.Expression): Owners => {
+  const all = new Set<Source>();
+  const { run } = question;
+  for (const item of givenFor(context, node, env) ?? [undefined]) {
+    if (typeof item !== "object" || !("given" in item)) return undefined;
+    // What this run did not ask for or get itself is not its own.
+    const isCalledHere = isWithin(item.call, run);
+    if (!isCalledHere && !isPartOfParameter(context, node, run)) return undefined;
+    const { given } = item;
+    if (given === "new" || given === "primitive" || (typeof given === "object" && given.new)) continue;
+    if (!isCalledHere || typeof given !== "object" || given.param === undefined) return undefined;
+    for (const argument of argumentsGiven(item, [given.param])) {
+      const found = argument && owners({ ...question, context: item.context, env: item.env }, argument);
+      if (!found) return undefined;
+      for (const source of found) all.add(source);
+    }
+  }
+  return all;
 };
 
 /**
@@ -350,6 +384,8 @@ const ownersOfBuiltin = (question: Question, call: ts.CallExpression, builtin: B
 };
 
 const ownersOfProperty = (question: Question, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): Owners => {
+  const given = ownersOfGiven(question, node);
+  if (given) return given;
   if (ts.isPropertyAccessExpression(node)) {
     if (ts.isPrivateIdentifier(node.name)) return holdsOwnObject(question.context, node.name) ? owners(question, node.expression) : undefined;
     return ownersInside(question, node.expression, node, node.name.text);

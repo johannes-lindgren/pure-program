@@ -42,7 +42,7 @@ test("counts what only runs in development if the config says so", async () => {
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("has side effects")]);
 
   // Files from before these were noted down say less than they should.
-  repo.write({ "effects/warns.ts": repo.read("effects/warns.ts").replace("format: 5", "format: 3, other: true") });
+  repo.write({ "effects/warns.ts": repo.read("effects/warns.ts").replace(/format: \d+/, "format: 3, other: true") });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described by another version of pure-program: run `pure-program generate warns`")]);
   expect(generate()).toContain("effects: warns 1.0.0");
 });

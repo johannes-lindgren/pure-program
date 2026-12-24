@@ -3,7 +3,7 @@ import type { FunctionEffects, PuritySettings } from "@pure-program/analysis";
 const PURE: FunctionEffects = { effects: [] };
 
 /** It only keeps what it gets, or calls it later. */
-const LATER: FunctionEffects = { effects: [], callbacks: { "*": { runs: "later" } } };
+const LATER: FunctionEffects = { effects: [], params: { "*": { runs: "later" } } };
 
 /** What the checker has to know about Vue, and what to take on trust. */
 export const vue: PuritySettings = {

@@ -40,7 +40,7 @@ test.each([
   [`keep(one)(); other();`, { "*": { effects: [] } }],
   [`other();`, { "*": { effects: [] } }],
   [`set({}, data);`, { set: { effects: [], mutates: [0] } }],
-  [`callAll(log);`, { callAll: { effects: [], callbacks: { "*": { runs: "later" } } } }],
+  [`callAll(log);`, { callAll: { effects: [], params: { "*": { runs: "later" } } } }],
   [`box.get(); new Box().get();`, { "Box.get": { effects: [] }, Box: { effects: [] } }],
   [`other();`, { other: { effects: [], reviewed: "1.0.0" } }],
   [`other();`, { other: { effects: [], reviewed: "*" } }],
@@ -53,7 +53,7 @@ test.each([
   [`callAll(one, log);`, { "*": { effects: [] } }],
   [`callAll(one, log);`, { callAll: { effects: ["readsMutable"] } }],
   [`callAll(log);`, { callAll: { effects: [], returns: "new" } }],
-  [`callAll(one, log);`, { callAll: { effects: [], callbacks: { 0: { runs: "now" } }, rest: 0 } }],
+  [`callAll(one, log);`, { callAll: { effects: [], params: { 0: { runs: "now" } }, rest: 0 } }],
   // Only what is named.
   [`other();`, { keep: { effects: [] } }],
   [`other();`, { "*": { effects: [] }, other: { effects: ["sideEffect"] } }],

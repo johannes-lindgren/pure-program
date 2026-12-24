@@ -55,21 +55,53 @@ A function of a library cannot get a tag, so the config says what it does with t
 effects: {
   react: {
     functions: {
-      useMemo: { effects: ["react:hook"], callbacks: { 0: { runs: "now", allow: [] } } },
-      useCallback: { effects: ["react:hook"], callbacks: { "*": { runs: "later" } }, result: { effects: [], keeps: [0] } },
+      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", allow: [] } } },
+      useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
     },
   },
 },
 ```
 
-`callbacks` goes by the position of the argument. The first one is 0, and `"*"` stands for all others.
+`params` goes by the position of the argument. The first one is 0, and `"*"` stands for all others.
 
 | Field | Meaning |
 | --- | --- |
 | `runs: "now"` | The function can run during the call, so the call does what it does. This is also so for a callback that is not described |
 | `runs: "later"` | It can only run after the call, if at all. So `useEffect(() => { document.title = "a"; })` has no side effect by itself |
-| `inside` | The same for functions inside an object or list that is passed, if that is different |
 | `allow` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything |
+| `params` | What the function gets from the library, by position |
+| `returns` | What the library does with a function that it returns, such as `{ runs: "later" }`. Without this, that is not called |
+| `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
+
+Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own:
+
+```ts
+// withLock((release) => release())
+withLock: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: ["lock"] } } } } },
+
+// transaction((db) => db.query("...", (row) => row.id))
+transaction: {
+  effects: ["database"],
+  params: {
+    0: { runs: "now", params: { 0: { inside: { query: { effects: ["database"], params: { 1: { runs: "now", allow: [] } } } } } } },
+  },
+},
+
+// const { stop } = watch(() => { ... })
+watch: { effects: ["timer"], params: { 0: { runs: "later" } }, returns: { inside: { stop: { effects: ["timer"] } } } },
+```
+
+So there are two sides. What the library gives has `effects`, which say what it does. What you give has `runs` and `allow`, which say what happens to it and what it may do. A value that a library gives is one of these:
+
+| Value | Meaning |
+| --- | --- |
+| `{ effects: [...] }` | A function, with the same fields as any other one |
+| `{ inside: { stop: ... } }` | An object or list, with what is in it by name or position. `"*"` stands for all others. For a promise, this is about what it resolves to |
+| `{ param: 0 }` | The argument at this position, of the call that gives the value. So calling the result of `useCallback(f)` is the same as calling `f` |
+| `"new"` | An object that was created for this call, so that you may change it, such as the draft in `produce(state, (draft) => { draft.done = true; })`. Together with `inside`, it is `{ new: true, inside: { ... } }` |
+| `"primitive"` | A text, a number or the like |
+
+What is not described is not known, so calling it is an error in every rule. That goes for a function that a callback gets while it runs too: with only `withLock: { effects: [] }`, `withLock((release) => release())` is an error. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
 
 The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions are ignored.
 
@@ -177,7 +209,7 @@ What the rule knows about React is in [`packages/presets`](packages/presets/src/
   settings: {
     "pure-program": {
       effects: {
-        "my-library": { functions: { onIdle: { effects: ["react:hook"], callbacks: { 0: { runs: "later" } } } } },
+        "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
       },
       // Types of objects that can change at any time, such as refs.
       mutable: { "my-library": ["Box"] },
@@ -400,15 +432,15 @@ The app `apps/stress-test` generates React apps and lints them with and without 
 
 For 1,000 files, memory use is about 2.0 GB with "typed", and 2.2 GB with pure-program.
 
-TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It is the median of three runs:
+TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It was measured once:
 
 | Rules | Seconds |
 | --- | ---: |
-| All of `recommendedTypeChecked` | 9.3 |
-| All of pure-program | 24.6 |
-| `pure-program/allowed-effects` | 21.8 |
-| `pure-program/pure-modules` | 1.9 |
-| `pure-program/require-pure` | 0.9 |
+| All of `recommendedTypeChecked` | 9.7 |
+| All of pure-program | 32.0 |
+| `pure-program/allowed-effects` | 28.5 |
+| `pure-program/pure-modules` | 2.3 |
+| `pure-program/require-pure` | 1.2 |
 
 The app has no tags. How long `require-pure` takes with many of them was not measured.
 
@@ -541,8 +573,8 @@ An entry is always an object with `effects`, a list of [names](#effects) that is
 | --- | --- |
 | `throws: true` | It can throw an error. This is not one of the names in `effects` |
 | `mutates: [0]` | It changes the argument at this position, or `"this"` for the object that a method is called on |
-| `callbacks` | [What it does with functions](#functions-of-others) that are passed to it |
-| `result` | For a function that returns a function, the entry for that one. With `keeps: [0]`, that one can call what was passed at position 0 |
+| `params` | [What it does with functions](#functions-of-others) that are passed to it |
+| `returns` | [What it returns](#functions-of-others): a function, an object with functions inside, or one of its arguments |
 | `reviewed` | The version that you looked at |
 
 These also mean something in `effects`:
@@ -580,7 +612,7 @@ For a function of your own, use the path of its file, from the folder of the con
 "src/memo.ts": { functions: { memo: { effects: [] } } },
 ```
 
-This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure.
+This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure, and so are the functions that `f` returns.
 
 You can have the same map in the config of ESLint, under `settings["pure-program"].effects`. If you import an effects package there, Node.js has to load TypeScript itself, which it does since 22.18.
 
