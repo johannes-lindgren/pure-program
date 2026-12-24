@@ -4,7 +4,7 @@ import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { readConfigFile, rootOf } from "./config.js";
-import { isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type Callback, type Effects, type GlobalEffects, type Libraries } from "./effects.js";
+import { hasAllowIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
@@ -93,7 +93,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
-  for (const effect of callbacksIn(settings).flatMap(({ allow = [] }) => allow)) {
+  for (const effect of parametersIn(settings).flatMap(({ allow = [] }) => allow)) {
     if (!isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
   }
   known.set(all, { cwd, file, settings });
@@ -128,14 +128,41 @@ export const namesIn = ({ effects = [], globals = {} }: ParsedSettings): Readonl
   return names;
 };
 
-const callbacksIn = ({ effects = [] }: ParsedSettings): readonly Callback[] =>
+const parametersIn = (settings: ParsedSettings): readonly ParameterEffects[] => {
+  const known = parametersOfSettings.get(settings) ?? findParameters(settings);
+  parametersOfSettings.set(settings, known);
+  return known;
+};
+
+const parametersOfSettings = new WeakMap<ParsedSettings, readonly ParameterEffects[]>();
+
+const findParameters = ({ effects = [] }: ParsedSettings): readonly ParameterEffects[] =>
   effects
     .flatMap((libraries) => Object.values(libraries))
     .flatMap((library) => (library ? Object.values(library.functions ?? {}) : []))
-    .flatMap(({ callbacks = {} }) => Object.values(callbacks) as Callback[]);
+    .flatMap(parametersOf);
+
+/** Everything that is said about functions that are passed, also deeper inside. */
+const parametersOf = ({ params = {}, returns }: Partial<FunctionEffects>): readonly ParameterEffects[] => [
+  ...(Object.values(params) as ParameterEffects[]).flatMap(withInner),
+  ...(returns === undefined ? [] : parametersOfValue(returns)),
+];
+
+const parametersOfValue = (value: ValueEffects): readonly ParameterEffects[] =>
+  typeof value === "object" ? [...parametersOf(value), ...Object.values(value.inside ?? {}).flatMap(parametersOfValue)] : [];
+
+const withInner = (parameter: ParameterEffects): readonly ParameterEffects[] => [
+  parameter,
+  ...(Object.values(parameter.params ?? {}) as ValueEffects[]).flatMap(parametersOfValue),
+  ...(parameter.returns ? withInner(parameter.returns) : []),
+  ...Object.values(parameter.inside ?? {}).flatMap(withInner),
+];
 
 /** Whether some callback may only have some effects. */
-export const hasAllow = (settings: ParsedSettings): boolean => callbacksIn(settings).some(({ allow }) => allow !== undefined);
+export const hasAllow = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ allow }) => allow !== undefined);
+
+/** Whether that goes for functions that are inside of something that is passed. */
+export const hasAllowInside = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ inside = {} }) => Object.values(inside).some(hasAllowIn));
 
 /** Checks settings, where `source` is what to call them in an error, and `folder` is where paths start. */
 export const parseSettings = (value: unknown = {}, source: string, folder: string): ParsedSettings => {

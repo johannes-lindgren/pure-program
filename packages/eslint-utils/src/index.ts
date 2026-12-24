@@ -1,5 +1,6 @@
 import {
   hasAllow,
+  hasAllowInside,
   analyze,
   describe,
   distance,
@@ -75,8 +76,9 @@ export interface PurityServices {
   /**
    * The functions that a call passes to where only some effects are allowed. That
    * is what `allow` says in the settings, for a callback of the called function.
+   * `others` are the effects that it has besides those, with the reasons.
    */
-  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression): { argument: TSESTree.Node; allow: readonly Effect[] }[];
+  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression): { argument: TSESTree.Node; allow: readonly Effect[]; others: { effect: Effect; reason: string }[] }[];
   /** Whether an expression is a function. */
   isFunction(node: TSESTree.Node): boolean;
   /**
@@ -108,6 +110,8 @@ export interface PurityRule<MessageIds extends string, Options extends readonly 
 }
 
 /** Puts what says most about a function first. */
+const NOT_CHECKED = "is not a function that can be checked";
+
 const inOrder = (effects: readonly Effect[]): Effect[] => {
   const named = effects.filter(isNamed);
   return EFFECTS.flatMap((effect) => [...(effects.includes(effect) ? [effect] : []), ...(effect === "sideEffect" ? named : [])]);
@@ -136,6 +140,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
   const settings = readSettings(context.settings, context.cwd);
   const analysis = analyze(services.program, settings);
   const hasRestricted = hasAllow(settings);
+  const hasRestrictedInside = hasAllowInside(settings);
 
   const functionNodeFor = (node: TSESTree.Node): FunctionNode | undefined => {
     const tsNode = services.esTreeNodeToTSNodeMap.get(node);
@@ -182,7 +187,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     purityOfCall: (node) => analysis.purityOfCall(services.esTreeNodeToTSNodeMap.get(node) as Call),
     effectsOf,
     effectsBesides: (node, allowed) =>
-      inOrder(effectsOf(node).filter((effect) => !allowed.includes(effect))).map((effect) => ({ effect, reason: reason(node, effect) ?? "is not a function that can be checked" })),
+      inOrder(effectsOf(node).filter((effect) => !allowed.includes(effect))).map((effect) => ({ effect, reason: reason(node, effect) ?? NOT_CHECKED })),
     namedEffects: namesIn(settings),
     reason,
     explain,
@@ -197,11 +202,17 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       return explanation && describe(explanation, context.cwd);
     },
     restrictedIn: (call) => {
-      if (!hasRestricted || !call.arguments.some((argument) => isFunction(argument))) return [];
+      if (!hasRestricted || !(hasRestrictedInside || call.arguments.some((argument) => isFunction(argument)))) return [];
       return analysis
         .restrictedIn(services.esTreeNodeToTSNodeMap.get(call) as ts.CallExpression | ts.NewExpression)
-        .map(({ argument, allow }) => ({ argument: services.tsNodeToESTreeNodeMap.get(argument) as TSESTree.Node, allow }))
-        .filter(({ argument }) => isFunction(argument));
+        .map(({ argument, allow, found }) => ({
+          argument: services.tsNodeToESTreeNodeMap.get(argument) as TSESTree.Node,
+          allow,
+          others: inOrder(found.map(({ effect }) => effect)).map((effect) => {
+            const explanation = found.find((item) => item.effect === effect)?.explanation;
+            return { effect, reason: explanation ? describe(explanation, context.cwd) : NOT_CHECKED };
+          }),
+        }));
     },
     isFunction,
     refersTo: (node, functions) => {

@@ -18,7 +18,10 @@ import {
   isCallable,
   isGlobalGetter,
   isRunInPlace,
-  insideCalled,
+  functionsRun,
+  hasGiven,
+  insideRun,
+  scopedTo,
   keepsArguments,
   laterValue,
   nameOf,
@@ -30,7 +33,7 @@ import {
   type Target,
   isTrustedEntry,
   restrictedIn,
-  argumentsGiven,
+  passedAt,
   usesWhatItGets,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
@@ -75,8 +78,8 @@ export interface ProgramAnalysis {
   explainTag(node: FunctionNode, tag: Tag): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
-  /** The arguments of a call that may only have some effects, because the settings have `allow` for them. */
-  restrictedIn(call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[] }[];
+  /** What a call passes that may only have some effects, because the settings have `allow` for it, and what else it does. */
+  restrictedIn(call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Tag[];
   /** Everything that function does besides returning a value. */
@@ -198,8 +201,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     };
   };
 
-  const explainFunction = (node: FunctionNode, effect: Effect, mayChangeArguments = false): Explanation | undefined => {
-    const targets = targetsOf(node);
+  const explainFunction = (node: FunctionNode, effect: Effect, mayChangeArguments = false): Explanation | undefined => explainTargets(node, targetsOf(node), effect, mayChangeArguments);
+
+  /** The same, if it is already known which functions it can be. */
+  const explainTargets = (node: FunctionNode, targets: readonly Target[], effect: Effect, mayChangeArguments = false): Explanation | undefined => {
     const target = targets.find((target) => effectsOf(target, mayChangeArguments).includes(effect));
     const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
     if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
@@ -271,8 +276,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       const callee = calleeOf(context, call);
       const passed = passedBy(context, call, callee).flatMap((passed) => [
         ...passed.methods.map(({ target }) => target),
-        ...(passed.isCalled ? functionsOf(context, passed.argument) : []),
-        ...insideCalled(context, passed),
+        ...functionsRun(context, call, callee, passed),
+        ...insideRun(context, call, callee, passed),
       ]);
       const given = givenToCallbacks(context, call, callee).flatMap(({ targets, by }) => (by === "callback" ? targets : []));
       return purityOf([
@@ -295,7 +300,12 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     explain: limited((node: FunctionNode, effect: Effect) => explainFunction(node, effect)),
     explainTag: limited(explainTag),
     tagsRequiredBy: (call) => tagsRequiredBy(context, call),
-    restrictedIn: limited((call: ts.CallExpression | ts.NewExpression) => restrictedIn(context, call)),
+    restrictedIn: limited((call: ts.CallExpression | ts.NewExpression) =>
+      restrictedIn(context, call).map(({ argument, targets, allow }) => {
+        const effects = new Set(targets.flatMap((target) => effectsOf(target)).filter((effect) => !allow.includes(effect)));
+        return { argument, allow, found: [...effects].map((effect) => ({ effect, explanation: explainTargets(argument, targets, effect) })) };
+      }),
+    ),
     tagsLostAt: (expression) => tagsLostAt(context, expression),
     explainImport: limited((node: ts.Node, effect: Effect) => {
       const id = importIdOf(node);
@@ -577,7 +587,7 @@ const factsOf = (
     if (changes(calledContext, called, called) && !ts.isNewExpression(call) && !(receiver && isOwn(receiver))) return false;
     return called.parameters.every((parameter, index) => {
       if (parameter.dotDotDotToken || !changes(calledContext, called, parameter)) return true;
-      return argumentsGiven(call, index)?.every((argument) => isChangeable(argument) && !mayChangeSharedPrototype(context, argument, calledContext, parameter)) === true;
+      return passedAt(call, index)?.every((argument) => isChangeable(argument) && !mayChangeSharedPrototype(context, argument, calledContext, parameter)) === true;
     });
   };
 
@@ -634,14 +644,16 @@ const factsOf = (
     }
     if (target.kind !== "function") return;
     // As a part of this function, it can change this function's variables.
-    if (isRunInPlace(target.declaration) && isWithin(target.declaration, declaration)) {
+    const scoped = scopedTo(target.declaration, target.env);
+    const given = hasGiven(scoped) ? scoped : undefined;
+    if (!given && isRunInPlace(target.declaration) && isWithin(target.declaration, declaration)) {
       visitFunction(target.declaration);
       return;
     }
     // A function that is defined in this one gets what this one gets.
     const isShared = isCreated && isCalled;
     const isPart = isWithin(target.declaration, run) && !isDeferred(target.declaration);
-    const all: Circumstances = { ...circumstances, isCreated: target.isCreated || isShared, ...(isPart && run !== target.declaration && { run }) };
+    const all: Circumstances = { ...circumstances, isCreated: target.isCreated || isShared, ...(given && { env: given }), ...(isPart && run !== target.declaration && { run }) };
     const id = specificId(target.declaration, all, use) ?? idOf(target.declaration, all);
     if (calls.has(id) && !caught.has(id)) return;
     if (isCaught(target.declaration, site, use)) caught.add(id);
@@ -748,6 +760,10 @@ const factsOf = (
     }
     if ((ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) && !(ts.isExpression(node) && isGlobalGetter(node))) {
       const callee = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression;
+      // Only what a described function gives has to be followed here. The callers report the rest.
+      const given = hasGiven(env) ? env : undefined;
+      // Rules look at this call without knowing that a function in it may only have some effects.
+      if (given && !ts.isTaggedTemplateExpression(node) && restrictedIn(context, node, given).length > restrictedIn(context, node).length) addEffect("unknown", callee);
       const literal = unwrap(callee);
       const value = calleeOf(context, node, env);
       const created = ts.isNewExpression(node) ? node.expression : node.kind === ts.SyntaxKind.CallExpression && callee.kind === ts.SyntaxKind.SuperKeyword ? extendedBy(ts.findAncestor(node, ts.isClassLike)) : undefined;
@@ -783,7 +799,7 @@ const factsOf = (
       if (!isLater) {
         for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);
       }
-      for (const passed of isLater ? [] : passedBy(context, node, value)) {
+      for (const passed of isLater ? [] : passedBy(context, node, value, given)) {
         const { argument, isCalled, methods } = passed;
         for (const { target, object } of methods) {
           const mayChange = object !== undefined && isChangeable(object);
@@ -791,11 +807,12 @@ const factsOf = (
           if (target.kind === "function" && usesWhatItGets(context.contextOf(target.declaration.getSourceFile()), target.declaration)) addTarget(target, argument, {}, asCallback);
           else addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
         }
-        for (const target of insideCalled(context, passed)) addTarget(target, argument, {}, asCallback);
+        for (const target of insideRun(context, node, value, passed, given)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
         const literal = unwrap(argument);
+        const functions = functionsRun(context, node, value, passed, given);
         if (isFunctionLiteral(literal)) visitFunction(literal);
-        else addCallees(functionsOf(context, argument), argument, {}, asCallback);
+        addCallees(functions.filter((target) => target.kind !== "function" || target.declaration !== literal), argument, {}, asCallback);
       }
     }
     if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node.expression);

@@ -4,7 +4,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { initialValue, nameOf } from "./callees.js";
 import type { Context } from "./context.js";
-import { effectsOfEntry, type FunctionEffects, type GlobalEffects } from "./effects.js";
+import { effectsOfEntry, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -144,8 +144,8 @@ export const declarationFor = (described: FunctionEffects, file: ts.SourceFile):
   if (!declaration) {
     declaration = ts.factory.createFunctionDeclaration(undefined, undefined, undefined, undefined, [], undefined, undefined);
     Object.assign(declaration, { parent: file });
-    const { mutates, callbacks = {}, rest, returns } = described;
-    const calls = Object.entries(callbacks).flatMap(([key, { runs }]) => (key !== "*" && runs === "now" ? [Number(key)] : []));
+    const { mutates, params = {}, rest, returns } = described;
+    const calls = (Object.entries(params) as [string, ParameterEffects][]).flatMap(([key, { runs }]) => (key !== "*" && runs === "now" ? [Number(key)] : []));
     known.set(declaration, {
       name: "a function in an effect file",
       described,
@@ -153,11 +153,17 @@ export const declarationFor = (described: FunctionEffects, file: ts.SourceFile):
       ...(mutates?.length && { mutates }),
       ...(calls.length > 0 && { calls }),
       ...(rest !== undefined && { rest }),
-      ...(returns !== undefined && { returns }),
+      ...ownershipOf(returns),
     });
     byFile.set(file, declaration);
   }
   return declaration;
+};
+
+/** Whose object it is that a function returns. */
+const ownershipOf = (returns: ValueEffects | undefined): Pick<Builtin, "returns"> => {
+  if (typeof returns !== "object") return returns === undefined ? {} : { returns };
+  return returns.param !== undefined ? { returns: returns.param } : returns.new ? { returns: "new" } : {};
 };
 
 const declarations = new WeakMap<FunctionEffects, WeakMap<ts.SourceFile, ts.SignatureDeclaration>>();

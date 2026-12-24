@@ -110,7 +110,7 @@ const replacedFunction = (node: ts.Node): ts.FunctionDeclaration | undefined => 
 
 const assignedVariablesOf = new WeakMap<ts.SourceFile, Map<ts.Node, "nothing to call" | "anything">>();
 
-const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts.Node, "nothing to call" | "anything"> => {
+export const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts.Node, "nothing to call" | "anything"> => {
   let assigned = assignedVariablesOf.get(file);
   if (!assigned) {
     assigned = new Map();
