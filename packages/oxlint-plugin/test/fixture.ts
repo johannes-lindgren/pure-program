@@ -1,4 +1,3 @@
-type Pure<F> = F;
-
-export const required: Pure<() => number> = () => 1;
+/** @pure */
+export const required = () => 1;
 export const free = () => 1;

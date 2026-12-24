@@ -12,7 +12,6 @@
     "redux": "5.0.1"
   },
   "devDependencies": {
-    "@pure-program/types": "0.0.0",
     "@types/react": "^19.0.0",
     "pure-program": "0.0.0"
   }

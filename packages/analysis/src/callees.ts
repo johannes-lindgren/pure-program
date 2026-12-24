@@ -53,7 +53,7 @@ export type Target =
     }
   /** The settings say that it is pure, or that it only changes what is passed at these places. */
   | { kind: "trusted"; changes?: readonly Place[] }
-  /** Only its type is known, and that is `Pure<F>`. */
+  /** It gives the global object, and does nothing else. */
   | { kind: "pure" }
   /**
    * It was passed to the function that is being analyzed, or to one around it.
@@ -458,8 +458,6 @@ const evaluateNode = (context: Context, node: ts.Expression, env?: Environment):
     return possible.length > 0 ? merge(...possible.map((branch) => evaluate(context, branch, env))) : UNRESOLVED;
   }
   const type = checker.getTypeAtLocation(node);
-  // Whatever it holds was checked where it was assigned.
-  if (isPureType(type)) return { targets: [{ kind: "pure" }], captured: [] };
   if (ts.isCallExpression(node)) {
     if (isGlobalGetter(node.expression)) return UNRESOLVED;
     return moduleValueOf(context, node) ?? evaluateResult(context, node, env);
@@ -2092,7 +2090,21 @@ interface Uses {
   functions: ReadonlySet<ts.SignatureDeclaration>;
   /** What it passes on to other functions. */
   passedOn: { keys: readonly Key[]; to: ts.SignatureDeclaration; as: Key; isMeant?: () => boolean }[];
+  /** Every place that changes an object, or can. */
+  changes: Change[];
 }
+
+/** A place in a function where an object is changed, or where another function gets it. */
+export type Change =
+  /** With `by`, only if that function changes what it gets for that parameter or `this`. */
+  | { kind: "object"; object: ts.Expression; by?: { declaration: ts.SignatureDeclaration; source: Source } }
+  /** A function that something else calls, so that it is not clear what it gets. */
+  | { kind: "callback"; declaration: ts.SignatureDeclaration; site: ts.Node; isOnNewObject?: boolean }
+  /** The fields of the class run too. */
+  | { kind: "instance"; site: ts.NewExpression };
+
+/** Includes what the callbacks that are written in the function do, but not what the functions do that it calls. */
+export const changesMadeIn = (context: Context, declaration: ts.SignatureDeclaration): readonly Change[] => usesOf(context, declaration).changes;
 
 /**
  * Whether a function calls something that was passed to it, or to a function
@@ -2172,7 +2184,8 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
   const functions = new Set<ts.SignatureDeclaration>();
   const passedOn: Uses["passedOn"] = [];
   const names = new Map<Key, Set<string> | "any">();
-  const uses: Uses = { called, names, functions, passedOn };
+  const changes: Change[] = [];
+  const uses: Uses = { called, names, functions, passedOn, changes };
   if (!bodyOf(declaration)) return uses;
 
   // If finding out what is called here depends on the answer, assume that it calls everything.
@@ -2214,11 +2227,22 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
   const changedKeys = (object: ts.Expression): Key[] =>
     [...(ownersOf(context, declaration, object) ?? [])].map((parameter) => keysFor(parameter).changed);
   const addChanged = (object: ts.Expression): void => {
+    changes.push({ kind: "object", object });
     for (const key of changedKeys(object)) called.add(key);
+  };
+
+  const addPassed = (object: ts.Expression, by: ts.SignatureDeclaration, source: Source): void => {
+    changes.push({ kind: "object", object, by: { declaration: by, source } });
+    passedOn.push({ keys: changedKeys(object), to: by, as: keysFor(source).changed });
+  };
+  const addCallbacks = (targets: readonly Target[], site: ts.Node, isOnNewObject = false): void => {
+    for (const target of targets) if (target.kind === "function") changes.push({ kind: "callback", declaration: target.declaration, site, isOnNewObject });
   };
 
   const visitCall = (call: Call): void => {
     const callee = calleeOf(context, call);
+    if (ts.isNewExpression(call)) changes.push({ kind: "instance", site: call });
+    addCallbacks([...callee.captured, ...(isIndirect(call) ? callee.targets : callee.targets.filter((target) => target.kind === "function" && target.isBound))], call);
     for (const target of callee.targets) {
       const changed = target.kind === "data" ? listChangedBy(call) : undefined;
       if (changed) addChanged(changed);
@@ -2237,7 +2261,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
     const receiver = objectOfCall(call);
     for (const target of callee.targets) {
       if (receiver && target.kind === "function" && bodyOf(target.declaration)) {
-        passedOn.push({ keys: changedKeys(receiver), to: target.declaration, as: keysFor(target.declaration).changed });
+        addPassed(receiver, target.declaration, target.declaration);
       }
     }
     for (const { data, targets, by } of givenToCallbacks(context, call, callee)) {
@@ -2247,6 +2271,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
     argumentsOf(call).forEach((argument, index) => {
       const values = mayBeFunction(checker, argument) ? functionsOf(context, argument) : [];
       const inside = functionsInside(context, argument);
+      addCallbacks([...values, ...inside], argument);
       for (const target of callee.targets) {
         if (target.kind !== "function" || !bodyOf(target.declaration)) {
           // A function that was passed in too can do anything with it, also if this code does not know that it is a function.
@@ -2284,7 +2309,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
           const isCalledHere = (): boolean => receivers() === "harmful";
           passedOn.push({ keys: keysOf(all), to, as: isRest ? insidePassedOn : itself, isMeant: isCalledHere });
           passedOn.push({ keys: keysOf(inside), to, as: insidePassedOn, isMeant: isCalledHere });
-          passedOn.push({ keys: changedKeys(argument), to, as: keysFor(parameter).changed });
+          addPassed(argument, to, parameter);
         }
       }
       // It is simpler, and safe, to assume that other functions which are passed do run.
@@ -2330,11 +2355,17 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
     if (ts.isFunctionLike(node) && node !== declaration && (!isRunInPlace(node) || kept.has(node))) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) visitCall(node);
     if (ts.isDecorator(node)) addCalled(functionsOf(context, node.expression));
-    for (const hidden of hiddenFunctionsIn(context, node)) addCalled(all(hiddenValue(context, hidden)));
+    for (const hidden of hiddenFunctionsIn(context, node)) {
+      const targets = all(hiddenValue(context, hidden));
+      addCalled(targets);
+      addCallbacks(targets, node, true);
+    }
     for (const { declaration: to, object } of implicitCallsIn(context, node)) {
       if (!to) continue;
       addCalled(valueOf(to).targets);
-      if (object) passedOn.push({ keys: changedKeys(object), to, as: keysFor(to).changed });
+      if (object) addPassed(object, to, to);
+      // A setter also gets a value.
+      addCallbacks(valueOf(to).targets, node, object !== undefined);
     }
     for (const target of assignmentTargets(node).map(unwrap)) if (isPropertyOrElement(target)) addChanged(target.expression);
     if (ts.isIdentifier(node) && node.text === "arguments") addArguments(node);
@@ -2440,7 +2471,7 @@ export const changedLater = (context: Context, file: ts.SourceFile): Set<ts.Node
 export const changedIn = (context: Context, file: ts.SourceFile): Set<ts.Node> => changesOf(context, file).all;
 
 /** Whether a variable or its object is changed anywhere in its file after it was declared. */
-const isChanged = (context: Context, declaration: ts.Declaration): boolean =>
+export const isChanged = (context: Context, declaration: ts.Declaration): boolean =>
   changesOf(context, declaration.getSourceFile()).all.has(declaration);
 
 /** The variable that a name stands for. For `settings` with `import * as settings`, that is the one after it. */
@@ -2637,18 +2668,3 @@ export const nameOf = (checker: ts.TypeChecker, declaration: ts.SignatureDeclara
     ? `new ${name}`
     : name;
 };
-
-/** Recognizes `Pure<F>` from @pure-program/types by its marker property. */
-export const isPureType = (type: ts.Type): boolean =>
-  (type.isUnion() && type.types.some(isPureType)) ||
-  type.getProperties().some((property) =>
-    property.declarations?.some(
-      (declaration) =>
-        ts.isPropertySignature(declaration) &&
-        ts.isComputedPropertyName(declaration.name) &&
-        ts.isIdentifier(declaration.name.expression) &&
-        declaration.name.expression.text === "pure" &&
-        ts.isTypeAliasDeclaration(declaration.parent.parent.parent) &&
-        declaration.parent.parent.parent.name.text === "Pure",
-    ),
-  );

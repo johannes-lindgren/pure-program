@@ -35,3 +35,21 @@ test("accepts styles in components with a setting", async () => {
     `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
   ]);
 });
+
+test("checks tags in comments", async () => {
+  const eslint = new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig: { rules: { "pure-program/require-pure": "error" } } });
+  const code = `<script setup lang="ts">
+/** @pure */
+const add = (n: number) => n + 1;
+/** @pure */
+const log = () => console.log(add(1));
+const run = (/** @noThrow */ f: () => void) => f();
+run(log);
+</script>
+
+<template><p>{{ add(1) }}</p></template>`;
+  const [{ messages }] = await eslint.lintText(code, { filePath: `${import.meta.dirname}/../src/Cart.vue` });
+  assert.deepEqual(messages.map(({ line, message }) => [line, message]), [
+    [5, "This function must be `@pure`, but it calls `console.log` (src/Cart.vue:5)."],
+  ]);
+});

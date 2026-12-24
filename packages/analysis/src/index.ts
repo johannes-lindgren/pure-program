@@ -20,6 +20,7 @@ export {
   type MadeEffects,
   type ResultEffects,
 } from "./effects.js";
+export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";
 export { DEFAULT_TARGET, targetOf, type Platform, type Target } from "./resolve.js";
 export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";

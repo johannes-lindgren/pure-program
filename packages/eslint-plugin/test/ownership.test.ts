@@ -9,8 +9,7 @@ import { describe, expect, test } from "vitest";
 import plugin from "../src/index.js";
 
 const setup = `
-import type { Pure } from "@pure-program/types";
-declare function need<T>(f: Pure<() => T>): void;
+declare function need<T>(/** @pure */ f: () => T): void;
 type Item = { name: string; tags: string[]; next?: Item };
 type Run = () => unknown;
 declare const outside: Item;

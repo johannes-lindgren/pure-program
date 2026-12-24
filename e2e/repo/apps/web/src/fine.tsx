@@ -1,5 +1,4 @@
 import "./page.css";
-import type { Pure } from "@pure-program/types";
 import { rectToClientRect } from "@floating-ui/core";
 import clsx from "clsx";
 import { dayOf } from "@shop/dates";
@@ -12,7 +11,7 @@ export const Theme = createContext("light");
 export const Title = memo(({ text }: { text: string }) => jsx("h1", { children: text }));
 export const events = mitt();
 
-const map = <A, B>(list: A[], f: Pure<(item: A) => B>): B[] => list.map(f);
+const map = <A, B>(list: A[], /** @pure */ f: (item: A) => B): B[] => list.map(f);
 export const names = map([true, false], (isActive) => clsx("item", { isActive }));
 export const days = map([1, 2], (time) => dayOf(time));
 export const doubled = map([1, 2], (n) => pipe(n, (m) => m * 2));

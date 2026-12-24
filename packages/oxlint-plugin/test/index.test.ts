@@ -16,6 +16,6 @@ test("runs in Oxlint and reports only the function that must be pure", () => {
   expect(diagnostics).toHaveLength(1);
   expect(diagnostics[0]).toMatchObject({
     code: "pure-program(require-pure)",
-    labels: [{ span: { line: 3 } }],
+    labels: [{ span: { line: 2 } }],
   });
 });

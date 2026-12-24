@@ -9,20 +9,45 @@ Finds out which TypeScript functions are pure, and reports an error where a pure
 ## Usage
 
 ```ts
-import type { Pure } from "@pure-program/types";
+/** @pure */
+const total = (items: Item[]) => items.reduce((sum, item) => sum + item.price, 0);
 
-declare function computed<T>(getter: Pure<() => T>): T;
+const computed = <T>(/** @pure */ getter: () => T) => { /* ... */ };
 
-computed(() => total(prices)); // The plugin checks this function, and everything it calls.
+computed(() => total(items)); // The plugin checks this function, and everything it calls.
 ```
 
-To TypeScript, `Pure<F>` is `F`. Nothing is added to the compiled code.
+`@pure` is a tag in an ordinary comment. There is nothing to import, and nothing is added to the compiled code. It also works in JavaScript.
 
 The point is that the return type of a pure function tells everything: it has no side effects, it does not depend on something that changes, and it does not throw. See [What counts as pure](#what-counts-as-pure), and [Options](#options) for all settings.
 
-### Without `Pure<F>`
+### Tags
 
-For functions that you cannot give a type, the rule `pure-arguments` takes a list of functions, by package, with the positions of the arguments that must be pure. The first argument is 0. This is the configuration for React:
+Three other tags ask for less than `@pure`, which helps to move code towards it step by step:
+
+```ts
+/** @noThrow @noMutation */
+const report = (items: Item[]) => console.log(items); // Fine: this has another effect, but not one of these
+```
+
+| Tag | The function, with everything it calls |
+| --- | --- |
+| `@pure` | Is [pure](#what-counts-as-pure), which is the same as the three others together |
+| `@noThrow` | Does not [throw an error](#errors), or return a promise that is rejected |
+| `@noMutation` | Does not change its arguments, or anything inside them |
+| `@noEffect` | Has no other side effect: it does not change `this` or anything else outside, and does not read [something that can change](#values-that-change), the time or a random number |
+
+A tag only asks for a check. It never makes the checker believe something, and what cannot be followed is an error. For `@noMutation`, that includes changing an object that may have come from an argument. For `@noEffect`, it includes calling a function that changes something inside its arguments, such as `item.tags`, because that may not be from an argument of the function with the tag.
+
+In front of a parameter, a tag is about the function that is passed for it. Everyone who calls `computed` above has to pass a pure function, so `computed(() => Date.now())` is an error. A tag does nothing in front of a function type or a property of a type, so a type for pure functions cannot be shared: the tag has to be on each parameter.
+
+TypeScript keeps these comments in `.d.ts` files, so this also works between packages, unless `removeComments` is on. It is an error to give `computed` to something of which the type does not have the tag, such as `[log].map(computed)`, because the function that it gets would not be checked. The same goes for `computed.call`. It is not noticed if `computed` is inside an object that gets another type.
+
+The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it.
+
+### Functions of others
+
+For functions that you cannot give a tag, the rule `pure-arguments` takes a list of functions, by package, with the positions of the arguments that must be pure. The first argument is 0. This is the configuration for React:
 
 ```js
 "pure-program/pure-arguments": ["error", {
@@ -140,7 +165,7 @@ A function is **impure** if it, or anything it calls:
 The error shows the calls that lead to the side effect:
 
 ```
-This function must be pure, but it calls `discountedTotal` → `discountFactor` → `console.log` (src/pricing.ts:17)
+This function must be `@pure`, but it calls `discountedTotal` → `discountFactor` → `console.log` (src/pricing.ts:17)
 ```
 
 It is **unknown** if it calls something that cannot be traced, or a library function of which nothing is known. You can [say what it does](#what-you-take-on-trust). This is an error too where purity is required. Otherwise it is **pure**. What the functions of JavaScript itself do is in [a catalog](packages/builtins/README.md) of all of them: their effects, and what they change, keep, return and call.
@@ -216,7 +241,7 @@ These do not count: arguments of the wrong type, writing to a frozen object, rea
 
 What a function reads from outside is not in its type either. That is fine for something that stays the same. It is an error for a variable that some code assigns to later, for an object, list or class that some code changes, in any file of the project, and for values of the browser such as `window.innerWidth`. Pass the value as an argument instead.
 
-Reactive values, such as refs in Vue, are errors for `Pure<F>` too. Only rules made for it, such as [`pure-computed`](#rules-about-effects), allow reading them.
+Reactive values, such as refs in Vue, are errors for `@pure` too. Only rules made for it, such as [`pure-computed`](#rules-about-effects), allow reading them.
 
 These are missed:
 
@@ -234,7 +259,7 @@ The checker is made to fail safely: code that it cannot follow is an error, not 
 
 - **Values that come from outside with hidden code.** Getters, setters, and methods such as `toString` that JavaScript calls by itself, are checked where an object is created and where its type shows them. An object that a pure function gets from elsewhere, under a type that hides them, is not.
 - **Proxies** that come from elsewhere, for the same reason, and getters in packages, because type declarations do not show them. For a proxy that your code creates, the functions in its handler count there.
-- **Wrong types**: a cast such as `log as unknown as Pure<() => void>`, or a package with wrong declarations.
+- **Wrong types**: a cast such as `item as unknown as Other`, or a package with wrong declarations.
 - **Changes to JavaScript itself**, such as another `Array.prototype.map`, made by code that is not checked.
 - **What you take on trust** in `effects`.
 - **Data of the type `any` or `unknown`** that has functions in it, if a list of it is given to a function that calls them.
@@ -251,12 +276,11 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
-| `packages/types` | `@pure-program/types`: `Pure<F>` |
 | `packages/pure-program` | `pure-program`: the command that makes [effect files](#effect-files), and `defineConfig` |
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, `pure-arguments`, `pure-components` and `pure-modules` |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `pure-arguments`, `pure-components` and `pure-modules` |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
@@ -303,7 +327,7 @@ TypeScript finds types when a rule first asks for them, and remembers them. So t
 | `pure-program/pure-components` | 15.4 |
 | `pure-program/pure-modules` | 1.2 |
 
-The app does not use `Pure<F>`. In a project that does, `require-pure` has to find the type that is expected of each expression, which took 7.6 s here before it was skipped.
+The app has no tags. How long `require-pure` takes with many of them was not measured.
 
 So loading types is not what makes pure-program slower than typescript-eslint. In a profile from before the last speedup, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
 
@@ -527,8 +551,8 @@ The rules have options of their own, in the config of ESLint:
 
 | Rule | Option | Default | What it does |
 | --- | --- | --- | --- |
-| `require-pure` | none | | Checks functions where [`Pure<F>`](#usage) is expected |
-| `pure-arguments` | A list by package and function | `{}` | [Which arguments must be pure](#without-puref): `{ react: { useMemo: [0] } }` |
+| `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
+| `pure-arguments` | A list by package and function | `{}` | [Which arguments must be pure](#functions-of-others): `{ react: { useMemo: [0] } }` |
 | `pure-components` | `reportUnknown` | `true` | Whether to report [components](#react) that call something that cannot be traced |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
 
@@ -575,7 +599,7 @@ This is an ordinary ESLint rule with one more argument, which has:
 | `isFunction(node)` | Whether an expression is a function |
 | `refersTo(node, functions)` | Whether an expression is one of these functions, listed as under `later` in the settings |
 | `reactName(node)` | The name of a function, if it is a React component or hook |
-| `requiresPure(node)` | Whether the code around a function expects `Pure<F>` |
+| `tagProblem(node, tag)` | Why a function is not what a [tag](#tags) says. Undefined if it is |
 
 In an existing rule, `getPurityServices(context)` returns the same object. See [`packages/example-rules`](packages/example-rules/src) for four complete rules.
 
@@ -636,7 +660,7 @@ It only publishes when the repository is public and the repository variable `NPM
 ## Requirements
 
 - Purity is inferred. A function that only uses pure functions is pure.
-- Errors appear only where purity is required, with `Pure<F>`.
+- Errors appear only where purity is required, with a tag or in the config of a rule.
 - Existing TypeScript projects can adopt it without new syntax or a new compiler.
 - The core is written in Rust, and can be replaced by one in another language.
 - The ESLint and Oxlint plugins share the core.
