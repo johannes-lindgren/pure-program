@@ -32,8 +32,20 @@ export interface Reader {
   key(): string;
   /** An object in JSON5. */
   object(): Record<string, unknown>;
+  /** Where the last thing that was read ends. */
+  end(): number;
   fail(message: string, token?: Token): never;
 }
+
+/** Why a character is not the right one, if it is easy to take for it. */
+export const lookAlike = (character: string): string | undefined =>
+  character !== "" && LOOK_ALIKES.includes(character) ? `This is ${character} (${codeOf(character)}), which only looks like ${SATISFIES} (${codeOf(SATISFIES)})` : undefined;
+
+/** Throws an error that starts with the file and the line. */
+export const failAt = (fileName: string, text: string, position: number, message: string): never => {
+  const before = text.slice(0, position).split(/\r\n|\n|\r/);
+  throw new Error(`${fileName}:${before.length}:${before.at(-1)!.length + 1}: ${message}`);
+};
 
 /** `start` is where in the text to begin. Nothing before that is read, and nothing after what is asked for. */
 export const createReader = (text: string, fileName: string, start = 0): Reader => {
@@ -41,10 +53,7 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
   let mistake: string | undefined;
   const scanner = ts.createScanner(ts.ScriptTarget.ESNext, true, ts.LanguageVariant.Standard, text, ({ message }, _, argument = "") => (mistake ??= message.replace("{0}", String(argument)).replace(/\.$/, "")), start);
 
-  const failAt = (message: string, position: number): never => {
-    const before = text.slice(0, position).split(/\r\n|\n|\r/);
-    throw new Error(`${fileName}:${before.length}:${before.at(-1)!.length + 1}: ${message}`);
-  };
+  const reject = (message: string, position: number): never => failAt(fileName, text, position, message);
 
   const scan = (): Token => {
     const last = tokens.at(-1);
@@ -54,8 +63,8 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
     const [start, end] = [scanner.getTokenStart(), scanner.getTokenEnd()];
     const token = { text: text.slice(start, end), value: scanner.getTokenValue(), start, end };
     if (token.text === SATISFIES) return { ...token, kind: "other" };
-    if (token.text !== "" && LOOK_ALIKES.includes(token.text)) return failAt(`This is ${token.text} (${codeOf(token.text)}), which only looks like ${SATISFIES} (${codeOf(SATISFIES)})`, start);
-    if (mistake !== undefined) return failAt(mistake, start);
+    const problem = lookAlike(token.text) ?? mistake;
+    if (problem !== undefined) return reject(problem, start);
     if (kind === ts.SyntaxKind.EndOfFileToken) return { ...token, kind: "end" };
     if (kind === ts.SyntaxKind.StringLiteral) return { ...token, kind: "string" };
     if (kind === ts.SyntaxKind.NumericLiteral) return { ...token, kind: "number" };
@@ -70,7 +79,7 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
   let index = 0;
   const token = (): Token => at(index);
   const next = (): Token => at(index++);
-  const fail = (message: string, { start }: Token = token()): never => failAt(message, start);
+  const fail = (message: string, { start }: Token = token()): never => reject(message, start);
   const shown = ({ kind, text }: Token): string => (kind === "end" ? "the end of the file" : text);
   const is = (text: string): boolean => (text === "end" && token().kind === "end") || ((token().kind === "word" || token().kind === "other") && token().text === text);
   const tryTake = (text: string): boolean => {
@@ -143,7 +152,7 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
     return word("A name was expected");
   };
 
-  return { token, peek: (offset) => at(index + offset), is, tryTake, take, word, string, name, key, object, fail };
+  return { token, peek: (offset) => at(index + offset), is, tryTake, take, word, string, name, key, object, end: () => tokens[index - 1]?.end ?? start, fail };
 };
 
 const codeOf = (character: string): string => `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;

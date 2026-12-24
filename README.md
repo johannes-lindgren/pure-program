@@ -90,6 +90,34 @@ The app `apps/shop-example` uses all of these.
 
 The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it, and mistakes in a list.
 
+### `.pts` files
+
+Instead of a tag, you can write the same after the parameters of a function, in a file that ends in `.pts`:
+
+```
+export function load(id: string) ⊨ { effects: ["network", "throws"] }: Promise<User> { ... }
+
+export const computed = <T>(getter: () ⊨ { allow: [] } => T) => { ... };
+```
+
+`pure-program strip src` writes ordinary TypeScript next to each of these files. `load.pts` becomes `load.ts`, with tags in place of the facts:
+
+```ts
+/** @effects network, throws */ export function load(id: string): Promise<User> { ... }
+
+export const computed = <T>(/** @pure */ getter: () => T) => { ... };
+```
+
+TypeScript, ESLint and your bundler only see that file, so nothing else has to know about `.pts`. Run the command before those, and do not commit what it writes. Every line stays where it is, so an error is on the same line in both files.
+
+| Notation | Tag |
+| --- | --- |
+| `⊨ { effects: [] }`, for a function | `@pure` |
+| `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
+| `⊨ { allow: [] }`, for the type of a parameter that takes a function | `@pure` in front of the parameter |
+
+As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. The notation is the same as in [`.d.pts` files](#dpts-files), which are about the code of others. Editors do not know these files, and there is no `.pts` file with JSX.
+
 ### Functions of others
 
 A function of a library cannot get a tag, so the config says what it does with the functions that are passed to it. This is what the config for React has for `useMemo` and `useCallback`:
@@ -776,6 +804,8 @@ The rules have options of their own, in the config of ESLint:
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
+
+The command `pure-program strip` takes files or folders with [`.pts` files](#pts-files), and writes TypeScript. Without one, it looks in the folder that it runs in.
 
 The command `pure-program generate` needs to know what to describe:
 
