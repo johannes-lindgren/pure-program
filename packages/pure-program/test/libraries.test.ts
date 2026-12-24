@@ -130,7 +130,7 @@ const edit = (repo: ReturnType<typeof createMonorepo>, name: string, entry: obje
 test("keeps what a person wrote, but only for the version they looked at", async () => {
   const repo = createMonorepo(`import { roll } from "math"; roll();`);
   repo.generate("--all");
-  edit(repo, "roll", { effects: [], throws: false, mutates: [], reviewed: "1.0.0" });
+  edit(repo, "roll", { effects: [], reviewed: "1.0.0" });
   expect(await repo.lintApp()).toEqual([]);
   repo.generate("math");
   expect(await repo.lintApp()).toEqual([]);
@@ -167,8 +167,8 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   const repo = createMonorepo(`import { roll, add } from "math"; roll(); add(1, 2);`);
   repo.generate("--all");
   expect(await repo.lintApp()).toHaveLength(1);
-  expect(await repo.lintApp({ effects: { math: { functions: { roll: { effects: [], throws: false, mutates: [] } } } } })).toEqual([]);
-  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects: { math: { functions: { roll: { effects: [], throws: false, mutates: [] }, add: { effects: ["sideEffect"] } } } } }], effects };` });
+  expect(await repo.lintApp({ effects: { math: { functions: { roll: { effects: [] } } } } })).toEqual([]);
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } }], effects };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects }], effects: { math: false } };` });
   expect((await repo.lintApp())[0]).toContain("which is not in `effects` of the config");

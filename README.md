@@ -37,6 +37,7 @@ const report = (items: Item[]) => console.log(items); // Fine: this logs, so it 
 | `@pure` | Is [pure](#what-counts-as-pure), which is the same as the three others together |
 | `@noThrow` | Does not [throw an error](#errors), or return a promise that is rejected |
 | `@noMutation` | Does not change its arguments, or anything inside them |
+| `@effects log, throws` | Has [no other effects](#listing-effects) than these |
 | `@noEffect` | Has no other side effect: it does not change `this` or anything else outside, and does not read [something that can change](#values-that-change), the time or a random number |
 
 A tag only asks for a check. It never makes the checker believe something, and what cannot be followed is an error. For `@noMutation`, that includes changing an object that may have come from an argument. For `@noEffect`, it includes calling a function that changes something inside its arguments, such as `item.tags`, because that may not be from an argument of the function with the tag.
@@ -45,7 +46,49 @@ In front of a parameter, a tag is about the function that is passed for it. Ever
 
 TypeScript keeps these comments in `.d.ts` files, so this also works between packages, unless `removeComments` is on. It is an error to give `computed` to something of which the type does not have the tag, such as `[log].map(computed)`, because the function that it gets would not be checked. The same goes for `computed.call`. It is not noticed if `computed` is inside an object that gets another type.
 
-The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it.
+### Listing effects
+
+A function at the edge of a program does have effects. `@effects` says which, so that no others get in unnoticed:
+
+```ts
+/** @effects network, throws */
+const loadUser = async (id: string) => { /* ... */ };
+
+/** @effects mutates(lines) */
+const sortLines = (lines: Line[]) => { lines.sort(byPrice); };
+
+class Cart {
+  /** @effects mutates(this), escapes(line) */
+  add(line: Line) { this.lines = [...this.lines, line]; }
+}
+```
+
+The list has these, with a comma in between. It goes on after a line that ends with a comma:
+
+| In the list | The function may |
+| --- | --- |
+| [A name](#effects), such as `network` or `throws` | have this effect |
+| `mutates(lines)` | change this argument, and what is inside of it |
+| `escapes(line)` | keep this argument after the call, in a variable outside, in `this` or in another argument. Then someone else can change it later, or notice that you do |
+
+A place is the name of a parameter, its position, starting with 0, or `this`.
+
+It is the most that a function may do: it may do less, and all else is an error. Like every tag, it is only a check. A function that calls `loadUser` has the effects that the checker finds in the code, and not those in the list. A list that is empty is an error, because `@pure` says that. So is a name that no function has.
+
+- `sideEffect` stands for every change of something that the function did not create, so it covers `mutates` and `escapes` too. It does not cover effects with a name of their own.
+- Keeping an argument in a variable outside also changes that variable, which is a `sideEffect`. So `escapes` is mostly of use next to `mutates`, or for functions [that you describe](#functions-of-others).
+- What an argument holds counts as a part of it: `save(item.tags)` keeps `item`.
+- A callback that runs later, such as that of a timer, can use the arguments for as long as it exists. That alone is not an `escapes`.
+
+In front of a parameter, the list is about the function that is passed for it:
+
+```ts
+const withRetry = <T>(/** @effects network, throws */ request: () => Promise<T>) => { /* ... */ };
+```
+
+The app `apps/shop-example` uses all of these.
+
+The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it, and mistakes in a list.
 
 ### `.pts` files
 
@@ -83,8 +126,8 @@ A function of a library cannot get a tag, so the config says what it does with t
 effects: {
   react: {
     functions: {
-      useMemo: { effects: ["react:hook"], throws: false, mutates: [], params: { 0: { runs: "now", allow: [], returns: { runs: "later" } } } },
-      useCallback: { effects: ["react:hook"], throws: false, mutates: [], params: { "*": { runs: "later" } }, returns: { param: 0 } },
+      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", allow: [], returns: { runs: "later" } } } },
+      useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
     },
   },
 },
@@ -101,7 +144,7 @@ effects: {
 | `returns` | What the library does with a function that it returns. With `{ runs: "later" }`, it is only kept |
 | `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
 
-Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own. These examples are about where things go, so they leave out `throws` and `mutates`:
+Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own. Some examples:
 
 ```ts
 // withLock((release) => release())
@@ -119,6 +162,14 @@ transaction: {
 watch: { effects: ["timer"], params: { 0: { runs: "later" } }, returns: { inside: { stop: { effects: ["timer"] } } } },
 ```
 
+`effects` is one list with everything that the function does besides returning a value. Next to [names](#effects), it can have `{ mutates: 0 }` and `{ escapes: 0 }`, for an argument that it changes or [keeps](#listing-effects). Instead of a position, that can be `"this"`:
+
+```ts
+insert: { effects: ["database", "throws", { mutates: "this" }, { escapes: 0 }] },
+```
+
+If your code creates an object and passes it to a function that keeps it outside, the object is not only yours any more. Changing it after that is a side effect.
+
 So there are two sides. What the library gives has `effects`, which say what it does. What you give has `runs` and `allow`, which say what happens to it and what it may do. A value that a library gives is one of these:
 
 | Value | Meaning |
@@ -129,9 +180,9 @@ So there are two sides. What the library gives has `effects`, which say what it 
 | `"new"` | An object that was created for this call, so that you may change it, such as the draft in `produce(state, (draft) => { draft.done = true; })`. Together with `inside`, it is `{ new: true, inside: { ... } }` |
 | `"primitive"` | A text, a number or the like |
 
-**What you leave out** is filled in, like a type that TypeScript infers. This goes for every field, at any depth. It comes from what [`pure-program generate`](#libraries-from-npm) found for the same function. For [a function of your own](#what-you-take-on-trust), it comes from its code.
+**What you leave out** is filled in, like a type that TypeScript infers. This goes for every field, at any depth, but not for what a list leaves out: a list of effects is complete, so without `"throws"`, the function does not throw. What is inferred comes from what [`pure-program generate`](#libraries-from-npm) found for the same function. For [a function of your own](#what-you-take-on-trust), it comes from its code.
 
-If that does not tell either, it is unknown, and an unknown function could do anything: have any effect, throw, change its arguments, and call every function that it gets. Using it is an error in every rule, and the error names what is missing. So without an effect file, `withLock: { effects: [] }` is not enough to call `withLock`. With `throws: false` and `mutates: []` it is, but `withLock((release) => release())` is still an error, because nothing says what `release` does. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
+If that does not tell either, it is unknown, and an unknown function could do anything: have any effect, change or keep its arguments, and call every function that it gets. Using it is an error in every rule, and the error names what is missing. So without an effect file, `withLock` needs its list of `effects`. With `withLock: { effects: [] }`, `withLock((release) => release())` is still an error, because nothing says what `release` does. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
 
 **It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
 
@@ -147,11 +198,12 @@ The rule `allowed-effects` also takes functions of your own, with the effects th
 "pure-program/allowed-effects": ["error",
   { selector: "FunctionDeclaration[id.name=/^load/]", allow: ["network", "throws"] },
   { selector: "Property[key.name='reducer'] > :function", allow: [], message: "Reducers run more than once." },
+  { selector: "MethodDefinition > :function", allow: [{ mutates: "this" }] },
 ],
 ```
 
 - `selector` is a [selector of ESLint](https://eslint.org/docs/latest/extend/selectors), which has to pick functions. One that picks nothing is not noticed.
-- `allow` has everything that these functions may do, also through other functions. All else is an error, and so is a name that no function has. [These are the names](#effects).
+- `allow` has everything that these functions may do, also through other functions, in the same format as [`effects`](#functions-of-others). All else is an error, and so is a name that no function has. [These are the names](#effects).
 - `message` is what the error says after the reason. Without it, it lists what is allowed.
 
 ### Effects
@@ -171,14 +223,14 @@ These have a name of their own by default:
 | `random` | `Math.random` |
 | `time` | `Date.now`, `new Date()`, `performance.now` |
 | `log` | `console.log` and the other methods of `console` |
-| `network` | `fetch` |
+| `network` | `fetch`, and reading the response: `text`, `json` and the like |
 | `storage` | `getItem`, `setItem`, `removeItem` and `clear` of `localStorage` and `sessionStorage` |
 | `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and what clears them |
 | `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
 
 This is only about calling these functions. `document.title = "a"` is a `sideEffect`, and `window.innerWidth` is `readsMutable`. Functions of the browser that the checker does not know are `unknown`.
 
-You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. What an entry there says replaces the default, and what it leaves out stays as it is:
+You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. The list of an entry there replaces the default as a whole:
 
 ```ts
 effects: {
@@ -186,12 +238,12 @@ effects: {
   globals: {
     "Math.random": { effects: ["math:random"] },
     "console.debug": { effects: [] }, // This is allowed everywhere
-    fetch: { effects: ["api"] }, // It can still throw
+    fetch: { effects: ["api", "throws"] },
   },
 },
 ```
 
-To ignore that a function changes its arguments or can throw, write `mutates: []` or `throws: false`.
+A name can be any text without spaces, commas and parentheses. `mutates` and `escapes` always need to say which argument.
 
 An effect belongs to where a function is declared, not to its name. If you write your own `fetch` or `useState`, the checker looks at what yours does. For `@pure` and for `pure-modules`, every named effect is an error, so giving something a name never makes it pass.
 
@@ -241,7 +293,7 @@ What the rule knows about React is in [`packages/presets`](packages/presets/src/
   settings: {
     "pure-program": {
       effects: {
-        "my-library": { functions: { onIdle: { effects: ["react:hook"], throws: false, mutates: [], params: { 0: { runs: "later" } } } } },
+        "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
       },
       // Types of objects that can change at any time, such as refs.
       mutable: { "my-library": ["Box"] },
@@ -435,6 +487,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `apps/libraries` | [120 popular packages](#popular-packages), and what importing them does |
 | `apps/playground` | A small Vite app to try the plugins on |
 | `apps/react-example` | A React app with working components, and mistakes for each of the rules |
+| `apps/shop-example` | The core and the edge of a small shop, with `@pure`, `@effects` and mistakes in both |
 | `apps/stress-test` | Generates a large React app, and [measures](#performance) what linting it takes |
 | `apps/vue-example` | A Vue app where computed properties may only read reactive values |
 | `e2e` | A small monorepo that installs what would be published, and uses it as you would |
@@ -536,8 +589,8 @@ export default defineConfig({ effects: [effects, "./effects/my-library.d.pts"] }
 
 ```
 module "my-library" ⊨ { import: { effects: [] } } {
-  add(a, b) ⊨ { effects: [], throws: false, mutates: [] }
-  onIdle(callback ⊨ { runs: "later" }) ⊨ { effects: ["timer"], throws: false, mutates: [] }
+  add(a, b) ⊨ { effects: [] }
+  onIdle(callback ⊨ { runs: "later" }) ⊨ { effects: ["timer"] }
   withLock(run: (release: () ⊨ { effects: ["lock"] }) ⊨ { runs: "now" }) ⊨ { effects: [] }
 }
 ```
@@ -635,7 +688,7 @@ Finding out what a library does works well for small functions in plain JavaScri
 For those, write in `effects` what you know, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
 
 ```ts
-const PURE = { effects: [], throws: false, mutates: [] };
+const PURE = { effects: [] };
 
 effects: {
   ...effects,
@@ -652,9 +705,7 @@ An entry is an object with these fields. [What you leave out](#functions-of-othe
 
 | Field | Meaning |
 | --- | --- |
-| `effects` | A list of [names](#effects) of what else it does. It is empty for a pure function |
-| `throws: true` | It can throw an error. This is not one of the names in `effects` |
-| `mutates: [0]` | It changes the argument at this position, or `"this"` for the object that a method is called on |
+| `effects` | [The list of everything that it does](#functions-of-others) besides returning a value, such as `["network", "throws", { mutates: 0 }]`. It is empty for a pure function |
 | `params` | [What it does with functions](#functions-of-others) that are passed to it |
 | `returns` | [What it returns](#functions-of-others): a function, an object with functions inside, or one of its arguments |
 | `reviewed` | The version that you looked at |
@@ -684,7 +735,7 @@ effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], 
 Some functions change what is passed to them, and do nothing else. Give the positions of the arguments that they change, or `"this"` for the object that a method is called on:
 
 ```ts
-"gl-matrix": { functions: { "vec3.add": { effects: [], throws: false, mutates: [0] } } },
+"gl-matrix": { functions: { "vec3.add": { effects: [{ mutates: 0 }] } } },
 ```
 
 Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`, and an error otherwise. All fields are explained in [`effects.ts`](packages/analysis/src/effects.ts).
