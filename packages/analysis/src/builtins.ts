@@ -84,6 +84,8 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
   atob: { effects: [], returns: "primitive", throws: "when it is not valid" },
   btoa: { effects: [], returns: "primitive", throws: "when it is not valid" },
   fetch: { effects: [DEFAULT_NAMES.network], throws: "when there is no connection, as a promise that is rejected" },
+  // The rest of a response comes in while it is read.
+  ...Object.fromEntries(["arrayBuffer", "blob", "bytes", "formData", "json", "text"].map((name) => [`Body.${name}`, { effects: [DEFAULT_NAMES.network], throws: "when the connection fails or it is not valid, as a promise that is rejected" }])),
   structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
 };
 

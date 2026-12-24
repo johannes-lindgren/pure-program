@@ -1,0 +1,19 @@
+{
+  "name": "shop-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "workspace:*",
+    "@typescript-eslint/parser": "catalog:",
+    "eslint": "catalog:",
+    "pure-program": "workspace:*",
+    "typescript": "catalog:",
+    "vite": "^8.4.5"
+  }
+}
