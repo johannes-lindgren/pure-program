@@ -155,6 +155,9 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
     return others.length === 0 ? CREATED : others.includes(undefined) ? undefined : allOwners(question, others as ts.Expression[]);
   }
   if (ts.isParameter(declaration)) return ownersOfParameter(question, declaration);
+  // `group` in `for (const [name, group] of Object.entries(styles))`
+  const styles = ts.isBindingElement(declaration) && isWithin(declaration, run) && !isInGenerator(declaration) ? objectOfEntry(context, declaration) : undefined;
+  if (styles) return answerOnce(question, declaration, () => ownersInside(question, styles, node));
   // `rest` in `const { name, ...rest } = item` is a new object.
   if (ts.isBindingElement(declaration) && declaration.dotDotDotToken && ts.isIdentifier(declaration.name) && isWithin(declaration, run)) {
     const assigned = assignmentsIn(context, declaration.getSourceFile()).get(declaration) ?? [];
@@ -406,6 +409,8 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     const contents = contentsOf(literal, key);
     return contents && allOwners(question, contents);
   }
+  // `for (const group of Object.values(styles))`
+  if (key === undefined && isListOf(context, variable, "values")) return ownersInside(question, variable.arguments[0]!, at);
   if (!ts.isIdentifier(variable)) return undefined;
   const declaration = symbolOf(checker, variable)?.valueDeclaration;
   // The prototype of a function that is passed belongs to it, and so to whoever has the function.
@@ -458,12 +463,32 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     }
     for (const write of written) {
       if (write.name !== undefined && name !== undefined && write.name !== name) continue;
+      if (write.isNewFunction) continue;
       if (!write.value) return undefined;
       if (!isPrimitive(checker, write.value)) values.push(write.value);
     }
   }
   if (values.length === 0) return isPrototype || isNewRecord ? CREATED : undefined;
   return allOwners(question, values);
+};
+
+/** `Object.entries(object)` or `Object.values(object)` */
+const isListOf = (context: Context, node: ts.Node, name: "entries" | "values"): node is ts.CallExpression => {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1 || ts.isSpreadElement(node.arguments[0]!) || isIndirect(node)) return false;
+  const callee = directCallee(context, node);
+  return callee !== undefined && builtinIn(context, node, callee)?.name === `ObjectConstructor.${name}`;
+};
+
+/** The object of which this is one of the values, in a loop over its entries. */
+const objectOfEntry = (context: Context, element: ts.BindingElement): ts.Expression | undefined => {
+  const pattern = element.parent;
+  const variable = pattern.parent;
+  if (!ts.isArrayBindingPattern(pattern) || pattern.elements[1] !== element || element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name)) return undefined;
+  if (!ts.isVariableDeclaration(variable) || !ts.isForOfStatement(variable.parent.parent)) return undefined;
+  const list = unwrap(variable.parent.parent.expression);
+  if (!isListOf(context, list, "entries") || (assignmentsIn(context, element.getSourceFile()).get(element) ?? []).length > 0) return undefined;
+  // `var` could declare it twice.
+  return symbolOf(context.checker, element.name)?.declarations?.length === 1 ? list.arguments[0] : undefined;
 };
 
 /**
@@ -884,6 +909,8 @@ export interface Write {
   name?: string;
   /** Undefined if that is not clear. */
   value?: ts.Expression;
+  /** Whether the value is a method that is written in place. */
+  isNewFunction?: boolean;
 }
 
 /** Whether destructuring assigns to an expression, as in `[box.item] = [other]`. */
@@ -951,11 +978,18 @@ export const writtenBy = (context: Context, reference: ts.Identifier): Write[] |
     if (!builtin || builtin.described || isIndirect(parent) || /^Reflect\./.test(builtin.name)) return "unknown";
     const index = parent.arguments.indexOf(node);
     const isAtOneOf = (places: readonly Place[] = []): boolean => isAt(builtin, index, places);
-    if (isAtOneOf(builtin.mutates) && builtin.stores) {
-      const [, property] = parent.arguments;
-      return builtin.name === "ObjectConstructor.defineProperty" && property && ts.isStringLiteralLike(property) ? [{ name: property.text }] : [{}];
+    // `const same = Object.defineProperty(object, ...)` is another name for the object.
+    const isKept = builtin.returns === index && !ts.isExpressionStatement(parent.parent);
+    if (isAtOneOf(builtin.mutates) && builtin.stores && !isKept) {
+      const [, property, description] = parent.arguments;
+      if (builtin.name === "ObjectConstructor.defineProperties" && property) return describedProperties(property) ?? [{}];
+      if (builtin.name !== "ObjectConstructor.defineProperty" || !property) return [{}];
+      const value = description && describedValue(description);
+      return [{ ...(ts.isStringLiteralLike(property) && { name: property.text }), ...value }];
     }
-    if (builtin.returns === index && !ts.isExpressionStatement(parent.parent)) return "unknown";
+    if (isKept) return "unknown";
+    // The list has what is inside the object, not the object itself.
+    if (/^ObjectConstructor\.(entries|values)$/.test(builtin.name)) return "nothing";
     // `new Map(list)` takes what is in the list, but `[].concat(list)` and `lists.push(list)` can keep the list.
     const isTakenApart = isAtOneOf(builtin.implicit?.iterate) || isAtOneOf(builtin.implicit?.getters);
     if (!isTakenApart && (isAtOneOf(builtin.stores) || isAtOneOf(builtin.shares))) return "unknown";
@@ -979,6 +1013,33 @@ export const writtenBy = (context: Context, reference: ts.Identifier): Write[] |
     ts.isForOfStatement(parent) ||
     ts.isForInStatement(parent);
   return isHarmless ? "nothing" : "unknown";
+};
+
+/** The value in `{ value: list, enumerable: false }`, which describes a property. */
+const describedValue = (description: ts.Expression): Pick<Write, "value" | "isNewFunction"> | undefined => {
+  const object = unwrap(description);
+  if (!ts.isObjectLiteralExpression(object)) return undefined;
+  let value: Pick<Write, "value" | "isNewFunction"> | undefined;
+  for (const property of object.properties) {
+    if (!property.name || !ts.isIdentifier(property.name) || !/^(value|writable|enumerable|configurable)$/.test(property.name.text)) return undefined;
+    if (ts.isMethodDeclaration(property)) value = { isNewFunction: true };
+    else if (!ts.isPropertyAssignment(property)) return undefined;
+    else if (property.name.text === "value") value = { value: property.initializer };
+  }
+  return value;
+};
+
+/** The same for `{ items: { value: list }, size: { value: 1 } }`. */
+const describedProperties = (descriptions: ts.Expression): Write[] | undefined => {
+  const object = unwrap(descriptions);
+  if (!ts.isObjectLiteralExpression(object)) return undefined;
+  const writes: Write[] = [];
+  for (const property of object.properties) {
+    const value = ts.isPropertyAssignment(property) ? describedValue(property.initializer) : undefined;
+    if (!property.name || ts.isComputedPropertyName(property.name) || !value) return undefined;
+    writes.push({ name: property.name.text, ...value });
+  }
+  return writes;
 };
 
 /** Whether a callback gets the list itself too, as in `list.map((item, index, list) => ...)`. */

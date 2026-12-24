@@ -29,6 +29,7 @@ import {
   isPropertyOrElement,
   isStandardLibrary,
   isWithin,
+  keepsFunction,
   keepsInitialValue,
   returnedBy,
   rootOf,
@@ -569,7 +570,7 @@ const declaredValue = (context: Context, expression: ts.Expression, declared: ts
 
 /** The value of an expression for which TypeScript finds the definition of a function. */
 const definedValue = (context: Context, node: ts.Expression, definition: ts.SignatureDeclaration, env?: Environment): Value => {
-  if (isReplaceable(context, node, definition) || keepsArguments(context, node, definition)) return UNRESOLVED;
+  if (isReplaceable(context, node, definition) || isReplacedInJavaScript(context, node, definition) || keepsArguments(context, node, definition)) return UNRESOLVED;
   const targets = [definition, ...overridesOf(context, definition)].map(
     (declaration): Target => ({ kind: "function", declaration, isCreated: false, ...(env && { env }) }),
   );
@@ -582,6 +583,126 @@ const isReplaceable = (context: Context, node: ts.Expression, definition: ts.Sig
   ts.isPropertyAccessExpression(node) &&
   !isJavaScript(definition.getSourceFile()) &&
   isRewritten(context, node.getSourceFile(), node.name.text);
+
+interface ReplacingWrite {
+  /** Undefined if a description of the property was given instead. */
+  target?: ts.PropertyAccessExpression | ts.ElementAccessExpression;
+  value?: ts.Expression;
+}
+
+interface UnclearWrites {
+  /** The functions that a property with this name can get, of an object that TypeScript does not know or that has the property already. */
+  byName: ReadonlyMap<string, readonly ReplacingWrite[]>;
+  /** What objects that are written in place have under this name. */
+  members: ReadonlyMap<string, readonly ts.ObjectLiteralElementLike[]>;
+  /** What is put in an object under a name that is not known. */
+  unnamed: readonly ReplacingWrite[];
+  /** Whether something gets all properties of another object. */
+  copies: boolean;
+}
+
+const unclearWrites = new WeakMap<ts.Program, UnclearWrites>();
+
+const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
+  const known = unclearWrites.get(program);
+  if (known) return known;
+  const byName = new Map<string, ReplacingWrite[]>();
+  const members = new Map<string, ts.ObjectLiteralElementLike[]>();
+  let copies = false;
+  const unnamed: ReplacingWrite[] = [];
+  const add = <T>(map: Map<string, T[]>, name: string, item: T): void => void map.set(name, [...(map.get(name) ?? []), item]);
+  const visit = (node: ts.Node): void => {
+    for (const target of assignmentTargets(node).map(unwrap)) {
+      if (!isPropertyOrElement(target) || ts.isDeleteExpression(node)) continue;
+      const isPlain = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && unwrap(node.left) === target;
+      const name = accessedName(checker, target);
+      if (name === "__proto__") copies = true;
+      if (name !== undefined) add(byName, name, { target, ...(isPlain && { value: node.right }) });
+      else if (ts.isElementAccessExpression(target)) unnamed.push({ target, ...(isPlain && { value: node.right }) });
+    }
+    if (ts.isObjectLiteralElementLike(node) && node.name && !ts.isAccessor(node)) {
+      const name = ts.isComputedPropertyName(node.name) ? constantName(checker, node.name.expression) : node.name.text;
+      if (name !== undefined) add(members, name, node);
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && /^(assign|defineProperty|defineProperties|set|setPrototypeOf)$/.test(node.expression.name.text)) {
+      copies = true;
+      const [, second] = node.arguments.map(unwrap);
+      const isMany = node.expression.name.text === "defineProperties";
+      const names = second && isMany && ts.isObjectLiteralExpression(second) ? second.properties.flatMap(({ name }) => (name && !ts.isComputedPropertyName(name) ? name.text : [])) : [];
+      const name = second && (node.expression.name.text === "defineProperty" || (node.expression.name.text === "set" && node.arguments.length > 2)) ? constantName(checker, second) : undefined;
+      for (const described of [...names, ...(name === undefined ? [] : [name])]) add(byName, described, {});
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  const found = { byName, members, unnamed, copies };
+  unclearWrites.set(program, found);
+  return found;
+};
+
+/**
+ * Whether TypeScript only knows where a property is set, and not which object
+ * gets it: `this` can be any object in a function, and `exports.box` is one that
+ * has another name too.
+ */
+const isOfAnyObject = ({ expression }: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+  const object = unwrap(expression);
+  if (object.kind === ts.SyntaxKind.ThisKeyword) {
+    const container = ts.findAncestor(object, (node) => (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isPropertyDeclaration(node) || ts.isClassStaticBlockDeclaration(node));
+    return !container || !ts.isClassLike(container.parent);
+  }
+  return ts.isPropertyAccessExpression(object) && object.name.text !== "prototype" && !isExports(object);
+};
+
+/** Whether an object cannot be the one with this property: the prototype of another class, or an object that is created there. */
+const isOtherObject = (context: Context, object: ts.Expression, { valueDeclaration }: ts.Symbol): boolean => {
+  const { checker } = context;
+  const node = unwrap(object);
+  const declarationAt = (name: ts.Expression): ts.Declaration | undefined => (ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined);
+  if (!valueDeclaration) return false;
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype") {
+    const owner = declarationAt(unwrap(node.expression));
+    // A class has the methods of the one that it extends too.
+    const isMethod = ts.isClassLike(valueDeclaration.parent) || /^\w+\.prototype\.\w+\s*=/.test(valueDeclaration.getText()) || /^\w+\.prototype\.\w+\s*=/.test(valueDeclaration.parent.getText());
+    return owner !== undefined && ts.isClassLike(owner) && isMethod && !checker.getPropertiesOfType(checker.getTypeAtLocation(owner)).some((property) => property.valueDeclaration === valueDeclaration);
+  }
+  const variable = declarationAt(node);
+  if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer || !keepsInitialValue(checker, variable)) return false;
+  // Other objects get what is in their prototype.
+  const isPrototype = referencesTo(context, variable).some(({ parent }) => ts.isCallExpression(parent) && /setPrototypeOf$/i.test(parent.expression.getText()));
+  return ts.isObjectLiteralExpression(unwrap(variable.initializer)) && !isWithin(valueDeclaration, variable.initializer) && !isPrototype;
+};
+
+/** The same in JavaScript, where TypeScript often does not know the object that gets another method. */
+const isReplacedInJavaScript = (context: Context, expression: ts.Expression, definition: ts.SignatureDeclaration): boolean => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  if (!isJavaScript(definition.getSourceFile())) return false;
+  const symbolAt = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): ts.Symbol | undefined => checker.getSymbolAtLocation(ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression);
+  // `run` in `const { run } = box` is the method, so it has the same name.
+  const own = ts.isMethodDeclaration(definition) && ts.isMemberName(definition.name) ? definition.name : undefined;
+  const name = isPropertyOrElement(node) ? accessedName(checker, node) : own?.text;
+  const property = isPropertyOrElement(node) ? symbolAt(node) : own && checker.getSymbolAtLocation(own);
+  if (name === undefined || !property) return false;
+  const { byName, members, copies, unnamed } = unclearWritesIn(context);
+  // The types are only asked for here, because that takes long in a large package.
+  const isKeyOfList = ({ target }: ReplacingWrite): boolean =>
+    target !== undefined && ts.isElementAccessExpression(target) && (checker.getTypeAtLocation(target.argumentExpression).flags & ts.TypeFlags.NumberLike) !== 0;
+  if (unnamed.some((write) => write.value && !isOtherObject(context, write.target!.expression, property) && isCallable(checker, write.value) && !isKeyOfList(write))) return true;
+  const isReplacement = ({ target, value }: ReplacingWrite): boolean => {
+    if (value && (unwrap(value) === definition || !mayBeFunction(checker, value))) return false;
+    if (!target) return true;
+    if (isOtherObject(context, target.expression, property)) return false;
+    const written = symbolAt(target);
+    // The type of an object can have its own copy of the symbol.
+    if (written && written !== property && !(property.valueDeclaration && written.valueDeclaration === property.valueDeclaration) && !isOfAnyObject(target)) return false;
+    return !property.declarations?.some((declaration: ts.Node) => declaration === target || declaration === target.parent || declaration.parent === target.parent);
+  };
+  if (byName.get(name)?.some(isReplacement)) return true;
+  const isOther = (member: ts.ObjectLiteralElementLike): boolean =>
+    member !== definition && !isWithin(definition, member) && !property.declarations?.includes(member) && !(ts.isPropertyAssignment(member) && !mayBeFunction(checker, member.initializer));
+  return (members.get(name) ?? []).some(isOther) && (copies || unnamed.some((write) => !isKeyOfList(write)));
+};
 
 /**
  * Whether a function comes from a call of the function around it, and uses what
@@ -842,7 +963,7 @@ const evaluateVariable = (context: Context, node: ts.Identifier, env?: Environme
   }
   if (ts.isVariableDeclaration(declaration)) {
     if (isLoopVariable(declaration)) return inside(context, node, env);
-    const value = laterValue(context, declaration) ?? initialValue(checker, declaration);
+    const value = laterValue(context, declaration) ?? (keepsFunction(checker, declaration) ? declaration.initializer : undefined);
     return value ? evaluate(context, value, env) : UNRESOLVED;
   }
   if (ts.isBindingElement(declaration) && !isChanged(context, declaration)) {

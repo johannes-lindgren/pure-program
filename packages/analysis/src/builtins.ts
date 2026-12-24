@@ -156,6 +156,8 @@ export const isAt = ({ rest }: Pick<Builtin, "rest">, index: number, places: rea
 export const isCallbackAt = (builtin: Builtin, call: Call, argument: ts.Expression): boolean => {
   const args = argumentsOf(call);
   const index = args.indexOf(argument);
+  // `bind.call(f, object)` only makes another function.
+  if (isIndirect(call) && /^\w*Function\.bind$/.test(builtin.name)) return false;
   if (isIndirect(call) || args.slice(0, index + 1).some(ts.isSpreadElement)) return true;
   return isAt(builtin, index, [...(builtin.calls ?? []), ...(builtin.later ?? [])]);
 };

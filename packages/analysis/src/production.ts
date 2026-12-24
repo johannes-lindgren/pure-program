@@ -24,7 +24,7 @@ export const withoutDeadCode = (file: ts.SourceFile, options: ts.ScriptTarget | 
   // Code that sets it itself is left as it is.
   const isProduction = productionOnly && file.text.includes("NODE_ENV") && !/\bprocess\.env(?:\.NODE_ENV)?\s*=(?!=)/.test(file.text);
   const isUniversal = /\b(?:typeof exports|typeof require|module|define)\b/.test(file.text) && isCommonJs(file);
-  if (!isProduction && !isUniversal) return file;
+  if (!isProduction && !isUniversal && !ASKS_FOR_STANDARD.test(file.text)) return file;
   const source = ts.createSourceFile(file.fileName, file.text, options, true);
   const variables: Facts = { declarations: variablesIn(source), assigned: assignedIn(source), isProduction, isCommonJs: isUniversal };
 
@@ -182,13 +182,33 @@ const isLogical = (node: ts.BinaryExpression): boolean =>
 /** What `typeof` gives for the names that module systems have. */
 const TYPES_IN_COMMON_JS: ReadonlyMap<string, string> = new Map([["exports", "object"], ["module", "object"], ["require", "function"], ["define", "undefined"]]);
 
+/** What `typeof` gives for what every browser has had since 2020, so that a replacement for it is never used. */
+const STANDARD: ReadonlyMap<string, string> = new Map([
+  ...["globalThis", "Reflect", "Math", "JSON", "Intl"].map((name) => [name, "object"] as const),
+  ...["Object", "Function", "Array", "String", "Number", "Boolean", "Symbol", "BigInt", "Date", "RegExp", "Error", "Promise", "Proxy", "Map", "Set", "WeakMap", "WeakSet"].map((name) => [name, "function"] as const),
+  ...["ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"].map((name) => [name, "function"] as const),
+]);
+
+const ASKS_FOR_STANDARD = new RegExp(`\\btypeof (?:${[...STANDARD.keys()].join("|")})\\b`);
+
+/** Whether the file assigns something else than a function to a name. */
+const mayTakeAway = ({ assigned }: Facts, name: string): boolean =>
+  (assigned.get(name) ?? []).some((target) => {
+    const { parent } = target;
+    return !(ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isFunctionLike(unwrap(parent.right)));
+  });
+
 /** The value of an expression with `process.env.NODE_ENV` in it. If more is in it, only whether it counts as true. */
 const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.Node[] = []): Known | undefined => {
   const node = unwrap(expression);
   const inside = (node: ts.Expression): Known | undefined => valueOf(variables, node, seen);
   if (variables.isProduction && isNodeEnv(variables, node)) return { value: "production", isOnly: true };
-  if (ts.isTypeOfExpression(node) && variables.isCommonJs) {
+  if (ts.isTypeOfExpression(node)) {
     const name = unwrap(node.expression);
+    const standard = ts.isIdentifier(name) && isFree(variables, name) && !mayTakeAway(variables, name.text) ? STANDARD.get(name.text) : undefined;
+    if (standard) return { value: standard, isOnly: true };
+    if (!variables.isCommonJs) return undefined;
+    if (isModuleExports(variables, name)) return { value: "object", isOnly: true };
     if (!ts.isIdentifier(name) || !isFree(variables, name) || isAssigned(variables, name.text)) return undefined;
     // Only a page with a loader of AMD modules has `define`, and those are not in a bundle.
     const type = TYPES_IN_COMMON_JS.get(name.text);
