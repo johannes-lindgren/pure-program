@@ -467,7 +467,10 @@ const evaluateNode = (context: Context, node: ts.Expression, env?: Environment):
 
   // Methods, such as those of the standard library.
   const declared = declarationOf(checker.getSignaturesOfType(type, ts.SignatureKind.Call)[0]);
-  if (declared && ts.isPropertyAccessExpression(node)) return declaredValue(context, node, declared);
+  if (declared && ts.isPropertyAccessExpression(node)) {
+    const value = declaredValue(context, node, declared);
+    return value.targets.some(({ kind }) => kind === "unresolved") ? (methodMadeBy(context, node.expression, node.name.text) ?? value) : value;
+  }
 
   const value = ts.isIdentifier(node)
     ? evaluateVariable(context, node, env)
@@ -766,6 +769,10 @@ const addedBy = (reference: ts.Identifier): { value?: ts.Expression }[] | undefi
 /** Whether a method of texts and lists is called on this that does not add anything to it. */
 const isOnlyAsked = (reference: ts.Identifier): boolean => {
   const { parent } = reference;
+  // `text + "!"`, `${text}` and `names[text]` only use the text of it.
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken) return true;
+  if (ts.isTemplateSpan(parent) || ts.isComputedPropertyName(parent)) return true;
+  if (ts.isElementAccessExpression(parent) && parent.argumentExpression === reference) return true;
   return ts.isPropertyAccessExpression(parent) && parent.expression === reference && ts.isCallExpression(parent.parent) && parent.parent.expression === parent && isDataMethod(parent.name.text) && !CHANGES_LIST.test(parent.name.text);
 };
 
@@ -910,6 +917,8 @@ const evaluateProperty = (
   if (property) return evaluate(context, property, env);
   const field = fieldOf(context, node.expression, name);
   if (field) return evaluate(context.contextOf(field.getSourceFile()), field);
+  const made = methodMadeBy(context, node.expression, name) ?? memberOfNamespace(context, node.expression, name);
+  if (made) return made;
   // Another property than this one may well do something, so do not blame this one.
   const functions = functionsInside(context, node.expression, env);
   if (functions.length === 0 && isDataMethod(name) && isData(context, node.expression, env)) return { targets: [{ kind: "data" }], captured: [] };
@@ -933,6 +942,203 @@ const fixedObject = (context: Context, expression: ts.Expression, env?: Environm
   const passed = unwrap(argument.expression);
   if (ts.isObjectLiteralExpression(passed)) return { object: passed, context: argument.context, ...(argument.env && { env: argument.env }) };
   return fixedObject(argument.context, passed, argument.env);
+};
+
+/**
+ * The object that a function without parameters creates, also if that is what a
+ * module exports: `module.exports = createTypes()`. Only for objects of which the
+ * functions cannot change them, and if nothing sets the property with this name.
+ */
+const objectMadeBy = (context: Context, expression: ts.Expression, name: string): { object: ts.ObjectLiteralExpression; context: Context } | undefined => {
+  const file = expression.getSourceFile();
+  if (!isJavaScript(file)) return undefined;
+  const made = objectFrom(context, expression, name, []);
+  return made && !isRewritten(context, file, name) && !isRewritten(made.context, made.object.getSourceFile(), name) ? made : undefined;
+};
+
+type Members = ReadonlyMap<string, readonly ts.Expression[]>;
+
+const namespaces = new WeakMap<ts.VariableDeclaration, Members | undefined>();
+
+/**
+ * What a namespace of TypeScript has under this name. That is compiled to
+ * `var util; (function (util) { util.parse = ... })(util || (util = {}));`
+ */
+const memberOfNamespace = (context: Context, object: ts.Expression, name: string): Value | undefined => {
+  const node = unwrap(object);
+  if (!isJavaScript(node.getSourceFile()) || !ts.isIdentifier(node)) return undefined;
+  const found = symbolOf(context.checker, node)?.valueDeclaration;
+  const own = found && context.contextOf(found.getSourceFile());
+  const variable = own && found && ts.isParameter(found) ? namespaceOf(own, found) : found;
+  if (!own || !variable || !ts.isVariableDeclaration(variable)) return undefined;
+  if (!namespaces.has(variable)) namespaces.set(variable, membersOf(own, variable));
+  const [value, ...others] = namespaces.get(variable)?.get(name) ?? [];
+  return value && others.length === 0 ? evaluate(own, value) : undefined;
+};
+
+/** The variable that a parameter stands for in such a function. */
+const namespaceOf = ({ checker }: Context, parameter: ts.ParameterDeclaration): ts.Declaration | undefined => {
+  const argument = callInPlace(parameter.parent)?.arguments[parameter.parent.parameters.indexOf(parameter)];
+  const node = argument && unwrap(argument);
+  const variable = node && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.BarBarToken ? unwrap(node.left) : node;
+  return variable && ts.isIdentifier(variable) ? symbolOf(checker, variable)?.valueDeclaration : undefined;
+};
+
+const isEmptyObject = (node: ts.Expression): boolean => ts.isObjectLiteralExpression(unwrap(node)) && (unwrap(node) as ts.ObjectLiteralExpression).properties.length === 0;
+
+/** Everything that is put in a namespace, or undefined if something else is done with its object. */
+const membersOf = (context: Context, variable: ts.VariableDeclaration): Members | undefined => {
+  if (!ts.isIdentifier(variable.name) || (variable.initializer && !isEmptyObject(variable.initializer))) return undefined;
+  const found = new Map<string, ts.Expression[]>();
+  const usesThis = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, usesThis) ?? false);
+
+  // A method can change the object with `this`.
+  const isWithoutThis = (value: ts.Expression): boolean => {
+    const node = unwrap(value);
+    const branches = branchesOf(context, node);
+    if (branches) return branches.every(isWithoutThis);
+    if (isFunctionLiteral(node) || ts.isLiteralExpression(node) || isPrimitive(context.checker, node)) return !usesThis(node);
+    const declaration = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+    return declaration !== undefined && ts.isFunctionDeclaration(declaration) && !usesThis(declaration) && !isChanged(context, declaration);
+  };
+
+  /** Whether this only reads or sets a property with a fixed name. */
+  const addProperty = (reference: ts.Identifier): boolean => {
+    const access = reference.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return false;
+    const { parent } = access;
+    if (ts.isBinaryExpression(parent) && parent.left === access && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (!isWithoutThis(parent.right)) return false;
+      found.set(access.name.text, [...(found.get(access.name.text) ?? []), parent.right]);
+      return true;
+    }
+    return !isAssignedTo(access);
+  };
+
+  /** The function in `(function (util) { ... })(util || (util = {}))`, for a use of the variable after it. */
+  const bodyFor = (reference: ts.Identifier): ts.ParameterDeclaration | undefined => {
+    let node: ts.Expression = reference;
+    for (;;) {
+      const { parent } = node;
+      const isFirst = ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && isEmptyObject(parent.right);
+      const isPart = isFirst || ts.isParenthesizedExpression(parent) || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.BarBarToken);
+      if (!isPart) break;
+      node = parent as ts.Expression;
+    }
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || call.arguments.some(ts.isSpreadElement)) return undefined;
+    const body = unwrap(call.expression);
+    if (!isFunctionLiteral(body) || callInPlace(body) !== call || usesArguments(body) || usesThis(body)) return undefined;
+    const parameter = body.parameters[call.arguments.indexOf(node)];
+    return parameter && !parameter.dotDotDotToken && !parameter.initializer && ts.isIdentifier(parameter.name) ? parameter : undefined;
+  };
+
+  for (const reference of referencesTo(context, variable)) {
+    if (reference.parent === variable || ts.isExportSpecifier(reference.parent)) continue;
+    if (addProperty(reference)) continue;
+    const parameter = bodyFor(reference);
+    if (!parameter || !referencesTo(context, parameter).every((inner) => inner.parent === parameter || addProperty(inner))) return undefined;
+  }
+  // `util || (util = {})` has two uses of the variable.
+  return new Map([...found].map(([name, values]) => [name, [...new Set(values)]]));
+};
+
+/** The function that such an object has under this name. */
+const methodMadeBy = (context: Context, object: ts.Expression, name: string): Value | undefined => {
+  const made = objectMadeBy(context, object, name);
+  const method = made && propertyOf(made.context.checker, made.object, name);
+  return method && evaluate(made.context, method);
+};
+
+const objectFrom = (context: Context, expression: ts.Expression, name: string, seen: readonly ts.Node[]): { object: ts.ObjectLiteralExpression; context: Context } | undefined => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  if (seen.includes(node) || seen.length > 10) return undefined;
+  const from = (part: ts.Expression | undefined, own = context): ReturnType<typeof objectFrom> => part && objectFrom(own, part, name, [...seen, node]);
+
+  if (ts.isObjectLiteralExpression(node)) return isMadeByFunction(checker, node) ? { object: node, context } : undefined;
+  if (ts.isCallExpression(node)) {
+    const file = ts.isIdentifier(node.expression) && node.expression.text === "require" ? requiredModule(context, node) : undefined;
+    if (file) return from(onlyExport(file), context.contextOf(file));
+    const callee = node.arguments.length === 0 && !isIndirect(node) ? directCallee(context, node) : undefined;
+    if (!callee || !bodyOf(callee) || callee.parameters.length > 0 || isDeferred(callee) || ts.isConstructorDeclaration(callee) || usesArguments(callee)) return undefined;
+    const [returned, ...others] = returnedBy(callee);
+    return others.length === 0 ? from(returned, context.contextOf(callee.getSourceFile())) : undefined;
+  }
+  if (ts.isPropertyAccessExpression(node)) return from(onlyAssigned(context, node));
+  if (!ts.isIdentifier(node)) return undefined;
+  const required = requiredModule(context, node);
+  if (required) return from(onlyExport(required), context.contextOf(required));
+  const symbol = symbolOf(checker, node);
+  const exported = symbol?.declarations?.length === 1 ? symbol.declarations[0]! : undefined;
+  // `import types from "./types"`
+  if (exported && ts.isExportAssignment(exported)) return from(exported.expression, context.contextOf(exported.getSourceFile()));
+  // The same for a CommonJS module, of which TypeScript finds `module.exports = types`.
+  if (exported && ts.isBinaryExpression(exported) && isModuleExports(unwrap(exported.left))) return from(onlyExport(exported.getSourceFile()), context.contextOf(exported.getSourceFile()));
+  const declaration = symbol?.valueDeclaration;
+  // `export default mod.exports`
+  if (declaration && ts.isPropertyAccessExpression(declaration)) return from(declaration, context.contextOf(declaration.getSourceFile()));
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer || !keepsInitialValue(checker, declaration)) return undefined;
+  const own = context.contextOf(declaration.getSourceFile());
+  // Changing what another module made is a side effect.
+  return referencesTo(own, declaration).every((reference) => isKeptAsIs(reference, name)) ? from(declaration.initializer, own) : undefined;
+};
+
+/** Whether an object is written in a function, and that function and its own functions do not use `this`. */
+const isMadeByFunction = (checker: ts.TypeChecker, object: ts.ObjectLiteralExpression): boolean => {
+  const outer = ts.findAncestor(object, ts.isFunctionLike);
+  if (!outer || ts.findAncestor(outer.parent, ts.isFunctionLike)) return false;
+  const usesThis = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, usesThis) ?? false);
+  if (usesThis(outer)) return false;
+  return object.properties.every((property) => {
+    if (ts.isMethodDeclaration(property)) return !ts.isComputedPropertyName(property.name);
+    const value = ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) ? unwrap(property.initializer) : ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
+    if (!value) return false;
+    if (isFunctionLiteral(value) || ts.isLiteralExpression(value)) return true;
+    const declaration = ts.isIdentifier(value) ? (ts.isShorthandPropertyAssignment(property) ? checker.getShorthandAssignmentValueSymbol(property) : symbolOf(checker, value))?.valueDeclaration : undefined;
+    return declaration !== undefined && (isWithin(declaration, outer) || (ts.isFunctionDeclaration(declaration) && declaration.getSourceFile() === object.getSourceFile() && !usesThis(declaration)));
+  });
+};
+
+/** Whether a use of a variable leaves the property with this name of its object as it is, and gives the object to nothing but a caller. */
+const isKeptAsIs = (reference: ts.Identifier, name: string): boolean => {
+  const { parent } = reference;
+  if (ts.isVariableDeclaration(parent)) return parent.name === reference;
+  if (ts.isReturnStatement(parent) || ts.isExportAssignment(parent) || ts.isExportSpecifier(parent)) return true;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === reference) return parent.name.text !== name || !isAssignedTo(parent);
+  // `types.PropTypes = types`, and `module.exports = types`.
+  const target = ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && parent.right === reference ? unwrap(parent.left) : undefined;
+  return target !== undefined && ts.isPropertyAccessExpression(target) && (isModuleExports(target) || (ts.isIdentifier(target.expression) && target.expression.text === reference.text));
+};
+
+/** The value of `module.exports`, if that is set once. */
+const onlyExport = (file: ts.SourceFile): ts.Expression | undefined => {
+  const values: (ts.Expression | undefined)[] = [];
+  const visit = (node: ts.Node): void => {
+    for (const target of assignmentTargets(node).map(unwrap)) if (isExports(target)) values.push(ts.isBinaryExpression(node) && unwrap(node.left) === target ? node.right : undefined);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return values.length === 1 ? values[0] : undefined;
+};
+
+/** The value of `mod.exports` in what bundlers write: `var mod = { exports: {} }; mod.exports = create();` */
+const onlyAssigned = (context: Context, node: ts.PropertyAccessExpression): ts.Expression | undefined => {
+  const variable = unwrap(node.expression);
+  const declaration = ts.isIdentifier(variable) ? symbolOf(context.checker, variable)?.valueDeclaration : undefined;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer || !keepsInitialValue(context.checker, declaration)) return undefined;
+  const initial = unwrap(declaration.initializer);
+  const isEmpty = ts.isObjectLiteralExpression(initial) && initial.properties.every((property) => ts.isPropertyAssignment(property) && ts.isObjectLiteralExpression(unwrap(property.initializer)) && (unwrap(property.initializer) as ts.ObjectLiteralExpression).properties.length === 0);
+  if (!isEmpty) return undefined;
+  const values: (ts.Expression | undefined)[] = [];
+  for (const reference of referencesTo(context, declaration)) {
+    const { parent } = reference;
+    if (parent === declaration) continue;
+    if (!ts.isPropertyAccessExpression(parent) || parent.expression !== reference || parent.name.text !== node.name.text) return undefined;
+    if (ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) values.push(parent.parent.right);
+    else if (isAssignedTo(parent) || !(ts.isExportAssignment(parent.parent) || ts.isPropertyAccessExpression(parent.parent) || ts.isVariableDeclaration(parent.parent))) return undefined;
+  }
+  return values.length === 1 ? values[0] : undefined;
 };
 
 /** The object that an expression always refers to, if nothing in its file changes it. */

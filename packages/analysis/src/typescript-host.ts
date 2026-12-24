@@ -32,7 +32,7 @@ import {
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
-import { givesNewPrototypes, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
+import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
 import { cannotRun, isErrorCaught, isErrorOfCallbackCaught, isErrorOfCalleeCaught } from "./errors.js";
@@ -497,7 +497,7 @@ const factsOf = (
       const passed = args.slice(0, index - offset + 1);
       if (passed.some(ts.isSpreadElement)) return false;
       const argument = passed[index - offset];
-      return !argument || isChangeable(argument);
+      return !argument || (isChangeable(argument) && !mayChangeSharedPrototype(context, argument, calledContext, parameter));
     });
   };
 
