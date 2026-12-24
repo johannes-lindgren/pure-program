@@ -1,0 +1,80 @@
+# Publishes main to npm as the next beta, under the tag `next`.
+#
+# npm trusts this file by its name, so renaming it means setting up npm again: see scripts/set-up-npm.mjs.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # To try again by hand.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, because the version is counted from what is on npm. GitHub drops all but the newest waiting run.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    # The code on npm is public, and npm only attests where a package comes from when the repository is public too.
+    # The variable is the switch: Settings > Secrets and variables > Actions > Variables.
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && vars.NPM_PUBLISH == 'true' }}
+    uses: $/.github/workflows/code-integration-checks.yml
+    with:
+      heavy: true
+
+  pack:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No cache in this job: what another run left there would end up in the packages.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/pack.mjs packed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: packed
+          if-no-files-found: error
+          retention-days: 7
+
+  # Its own job, so that no dependency's code runs where publishing is allowed.
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packed
+      - name: Publish
+        run: |
+          # The numbers in the file names put a package after the ones it needs.
+          for file in ./packed/*.tgz; do
+            id=$(tar -xzOf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
+            # When this job runs again, some may already be there.
+            if npm view "$id" version >/dev/null 2>&1; then
+              echo "$id is already on npm"
+            else
+              npm publish "$file" --access public --tag next --provenance
+            fi
+          done
