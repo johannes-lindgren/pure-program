@@ -7,9 +7,9 @@
  */
 import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
-import type { Effect } from "@pure-program/core";
+import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
-import { allOf, entryOf, FORMAT, isMade, isRecord, parseLibraryEffects, type EntryPoint, type Effects, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects } from "./effects.js";
+import { effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
 
@@ -100,7 +100,7 @@ const fits = (key: string, specifier: string): boolean => {
 const withoutNode = (specifier: string): string => specifier.replace(/^node:/, "");
 
 /** The declarations in the settings, with the ones that count most first. */
-const createDeclarations = (layers: readonly Effects[]) => {
+const createDeclarations = (layers: readonly Libraries[]) => {
   const all = layers.toReversed().map((layer) => {
     const keys = Object.keys(layer);
     return { layer, byName: new Map(keys.map((key) => [withoutNode(key), key])), patterns: keys.filter((key) => key.includes("*")).reverse(), paths: keys.filter((key) => !key.includes("*")) };
@@ -112,7 +112,7 @@ const createDeclarations = (layers: readonly Effects[]) => {
       for (const key of keysIn(layer)) {
         const library = layer.layer[key]!;
         if (library === false) return found;
-        found.push(library === "pure" ? WHOLLY_PURE : library);
+        found.push(library);
       }
     }
     return found;
@@ -135,31 +135,29 @@ const createDeclarations = (layers: readonly Effects[]) => {
   };
 };
 
-const WHOLLY_PURE: LibraryEffects = { import: "pure", functions: "pure" };
-
 const UNKNOWN: FunctionEffects & ImportEffects = { effects: ["unknown"] };
 
 /** With `isAnalyzed`, the code of packages without a declaration is analyzed, so that those are no problem. */
-export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers: readonly Effects[], isAnalyzed: boolean, target: Target): EffectFiles => {
+export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers: readonly Libraries[], isAnalyzed: boolean, target: Target): EffectFiles => {
   const options = libraryOptions(target, main);
   const withEffects: ts.CompilerOptions = { ...options, resolveJsonModule: true, customConditions: [...options.customConditions!, "effects"] };
   const declarations = createDeclarations(layers);
   const found = new Map<string, Found | undefined>();
 
   /** The entry if a person wrote it, and for this version. */
-  const writtenIn = <T extends FunctionEffects | ImportEffects>(library: LibraryEffects, entry: T | "pure" | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
+  const writtenIn = <T extends FunctionEffects | ImportEffects>(library: LibraryEffects, entry: T | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
     if (entry === undefined) return undefined;
-    const reviewed = (entry !== "pure" && entry.reviewed) || (isMade(library) ? undefined : (library.version ?? "*"));
+    const reviewed = entry.reviewed || (isMade(library) ? undefined : (library.version ?? "*"));
     if (reviewed === undefined) return undefined;
     const isAnyVersion = reviewed === "*";
     const found = isAnyVersion ? undefined : findLibrary(specifier, fromFile, options);
     const installed = (found && packageIdOf(found).version) ?? "none";
-    return isAnyVersion || reviewed === installed ? { entry: entryOf<FunctionEffects | ImportEffects>(entry) as T | typeof UNKNOWN } : { entry: UNKNOWN, installed };
+    return isAnyVersion || reviewed === installed ? { entry } : { entry: UNKNOWN, installed };
   };
 
   const writtenFunction = (libraries: readonly LibraryEffects[], names: readonly string[], specifier: string, fromFile: string): Written<FunctionEffects> | undefined => {
     for (const library of libraries) {
-      const functions = allOf(library.functions ?? {});
+      const functions = library.functions ?? {};
       for (const name of [...names, "*"]) {
         const written = Object.hasOwn(functions, name) ? writtenIn(library, functions[name], specifier, fromFile) : undefined;
         if (written) return written;
@@ -238,7 +236,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     },
     findImport: (specifier, fromFile) => {
       const found = lookUp(specifier, fromFile);
-      return found?.kind === "described" ? entryOf(found.library.import ?? UNKNOWN).effects : undefined;
+      return found?.kind === "described" ? effectsOfEntry(found.library.import ?? UNKNOWN) : undefined;
     },
     hiddenIn: (specifier, fromFile) => {
       const found = lookUp(specifier, fromFile);
@@ -257,9 +255,9 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       const { library } = found;
       const hidden = hiddenOf(library);
       if (path && hidden.length > 0 && !entryIn(library, path)) return `can run ${hidden.map((name) => `\`${name}\``).join(", ")} in \`${specifier}\`, which has an effect or is unknown`;
-      const entry = path ? entryIn(library, path) : entryOf(library.import ?? UNKNOWN);
+      const entry = path ? entryIn(library, path) : (library.import ?? UNKNOWN);
       if (!entry) return `is not among the functions of \`${specifier}\` in its effect file`;
-      if (!path && entry.effects.includes("sideEffect")) return `has side effects, according to the effect file of \`${specifier}\``;
+      if (!path && entry.effects.some((effect) => effect !== "unknown" && isAction(effect))) return `has side effects, according to the effect file of \`${specifier}\``;
       return entry.effects.includes("unknown") ? `is marked as unknown in the effect file of \`${specifier}\`` : undefined;
     },
     isUnusable: (specifier, fromFile) => {
@@ -269,12 +267,11 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   };
 };
 
-const hiddenOf = ({ import: imported }: EntryPoint): readonly string[] => (isRecord(imported) ? ((imported as ImportEffects).hidden ?? []) : []);
+const hiddenOf = ({ import: imported }: EntryPoint): readonly string[] => imported?.hidden ?? [];
 
 /** The entry for a function among those that were made. */
 export const entryIn = ({ functions = {}, commonJs }: EntryPoint, path: readonly string[]): FunctionEffects | undefined => {
-  const all = allOf(functions);
   const names = [path.join(".") || "default", ...(commonJs && path[0] === "default" && path.length > 1 ? [path.slice(1).join(".")] : [])];
-  const name = names.find((name) => Object.hasOwn(all, name) && name !== "*");
-  return name === undefined ? undefined : entryOf(all[name]!);
+  const name = names.find((name) => Object.hasOwn(functions, name) && name !== "*");
+  return name === undefined ? undefined : functions[name];
 };

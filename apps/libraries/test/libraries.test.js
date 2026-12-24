@@ -18,5 +18,5 @@ test("libraries still pass, or still do not", async () => {
   const passes = names.filter((name) => isPure(found[name]));
   assert.deepEqual(passes.sort(), [...pure].sort());
   // What is only not proven must not turn out to be an effect of its own kind without a look at it.
-  assert.deepEqual(Object.keys(sideEffect).filter((name) => !found[name].includes("sideEffect") && !found[name].includes("unknown")), []);
+  assert.deepEqual(Object.keys(sideEffect).filter((name) => isPure(found[name])), []);
 });

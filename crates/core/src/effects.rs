@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// Something that a function does besides returning a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Effect {
     /// It changes something outside the function, or calls something like
@@ -15,49 +17,48 @@ pub enum Effect {
     ReadsMutable,
     /// It can end with an error, or return a promise that does.
     Throws,
-}
-
-impl Effect {
-    pub const ALL: [Self; 5] = [
-        Self::SideEffect,
-        Self::Unknown,
-        Self::ReadsReactive,
-        Self::ReadsMutable,
-        Self::Throws,
-    ];
+    /// An effect that the settings give a name of its own, such as `react:hook`.
+    /// The analyzer only passes it on to callers. Any other text ends up here too,
+    /// so that a mistake in a name never makes a function pure.
+    #[serde(untagged)]
+    Named(String),
 }
 
 /// A set of effects.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Effects(u8);
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Effects(BTreeSet<Effect>);
 
 impl Effects {
-    pub const NONE: Self = Self(0);
+    pub const NONE: Self = Self(BTreeSet::new());
 
-    pub fn contains(self, effect: Effect) -> bool {
-        self.0 & Self::from(effect).0 != 0
+    pub fn contains(&self, effect: &Effect) -> bool {
+        self.0.contains(effect)
     }
 
-    pub fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+    /// Adds the effects of a callee, without its errors if those are caught.
+    pub fn add(&mut self, others: &Self, is_caught: bool) {
+        for effect in &others.0 {
+            if !(is_caught && *effect == Effect::Throws) && !self.contains(effect) {
+                self.0.insert(effect.clone());
+            }
+        }
     }
 
-    pub fn without(self, effect: Effect) -> Self {
-        Self(self.0 & !Self::from(effect).0)
+    pub fn without(mut self, effect: &Effect) -> Self {
+        self.0.remove(effect);
+        self
     }
 
-    pub fn iter(self) -> impl Iterator<Item = Effect> {
-        Effect::ALL
-            .into_iter()
-            .filter(move |&effect| self.contains(effect))
+    pub fn iter(&self) -> impl Iterator<Item = &Effect> {
+        self.0.iter()
     }
 
     /// The type of a pure function tells everything about it, so each effect
     /// makes a function impure.
-    pub fn purity(self) -> Purity {
-        if self == Self::NONE {
+    pub fn purity(&self) -> Purity {
+        if self.0.is_empty() {
             Purity::Pure
-        } else if self == Effect::Unknown.into() {
+        } else if self.iter().all(|effect| *effect == Effect::Unknown) {
             Purity::Unknown
         } else {
             Purity::Impure
@@ -67,15 +68,13 @@ impl Effects {
 
 impl From<Effect> for Effects {
     fn from(effect: Effect) -> Self {
-        Self(1 << effect as u8)
+        Self(BTreeSet::from([effect]))
     }
 }
 
 impl FromIterator<Effect> for Effects {
     fn from_iter<I: IntoIterator<Item = Effect>>(effects: I) -> Self {
-        effects
-            .into_iter()
-            .fold(Self::NONE, |all, effect| all.union(effect.into()))
+        Self(effects.into_iter().collect())
     }
 }
 

@@ -144,7 +144,7 @@ test.each([
   [{ effect: [] }, "effects is missing or not valid in the entry for roll"],
   [{ effects: [], mutate: [0] }, "mutate is missing or not valid in the entry for roll"],
   [{ effects: ["sideEfect"] }, "effects is missing or not valid in the entry for roll"],
-  [{ effects: [], calls: ["0"] }, "calls is missing or not valid in the entry for roll"],
+  [{ effects: [], callbacks: { a: { runs: "now" } } }, "callbacks is missing or not valid in the entry for roll"],
   [{ effects: [], result: { effects: [], kept: [0] } }, "result is missing or not valid in the entry for roll"],
 ])("a mistake in a file is an error: %j", async (entry, message) => {
   const repo = createMonorepo(`import { roll } from "math"; roll();`);
@@ -167,8 +167,8 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   const repo = createMonorepo(`import { roll, add } from "math"; roll(); add(1, 2);`);
   repo.generate("--all");
   expect(await repo.lintApp()).toHaveLength(1);
-  expect(await repo.lintApp({ effects: { math: { functions: { roll: "pure" } } } })).toEqual([]);
-  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects: { math: { functions: { roll: "pure", add: { effects: ["sideEffect"] } } } } }], effects };` });
+  expect(await repo.lintApp({ effects: { math: { functions: { roll: { effects: [] } } } } })).toEqual([]);
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } }], effects };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects }], effects: { math: false } };` });
   expect((await repo.lintApp())[0]).toContain("which is not in `effects` of the config");
@@ -219,7 +219,7 @@ test("works in a repository with one package, with npm", async () => {
   expect(output).toContain('import effects from "./effects/index.js";');
   expect(output).not.toContain("install");
   expect(repo.json("package.json").devDependencies).toBeUndefined();
-  expect(repo.read("effects/@scope/math.ts")).toContain("one: { effects: [], returns: \"primitive\" },");
+  expect(repo.read("effects/@scope/math.ts")).toContain(`one: { effects: [], callbacks: { "*": { runs: "later" } }, returns: "primitive" },`);
   expect(repo.read("effects/index.ts")).toContain(`import scopeMath from "#@scope/math";`);
   expect(await repo.lint("src/main.ts")).toEqual([]);
 }, 60_000);

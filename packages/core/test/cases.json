@@ -165,5 +165,24 @@
         "sideEffect": [0, 1]
       }
     }
+  },
+  {
+    "name": "named effects reach the callers, next to the others, and are not caught",
+    "functions": {
+      "0": { "callees": [1], "caught": [2], "effects": [] },
+      "1": { "callees": [0, 3], "effects": ["app:random"] },
+      "2": { "callees": [], "effects": ["react:hook", "throws"] },
+      "3": { "callees": [], "effects": ["unknown"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2, 3],
+      "effects": ["unknown", "app:random", "react:hook"],
+      "explanations": {
+        "unknown": [0, 1, 3],
+        "app:random": [0, 1],
+        "react:hook": [0, 2]
+      }
+    }
   }
 ]

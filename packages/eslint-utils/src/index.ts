@@ -1,12 +1,15 @@
 import {
+  hasAllow,
   analyze,
   describe,
-  isComponent,
+  distance,
+  EFFECTS,
+  isAction,
   isFunctionDefinition,
-  isHook,
   isInSetup,
+  isNamed,
   isVueFile,
-  nameNodeOf,
+  namesIn,
   readSettings,
   taggedIn,
   tagNamesIn,
@@ -16,6 +19,8 @@ import {
   type Explanation,
   type FunctionList,
   type FunctionNode,
+  type KnownEffect,
+  type NamedEffect,
   type Purity,
   type PuritySettings,
   type Tag,
@@ -23,8 +28,8 @@ import {
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 
-export { tagNamesIn, TAGS };
-export type { Tag, Effect, Explanation, FunctionList, Purity, PuritySettings };
+export { distance, EFFECTS, isNamed, tagNamesIn, TAGS };
+export type { Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
 
 /** Answers questions about purity. A node is a function, or refers to one. */
 export interface PurityServices {
@@ -44,6 +49,14 @@ export interface PurityServices {
    */
   effectsOf(node: TSESTree.Node): Effect[];
   /**
+   * The effects of a function that are not among these, each with its reason. A
+   * rule that allows some effects needs this instead of a list of what it forbids,
+   * because the settings can add effects with names of their own.
+   */
+  effectsBesides(node: TSESTree.Node, allowed: readonly Effect[]): { effect: Effect; reason: string }[];
+  /** The names that the settings give to effects, such as `react:hook`. */
+  namedEffects: ReadonlySet<string>;
+  /**
    * Why a function is not pure, to use in a message after "it". For example:
    * "calls `total` → `Math.random` (src/pricing.ts:20)". With an effect, it
    * tells why the function has that effect.
@@ -59,6 +72,11 @@ export interface PurityServices {
    * Undefined if running the statement is pure.
    */
   importReason(statement: TSESTree.ProgramStatement): string | undefined;
+  /**
+   * The functions that a call passes to where only some effects are allowed. That
+   * is what `allow` says in the settings, for a callback of the called function.
+   */
+  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression): { argument: TSESTree.Node; allow: readonly Effect[] }[];
   /** Whether an expression is a function. */
   isFunction(node: TSESTree.Node): boolean;
   /**
@@ -67,11 +85,6 @@ export interface PurityServices {
    * its type, which is `Dispatch`.
    */
   refersTo(node: TSESTree.Node, functions: FunctionList): boolean;
-  /**
-   * The name of a function that is a React component or hook, as a node.
-   * Undefined if it is neither.
-   */
-  reactName(node: TSESTree.Node): { kind: "component" | "hook"; name: string; node: TSESTree.Node } | undefined;
   /** Why a function is not what a tag such as `@noThrow` says. Undefined if it is. */
   tagProblem(node: TSESTree.Node, tag: Tag): { reason: string; isCertain: boolean } | undefined;
   /** The tags in this file that are at a place where they mean something, with where their comment starts. */
@@ -94,8 +107,11 @@ export interface PurityRule<MessageIds extends string, Options extends readonly 
   ): TSESLint.RuleListener;
 }
 
-/** What makes a function not pure, with what says most about it first. */
-const EFFECTS: readonly Effect[] = ["sideEffect", "throws", "readsMutable", "readsReactive", "unknown"];
+/** Puts what says most about a function first. */
+const inOrder = (effects: readonly Effect[]): Effect[] => {
+  const named = effects.filter(isNamed);
+  return EFFECTS.flatMap((effect) => [...(effects.includes(effect) ? [effect] : []), ...(effect === "sideEffect" ? named : [])]);
+};
 
 /** Creates an ESLint rule that can ask whether functions are pure. */
 export const createPurityRule = <MessageIds extends string, Options extends readonly unknown[] = []>({
@@ -117,7 +133,9 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
   context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
 ): PurityServices => {
   const services = ESLintUtils.getParserServices(context);
-  const analysis = analyze(services.program, readSettings(context.settings, context.cwd));
+  const settings = readSettings(context.settings, context.cwd);
+  const analysis = analyze(services.program, settings);
+  const hasRestricted = hasAllow(settings);
 
   const functionNodeFor = (node: TSESTree.Node): FunctionNode | undefined => {
     const tsNode = services.esTreeNodeToTSNodeMap.get(node);
@@ -127,15 +145,24 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     const tsNode = services.esTreeNodeToTSNodeMap.get(node);
     return ts.isExpression(tsNode) ? tsNode : undefined;
   };
+  const isFunction = (node: TSESTree.Node): boolean => {
+    const expression = expressionFor(node);
+    return expression !== undefined && analysis.isFunction(expression);
+  };
   const explain = (node: TSESTree.Node, effect?: Effect): Explanation | undefined => {
     const functionNode = functionNodeFor(node);
     if (!functionNode) return undefined;
     if (effect) return analysis.explain(functionNode, effect);
-    for (const effect of EFFECTS) {
-      const explanation = analysis.explain(functionNode, effect);
-      if (explanation) return explanation;
-    }
-    return undefined;
+    const [first] = inOrder(analysis.effectsOf(functionNode));
+    return first && analysis.explain(functionNode, first);
+  };
+  const reason = (node: TSESTree.Node, effect?: Effect): string | undefined => {
+    const explanation = explain(node, effect);
+    return explanation && describe(explanation, context.cwd);
+  };
+  const effectsOf = (node: TSESTree.Node): Effect[] => {
+    const functionNode = functionNodeFor(node);
+    return functionNode ? analysis.effectsOf(functionNode) : ["unknown"];
   };
 
   /** What TypeScript reads of a `.vue` file does not start where the file does. */
@@ -153,14 +180,11 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       return functionNode ? analysis.purityOf(functionNode) : "unknown";
     },
     purityOfCall: (node) => analysis.purityOfCall(services.esTreeNodeToTSNodeMap.get(node) as Call),
-    effectsOf: (node) => {
-      const functionNode = functionNodeFor(node);
-      return functionNode ? analysis.effectsOf(functionNode) : ["unknown"];
-    },
-    reason: (node, effect) => {
-      const explanation = explain(node, effect);
-      return explanation && describe(explanation, context.cwd);
-    },
+    effectsOf,
+    effectsBesides: (node, allowed) =>
+      inOrder(effectsOf(node).filter((effect) => !allowed.includes(effect))).map((effect) => ({ effect, reason: reason(node, effect) ?? "is not a function that can be checked" })),
+    namedEffects: namesIn(settings),
+    reason,
     explain,
     importReason: (statement) => {
       const { text } = context.sourceCode;
@@ -168,29 +192,21 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       const isSetup = isVueFile(context.filename) && isInSetup(text, statement.range[0]);
       if (isSetup && statement.type !== AST_NODE_TYPES.ImportDeclaration) return undefined;
       const node = services.esTreeNodeToTSNodeMap.get(statement);
-      const explanation = analysis.explainImport(node, "sideEffect") ?? analysis.explainImport(node, "unknown");
+      const [effect] = inOrder(analysis.effectsOfImport(node).filter(isAction));
+      const explanation = effect && analysis.explainImport(node, effect);
       return explanation && describe(explanation, context.cwd);
     },
-    isFunction: (node) => {
-      const expression = expressionFor(node);
-      return expression !== undefined && analysis.isFunction(expression);
+    restrictedIn: (call) => {
+      if (!hasRestricted || !call.arguments.some((argument) => isFunction(argument))) return [];
+      return analysis
+        .restrictedIn(services.esTreeNodeToTSNodeMap.get(call) as ts.CallExpression | ts.NewExpression)
+        .map(({ argument, allow }) => ({ argument: services.tsNodeToESTreeNodeMap.get(argument) as TSESTree.Node, allow }))
+        .filter(({ argument }) => isFunction(argument));
     },
+    isFunction,
     refersTo: (node, functions) => {
       const expression = expressionFor(node);
       return expression !== undefined && analysis.refersTo(expression, functions);
-    },
-    reactName: (node) => {
-      const tsNode = services.esTreeNodeToTSNodeMap.get(node);
-      if (!ts.isFunctionLike(tsNode)) return undefined;
-      const component = isComponent(tsNode);
-      const name = component ?? isHook(tsNode);
-      const nameNode = nameNodeOf(tsNode);
-      if (name === undefined || !nameNode) return undefined;
-      return {
-        kind: component === undefined ? "hook" : "component",
-        name,
-        node: services.tsNodeToESTreeNodeMap.get(nameNode),
-      };
     },
     tagProblem: (node, tag) => {
       const functionNode = functionNodeFor(node);

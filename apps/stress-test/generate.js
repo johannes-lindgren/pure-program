@@ -34,7 +34,8 @@ export const generate = (files, share = 1, directory = nameOf(files, share)) => 
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, `Module${file}.tsx`), code);
   }
-  return { root, lines, mistakes };
+  // `useMemo` needs a pure function, and the component around it does and reads the same thing.
+  return { root, lines, mistakes, problems: 3 * mistakes };
 };
 
 const nameOf = (files, share) => `${files}-${share}`;

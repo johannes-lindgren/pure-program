@@ -13,9 +13,8 @@ import { generate } from "./generate.js";
 const NO_RULES = "types, no rules";
 const ORDERS = ["pure-program last", "pure-program first"];
 const RULES = [
-  "pure-program/pure-arguments",
   "pure-program/require-pure",
-  "pure-program/pure-components",
+  "pure-program/allowed-effects",
   "pure-program/pure-modules",
   "@typescript-eslint/no-floating-promises",
   "@typescript-eslint/no-misused-promises",

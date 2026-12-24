@@ -4,7 +4,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { initialValue, nameOf } from "./callees.js";
 import type { Context } from "./context.js";
-import type { FunctionEffects } from "./effects.js";
+import { effectsOfEntry, type FunctionEffects, type GlobalEffects } from "./effects.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -17,6 +17,12 @@ export interface Builtin {
   /** This is from an effect file, which has more fields but does not have all of these. */
   described?: FunctionEffects;
   effects: readonly Effect[];
+  /** What it is called in JavaScript, such as `Date.now`. */
+  js?: string;
+  /** For something from the platform, the name that it has in `globals` of the settings. */
+  global?: string;
+  /** What it reads or changes outside of the program, such as `clock`. */
+  touches?: readonly string[];
   mutates?: readonly Place[];
   stores?: readonly Place[];
   shares?: readonly Place[];
@@ -33,15 +39,38 @@ export interface Builtin {
   unless?: readonly ({ when: string } & Partial<Omit<Builtin, "name" | "unless">>)[];
 }
 
-const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>));
+/** The names of effects of built-ins. The rest of what those do to the outside is a `sideEffect`. */
+export const DEFAULT_NAMES = {
+  dom: "dom",
+  log: "log",
+  network: "network",
+  random: "random",
+  storage: "storage",
+  time: "time",
+  timer: "timer",
+} as const;
+
+/** By what the catalog says that a function touches. */
+const TOUCHED: Readonly<Record<string, string>> = { clock: DEFAULT_NAMES.time, random: DEFAULT_NAMES.random };
+
+/** Gives the side effect a name, if that says all of it. */
+const named = (entry: Omit<Builtin, "name">): Omit<Builtin, "name"> => {
+  const names = entry.touches?.map((touched) => TOUCHED[touched]) ?? [];
+  if (names.length === 0 || names.includes(undefined)) return entry;
+  return { ...entry, effects: entry.effects.flatMap((effect) => (effect === "sideEffect" ? (names as string[]) : [effect])) };
+};
+
+const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>).map(([name, entry]) => [name, named(entry)]));
 
 /** What browsers and Node.js add to JavaScript. Both declare some of these. */
 const LISTED: Record<string, Omit<Builtin, "name">> = {
   ...Object.fromEntries(
     [
-      ...["Performance.now", "Storage.clear", "Storage.getItem", "Storage.removeItem", "Storage.setItem"],
-      ...["alert", "clearInterval", "clearTimeout", "confirm", "prompt", "queueMicrotask", "requestAnimationFrame", "setInterval", "setTimeout"],
-    ].map((name) => [name, { effects: ["sideEffect"] }]),
+      ...["Storage.clear", "Storage.getItem", "Storage.removeItem", "Storage.setItem"].map((name) => [name, DEFAULT_NAMES.storage] as const),
+      ...["alert", "confirm", "prompt"].map((name) => [name, DEFAULT_NAMES.dom] as const),
+      ...["clearInterval", "clearTimeout", "queueMicrotask", "requestAnimationFrame", "setInterval", "setTimeout"].map((name) => [name, DEFAULT_NAMES.timer] as const),
+      ["Performance.now", DEFAULT_NAMES.time] as const,
+    ].map(([name, effect]) => [name, { effects: [effect] }]),
   ),
   ...Object.fromEntries(["AbortController", "Headers", "TextDecoder", "TextEncoder", "URL", "URLSearchParams"].map((name) => [`new ${name}`, { effects: [], returns: "new", throws: "when what it gets is not valid" }])),
   // Writing to what these give is not fine: setting the `src` of an image loads it.
@@ -52,7 +81,7 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
   "NonElementParentNode.getElementById": { effects: ["readsMutable"] },
   atob: { effects: [], returns: "primitive", throws: "when it is not valid" },
   btoa: { effects: [], returns: "primitive", throws: "when it is not valid" },
-  fetch: { effects: ["sideEffect"], throws: "when there is no connection, as a promise that is rejected" },
+  fetch: { effects: [DEFAULT_NAMES.network], throws: "when there is no connection, as a promise that is rejected" },
   structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
 };
 
@@ -64,6 +93,47 @@ const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) =
 /** `Window` and every kind of element have these. */
 const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
 
+/** What `globals` calls something of the platform: `console.log`, and `addEventListener` for every object that has it. */
+const globalNameOf = (name: string): string => IMPURE.exec(name)?.[2] ?? name.replace(/^(?:Console|Performance)\./, (type) => type.toLowerCase());
+
+/** All that an entry in `globals` can be about. More than one can have the same name, such as `Function.prototype.call`. */
+const byGlobalName = new Map<string, Omit<Builtin, "name">[]>();
+for (const [name, entry] of [...[...standard.values()].map((entry) => [entry.js, entry] as const), ...Object.entries(PLATFORM).map(([name, entry]) => [globalNameOf(name), entry] as const)]) {
+  if (name !== undefined) byGlobalName.set(name, [...(byGlobalName.get(name) ?? []), entry]);
+}
+
+/** Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that. */
+export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>
+  throws !== undefined && !/^(the types are right|nothing is (frozen|detached))$/.test(throwsUnless);
+
+/** What is wrong with an entry. It replaces the default, so what it takes away has to be said on purpose. */
+export const mistakeInGlobal = (name: string, { mutates, throws }: GlobalEffects[string]): string | undefined => {
+  const entries = byGlobalName.get(name);
+  if (!entries) return /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;
+  const known = entries.find((entry) => entry.mutates?.length);
+  if (known && !mutates) return `"${name}" changes something, so its entry needs mutates: ${JSON.stringify(known.mutates)}, or mutates: [] to ignore that`;
+  if (entries.some(mayThrow) && throws === undefined) return `"${name}" can throw, so its entry needs throws: true, or throws: false to ignore that`;
+  return undefined;
+};
+
+const replaced = new WeakMap<GlobalEffects, Map<Builtin, Builtin>>();
+
+const withGlobals = (builtin: Builtin, globals: GlobalEffects = {}): Builtin => {
+  if (builtin.global === undefined || !Object.hasOwn(globals, builtin.global)) return builtin;
+  const all = replaced.get(globals) ?? new Map<Builtin, Builtin>();
+  replaced.set(globals, all);
+  let result = all.get(builtin);
+  if (!result) {
+    const { effects, mutates, throws } = globals[builtin.global]!;
+    const { throws: when, throwsUnless, ...others } = builtin;
+    // For which arguments it throws is still known, if it does by default.
+    const conditions = !throws ? {} : mayThrow(builtin) ? { throws: when!, ...(throwsUnless !== undefined && { throwsUnless }) } : { throws: "always" };
+    result = { ...others, ...conditions, effects, ...(mutates && { mutates }) };
+    all.set(builtin, result);
+  }
+  return result;
+};
+
 const known = new WeakMap<ts.Declaration, Builtin | "none">();
 
 /** Makes a declaration for a function in an effect file, so that it is treated as one of the built-ins. */
@@ -74,13 +144,14 @@ export const declarationFor = (described: FunctionEffects, file: ts.SourceFile):
   if (!declaration) {
     declaration = ts.factory.createFunctionDeclaration(undefined, undefined, undefined, undefined, [], undefined, undefined);
     Object.assign(declaration, { parent: file });
-    const { effects, mutates, calls, rest, returns } = described;
+    const { mutates, callbacks = {}, rest, returns } = described;
+    const calls = Object.entries(callbacks).flatMap(([key, { runs }]) => (key !== "*" && runs === "now" ? [Number(key)] : []));
     known.set(declaration, {
       name: "a function in an effect file",
       described,
-      effects,
+      effects: effectsOfEntry(described),
       ...(mutates?.length && { mutates }),
-      ...(calls && { calls }),
+      ...(calls.length > 0 && { calls }),
       ...(rest !== undefined && { rest }),
       ...(returns !== undefined && { returns }),
     });
@@ -97,7 +168,7 @@ export const effectsIn = (declaration: ts.SignatureDeclaration): FunctionEffects
 };
 
 /** Undefined for a function that is not listed, so that nothing is known about it. */
-export const builtinOf = ({ program, checker }: Context, declaration: ts.SignatureDeclaration): Builtin | undefined => {
+export const builtinOf = ({ program, checker, settings }: Context, declaration: ts.SignatureDeclaration): Builtin | undefined => {
   let found = known.get(declaration);
   if (!found) {
     const name = nameOf(checker, declaration);
@@ -105,15 +176,16 @@ export const builtinOf = ({ program, checker }: Context, declaration: ts.Signatu
     // Another library can have, say, its own `Array.map`.
     const isPlatform = isStandard || declaration.getSourceFile().fileName.includes("/node_modules/@types/node/");
     // `window.atob` is the same as `atob`.
-    const short = name.replace(/^Window\./, "");
+    const short = name.replace(/^Window(?:OrWorkerGlobalScope)?\./, "");
     const entry =
       (isStandard ? standard.get(name) : undefined) ??
       (isPlatform && Object.hasOwn(PLATFORM, short) ? PLATFORM[short] : undefined) ??
-      (IMPURE.test(name) ? { effects: ["sideEffect" as const] } : undefined);
-    found = entry ? { ...entry, name } : "none";
+      (IMPURE.test(name) ? { effects: [name.startsWith("Console.") ? DEFAULT_NAMES.log : DEFAULT_NAMES.dom] } : undefined);
+    // A function of the project with the same name is not the one that `globals` is about.
+    found = entry ? { ...entry, name, ...(isPlatform && { global: entry.js ?? globalNameOf(short) }) } : "none";
     known.set(declaration, found);
   }
-  return found === "none" ? undefined : found;
+  return found === "none" ? undefined : withGlobals(found, settings.globals);
 };
 
 /** When a purer answer holds. Regular expressions and texts are handled where it is checked what may be changed. */

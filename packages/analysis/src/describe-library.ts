@@ -5,7 +5,7 @@ import ts from "typescript";
 import { builtinOf, effectsIn, type Place } from "./builtins.js";
 import { calleeOf, calls, changes, evaluate, isFunctionType, isRewritten, keyOf, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
 import { createContext, type Context } from "./context.js";
-import type { EntryPoint, FunctionEffects, ResultEffects } from "./effects.js";
+import { callbackAt, effectsOfEntry, isInsideRunAt, isRunAt, toEntry, type Callback, type Callbacks, type EntryPoint, type FunctionEffects, type ImportEffects, type ResultEffects } from "./effects.js";
 import { libraryOptions, loadLibrary } from "./library-source.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
 import { DEFAULT_TARGET } from "./resolve.js";
@@ -53,7 +53,7 @@ const readOnceIfStandard = (name: string, read: () => ts.SourceFile | undefined)
 };
 
 /** Only what importing a file does, which takes far less time. */
-export const describeImport = (fileName: string, timeLimit: number, target = DEFAULT_TARGET): EntryPoint["import"] => {
+export const describeImport = (fileName: string, timeLimit: number, target = DEFAULT_TARGET): ImportEffects => {
   const options = libraryOptions(target, { target: ts.ScriptTarget.ESNext });
   const { program } = loadLibrary([fileName], { options, target, maxDepth: Infinity, getSourceFile: readOnceIfStandard }, "");
   const file = program.getSourceFile(fileName);
@@ -61,7 +61,7 @@ export const describeImport = (fileName: string, timeLimit: number, target = DEF
   const context = createContext(program, { root: "", maxDependencyDepth: Infinity });
   return withTimeLimit(file, timeLimit, () => {
     const { effects, hidden } = createImports(context).describe(file);
-    return isOutOfTime() ? isUnknown : { effects, ...(hidden.length > 0 && { hidden }) };
+    return isOutOfTime() ? isUnknown : toEntry<ImportEffects>({ effects, ...(hidden.length > 0 && { hidden }) });
   });
 };
 
@@ -140,9 +140,9 @@ const describeModules = (load: (code: string) => Loaded, fileNames: readonly str
     const entryPoints = fileNames.map((fileName, module): EntryPoint => {
       const file = program.getSourceFile(fileName);
       return {
-        import: file ? describer.describeImport(file) : { effects: ["unknown"] },
+        import: file ? toEntry(describer.describeImport(file)) : { effects: ["unknown"] },
         ...(isCommonJs(first.modules[module]) && { commonJs: true }),
-        functions: Object.fromEntries([...functions[module]!].sort(([a], [b]) => (a < b ? -1 : 1))),
+        functions: Object.fromEntries([...functions[module]!].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, entry]) => [name, toEntry(entry)])),
       };
     });
     return { entryPoints, dependencies: Object.fromEntries([...dependencies].sort()), isComplete: !isOutOfTime() };
@@ -182,6 +182,9 @@ const callsOf = (program: ts.Program, symbol: ts.Symbol, name: string, code: str
 };
 
 const isUnknown: FunctionEffects = { effects: ["unknown"] };
+
+/** In here, throwing is among the effects, as it is for the core. */
+const withThrows = <T extends FunctionEffects>({ throws, result, ...entry }: T): FunctionEffects => ({ ...entry, effects: effectsOfEntry({ effects: entry.effects, ...(throws && { throws }) }), ...(result && { result: withThrows(result) }) });
 
 const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   const { host, idOf } = createHost(context);
@@ -229,8 +232,7 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
     const rest = declaration.parameters.findIndex(({ dotDotDotToken }) => dotDotDotToken);
     return {
       ...(mutates.length > 0 && { mutates }),
-      ...(called.length > 0 && { calls: called }),
-      ...(calledInside.length > 0 && { callsInside: calledInside }),
+      callbacks: callbacksOf(called, calledInside, declaration.parameters.length),
       ...(passedOn.length > 0 && { passesOn: passedOn }),
       ...(insidePassedOn.length > 0 && { passesOnInside: insidePassedOn }),
       ...(rest >= 0 && { rest }),
@@ -316,14 +318,14 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   /** For a function without source, such as one of JavaScript itself. */
   const described = (declaration: ts.SignatureDeclaration): FunctionEffects => {
     const known = effectsIn(declaration);
-    if (known) return known;
+    if (known) return withThrows(known);
     const builtin = builtinOf(context, declaration);
     if (!builtin || builtin.implicit) return isUnknown;
     const { effects, mutates, calls = [], later = [], rest, returns } = builtin;
     return {
       effects: canThrow(context, builtin) ? [...effects, "throws"] : effects,
       ...(mutates && { mutates }),
-      ...(calls.length + later.length > 0 && { calls: [...calls, ...later] }),
+      callbacks: callbacksOf([...calls, ...later]),
       ...(rest !== undefined && { rest }),
       ...(returns !== undefined && returns !== "inside" && returns !== "callback" && { returns }),
     };
@@ -345,7 +347,7 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
 
   /** Someone who gets one of the objects that the import created could run the hidden functions in it. */
   const guarded = (entry: FunctionEffects): FunctionEffects => {
-    const isShared = entry.returns !== "primitive" || entry.calls || entry.callsInside || entry.passesOn || entry.passesOnInside;
+    const isShared = entry.returns !== "primitive" || isRunAt(entry, undefined) !== false || isInsideRunAt(entry, undefined) !== false || entry.passesOn || entry.passesOnInside;
     return hidden.size > 0 && isShared ? { ...entry, effects: withUnknown(entry.effects) } : entry;
   };
 
@@ -378,7 +380,7 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
       return [[name, merge([method, ...overridesOf(contextFor(method), method)].map(describeFunction))]];
     });
 
-  const describeImport = (file: ts.SourceFile): EntryPoint["import"] => {
+  const describeImport = (file: ts.SourceFile): ImportEffects => {
     const { effects, hidden } = imports.describe(file);
     return { effects, ...(hidden.length > 0 && { hidden }) };
   };
@@ -398,11 +400,29 @@ const functionsIn = (declaration: ts.SignatureDeclaration): ts.SignatureDeclarat
   return found;
 };
 
+const LATER = { runs: "later" } as const;
+
+/** For a function that calls what it gets at these places, and nothing else. `count` is the number of parameters. */
+const callbacksOf = (called: readonly Place[], calledInside: readonly Place[] = [], count = Infinity): Callbacks => {
+  const places = [...new Set([...called, ...calledInside])].filter((place) => place !== "this").sort((a, b) => a - b);
+  const callbacks = places.map((place): [number, Callback] => [place, { runs: called.includes(place) ? "now" : "later", ...(calledInside.includes(place) && { inside: "now" }) }]);
+  return { ...Object.fromEntries(callbacks), ...((places.length === 0 || places.length < count) && { "*": LATER }) };
+};
+
+const mergeCallbacks = (all: readonly FunctionEffects[]): Callbacks => {
+  const places = [...new Set(all.flatMap(({ callbacks = {} }) => Object.keys(callbacks)))].filter((key) => key !== "*").map(Number);
+  const callbacks = places.map((place): [number, Callback] => {
+    const found = all.map((entry) => callbackAt(entry, place));
+    return [place, { runs: found.every((callback) => callback?.runs === "later") ? "later" : "now", ...(found.some((callback) => callback?.inside === "now") && { inside: "now" }) }];
+  });
+  return { ...Object.fromEntries(callbacks), ...(all.every(({ callbacks = {} }) => "*" in callbacks) && { "*": LATER }) };
+};
+
 /** What a function does that can be any of these. */
 const merge = (all: readonly ResultEffects[]): ResultEffects => {
   const [first, ...others] = all;
   if (!first || others.length === 0) return first ?? isUnknown;
-  const places = (key: "mutates" | "calls" | "callsInside" | "passesOn" | "passesOnInside" | "keeps" | "keepsInside") => {
+  const places = (key: "mutates" | "passesOn" | "passesOnInside" | "keeps" | "keepsInside") => {
     const found = [...new Set(all.flatMap((effects) => effects[key] ?? []))].sort();
     return found.length > 0 && { [key]: found };
   };
@@ -414,8 +434,7 @@ const merge = (all: readonly ResultEffects[]): ResultEffects => {
   return {
     effects: [...new Set([...all.flatMap(({ effects }) => effects), ...(rests.size > 1 ? ["unknown" as const] : [])])].sort(),
     ...places("mutates"),
-    ...places("calls"),
-    ...places("callsInside"),
+    ...(all.every(({ callbacks }) => callbacks) && { callbacks: mergeCallbacks(all) }),
     ...places("passesOn"),
     ...places("passesOnInside"),
     ...(rest !== undefined && { rest }),

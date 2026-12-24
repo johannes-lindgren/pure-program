@@ -20,13 +20,17 @@ const click = () => { clicks++; };
 `;
 const path = relative("/", import.meta.dirname);
 
-const impure = (code: string, name: string, kind: string, reason: string) => ({
+const [, inReact] = plugin.configs.react.rules["pure-program/allowed-effects"];
+const options = [inReact] as never;
+
+const impure = (code: string, name: string, ...reasons: string[]) => ({
   code: imports + code,
   filename,
-  errors: [{ messageId: "notPure" as const, data: { name, kind, reason: `${reason} (${path}/component.tsx:6)` } }],
+  options,
+  errors: reasons.map((reason) => ({ messageId: "notAllowed" as const, data: { name: `\`${name}\``, reason: `${reason} (${path}/component.tsx:6)`, message: inReact.message } })),
 });
 
-tester.run("pure-components", plugin.rules["pure-components"], {
+tester.run("allowed-effects with the config for React", plugin.rules["allowed-effects"], {
   valid: [
     // Reads state, props and context.
     `const Theme = createContext("dark");
@@ -53,37 +57,52 @@ tester.run("pure-components", plugin.rules["pure-components"], {
     `export const App = () => <p>{typeof window === "undefined" ? "server" : "browser"}</p>;`,
     // Neither a component nor a hook.
     `export const log = () => { console.log(1); return <p />; };`,
-    `export const Log = () => { console.log(1); };`,
-    // Cannot be traced, and that is not reported by default.
     // A hook that is not part of the project.
     `declare const useQuery: () => number; export const App = () => <p>{useQuery()}</p>;`,
+    // What `useCallback` returns does what it got.
+    `export const App = () => { const double = useCallback((n: number) => n * 2, []); return <p>{double(2)}</p>; };`,
     `declare const useInterval: (callback: () => void) => void; export const App = () => { useInterval(() => click()); return <p />; };`,
-  ].map((code) => ({ code: imports + code, filename })),
+  ].map((code) => ({ code: imports + code, filename, options })),
 
   invalid: [
-    impure(`export const App = () => <p>{Math.random()}</p>;`, "App", "component", "calls `Math.random`"),
-    impure(`export function App() { console.log(1); return <p />; }`, "App", "component", "calls `console.log`"),
-    impure(`export const App = memo(() => <p>{Date.now()}</p>);`, "App", "component", "calls `Date.now`"),
-    impure(`export const App = ({ json }: { json: string }) => <p>{String(JSON.parse(json))}</p>;`, "App", "component", "calls `JSON.parse`, which can throw"),
-    impure(`export const App = () => <p>{clicks}</p>;`, "App", "component", "reads `clicks`, which can change"),
-    impure(`export const App = () => <p>{window.innerWidth}</p>;`, "App", "component", "reads `window.innerWidth`, which can change"),
-    impure(`export const App = () => { const box = useRef(0); return <p>{box.current}</p>; };`, "App", "component", "reads `box.current`, which can change"),
-    impure(`export const App = () => { const box = useRef(0); box.current = 1; return <p />; };`, "App", "component", "assigns to `box.current`"),
-    impure(`export const App = () => { useMemo(() => console.log(1), []); return <p />; };`, "App", "component", "calls `console.log`"),
-    impure(`export const useRandom = () => Math.random();`, "useRandom", "hook", "calls `Math.random`"),
-    impure(`export const App = () => { const go = () => { document.title = "a"; }; go(); return <p />; };`, "App", "component", "calls `go`, which assigns to `document.title`"),
+    // The name is what counts, not what it returns.
+    impure(`export const Log = () => { console.log(1); };`, "Log", "calls `console.log`"),
+    impure(`export const Name = (): string => String(Math.random());`, "Name", "calls `Math.random`"),
+    impure(`const icon = <i />; export const Icon = () => { console.log(1); return icon; };`, "Icon", "calls `console.log`"),
+    impure(`export default memo(function Icon() { console.log(1); return null; });`, "Icon", "calls `console.log`"),
+    impure(`export const App = memo(React.forwardRef<HTMLElement>(() => { console.log(1); return null; })) as React.FC;`, "App", "calls `console.log`"),
+    impure(`declare const observer: <T>(f: T) => T; export const App = memo(React.forwardRef<HTMLElement>(observer((() => { console.log(1); return null; })!))) as React.FC;`, "App", "calls `console.log`"),
+    impure(`export const App = (() => { console.log(1); return null; }) satisfies React.FC;`, "App", "calls `console.log`"),
+    impure(`export const App = () => { const log = useCallback(() => { console.log(1); }, []); log(); return <p />; };`, "App", "calls `console.log`"),
+    impure(`export const App = () => { const [, set] = useState(0); set(1); return <p />; };`, "App", "uses a function that cannot be traced: `set`"),
+    // Every effect is reported, once.
+    impure(`export const App = () => { console.log(1); console.log(2); return Math.random(); };`, "App", "calls `console.log`", "calls `Math.random`"),
+    impure(`export const App = () => <p>{Math.random()}</p>;`, "App", "calls `Math.random`"),
+    impure(`export function App() { console.log(1); return <p />; }`, "App", "calls `console.log`"),
+    impure(`export const App = memo(() => <p>{Date.now()}</p>);`, "App", "calls `Date.now`"),
+    impure(`export const App = ({ json }: { json: string }) => <p>{String(JSON.parse(json))}</p>;`, "App", "calls `JSON.parse`, which can throw"),
+    impure(`export const App = () => <p>{clicks}</p>;`, "App", "reads `clicks`, which can change"),
+    impure(`export const App = () => <p>{window.innerWidth}</p>;`, "App", "reads `window.innerWidth`, which can change"),
+    impure(`export const App = () => { const box = useRef(0); return <p>{box.current}</p>; };`, "App", "reads `box.current`, which can change"),
+    impure(`export const App = () => { const box = useRef(0); box.current = 1; return <p />; };`, "App", "assigns to `box.current`"),
+    {
+      code: `${imports}export const App = () => { useMemo(() => console.log(1), []); return <p />; };`,
+      filename,
+      options,
+      errors: [{ messageId: "notAllowed" }, { messageId: "impure" }],
+    },
+    impure(`export const useRandom = () => Math.random();`, "useRandom", "calls `Math.random`"),
+    impure(`export const App = () => { const go = () => { document.title = "a"; }; go(); return <p />; };`, "App", "calls `go`, which assigns to `document.title`"),
     {
       ...impure(
         `declare const translate: (key: string) => string; export const App = () => <p>{translate("a")}</p>;`,
         "App",
-        "component",
         "uses a function that cannot be traced: `translate`",
       ),
     },
   ],
 });
 
-const [, options] = plugin.configs.react.rules["pure-program/pure-arguments"];
 const component = (code: string): string => `${imports}
 export const App = () => {
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -93,12 +112,11 @@ export const App = () => {
 const changesState = (code: string, callee: string, reason: string, line = 9) => ({
   code: component(code),
   filename,
-  options: [options] as never,
-  errors: [{ messageId: "impure" as const, data: { callee, reason: `${reason} (${path}/component.tsx:${line})` } }],
+  errors: [{ messageId: "impure" as const, data: { callee, needed: "a pure function", reason: `${reason} (${path}/component.tsx:${line})` } }],
 });
 
 // A pure function cannot change what it did not create, and that includes state.
-tester.run("pure-arguments with the config for React", plugin.rules["pure-arguments"], {
+tester.run("callbacks with the config for React", plugin.rules["allowed-effects"], {
   valid: [
     `useMemo(() => todos.toSorted(), [todos]);`,
     `useMemo(() => { const copy = [...todos]; copy.reverse(); return copy; }, [todos]);`,
@@ -107,7 +125,7 @@ tester.run("pure-arguments with the config for React", plugin.rules["pure-argume
     `const [first] = useState(() => todos.map(({ text }) => text).sort());`,
     // Event handlers and effects may be impure.
     `const add = (todo: Todo) => { todos.push(todo); }; useEffect(() => { document.title = "a"; });`,
-  ].map((code) => ({ code: component(code), filename, options: [options] as never })),
+  ].map((code) => ({ code: component(code), filename })),
 
   invalid: [
     changesState(`useMemo(() => todos.sort(), [todos]);`, "useMemo", "calls `todos.sort`"),
