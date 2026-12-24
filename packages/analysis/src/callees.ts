@@ -381,6 +381,10 @@ export const directCallee = (context: Context, call: Call): ts.SignatureDeclarat
 
 interface State {
   values: WeakMap<ts.Expression, Value>;
+  /** The same for one call, of which the arguments are known. These are never changed once they are used. */
+  valuesFor: WeakMap<Environment, WeakMap<ts.Expression, Value>>;
+  inside: WeakMap<ts.Expression, readonly Target[]>;
+  insideFor: WeakMap<Environment, WeakMap<ts.Expression, readonly Target[]>>;
   uses: Map<ts.SignatureDeclaration, Uses>;
   calls: Map<ts.SignatureDeclaration, Map<Key | "inside", boolean>>;
   getsFunctions: WeakMap<ts.Declaration, boolean | "asked">;
@@ -397,19 +401,28 @@ const states = new WeakMap<Context, State>();
 const stateOf = (context: Context): State => {
   let state = states.get(context);
   if (!state) {
-    state = { values: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), cuts: 0, steps: 0 };
+    state = { values: new WeakMap(), valuesFor: new WeakMap(), inside: new WeakMap(), insideFor: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), cuts: 0, steps: 0 };
     states.set(context, state);
   }
   return state;
 };
 
+/** The answers for these arguments, or those that hold for any. */
+const answersFor = <T extends object>(all: WeakMap<ts.Expression, T>, byEnvironment: WeakMap<Environment, WeakMap<ts.Expression, T>>, env: Environment | undefined): WeakMap<ts.Expression, T> => {
+  if (!env) return all;
+  const known = byEnvironment.get(env) ?? new WeakMap<ts.Expression, T>();
+  byEnvironment.set(env, known);
+  return known;
+};
+
 /** Far more than normal code needs. It keeps functions that return each other from taking forever. */
-const MAX_STEPS = 10_000;
+const MAX_STEPS = 1_000;
 
 export const evaluate = (context: Context, expression: ts.Expression, env?: Environment): Value => {
   const state = stateOf(context);
   const node = unwrap(expression);
-  const known = env ? undefined : state.values.get(node);
+  const values = answersFor(state.values, state.valuesFor, env);
+  const known = values.get(node);
   if (known) return known;
   if (state.active.size === 0) state.steps = 0;
   if (state.active.has(node) || state.steps++ > MAX_STEPS || isOutOfTime()) {
@@ -427,7 +440,7 @@ export const evaluate = (context: Context, expression: ts.Expression, env?: Envi
   } finally {
     state.active.delete(node);
   }
-  if (!env && state.cuts === cuts) state.values.set(node, value);
+  if (state.cuts === cuts) values.set(node, value);
   return value;
 };
 
@@ -1222,6 +1235,17 @@ const passedOnBy = (context: Context, call: ts.CallExpression, declaration: ts.S
 
 /** Every function in an object or list, also deeper inside. */
 export const functionsInside = (context: Context, expression: ts.Expression, env?: Environment): readonly Target[] => {
+  const state = stateOf(context);
+  const answers = answersFor(state.inside, state.insideFor, env);
+  const known = answers.get(expression);
+  if (known) return known;
+  const { cuts } = state;
+  const found = findFunctionsInside(context, expression, env);
+  if (state.cuts === cuts && !isOutOfTime()) answers.set(expression, found);
+  return found;
+};
+
+const findFunctionsInside = (context: Context, expression: ts.Expression, env?: Environment): readonly Target[] => {
   const { checker } = context;
   const node = unwrap(expression);
   const element = (value: ts.Expression): readonly Target[] =>
@@ -1378,6 +1402,8 @@ export const methodsInside = (context: Context, expression: ts.Expression, names
       const isSignature = ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration);
       const builtin = isSignature ? builtinOf(context, declaration) : undefined;
       if (builtin?.effects.length === 0 && !builtin.mutates?.length) continue;
+      // `body.apply(this, args)` calls `body`, which is counted as that.
+      if (builtin && /Function\.(apply|call)$/.test(builtin.name)) continue;
       // What is written in a property is in `functionsInside`, unless it was added to a function: `parse.strict = () => ...`.
       if (!isSignature && !ts.isExpression(declaration)) continue;
       const functions = isSignature ? [] : functionsOfSymbol(checker, method);
@@ -1423,7 +1449,10 @@ export const methodsInside = (context: Context, expression: ts.Expression, names
 
 /** Whether an argument is a text or list of those, or was passed in itself, so that whoever did that has to make sure of it. */
 const mayHoldOnlyData = (context: Context, argument: ts.Expression, methods: readonly PassedMethod[], env?: Environment): boolean =>
-  functionsInside(context, argument, env).every(({ kind }) => kind === "parameter" || kind === "data") && methods.every(({ target }) => target.kind === "function" && !bodyOf(target.declaration));
+  // `bind` of a function gives that function again.
+  (!mayBeFunction(context.checker, argument) || isData(context, argument, env) || evaluate(context, argument, env).targets.every(({ kind }) => kind === "parameter" || kind === "data")) &&
+  functionsInside(context, argument, env).every(({ kind }) => kind === "parameter" || kind === "data") &&
+  methods.every(({ target }) => target.kind === "function" && !bodyOf(target.declaration));
 
 /** Whether an expression without a type is a function, and not an object that has functions. */
 const isPlainFunction = (context: Context, node: ts.Expression, env?: Environment): boolean => {
@@ -1500,8 +1529,12 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
   const { initializer } = declaration;
   if (!initializer || !keepsInitialValue(checker, declaration) || getsFunctions(context, declaration)) return UNRESOLVED.targets;
 
-  const { active } = stateOf(context);
-  if (active.has(initializer)) return UNRESOLVED.targets;
+  const state = stateOf(context);
+  const { active } = state;
+  if (active.has(initializer)) {
+    state.cuts++;
+    return UNRESOLVED.targets;
+  }
   active.add(initializer);
   try {
     return functionsInside(context, initializer, env);
@@ -1517,8 +1550,12 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
 const functionsInResult = (context: Context, call: ts.CallExpression, env?: Environment): readonly Target[] | undefined => {
   const { targets, captured } = evaluateCallee(context, call, env);
   if (targets.length === 0 || captured.length > 0 || isIndirect(call) || call.arguments.some(ts.isSpreadElement)) return undefined;
-  const { active } = stateOf(context);
-  if (active.has(call)) return undefined;
+  const state = stateOf(context);
+  const { active } = state;
+  if (active.has(call)) {
+    state.cuts++;
+    return undefined;
+  }
   active.add(call);
   try {
     const found = targets.flatMap((target): readonly Target[] => {
@@ -1943,7 +1980,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
 
   const keysOf = (targets: readonly Target[]): Key[] =>
     targets.flatMap((target) => (target.kind !== "parameter" ? [] : target.isFromResult ? [keyOf(target.declaration, true), resultKeyOf(target.declaration)] : [keyOf(target.declaration, target.isInside)]));
-  const resultKeysOf = (targets: readonly Target[]): Key[] => targets.flatMap((target) => (target.kind === "parameter" && target.isInside ? [resultKeyOf(target.declaration)] : []));
+  const resultKeysOf = (targets: readonly Target[]): Key[] => targets.flatMap((target) => (target.kind === "parameter" ? [resultKeyOf(target.declaration)] : []));
   const passedOnKeysOf = (targets: readonly Target[]): Key[] =>
     targets.flatMap((target) => (target.kind === "parameter" ? [keysFor(target.declaration)[target.isInside ? "insidePassedOn" : "passedOn"]] : []));
   /**
@@ -2031,7 +2068,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
           const isSpread = ts.isSpreadElement(argument) || isIndirect(call);
           passedOn.push({ keys: keysOf(isSpread ? [...inside, ...values] : values), to, as: keyOf(parameter, isRest) });
           passedOn.push({ keys: keysOf(inside), to, as: keyOf(parameter, true) });
-          passedOn.push({ keys: resultKeysOf(inside), to, as: resultKeyOf(parameter) });
+          passedOn.push({ keys: resultKeysOf([...inside, ...values]), to, as: resultKeyOf(parameter) });
           const { passedOn: itself, insidePassedOn } = keysFor(parameter);
           const all = isSpread ? [...inside, ...values] : values;
           const isMeant = (): boolean => receivers() !== "harmless";

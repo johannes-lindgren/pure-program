@@ -63,6 +63,11 @@ export const ownersOf = (context: Context, run: Run, expression: ts.Expression, 
 
 const owners = (question: Question, expression: ts.Expression): Owners => {
   const node = unwrap(expression);
+  return answerOnce(question, node, () => ownersOfNode(question, node));
+};
+
+/** Remembers the answer about a node, and ends circles. */
+const answerOnce = (question: Question, node: ts.Node, find: () => Owners): Owners => {
   const { active, assumed, run } = question;
   // A value that comes from itself adds nothing: `var Action = fill(Action || {})`.
   const known = active.get(node);
@@ -80,7 +85,7 @@ const owners = (question: Question, expression: ts.Expression): Owners => {
   assumed.depth = Infinity;
   active.set(node, depth);
   try {
-    const answer = ownersOfNode(question, node);
+    const answer = find();
     if (assumed.depth >= depth) {
       assumed.depth = Infinity;
       found.set(node, answer);
@@ -155,8 +160,11 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
   }
   if (!ts.isVariableDeclaration(declaration) || !isWithin(declaration, run) || isInGenerator(declaration)) return undefined;
   if (ts.isForOfStatement(declaration.parent.parent)) return ownersInside(question, declaration.parent.parent.expression, node);
-  const values = valuesOf(context, node, declaration);
-  return values && allOwners(question, values);
+  // Everything that uses the variable has the same answer. Without this, `text = trim(text)` a few times would take forever.
+  return answerOnce(question, declaration, () => {
+    const values = valuesOf(context, node, declaration);
+    return values && allOwners(question, values);
+  });
 };
 
 /**
