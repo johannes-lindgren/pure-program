@@ -249,7 +249,7 @@ test("accepts functions of a package that only change certain arguments", async 
   expect(await run(`const args = [globalThis] as any; (vec3.add as any)(...args);`)).toHaveLength(1);
   expect(await run(`other(vec3.add);`)).toHaveLength(1);
   expect(await run(`vec3.add.call(null, globalThis as any, [], []);`)).toHaveLength(1);
-  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [{ mutates: "out" }] } } } } })).rejects.toThrow("mutates is missing or not valid in the entry for vec3.add");
+  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [{ mutates: "out" }] } } } } })).rejects.toThrow("effects is missing or not valid in the entry for vec3.add");
 });
 
 test("looks at every function that a package exports under one name", async () => {

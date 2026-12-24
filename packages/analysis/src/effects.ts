@@ -595,16 +595,18 @@ export const generatedIn = (entry: WrittenEffects | undefined): FunctionEffects 
 export const writeLines = (value: unknown, { keyOf = JSON.stringify, end = "" }: { keyOf?: (key: string) => string; end?: string } = {}): string => {
   const format = (value: unknown, path: readonly string[]): string => {
     const isEntry = path.at(-2) === "functions" || path.at(-1) === "import";
-    if (isEntry || !isRecord(value) || Object.keys(value).length === 0) return spaced(value);
+    if (isEntry || !isRecord(value) || Object.keys(value).length === 0) return spaced(value, keyOf);
     const indent = "  ".repeat(path.length + 1);
     const lines = Object.entries(value).map(([key, item]) => `${indent}${keyOf(key)}: ${format(item, [...path, key])}`);
     return `{\n${lines.join(",\n")}${end}\n${"  ".repeat(path.length)}}`;
   };
-  const spaced = (value: unknown): string => {
-    if (Array.isArray(value)) return `[${value.map(spaced).join(", ")}]`;
-    if (!isRecord(value)) return JSON.stringify(value);
-    const fields = Object.entries(value).filter(([, item]) => item !== undefined);
-    return fields.length > 0 ? `{ ${fields.map(([key, item]) => `${keyOf(key)}: ${spaced(item)}`).join(", ")} }` : "{}";
-  };
   return format(value, []);
+};
+
+/** Writes a value on one line. */
+export const spaced = (value: unknown, keyOf: (key: string) => string): string => {
+  if (Array.isArray(value)) return `[${value.map((item) => spaced(item, keyOf)).join(", ")}]`;
+  if (!isRecord(value)) return JSON.stringify(value);
+  const fields = Object.entries(value).filter(([, item]) => item !== undefined);
+  return fields.length > 0 ? `{ ${fields.map(([key, item]) => `${keyOf(key)}: ${spaced(item, keyOf)}`).join(", ")} }` : "{}";
 };
