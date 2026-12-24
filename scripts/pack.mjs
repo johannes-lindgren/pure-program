@@ -1,7 +1,7 @@
 // Gives all packages the next beta version, and packs them: node scripts/pack.mjs <folder>
 // It changes every package.json, so only run it in a copy that is thrown away, as in the release workflow.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { nextBeta } from "./next-version.mjs";
 import { publishedPackages, publishedVersions, readJson, ROOT } from "./packages.mjs";
@@ -19,6 +19,10 @@ const version = nextBeta(readJson(join(ROOT, "package.json")).version, published
 for (const { folder, manifest } of packages) {
   writeFileSync(join(folder, "package.json"), `${JSON.stringify({ ...manifest, version }, null, 2)}\n`);
 }
+// What npm shows on the page of the main package.
+const main = packages.find(({ manifest }) => manifest.name === "pure-program");
+copyFileSync(join(ROOT, "README.md"), join(main.folder, "README.md"));
+
 for (const [index, { folder, manifest }] of packages.entries()) {
   const output = execFileSync("pnpm", ["pack", "--json", "--pack-destination", target], { cwd: folder, encoding: "utf8" });
   const file = `${String(index).padStart(2, "0")}-${manifest.name.replace("@", "").replace("/", "-")}.tgz`;
