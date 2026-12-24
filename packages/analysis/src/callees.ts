@@ -39,6 +39,7 @@ import {
   symbolOf,
   unwrap,
   type Call,
+  isEmpty,
 } from "./syntax.js";
 
 /** Something that an expression can evaluate to, if that is a function. */
@@ -1389,6 +1390,184 @@ const moduleExporting = ({ declarations = [] }: ts.Symbol): ts.SourceFile | unde
   return replacedExports.get(file) ? undefined : file;
 };
 
+/** `React.createContext()` gives its function what the module exports, as `this`. */
+const mayBeThis = (object: ts.Expression): boolean => {
+  const run = ts.findAncestor(object, (node) => ts.isSourceFile(node) || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)));
+  const usesThis = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, usesThis) ?? false);
+  return run !== undefined && usesThis(run);
+};
+
+interface Exports {
+  /** The modules of which some code uses `exports` as an object, other than in `React.createContext`. */
+  passedOn: ReadonlySet<ts.SourceFile>;
+  /** The modules that export the same object: `module.exports = require("./react.production.js")`. */
+  sameAs: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  /** The modules that another one in the program imports. */
+  imported: ReadonlySet<ts.SourceFile>;
+  /** Whether some code asks for a module of which the name is not clear. */
+  isUnclear: boolean;
+}
+
+const exportsOfPrograms = new WeakMap<ts.Program, Exports>();
+
+/** Whether any code gets hold of what a CommonJS module exports. If not, nothing outside of that module can change it. */
+const isPassedOnIn = (context: Context, module: ts.SourceFile, seen: readonly ts.SourceFile[] = []): boolean => {
+  const { passedOn, sameAs, isUnclear } = usesOfModules(context);
+  return isUnclear || passedOn.has(module) || seen.includes(module) || (sameAs.get(module) ?? []).some((other) => isPassedOnIn(context, other, [...seen, module]));
+};
+
+const isImportedAnywhere = (context: Context, file: ts.SourceFile): boolean => {
+  const { imported, isUnclear } = usesOfModules(context);
+  return isUnclear || imported.has(file);
+};
+
+const usesOfModules = ({ program, checker }: Context): Exports => {
+  const known = exportsOfPrograms.get(program);
+  if (known) return known;
+  const passedOn = new Set<ts.SourceFile>();
+  const sameAs = new Map<ts.SourceFile, ts.SourceFile[]>();
+  const imported = new Set<ts.SourceFile>();
+  let isUnclear = false;
+  const fileOf = (specifier: ts.Expression): ts.SourceFile | undefined => {
+    const file = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+    if (file) imported.add(file);
+    return file;
+  };
+  /** `React.createContext`, which only reads a property. */
+  const isOnlyRead = (node: ts.Node): boolean => {
+    let outer = node;
+    while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
+    const { parent } = outer;
+    return (ts.isPropertyAccessExpression(parent) && parent.expression === outer && !isAssignedTo(parent) && !ts.isDeleteExpression(parent.parent)) || ts.isTypeNode(parent) || ts.isQualifiedName(parent) || ts.isTypeOfExpression(parent);
+  };
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile) continue;
+    const names = identifiersOf(file);
+    const isNameOnlyRead = (name: ts.Identifier): boolean => (names.get(name.text) ?? []).every((other) => other === name || isOnlyRead(other) || isNameOfProperty(other));
+    const visitImport = (specifier: ts.Expression, isSafe: boolean): void => {
+      const target = fileOf(specifier);
+      if (target && !isSafe) passedOn.add(target);
+    };
+    const visit = (node: ts.Node): void => {
+      if (ts.isImportDeclaration(node)) {
+        const { name, namedBindings } = node.importClause ?? {};
+        // `import "./styles"`, or a name that is never used, gives nothing to this file.
+        if (!name && (!namedBindings || (ts.isNamespaceImport(namedBindings) && names.get(namedBindings.name.text)?.length === 1))) return;
+        const isDefaultNamed = namedBindings !== undefined && ts.isNamedImports(namedBindings) && namedBindings.elements.some((element) => (element.propertyName ?? element.name).text === "default" || (element.propertyName ?? element.name).text === "module.exports");
+        visitImport(node.moduleSpecifier, (!name || isNameOnlyRead(name)) && !isDefaultNamed && (!namedBindings || !ts.isNamespaceImport(namedBindings) || isNamespaceOnlyRead(namedBindings.name, isNameOnlyRead, names)));
+      } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+        visitImport(node.moduleSpecifier, node.exportClause !== undefined && ts.isNamedExports(node.exportClause) && node.exportClause.elements.every((element) => !/^(default|module\.exports)$/.test((element.propertyName ?? element.name).text)));
+      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const [specifier] = node.arguments;
+        if (specifier && ts.isStringLiteralLike(specifier)) visitImport(specifier, false);
+        else isUnclear = true;
+      } else if (ts.isIdentifier(node) && node.text === "require" && !isNameOfProperty(node)) {
+        visitRequire(node);
+      } else if (ts.isIdentifier(node) && (node.text === "exports" || node.text === "module") && !isNameOfProperty(node)) {
+        if (!isPlainUse(node)) passedOn.add(file);
+        // `module.children` has the other modules.
+        if (node.text === "module" && !isPlainUse(node)) isUnclear = true;
+      } else if (ts.isIdentifier(node) && /^(createRequire|mainModule)$/.test(node.text)) {
+        isUnclear = true;
+      } else if (node.kind === ts.SyntaxKind.ThisKeyword && isTopLevel(node) && !isThisOnlyRead(node)) {
+        // Outside of functions, `this` is `exports`.
+        passedOn.add(file);
+      }
+      ts.forEachChild(node, visit);
+    };
+    const visitRequire = (node: ts.Identifier): void => {
+      const call = node.parent;
+      if (ts.isTypeOfExpression(call)) return;
+      const [specifier] = ts.isCallExpression(call) && call.expression === node ? call.arguments : [];
+      if (!specifier || !ts.isStringLiteralLike(specifier)) {
+        isUnclear = true;
+        return;
+      }
+      const target = fileOf(specifier);
+      if (!target) return;
+      const { parent } = call;
+      if (isOnlyRead(call) || ts.isExpressionStatement(parent)) return;
+      if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && isNameOnlyRead(parent.name)) return;
+      if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name) && parent.name.elements.every(({ dotDotDotToken }) => !dotDotDotToken)) return;
+      if (ts.isBinaryExpression(parent) && parent.right === call && isModuleExports(unwrap(parent.left)) && ts.isExpressionStatement(parent.parent)) sameAs.set(target, [...(sameAs.get(target) ?? []), file]);
+      else passedOn.add(target);
+    };
+    /** `exports.run = ...`, `module.exports = ...` and `Object.defineProperty(exports, "run", ...)`. */
+    const isPlainUse = (node: ts.Identifier): boolean => {
+      const access = node.text === "module" ? node.parent : node;
+      if (node.text === "module" && !(ts.isPropertyAccessExpression(access) && access.expression === node && access.name.text === "exports")) return ts.isTypeOfExpression(node.parent);
+      const { parent } = access;
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === access) return true;
+      if (ts.isTypeOfExpression(parent)) return true;
+      if (node.text === "module" && ts.isBinaryExpression(parent) && parent.left === access && ts.isExpressionStatement(parent.parent)) return true;
+      return ts.isCallExpression(parent) && parent.arguments[0] === access && parent.expression.getText() === "Object.defineProperty" && parent.arguments[1] !== undefined && ts.isStringLiteralLike(parent.arguments[1]);
+    };
+    visit(file);
+    // `exports.self = function () { return this; }`
+    const module = isJavaScript(file) ? checker.getSymbolAtLocation(file) : undefined;
+    for (const exported of module ? checker.getExportsOfModule(module) : []) {
+      const functions = functionsOfSymbol(checker, exported);
+      if (functions.some(givesThis) || (functions.length === 0 && !hasNoFunction(checker, exported))) passedOn.add(file);
+    }
+  }
+  const found = { passedOn, sameAs, imported, isUnclear };
+  exportsOfPrograms.set(program, found);
+  return found;
+};
+
+const isTopLevel = (node: ts.Node): boolean => ts.findAncestor(node, (outer) => (ts.isFunctionLike(outer) && !ts.isArrowFunction(outer)) || ts.isClassLike(outer)) === undefined;
+
+/** `this.run`, and `this && this.run`. */
+const isThisOnlyRead = (node: ts.Node): boolean => {
+  let outer = node;
+  while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
+  const { parent } = outer;
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === outer) return true;
+  return ts.isPropertyAccessExpression(parent) && parent.expression === outer;
+};
+
+/** Whether a function uses its `this` for anything else than its properties. */
+const givesThis = (declaration: ts.SignatureDeclaration): boolean => {
+  const visit = (node: ts.Node): boolean => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return !isThisOnlyRead(node);
+    if ((ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) return false;
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  return !ts.isArrowFunction(declaration) && !ts.isConstructorDeclaration(declaration) && (ts.forEachChild(declaration, visit) ?? false);
+};
+
+/** Whether an export is something that cannot be called, or a class. */
+const hasNoFunction = (checker: ts.TypeChecker, symbol: ts.Symbol): boolean => {
+  const type = checker.getTypeOfSymbol(symbol);
+  if (type.flags & ts.TypeFlags.Any) return (symbol.declarations ?? []).every((declaration) => {
+    const value = initialValue(checker, declaration);
+    return value !== undefined && (ts.isLiteralExpression(value) || isEmpty(value));
+  });
+  return type.getCallSignatures().length === 0;
+};
+
+/** With `import * as React`, there is also `React.default`, which is the object itself. */
+const isNamespaceOnlyRead = (name: ts.Identifier, isNameOnlyRead: (name: ts.Identifier) => boolean, names: ReadonlyMap<string, readonly ts.Identifier[]>): boolean =>
+  isNameOnlyRead(name) && (names.get(name.text) ?? []).every(({ parent }) => !(ts.isPropertyAccessExpression(parent) && /^(default|module)$/.test(parent.name.text)));
+
+/** `run` in `box.run` and in `{ run: 1 }`. */
+const isNameOfProperty = (node: ts.Identifier): boolean =>
+  (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) || (ts.isPropertyAssignment(node.parent) && node.parent.name === node) || (ts.isClassElement(node.parent) && node.parent.name === node) || (ts.isMethodDeclaration(node.parent) && node.parent.name === node);
+
+const identifiersOf = (file: ts.SourceFile): Map<string, ts.Identifier[]> => {
+  const found = new Map<string, ts.Identifier[]>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) {
+      const same = found.get(node.text);
+      if (same) same.push(node);
+      else found.set(node.text, [node]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+};
+
 /** Whether some call creates this object. Then it is not what a module exports. */
 const isCreatedInCall = (context: Context, object: ts.Expression, module: ts.SourceFile): boolean => {
   const file = object.getSourceFile();
@@ -1468,7 +1647,7 @@ const isReplacedElsewhere = (context: Context, expression: ts.Expression, defini
   const isTyped = !isJavaScript(definition.getSourceFile());
   if (isTyped && ts.isObjectLiteralExpression(definition.parent) && isNeverShared(context, definition.parent)) return false;
   const imported = isPropertyOrElement(node) && isImported(context, node.expression) ? moduleExporting(property) : undefined;
-  const mayBeIt = (object: ts.Expression | undefined): boolean => (isTyped ? mayBeObjectWith(context, object, property) : mayBeObjectInJavaScript(context, object, property) && !(imported && object && isCreatedInCall(context, object, imported)));
+  const mayBeIt = (object: ts.Expression | undefined): boolean => (isTyped ? mayBeObjectWith(context, object, property) : mayBeObjectInJavaScript(context, object, property) && !(imported && object && (isCreatedInCall(context, object, imported) || (!isExports(object) && !mayBeThis(object) && !isPassedOnIn(context, imported)))));
   // The types are only asked for here, because that takes long in a large package.
   const isKeyOfList = ({ target }: ReplacingWrite): boolean =>
     target !== undefined && ts.isElementAccessExpression(target) && (checker.getTypeAtLocation(target.argumentExpression).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)) !== 0;
@@ -1744,6 +1923,54 @@ export const isRewritten = ({ program, checker }: Context, file: ts.SourceFile, 
   );
 };
 
+const untouched = new WeakMap<ts.Declaration, boolean>();
+
+/**
+ * Whether a variable holds an object that is written in place, that never gets
+ * another function, and that no other code gets hold of. Then it does not matter
+ * what is written to other objects.
+ */
+const isUntouched = (context: Context, expression: ts.Expression): boolean => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  if (!declaration || declaration.getSourceFile() !== node.getSourceFile()) return false;
+  const known = untouched.get(declaration);
+  if (known !== undefined) return known;
+  untouched.set(declaration, false);
+  const value = ts.isVariableDeclaration(declaration) ? initialValue(checker, declaration) : ts.isParameter(declaration) && ts.isIdentifier(declaration.name) && !isAssignedVariable(checker, declaration) && !usesArguments(declaration.parent) ? argumentInPlace(context, declaration) : undefined;
+  const object = value && unwrap(value);
+  if (!object || !ts.isObjectLiteralExpression(object) || !isWithoutThisInside(object)) return false;
+  if (ts.isVariableDeclaration(declaration) && !ts.isIdentifier(declaration.name)) return false;
+  const isExported = (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0;
+  if (isExported && isImportedAnywhere(context, declaration.getSourceFile())) return false;
+  const isPlain = (reference: ts.Identifier): boolean => {
+    let outer: ts.Expression = reference;
+    while (ts.isExpression(outer.parent) && unwrap(outer.parent) === reference) outer = outer.parent;
+    const { parent } = outer;
+    if (ts.isParameter(parent)) return parent.name === reference;
+    if (ts.isExportSpecifier(parent)) return !isImportedAnywhere(context, reference.getSourceFile());
+    // None of its functions uses `this`, so a call does not give the object away.
+    if (isPropertyOrElement(parent) && parent.expression === outer && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) return true;
+    const written = writtenBy(context, reference);
+    return written === "nothing" || (written !== "unknown" && written.every((write) => write.value !== undefined && isPrimitive(checker, write.value)));
+  };
+  const result = referencesTo(context, declaration).every(isPlain);
+  untouched.set(declaration, result);
+  return result;
+};
+
+/** Whether everything in an object is a value or a function that is written there, without `this`. */
+const isWithoutThisInside = (object: ts.ObjectLiteralExpression): boolean => {
+  const usesThis = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword || (ts.forEachChild(node, usesThis) ?? false);
+  return object.properties.every((property) => {
+    if (!property.name || ts.isComputedPropertyName(property.name) || property.name.getText() === "__proto__") return false;
+    if (ts.isMethodDeclaration(property)) return !usesThis(property);
+    const value = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : undefined;
+    return value !== undefined && (ts.isLiteralExpression(value) || (isFunctionLiteral(value) && (ts.isArrowFunction(value) || !usesThis(value))));
+  });
+};
+
 /** Whether functions can be added to the object or list in a variable after it was created. */
 const getsFunctions = (context: Context, declaration: ts.Declaration): boolean => {
   const state = stateOf(context);
@@ -1980,8 +2207,13 @@ const evaluateProperty = (
   }
   const object = objectLiteralOf(context, node.expression);
   const property = object && propertyOf(context.checker, object, name);
-  if (property && isRewritten(context, node.getSourceFile(), name)) return UNRESOLVED;
+  if (property && isRewritten(context, node.getSourceFile(), name) && !isUntouched(context, node.expression)) return UNRESOLVED;
   if (property) return evaluate(context, property, env);
+  // `((box) => box.run())({ run: () => 1 })`
+  const parameter = ts.isIdentifier(node.expression) ? symbolOf(context.checker, node.expression)?.valueDeclaration : undefined;
+  const always = parameter && ts.isParameter(parameter) && isUntouched(context, node.expression) ? argumentInPlace(context, parameter) : undefined;
+  const given = always && propertyOf(context.checker, unwrap(always) as ts.ObjectLiteralExpression, name);
+  if (given) return evaluate(context, given, env);
   const field = fieldOf(context, node.expression, name);
   if (field) return evaluate(context.contextOf(field.getSourceFile()), field);
   const made = methodMadeBy(context, node.expression, name) ?? memberOfNamespace(context, node.expression, name);
@@ -2562,6 +2794,7 @@ export type AccessorKind = "get" | "set" | "get or set";
  */
 export const accessorsInside = (context: Context, expression: ts.Expression, meant: AccessorKind = "get or set", seen: readonly ts.Node[] = []): readonly Target[] => {
   const node = unwrap(expression);
+  if (isPrimitive(context.checker, node)) return [];
   const inside = (value: ts.Expression): readonly Target[] => accessorsInside(context, value, meant, seen);
   if (ts.isObjectLiteralExpression(node)) {
     return node.properties.flatMap((property): readonly Target[] => {
@@ -2904,7 +3137,7 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
     // The function may add others to it itself.
     if (bound) return addsFunctionsTo(context, declaration) ? [...bound.inside, ...UNRESOLVED.targets] : bound.inside;
     const always = argumentInPlace(context, declaration);
-    if (always) return getsFunctions(context, declaration) ? UNRESOLVED.targets : functionsInside(context, always, env);
+    if (always) return getsFunctions(context, declaration) && !isUntouched(context, node) ? UNRESOLVED.targets : functionsInside(context, always, env);
     const list = listOfCallback(context, declaration);
     if (list) return functionsInside(context, list, env);
     const source = untypedSourceOf(context, declaration);
@@ -2914,7 +3147,7 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
   if (!ts.isVariableDeclaration(declaration)) return UNRESOLVED.targets;
   if (isLoopVariable(declaration)) return functionsInside(context, declaration.parent.parent.expression, env);
   const { initializer } = declaration;
-  if (!initializer || !keepsInitialValue(checker, declaration) || getsFunctions(context, declaration)) return UNRESOLVED.targets;
+  if (!initializer || !keepsInitialValue(checker, declaration) || (getsFunctions(context, declaration) && !isUntouched(context, node))) return UNRESOLVED.targets;
 
   const state = stateOf(context);
   const { active } = state;
