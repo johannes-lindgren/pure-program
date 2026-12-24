@@ -61,8 +61,7 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
 
     /** What is passed to a function that only allows some effects, according to the settings. */
     const checkPassed = (call: TSESTree.CallExpression | TSESTree.NewExpression): void => {
-      for (const { argument, allow } of purity.restrictedIn(call)) {
-        const [first] = purity.effectsBesides(argument, allow);
+      for (const { argument, allow, others: [first] } of purity.restrictedIn(call)) {
         if (!first) continue;
         const needed = allow.length === 0 ? "a pure function" : `a function with no other effects than ${namesOf(allow)}`;
         context.report({ node: argument, messageId: first.effect === "unknown" ? "unknown" : "impure", data: { callee: context.sourceCode.getText(call.callee), needed, reason: first.reason } });

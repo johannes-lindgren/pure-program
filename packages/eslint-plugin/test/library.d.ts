@@ -7,3 +7,20 @@ declare module "library" {
   export function state<T>(): [T, Setter<T>];
 }
 declare module "other" { export function memo<T>(create: () => T): T; }
+/** For descriptions of functions that go several levels deep. */
+declare module "nested" {
+  type Run = () => void;
+  interface Item { name: string; tags: string[] }
+  export function withLock<T>(work: (release: Run) => T, other?: Run): T;
+  export function open(use: (api: { release: Run; close: Run; on: (done: () => void) => void }) => void): void;
+  export function connect(): { release: Run; close: Run; parts: { stop: Run }; items: Item };
+  export function pair(): [number, Run];
+  export function wait(): Promise<{ release: Run }>;
+  export function deep(first: (second: (third: (fourth: Run) => void) => void) => void): void;
+  export function setup(create: () => void | Run): void;
+  export function start(all: { ready?: Run; done?: (stop: Run) => void; steps?: { first?: Run } }): void;
+  export function same<F>(value: F): F;
+  export function curry(first: Run): (second: Run) => Run;
+  export function produce(state: Item, recipe: (draft: Item) => void): Item;
+  export function each<T>(list: T[], use: (item: T) => void): void;
+}
