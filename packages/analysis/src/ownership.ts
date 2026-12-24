@@ -155,6 +155,9 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
     return others.length === 0 ? CREATED : others.includes(undefined) ? undefined : allOwners(question, others as ts.Expression[]);
   }
   if (ts.isParameter(declaration)) return ownersOfParameter(question, declaration);
+  // `group` in `for (const [name, group] of Object.entries(styles))`
+  const styles = ts.isBindingElement(declaration) && isWithin(declaration, run) && !isInGenerator(declaration) ? objectOfEntry(context, declaration) : undefined;
+  if (styles) return answerOnce(question, declaration, () => ownersInside(question, styles, node));
   // `rest` in `const { name, ...rest } = item` is a new object.
   if (ts.isBindingElement(declaration) && declaration.dotDotDotToken && ts.isIdentifier(declaration.name) && isWithin(declaration, run)) {
     const assigned = assignmentsIn(context, declaration.getSourceFile()).get(declaration) ?? [];
@@ -406,11 +409,14 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     const contents = contentsOf(literal, key);
     return contents && allOwners(question, contents);
   }
+  // `for (const group of Object.values(styles))`
+  if (key === undefined && isListOf(context, variable, "values")) return ownersInside(question, variable.arguments[0]!, at);
   if (!ts.isIdentifier(variable)) return undefined;
   const declaration = symbolOf(checker, variable)?.valueDeclaration;
   // The prototype of a function that is passed belongs to it, and so to whoever has the function.
   if (key === "prototype" && declaration && ts.isParameter(declaration) && isWithin(declaration, run) && givesNewPrototypes(context, true) && (declaration.parent === run || getsOwnFunctions(context, declaration))) return owners(question, variable);
   if (!declaration || !isWithin(declaration, run)) return undefined;
+  if (ts.isParameter(declaration) && typeof key === "object" && isIndex(checker, key) && getsNewObjects(context, declaration)) return CREATED;
 
   const name = typeof key === "string" ? key : undefined;
   if (name === "prototype") {
@@ -457,12 +463,32 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     }
     for (const write of written) {
       if (write.name !== undefined && name !== undefined && write.name !== name) continue;
+      if (write.isNewFunction) continue;
       if (!write.value) return undefined;
       if (!isPrimitive(checker, write.value)) values.push(write.value);
     }
   }
   if (values.length === 0) return isPrototype || isNewRecord ? CREATED : undefined;
   return allOwners(question, values);
+};
+
+/** `Object.entries(object)` or `Object.values(object)` */
+const isListOf = (context: Context, node: ts.Node, name: "entries" | "values"): node is ts.CallExpression => {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1 || ts.isSpreadElement(node.arguments[0]!) || isIndirect(node)) return false;
+  const callee = directCallee(context, node);
+  return callee !== undefined && builtinIn(context, node, callee)?.name === `ObjectConstructor.${name}`;
+};
+
+/** The object of which this is one of the values, in a loop over its entries. */
+const objectOfEntry = (context: Context, element: ts.BindingElement): ts.Expression | undefined => {
+  const pattern = element.parent;
+  const variable = pattern.parent;
+  if (!ts.isArrayBindingPattern(pattern) || pattern.elements[1] !== element || element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name)) return undefined;
+  if (!ts.isVariableDeclaration(variable) || !ts.isForOfStatement(variable.parent.parent)) return undefined;
+  const list = unwrap(variable.parent.parent.expression);
+  if (!isListOf(context, list, "entries") || (assignmentsIn(context, element.getSourceFile()).get(element) ?? []).length > 0) return undefined;
+  // `var` could declare it twice.
+  return symbolOf(context.checker, element.name)?.declarations?.length === 1 ? list.arguments[0] : undefined;
 };
 
 /**
@@ -571,7 +597,7 @@ export const givesNewPrototypes = (context: Context, byAnyName = false): boolean
   const isOther = (node: ts.Node): boolean => {
     // `{ prototype: ... }`, or `"prototype"` as the name of what is set.
     if (ts.isObjectLiteralElement(node) && node.name && /^["']?prototype["']?$/.test(node.name.getText())) return true;
-    if (ts.isStringLiteralLike(node) && node.text === "prototype" && !isCompared(node)) return true;
+    if (ts.isStringLiteralLike(node) && node.text === "prototype" && !isCompared(node) && !isLocked(node)) return true;
     return assignmentTargets(node).map(unwrap).some((target) => {
       if (!ts.isPropertyAccessExpression(target) || target.name.text !== "prototype" || (!byAnyName && isFunctionName(unwrap(target.expression)))) return false;
       if (!ts.isBinaryExpression(node) || unwrap(node.left) !== target) return !ts.isDeleteExpression(node);
@@ -584,6 +610,12 @@ export const givesNewPrototypes = (context: Context, byAnyName = false): boolean
   isNew = !program.getSourceFiles().some((file) => !file.isDeclarationFile && visit(file));
   known.set(program, isNew);
   return isNew;
+};
+
+/** Whether this is in `Object.defineProperty(Box, "prototype", { writable: false })`, which leaves the prototype as it is. */
+const isLocked = ({ parent }: ts.StringLiteralLike): boolean => {
+  const description = ts.isCallExpression(parent) && /\.defineProperty$/.test(parent.expression.getText()) ? parent.arguments[2] : undefined;
+  return description !== undefined && ts.isObjectLiteralExpression(description) && description.properties.every(({ name }) => name && ts.isIdentifier(name) && /^(writable|enumerable|configurable)$/.test(name.text));
 };
 
 /** Whether this is `Box.prototype`, or a variable for it, and `Box` still has the prototype that it was created with. */
@@ -685,27 +717,80 @@ const keysPassedTo = (context: Context, parameter: ts.ParameterDeclaration): rea
   return [...keys];
 };
 
-/** What every call passes for a parameter, if the function is only called and exported. */
-const argumentsFor = (context: Context, parameter: ts.ParameterDeclaration): (ts.Expression | "none")[] | undefined => {
+/**
+ * Whether every call passes a new list of new objects, as in
+ * `createClass(Box, [{ key: "size", get }])`. Nothing else has those objects.
+ */
+const getsNewObjects = (context: Context, parameter: ts.ParameterDeclaration, seen: readonly ts.Node[] = []): boolean => {
+  if (seen.includes(parameter)) return true;
+  const isNew = (value: ts.Expression): boolean => {
+    const node = unwrap(value);
+    if (ts.isArrayLiteralExpression(node)) return node.elements.every((element) => ts.isObjectLiteralExpression(unwrap(element)));
+    if (isPrimitive(context.checker, node)) return true;
+    const declaration = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+    return declaration !== undefined && ts.isParameter(declaration) && getsNewObjects(context, declaration, [...seen, parameter]);
+  };
+  // Another module could pass something else, and this function could put something else in the list.
+  return isOnlyListed(context, parameter) && argumentsFor(context, parameter, false)?.every((argument) => argument === "none" || isNew(argument)) === true;
+};
+
+const isIndex = (checker: ts.TypeChecker, key: ts.Expression): boolean => (checker.getTypeAtLocation(key).flags & ts.TypeFlags.NumberLike) !== 0;
+
+/** Whether something else is put in this place, also by `[list[0]] = pair` or `delete`. */
+const isReplaced = (place: ts.Expression): boolean => ts.findAncestor(place, (node) => assignmentTargets(node).some((target) => unwrap(target) === place)) !== undefined;
+
+/** Whether a function only reads the items of a list, or passes it on to one that does. */
+const isOnlyListed = (context: Context, parameter: ts.ParameterDeclaration, seen: readonly ts.Node[] = []): boolean => {
+  if (seen.includes(parameter)) return true;
+  return referencesTo(context, parameter).every((reference) => {
+    const { parent } = reference;
+    if (reference === parameter.name) return true;
+    if (ts.isPropertyAccessExpression(parent)) return parent.expression === reference && parent.name.text === "length" && !isReplaced(parent);
+    if (ts.isElementAccessExpression(parent)) return parent.expression === reference && isIndex(context.checker, parent.argumentExpression) && !isReplaced(parent);
+    if (ts.isIfStatement(parent)) return true;
+    if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === reference;
+    if (!ts.isCallExpression(parent) || !parent.arguments.includes(reference) || parent.arguments.some(ts.isSpreadElement)) return false;
+    const called = directCallee(context, parent);
+    const to = called && bodyOf(called) && !usesArguments(called) ? called.parameters[parent.arguments.indexOf(reference)] : undefined;
+    return to !== undefined && ts.isIdentifier(to.name) && !to.dotDotDotToken && isOnlyListed(context.contextOf(to.getSourceFile()), to, [...seen, parameter]);
+  });
+};
+
+/** What every call passes for a parameter, if the function is only called and, unless that matters, exported. */
+const argumentsFor = (context: Context, parameter: ts.ParameterDeclaration, mayBeExported = true): (ts.Expression | "none")[] | undefined => {
   const { parent: declaration } = parameter;
   if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || usesArguments(declaration)) return undefined;
   if ((assignmentsIn(context, parameter.getSourceFile()).get(parameter) ?? []).length > 0) return undefined;
-  const owner = ts.isFunctionDeclaration(declaration) ? declaration : isFunctionLiteral(declaration) && ts.isVariableDeclaration(declaration.parent) ? declaration.parent : undefined;
+  const owner = ts.isFunctionDeclaration(declaration) ? declaration : isFunctionLiteral(declaration) ? variableOf(declaration) : undefined;
   if (!owner?.name || !ts.isIdentifier(owner.name)) return undefined;
   const { name } = owner;
   if (ts.isVariableDeclaration(owner) && !keepsInitialValue(context.checker, owner)) return undefined;
   if ((assignmentsIn(context, owner.getSourceFile()).get(owner) ?? []).length > 0) return undefined;
+  if (!mayBeExported && ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Export) return undefined;
   const index = declaration.parameters.indexOf(parameter);
   const passed: (ts.Expression | "none")[] = [];
   for (const reference of referencesTo(context, owner)) {
     if (reference === name) continue;
     const { parent } = reference;
     // Who imports it calls it in another run, which does not own the object.
-    if (ts.isExportSpecifier(parent) || ts.isExportAssignment(parent)) continue;
+    if (mayBeExported && (ts.isExportSpecifier(parent) || ts.isExportAssignment(parent))) continue;
     if (!ts.isCallExpression(parent) || parent.expression !== reference || parent.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return undefined;
     passed.push(parent.arguments[index] ?? "none");
   }
   return passed;
+};
+
+/** `f` in `var f = function () { ... }`, also if another function gives it: `var f = (function () { return function () { ... }; })()`. */
+const variableOf = (literal: ts.ArrowFunction | ts.FunctionExpression): ts.VariableDeclaration | undefined => {
+  let value: ts.Expression = literal;
+  if (ts.isReturnStatement(literal.parent)) {
+    const maker = ts.findAncestor(literal.parent, ts.isFunctionLike);
+    const call = maker && !isDeferred(maker) && returnedBy(maker).length === 1 ? callInPlace(maker) : undefined;
+    if (!call) return undefined;
+    value = call;
+  }
+  while (ts.isParenthesizedExpression(value.parent)) value = value.parent;
+  return ts.isVariableDeclaration(value.parent) ? value.parent : undefined;
 };
 
 /** Whether every call passes a function or class that comes with a prototype of its own. */
@@ -824,6 +909,8 @@ export interface Write {
   name?: string;
   /** Undefined if that is not clear. */
   value?: ts.Expression;
+  /** Whether the value is a method that is written in place. */
+  isNewFunction?: boolean;
 }
 
 /** Whether destructuring assigns to an expression, as in `[box.item] = [other]`. */
@@ -891,11 +978,18 @@ export const writtenBy = (context: Context, reference: ts.Identifier): Write[] |
     if (!builtin || builtin.described || isIndirect(parent) || /^Reflect\./.test(builtin.name)) return "unknown";
     const index = parent.arguments.indexOf(node);
     const isAtOneOf = (places: readonly Place[] = []): boolean => isAt(builtin, index, places);
-    if (isAtOneOf(builtin.mutates) && builtin.stores) {
-      const [, property] = parent.arguments;
-      return builtin.name === "ObjectConstructor.defineProperty" && property && ts.isStringLiteralLike(property) ? [{ name: property.text }] : [{}];
+    // `const same = Object.defineProperty(object, ...)` is another name for the object.
+    const isKept = builtin.returns === index && !ts.isExpressionStatement(parent.parent);
+    if (isAtOneOf(builtin.mutates) && builtin.stores && !isKept) {
+      const [, property, description] = parent.arguments;
+      if (builtin.name === "ObjectConstructor.defineProperties" && property) return describedProperties(property) ?? [{}];
+      if (builtin.name !== "ObjectConstructor.defineProperty" || !property) return [{}];
+      const value = description && describedValue(description);
+      return [{ ...(ts.isStringLiteralLike(property) && { name: property.text }), ...value }];
     }
-    if (builtin.returns === index && !ts.isExpressionStatement(parent.parent)) return "unknown";
+    if (isKept) return "unknown";
+    // The list has what is inside the object, not the object itself.
+    if (/^ObjectConstructor\.(entries|values)$/.test(builtin.name)) return "nothing";
     // `new Map(list)` takes what is in the list, but `[].concat(list)` and `lists.push(list)` can keep the list.
     const isTakenApart = isAtOneOf(builtin.implicit?.iterate) || isAtOneOf(builtin.implicit?.getters);
     if (!isTakenApart && (isAtOneOf(builtin.stores) || isAtOneOf(builtin.shares))) return "unknown";
@@ -919,6 +1013,33 @@ export const writtenBy = (context: Context, reference: ts.Identifier): Write[] |
     ts.isForOfStatement(parent) ||
     ts.isForInStatement(parent);
   return isHarmless ? "nothing" : "unknown";
+};
+
+/** The value in `{ value: list, enumerable: false }`, which describes a property. */
+const describedValue = (description: ts.Expression): Pick<Write, "value" | "isNewFunction"> | undefined => {
+  const object = unwrap(description);
+  if (!ts.isObjectLiteralExpression(object)) return undefined;
+  let value: Pick<Write, "value" | "isNewFunction"> | undefined;
+  for (const property of object.properties) {
+    if (!property.name || !ts.isIdentifier(property.name) || !/^(value|writable|enumerable|configurable)$/.test(property.name.text)) return undefined;
+    if (ts.isMethodDeclaration(property)) value = { isNewFunction: true };
+    else if (!ts.isPropertyAssignment(property)) return undefined;
+    else if (property.name.text === "value") value = { value: property.initializer };
+  }
+  return value;
+};
+
+/** The same for `{ items: { value: list }, size: { value: 1 } }`. */
+const describedProperties = (descriptions: ts.Expression): Write[] | undefined => {
+  const object = unwrap(descriptions);
+  if (!ts.isObjectLiteralExpression(object)) return undefined;
+  const writes: Write[] = [];
+  for (const property of object.properties) {
+    const value = ts.isPropertyAssignment(property) ? describedValue(property.initializer) : undefined;
+    if (!property.name || ts.isComputedPropertyName(property.name) || !value) return undefined;
+    writes.push({ name: property.name.text, ...value });
+  }
+  return writes;
 };
 
 /** Whether a callback gets the list itself too, as in `list.map((item, index, list) => ...)`. */

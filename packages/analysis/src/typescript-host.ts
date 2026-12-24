@@ -18,6 +18,7 @@ import {
   isCallable,
   isGlobalGetter,
   isRunInPlace,
+  insideCalled,
   keepsArguments,
   laterValue,
   nameOf,
@@ -251,10 +252,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
     purityOfCall: limited((call: Call) => {
       const callee = calleeOf(context, call);
-      const passed = passedBy(context, call, callee).flatMap(({ argument, isCalled, isInsideCalled, methods }) => [
-        ...methods.map(({ target }) => target),
-        ...(isCalled ? functionsOf(context, argument) : []),
-        ...(isInsideCalled ? functionsInside(context, argument) : []),
+      const passed = passedBy(context, call, callee).flatMap((passed) => [
+        ...passed.methods.map(({ target }) => target),
+        ...(passed.isCalled ? functionsOf(context, passed.argument) : []),
+        ...insideCalled(context, passed),
       ]);
       const given = givenToCallbacks(context, call, callee).flatMap(({ targets, by }) => (by === "callback" ? targets : []));
       return purityOf([
@@ -765,12 +766,13 @@ const factsOf = (
       if (!isLater) {
         for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);
       }
-      for (const { argument, isCalled, isInsideCalled, methods } of isLater ? [] : passedBy(context, node, value)) {
+      for (const passed of isLater ? [] : passedBy(context, node, value)) {
+        const { argument, isCalled, methods } = passed;
         for (const { target, object } of methods) {
           const mayChange = object !== undefined && isChangeable(object);
           addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
         }
-        if (isInsideCalled) for (const target of functionsInside(context, argument)) addTarget(target, argument, {}, asCallback);
+        for (const target of insideCalled(context, passed)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
         const literal = unwrap(argument);
         if (isFunctionLiteral(literal)) visitFunction(literal);
@@ -779,6 +781,8 @@ const factsOf = (
     }
     if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node.expression);
     if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node);
+    // Every name in it can be a property of the object, with a getter.
+    if (ts.isWithStatement(node)) addEffect("unknown", node.expression);
     addImplicitCalls(node);
     if (isHiddenApart) addTriggers(triggersIn(context, node), node);
     for (const target of assignmentTargets(node)) {

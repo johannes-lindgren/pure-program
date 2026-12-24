@@ -38,6 +38,7 @@ tester.run("require-pure", requirePure, {
     valid("recursion", `const f = (n: number): number => n < 1 ? 0 : f(n - 1); computed(() => f(3));`),
     valid("passing on a parameter with the tag", `const g = (/** @pure */ f: () => number) => computed(f);`),
     valid("calling a parameter with the tag", `const g = (/** @pure */ f: () => number) => computed(() => f());`),
+    valid("using data of a parameter", `const g = (n: number, list: number[]) => computed(() => list.map((item) => item + n).length);`),
     valid("Map and Set", `const m = new Map([[1, 2]]); const s = new Set([1]); computed(() => m.get(1) ?? [...s.values()].length + (s.has(1) ? 1 : 0));`),
     valid("JSON", `computed(() => JSON.stringify({ a: [1] }) + String(JSON.parse("1")));`),
     valid("dates with a given time", `computed(() => new Date(0).getTime() + new Date(2020, 1).getFullYear() + Date.UTC(2020));`),
@@ -64,6 +65,13 @@ tester.run("require-pure", requirePure, {
     invalid("argument by property", `const o = { log() { console.log(1); } }; computed(o.log);`),
     invalid("annotated constant", `/** @pure */ const f: () => void = () => console.log(1);`),
     invalid("optional parameter", `declare function g(/** @pure */ f?: () => void): void; g(log);`),
+    invalid("closure that calls a parameter", `const g = (f: () => number) => computed(() => f()); g(log);`, "unknown"),
+    invalid("closure that calls a parameter further out", `const g = (f: () => number) => () => computed(() => f());`, "unknown"),
+    invalid("closure that calls a parameter in another closure", `const g = (f: () => number) => computed(() => [1].map(() => f()));`, "unknown"),
+    invalid("named closure that calls a parameter", `const g = (f: () => number) => { const h = () => f(); return computed(h); };`, "unknown"),
+    invalid("closure that passes on a parameter", `const g = (f: () => number) => computed(() => [1].map(f));`, "unknown"),
+    invalid("closure that calls a part of a parameter", `const g = ({ f }: { f: () => number }) => computed(() => f());`, "unknown"),
+    invalid("closure that calls a method of a parameter", `const g = (o: { f(): number }) => computed(() => o.f());`, "unknown"),
 
     // What is impure
     invalid("reading a variable that changes", `const bump = () => { count++; }; computed(() => count);`),

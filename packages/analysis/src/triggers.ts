@@ -7,7 +7,7 @@ import ts from "typescript";
 import { objectsAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive } from "./ownership.js";
-import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, type Call } from "./syntax.js";
+import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call } from "./syntax.js";
 
 /** Stands for all hidden functions, where it is not known what runs. */
 export const ANY = "*";
@@ -21,7 +21,8 @@ const ANY_ACCESSOR = [ANY_GETTER, setterOf(ANY)];
 
 const words = (text: string): readonly string[] => text.split(" ");
 
-const CONVERT = words("toString valueOf @toPrimitive");
+/** Without a `toString` of its own, the tag of an object is read. */
+const CONVERT = [...words("toString valueOf @toPrimitive"), getterOf("@toStringTag")];
 /** Of each step, `value` and `done` are read. */
 const ITERATE = [...words("@iterator @asyncIterator next return throw"), getterOf("value"), getterOf("done")];
 const AWAIT = ["then"];
@@ -69,7 +70,7 @@ export const hiddenNameOf = (checker: ts.TypeChecker, name: ts.Node): string | u
   return symbolNameOf(checker, node);
 };
 
-const symbolNameOf = (checker: ts.TypeChecker, node: ts.Expression): string | undefined => {
+export const symbolNameOf = (checker: ts.TypeChecker, node: ts.Expression): string | undefined => {
   const type = checker.getTypeAtLocation(node);
   return type.flags & ts.TypeFlags.UniqueESSymbol ? /^__@(\w+)@/.exec(String((type as ts.UniqueESSymbolType).escapedName))?.[1]?.replace(/^/, "@") : undefined;
 };
@@ -114,7 +115,13 @@ export const triggersIn = (context: Context, node: ts.Node): readonly string[] =
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return node.operator === ts.SyntaxKind.ExclamationToken ? [] : converts(node.operand);
   if (ts.isBinaryExpression(node)) return operatorIn(context, node, converts);
   if (ts.isBindingElement(node)) return bindingIn(context, node);
-  if (ts.isForOfStatement(node) || ts.isSpreadElement(node)) return [...(isList(context, node.expression) ? [] : ITERATE), ...(ts.isForOfStatement(node) && node.awaitModifier ? AWAIT : [])];
+  if (ts.isSpreadElement(node)) return isList(context, node.expression) ? [] : ITERATE;
+  // `for ({ size } of boxes)`
+  if (ts.isForInStatement(node)) return ts.isVariableDeclarationList(node.initializer) ? [] : patternIn(node.initializer);
+  if (ts.isForOfStatement(node)) {
+    const pattern = ts.isVariableDeclarationList(node.initializer) ? [] : patternIn(node.initializer);
+    return [...pattern, ...(isList(context, node.expression) ? [] : ITERATE), ...(node.awaitModifier ? AWAIT : [])];
+  }
   // `{ ...object }` reads each getter.
   if (ts.isSpreadAssignment(node) || ts.isJsxSpreadAttribute(node)) return isPlain(context, node.expression) ? [] : [ANY_GETTER];
   if (ts.isAwaitExpression(node)) return isPlain(context, node.expression) ? [] : AWAIT;
@@ -123,6 +130,12 @@ export const triggersIn = (context: Context, node: ts.Node): readonly string[] =
   if (ts.isArrayBindingPattern(node)) return ITERATE;
   // `class A extends B` reads `B.prototype`, which `isFollowed` leaves out.
   return [];
+};
+
+/** `({ size } = box)` and `[first] = list` */
+const patternIn = (assigned: ts.Expression): readonly string[] => {
+  const target = unwrap(assigned);
+  return ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target) ? [...ANY_ACCESSOR, ...ITERATE] : [];
 };
 
 /** An async function waits for what it returns. */
@@ -137,11 +150,7 @@ const operatorIn = (context: Context, node: ts.BinaryExpression, converts: (...v
   if ([SyntaxKind.EqualsEqualsToken, SyntaxKind.ExclamationEqualsToken].includes(kind)) {
     return isEmpty(node.left) || isEmpty(node.right) ? [] : converts(node.left, node.right);
   }
-  if (kind === SyntaxKind.EqualsToken) {
-    // `({ size } = box)` and `[first] = list`
-    const target = unwrap(node.left);
-    return ts.isObjectLiteralExpression(target) || ts.isArrayLiteralExpression(target) ? [...ANY_ACCESSOR, ...ITERATE] : [];
-  }
+  if (kind === SyntaxKind.EqualsToken) return patternIn(node.left);
   const isOther = [SyntaxKind.EqualsEqualsEqualsToken, SyntaxKind.ExclamationEqualsEqualsToken, SyntaxKind.AmpersandAmpersandToken, SyntaxKind.BarBarToken, SyntaxKind.QuestionQuestionToken, SyntaxKind.CommaToken, SyntaxKind.AmpersandAmpersandEqualsToken, SyntaxKind.BarBarEqualsToken, SyntaxKind.QuestionQuestionEqualsToken].includes(kind);
   return isOther ? [] : converts(node.left, node.right);
 };
@@ -171,6 +180,10 @@ const readIn = (context: Context, node: ts.PropertyAccessExpression | ts.Element
 };
 /** What one of the functions of JavaScript itself runs in a call. */
 export const triggersOfBuiltin = (context: Context, builtin: Builtin, call: Call): readonly string[] => {
+  // The getter that it gives can get another name.
+  if (/\.getOwnPropertyDescriptors?$/.test(builtin.name)) return ANY_ACCESSOR;
+  // It also reads the getters of what is deeper inside.
+  if (builtin.name === "structuredClone" && !argumentsOf(call).every((argument) => isPlain(context, argument))) return ANY_ACCESSOR;
   const found = Object.entries(builtin.implicit ?? {}).flatMap(([kind, places]): readonly string[] => {
     const objects = objectsAt(call, places, builtin.rest);
     // What it reads of a description of a property has fixed names.

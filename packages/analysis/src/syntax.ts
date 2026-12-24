@@ -80,17 +80,34 @@ export const keepsInitialValue = (checker: ts.TypeChecker, declaration: ts.Varia
   return !isGlobal && !assignedVariables(checker, file).has(declaration);
 };
 
-const assignedVariablesOf = new WeakMap<ts.SourceFile, Set<ts.Node>>();
+/**
+ * Whether a variable holds the value from its declaration whenever it can be
+ * called: `defineProperty = null`, after a test in which it failed, leaves
+ * nothing to call.
+ */
+export const keepsFunction = (checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean => {
+  if (keepsInitialValue(checker, declaration)) return true;
+  const { declarations = [] } = checker.getSymbolAtLocation(declaration.name) ?? {};
+  const file = declaration.getSourceFile();
+  // Outside of a function, other scripts could assign to it.
+  if (declarations.length > 1 || (!ts.isExternalModule(file) && !isJavaScript(file))) return false;
+  return assignedVariables(checker, file).get(declaration) === "nothing to call";
+};
 
-const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Set<ts.Node> => {
+const assignedVariablesOf = new WeakMap<ts.SourceFile, Map<ts.Node, "nothing to call" | "anything">>();
+
+const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts.Node, "nothing to call" | "anything"> => {
   let assigned = assignedVariablesOf.get(file);
   if (!assigned) {
-    assigned = new Set();
+    assigned = new Map();
     const visit = (node: ts.Node): void => {
       for (const target of assignmentTargets(node)) {
         const name = unwrap(target);
         const declaration = ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined;
-        if (declaration) assigned!.add(declaration);
+        if (!declaration) continue;
+        const value = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && unwrap(node.left) === name ? unwrap(node.right) : undefined;
+        const isNothing = value !== undefined && (isEmpty(value) || value.kind === ts.SyntaxKind.FalseKeyword) && assigned!.get(declaration) !== "anything";
+        assigned!.set(declaration, isNothing ? "nothing to call" : "anything");
       }
       ts.forEachChild(node, visit);
     };

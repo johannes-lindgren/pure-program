@@ -36,7 +36,7 @@ export interface Builtin {
 const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>));
 
 /** What browsers and Node.js add to JavaScript. Both declare some of these. */
-const PLATFORM: Record<string, Omit<Builtin, "name">> = {
+const LISTED: Record<string, Omit<Builtin, "name">> = {
   ...Object.fromEntries(
     [
       ...["Performance.now", "Storage.clear", "Storage.getItem", "Storage.removeItem", "Storage.setItem"],
@@ -55,6 +55,11 @@ const PLATFORM: Record<string, Omit<Builtin, "name">> = {
   fetch: { effects: ["sideEffect"], throws: "when there is no connection, as a promise that is rejected" },
   structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
 };
+
+/** They can turn what they get into text, and read its properties. */
+const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };
+
+const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) => [name, { ...entry, ...READS_ARGUMENTS }]));
 
 /** `Window` and every kind of element have these. */
 const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
@@ -151,6 +156,8 @@ export const isAt = ({ rest }: Pick<Builtin, "rest">, index: number, places: rea
 export const isCallbackAt = (builtin: Builtin, call: Call, argument: ts.Expression): boolean => {
   const args = argumentsOf(call);
   const index = args.indexOf(argument);
+  // `bind.call(f, object)` only makes another function.
+  if (isIndirect(call) && /^\w*Function\.bind$/.test(builtin.name)) return false;
   if (isIndirect(call) || args.slice(0, index + 1).some(ts.isSpreadElement)) return true;
   return isAt(builtin, index, [...(builtin.calls ?? []), ...(builtin.later ?? [])]);
 };

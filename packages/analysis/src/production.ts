@@ -1,7 +1,7 @@
 /** Leaves out the code of a package that never runs, as bundlers do. */
 import { dirname } from "node:path";
 import ts from "typescript";
-import { isPropertyOrElement, unwrap } from "./syntax.js";
+import { assignmentTargets, isPropertyOrElement, unwrap } from "./syntax.js";
 
 interface Edit {
   start: number;
@@ -24,9 +24,9 @@ export const withoutDeadCode = (file: ts.SourceFile, options: ts.ScriptTarget | 
   // Code that sets it itself is left as it is.
   const isProduction = productionOnly && file.text.includes("NODE_ENV") && !/\bprocess\.env(?:\.NODE_ENV)?\s*=(?!=)/.test(file.text);
   const isUniversal = /\b(?:typeof exports|typeof require|module|define)\b/.test(file.text) && isCommonJs(file);
-  if (!isProduction && !isUniversal) return file;
+  if (!isProduction && !isUniversal && !ASKS_FOR_STANDARD.test(file.text)) return file;
   const source = ts.createSourceFile(file.fileName, file.text, options, true);
-  const variables: Facts = { declarations: variablesIn(source), isProduction, isCommonJs: isUniversal };
+  const variables: Facts = { declarations: variablesIn(source), assigned: assignedIn(source), isProduction, isCommonJs: isUniversal };
 
   const edits: Edit[] = [];
   const replace = (start: number, end: number, text = ""): void => {
@@ -127,6 +127,8 @@ type Variables = ReadonlyMap<string, readonly ts.Node[]>;
 
 interface Facts {
   declarations: Variables;
+  /** Everything that is assigned to, by its name or that of the property. */
+  assigned: ReadonlyMap<string, readonly ts.Expression[]>;
   isProduction: boolean;
   isCommonJs: boolean;
 }
@@ -153,6 +155,22 @@ const variablesIn = (source: ts.SourceFile): Variables => {
   return found;
 };
 
+const assignedIn = (source: ts.SourceFile): Facts["assigned"] => {
+  const found = new Map<string, ts.Expression[]>();
+  const visit = (node: ts.Node): void => {
+    for (const target of assignmentTargets(node).map(unwrap)) {
+      const name = ts.isIdentifier(target) ? target.text : nameOfProperty(target);
+      if (name !== undefined) found.set(name, [...(found.get(name) ?? []), target]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+};
+
+/** Whether something is assigned to a variable with this name. */
+const isAssigned = ({ assigned }: Facts, name: string): boolean => assigned.get(name)?.some(ts.isIdentifier) === true;
+
 const isImportOfProcess = (node: ts.Node): boolean => {
   const from = ts.findAncestor(node, ts.isImportDeclaration)?.moduleSpecifier;
   return from !== undefined && ts.isStringLiteral(from) && /^(node:)?process$/.test(from.text);
@@ -164,21 +182,41 @@ const isLogical = (node: ts.BinaryExpression): boolean =>
 /** What `typeof` gives for the names that module systems have. */
 const TYPES_IN_COMMON_JS: ReadonlyMap<string, string> = new Map([["exports", "object"], ["module", "object"], ["require", "function"], ["define", "undefined"]]);
 
+/** What `typeof` gives for what every browser has had since 2020, so that a replacement for it is never used. */
+const STANDARD: ReadonlyMap<string, string> = new Map([
+  ...["globalThis", "Reflect", "Math", "JSON", "Intl"].map((name) => [name, "object"] as const),
+  ...["Object", "Function", "Array", "String", "Number", "Boolean", "Symbol", "BigInt", "Date", "RegExp", "Error", "Promise", "Proxy", "Map", "Set", "WeakMap", "WeakSet"].map((name) => [name, "function"] as const),
+  ...["ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"].map((name) => [name, "function"] as const),
+]);
+
+const ASKS_FOR_STANDARD = new RegExp(`\\btypeof (?:${[...STANDARD.keys()].join("|")})\\b`);
+
+/** Whether the file assigns something else than a function to a name. */
+const mayTakeAway = ({ assigned }: Facts, name: string): boolean =>
+  (assigned.get(name) ?? []).some((target) => {
+    const { parent } = target;
+    return !(ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isFunctionLike(unwrap(parent.right)));
+  });
+
 /** The value of an expression with `process.env.NODE_ENV` in it. If more is in it, only whether it counts as true. */
 const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.Node[] = []): Known | undefined => {
   const node = unwrap(expression);
   const inside = (node: ts.Expression): Known | undefined => valueOf(variables, node, seen);
   if (variables.isProduction && isNodeEnv(variables, node)) return { value: "production", isOnly: true };
-  if (ts.isTypeOfExpression(node) && variables.isCommonJs) {
+  if (ts.isTypeOfExpression(node)) {
     const name = unwrap(node.expression);
-    if (!ts.isIdentifier(name) || !isFree(variables, name)) return undefined;
+    const standard = ts.isIdentifier(name) && isFree(variables, name) && !mayTakeAway(variables, name.text) ? STANDARD.get(name.text) : undefined;
+    if (standard) return { value: standard, isOnly: true };
+    if (!variables.isCommonJs) return undefined;
+    if (isModuleExports(variables, name)) return { value: "object", isOnly: true };
+    if (!ts.isIdentifier(name) || !isFree(variables, name) || isAssigned(variables, name.text)) return undefined;
     // Only a page with a loader of AMD modules has `define`, and those are not in a bundle.
     const type = TYPES_IN_COMMON_JS.get(name.text);
     return type === undefined ? undefined : { value: type, isOnly: true };
   }
   if (variables.isCommonJs && isModuleExports(variables, node)) return { value: {}, isOnly: true };
   if (variables.isCommonJs && ts.isIdentifier(node) && /^(exports|module)$/.test(node.text)) {
-    return isFree(variables, node) && !new RegExp(`\\b${node.text}\\s*=(?!=)`).test(node.getSourceFile().text.replaceAll(/\bmodule\.exports\s*=/g, "")) ? { value: {}, isOnly: true } : undefined;
+    return isFree(variables, node) && !isAssigned(variables, node.text) ? { value: {}, isOnly: true } : undefined;
   }
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
     const operand = inside(node.operand);
@@ -195,6 +233,8 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
     const isEqual = /^[!=]==?$/.exec(node.operatorToken.getText())?.[0].startsWith("=");
     if (isEqual === undefined) return undefined;
     const [left, right] = [node.left, node.right].map((side) => (ts.isStringLiteralLike(unwrap(side)) ? { value: (unwrap(side) as ts.StringLiteralLike).text, isOnly: true } : inside(side)));
+    // `exports` and `module.exports` are the same object, but another one than `module`.
+    if (typeof left?.value === "object" && typeof right?.value === "object") return undefined;
     return left?.isOnly && right?.isOnly ? { value: (left.value === right.value) === isEqual, isOnly: true } : undefined;
   }
   if (!ts.isIdentifier(node)) return undefined;
@@ -205,16 +245,31 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
   if (!known?.isOnly) return undefined;
   // Before it is set, a `var` is undefined, which counts as false too.
   const isConst = (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0;
-  const isAssigned = !isConst && new RegExp(`\\b${node.text}\\s*=(?!=)`, "g").exec(declaration.getSourceFile().text.replace(declaration.getText(), "")) !== null;
-  return isConst || (!known.value && !isAssigned) ? known : undefined;
+  return isConst || (!known.value && !isAssigned(variables, node.text)) ? known : undefined;
 };
 
 /** `module.exports` is an object, until something else is assigned to it. */
 const isModuleExports = (facts: Facts, node: ts.Expression): boolean => {
   if (nameOfProperty(node) !== "exports") return false;
   const module = unwrap((node as ts.PropertyAccessExpression).expression);
-  const isFirst = !/\bmodule\s*\.\s*exports\s*=(?!=)/.test(node.getSourceFile().text.slice(0, node.getStart()));
-  return ts.isIdentifier(module) && module.text === "module" && isFree(facts, module) && isFirst;
+  if (!ts.isIdentifier(module) || module.text !== "module" || !isFree(facts, module) || isAssigned(facts, "module")) return false;
+  return (facts.assigned.get("exports") ?? []).every((target) => ts.isIdentifier(target) || isBefore(node, target));
+};
+
+/** Whether one place in the code always runs before another. */
+const isBefore = (first: ts.Node, second: ts.Node): boolean => {
+  if (first.getStart() >= second.getStart()) return false;
+  // The second one can run in an earlier round of a loop, or before a call of this function.
+  return ts.findAncestor(first, (node) => ts.isIterationStatement(node, false) || (ts.isFunctionLike(node) && !isCalledInPlace(node))) === undefined;
+};
+
+/** `(function () { ... })()`, which runs once, if what is around it does. */
+const isCalledInPlace = (node: ts.Node): boolean => {
+  let outer = node;
+  while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
+  if (ts.isPropertyAccessExpression(outer.parent) && outer.parent.name.text === "call") outer = outer.parent;
+  const isOnce = ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && node.name === undefined && !node.asteriskToken);
+  return isOnce && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) && ts.isCallExpression(outer.parent) && outer.parent.expression === outer;
 };
 
 const isNodeEnv = (facts: Facts, node: ts.Expression): boolean => {

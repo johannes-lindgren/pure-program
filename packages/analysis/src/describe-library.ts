@@ -1,5 +1,6 @@
 /** Works out what goes into an effect file: what each function that a module exports does. */
 import { createAnalyzer, type Effect } from "@pure-program/core";
+import { dirname } from "node:path";
 import ts from "typescript";
 import { builtinOf, effectsIn, type Place } from "./builtins.js";
 import { calleeOf, calls, changes, evaluate, isFunctionType, isRewritten, keyOf, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
@@ -42,10 +43,19 @@ export const describeLibrary = (fileNames: readonly string[], timeLimit: number,
   return describeModules((code) => loadLibrary(fileNames, { options, target, maxDepth: Infinity, getSourceFile }, code), fileNames, { root: "" }, timeLimit);
 };
 
+const standardFiles = new Map<string, ts.SourceFile | undefined>();
+
+/** Reads the types of JavaScript itself only once, for whoever asks about many imports. */
+const readOnceIfStandard = (name: string, read: () => ts.SourceFile | undefined): ts.SourceFile | undefined => {
+  if (!/\/lib\.[\w.]+\.d\.ts$/.test(name) || dirname(name) !== dirname(ts.getDefaultLibFilePath({}))) return read();
+  if (!standardFiles.has(name)) standardFiles.set(name, read());
+  return standardFiles.get(name);
+};
+
 /** Only what importing a file does, which takes far less time. */
 export const describeImport = (fileName: string, timeLimit: number, target = DEFAULT_TARGET): EntryPoint["import"] => {
   const options = libraryOptions(target, { target: ts.ScriptTarget.ESNext });
-  const { program } = loadLibrary([fileName], { options, target, maxDepth: Infinity, getSourceFile: (_, read) => read() }, "");
+  const { program } = loadLibrary([fileName], { options, target, maxDepth: Infinity, getSourceFile: readOnceIfStandard }, "");
   const file = program.getSourceFile(fileName);
   if (!file) return isUnknown;
   const context = createContext(program, { root: "", maxDependencyDepth: Infinity });
