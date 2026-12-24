@@ -1,10 +1,10 @@
 /** Finds functions that run without a call in the code: getters, setters and conversions such as `toString`. */
 import ts from "typescript";
 import { builtinIn, objectsAt } from "./builtins.js";
-import { calleeOf, functionOfSymbol, isCallable, mayBeFunction, objectLiteralOf } from "./callees.js";
+import { accessorsInside, calleeOf, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
-import { ANY, getterOf, hiddenNameOf, setterOf } from "./triggers.js";
-import { argumentsOf, assignmentTargets, bodyOf, constantName, isEmpty, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
+import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
+import { argumentsOf, assignmentTargets, bodyOf, constantName, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
 
 export interface ImplicitCall {
   /** Undefined if it is not known which function runs. */
@@ -38,14 +38,15 @@ const HIDDEN_METHODS = /^(next|return|then|throw|toJSON|toLocaleString|toString|
  * getter, and `[object].join()` calls `toString`.
  */
 export const hiddenFunctionsIn = (context: Context, node: ts.Node): HiddenFunction[] =>
-  hiddenIn(context, node).filter(({ value }) => !value || ts.isFunctionLike(value) || mayBeCalled(context, value));
+  hiddenIn(context, node).filter(({ value, isAccessor }) => !value || isAccessor || ts.isFunctionLike(value) || mayBeCalled(context, value));
 
 /** Most values that are put in an object under a computed name are not functions. JavaScript does not tell for all of them. */
 const mayBeCalled = ({ checker }: Context, value: ts.Expression): boolean =>
   isJavaScript(value.getSourceFile()) ? isCallable(checker, value) : mayBeFunction(checker, value);
 
 const hiddenIn = (context: Context, node: ts.Node): HiddenFunction[] => {
-  if (ts.isObjectLiteralExpression(node)) return node.properties.flatMap((property) => hiddenFunctionOf(context, property));
+  if (ts.isObjectLiteralExpression(node)) return [...node.properties.flatMap((property) => hiddenFunctionOf(context, property)), ...namedInList(context, node)];
+  if (ts.isArrayLiteralExpression(node)) return namedInList(context, node);
   if (ts.isClassLike(node)) return node.members.filter((member) => isStatic(member)).flatMap((member) => hiddenFunctionOf(context, member));
   if (ts.isNewExpression(node)) {
     const proxied = trapsIn(context, node);
@@ -60,9 +61,72 @@ const hiddenIn = (context: Context, node: ts.Node): HiddenFunction[] => {
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
     const target = unwrap(node.left);
     const name = isPropertyOrElement(target) ? (ts.isPropertyAccessExpression(target) ? target.name : target.argumentExpression) : undefined;
+    if (name && isPropertyOrElement(target) && replacesExec(context, target.expression, name)) return [{ site: node.right, value: node.right, isAccessor: true, name: "exec" }];
     return name && isHiddenName(context, name) ? [{ site: node.right, value: node.right, name: hiddenNameOf(context.checker, name) ?? ANY }] : [];
   }
-  return descriptorsIn(context, node);
+  return [...descriptorsIn(context, node), ...namedInCall(context, node)];
+};
+
+/** Methods such as `test` and `replace` call the `exec` of a regular expression, also if that was replaced. */
+const replacesExec = ({ checker }: Context, object: ts.Expression, name: ts.Node): boolean =>
+  hiddenNameOf(checker, name) === "exec" && isRegExp(checker, checker.getTypeAtLocation(object));
+
+const isRegExp = (checker: ts.TypeChecker, type: ts.Type): boolean =>
+  (type.flags & ts.TypeFlags.Any) !== 0 || (type.isUnionOrIntersection() ? type.types.some((part) => isRegExp(checker, part)) : type.symbol?.name === "RegExp" || (type.isClassOrInterface() && checker.getBaseTypes(type).some((base) => isRegExp(checker, base))));
+
+/** The name if this stands for one that JavaScript calls by itself: `"toString"` or `Symbol.iterator`. */
+const hiddenNameIn = ({ checker }: Context, expression: ts.Expression): string | undefined => {
+  const node = unwrap(expression);
+  const name = constantName(checker, node) ?? symbolNameOf(checker, node);
+  return name !== undefined && (name.startsWith("@") || HIDDEN_METHODS.test(name)) ? name : undefined;
+};
+
+/** The function in `{ key: "toString", value: f }` or `["toString", f]`, which other code can make a method of. */
+const namedInList = (context: Context, list: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): HiddenFunction[] => {
+  const values = ts.isArrayLiteralExpression(list) ? list.elements : list.properties.flatMap((property) => (ts.isPropertyAssignment(property) ? [property.initializer] : ts.isShorthandPropertyAssignment(property) ? [property.name] : []));
+  const isMeant = ts.isArrayLiteralExpression(list) ? values.length === 2 : list.properties.some(({ name }) => name && ts.isIdentifier(name) && name.text === "key");
+  if (!isMeant) return [];
+  const methods = ts.isArrayLiteralExpression(list) ? [] : list.properties.filter(ts.isMethodDeclaration);
+  return values.flatMap((each) => hiddenNameIn(context, each) ?? []).flatMap((name) => [
+    ...values.filter((value) => mayBeCalled(context, value)).map((value) => ({ site: value, value, name })),
+    ...methods.map((value) => ({ site: value, value, name })),
+  ]);
+};
+
+/** The function in `put(object, "toString", f)` or `Object.defineProperty(object, "toString", { value: f })`. */
+const namedInCall = (context: Context, node: ts.Node): HiddenFunction[] => {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return [];
+  const names = node.arguments.flatMap((argument) => hiddenNameIn(context, argument) ?? []);
+  // `Object.assign(/a/, { exec })`
+  if (/\bassign$/.test(node.expression.getText()) && context.checker.getTypeAtLocation(node.arguments[0]!).symbol?.name === "RegExp") names.push("exec");
+  if (names.length === 0 || !calleeOf(context, node).targets.some((target) => target.kind === "function" && givesNames(context, target.declaration))) return [];
+  return node.arguments.flatMap((argument) => {
+    const targets = [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)].filter(({ kind }) => kind !== "unresolved");
+    return targets.length === 0 ? [] : names.map((name) => ({ site: argument, value: undefined, targets, isAccessor: true, name }));
+  });
+};
+
+const naming = new WeakMap<ts.SignatureDeclaration, boolean>();
+
+/** Whether a function can give an object a property with a name that it gets. */
+const givesNames = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  const known = naming.get(declaration);
+  if (known !== undefined) return known;
+  const body = bodyOf(declaration);
+  if (!body) return /^(ObjectConstructor\.(assign|defineProperty)|Reflect\.(defineProperty|set))$/.test(nameOf(context.checker, declaration));
+  // A function that calls itself is judged by what else it does.
+  naming.set(declaration, false);
+  const { checker } = context;
+  const visit = (node: ts.Node): boolean => {
+    const isNamed = assignmentTargets(node).map(unwrap).some((target) => ts.isElementAccessExpression(target) && constantName(checker, target.argumentExpression) === undefined);
+    if (isNamed) return true;
+    if (ts.isComputedPropertyName(node) && constantName(checker, node.expression) === undefined) return true;
+    if (ts.isCallExpression(node) && node.arguments.length > 1 && calleeOf(context, node).targets.some((target) => target.kind === "function" && givesNames(context.contextOf(target.declaration.getSourceFile()), target.declaration))) return true;
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  const answer = visit(body);
+  naming.set(declaration, answer);
+  return answer;
 };
 
 /** The functions in the handler of a proxy, which any use of the proxy can run. */
@@ -100,6 +164,10 @@ export interface HiddenFunction {
   site: ts.Node;
   /** The function, or an expression that stands for it. Undefined if that is not known. */
   value: ts.SignatureDeclaration | ts.Expression | undefined;
+  /** The functions that it can be, instead of a value. */
+  targets?: readonly Target[];
+  /** Whether it is used as a getter or setter, so that it has to be a function. */
+  isAccessor?: boolean;
   /** What it is called, as in `triggers.ts`. Undefined if that is not known, or if any use of the object can run it. */
   name?: string | undefined;
 }
@@ -110,7 +178,8 @@ const hiddenFunctionOf = (context: Context, member: ts.ClassElement | ts.ObjectL
   const name = hiddenNameOf(context.checker, site) ?? (ts.isAccessor(member) ? undefined : ANY);
   const found = (value: HiddenFunction["value"]): HiddenFunction[] => [{ site, value, name: name !== undefined && ts.isAccessor(member) ? accessorName(name, ts.isSetAccessor(member)) : name }];
   if (ts.isAccessor(member)) return bodyOf(member) ? found(member) : [];
-  if (!isHiddenName(context, ts.isComputedPropertyName(site) ? site.expression : site)) return [];
+  const isExec = ts.isClassLike(member.parent) && name === "exec" && replacesExec(context, member.parent as unknown as ts.Expression, site);
+  if (!isExec && !isHiddenName(context, ts.isComputedPropertyName(site) ? site.expression : site)) return [];
   if (ts.isMethodDeclaration(member)) return bodyOf(member) ? found(member) : [];
   if (ts.isPropertyAssignment(member) || ts.isPropertyDeclaration(member)) return member.initializer ? found(member.initializer) : [];
   return ts.isShorthandPropertyAssignment(member) ? found(member.name) : [];
@@ -152,35 +221,63 @@ const isOtherName = (checker: ts.TypeChecker, expression: ts.Expression): boolea
 };
 
 const isComputed = (name: ts.Node): boolean =>
-  ts.isComputedPropertyName(name.parent) || (ts.isElementAccessExpression(name.parent) && name.parent.argumentExpression === name);
+  ts.isComputedPropertyName(name.parent) ||
+  ts.isCallExpression(name.parent) || (ts.isElementAccessExpression(name.parent) && name.parent.argumentExpression === name);
 
 const accessorName = (name: string, isSetter: boolean): string => (isSetter ? setterOf : getterOf)(name);
 
 const isStatic = (member: ts.ClassElement): boolean =>
   ts.canHaveModifiers(member) && ts.getModifiers(member)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword) === true;
 
+/** Where the functions of JavaScript that describe properties get the description. */
+const DESCRIPTIONS: ReadonlyMap<string, number> = new Map([["ObjectConstructor.defineProperty", 2], ["Reflect.defineProperty", 2], ["ObjectConstructor.defineProperties", 1], ["ObjectConstructor.create", 1]]);
+
 /** The getters and setters in `Object.defineProperty(box, "size", { get })`. */
-const descriptorsIn = ({ checker }: Context, node: ts.Node): HiddenFunction[] => {
-  if (!ts.isCallExpression(node) || !/\b(create|defineProperty|defineProperties)$/.test(node.expression.getText())) return [];
-  const isOne = /defineProperty$/.test(node.expression.getText());
-  const find = (value: ts.Expression, isNested: boolean, name: string | undefined): HiddenFunction[] => {
-    const object = unwrap(value);
-    if (!ts.isObjectLiteralExpression(object)) return [];
-    return object.properties.flatMap((property): HiddenFunction[] => {
-      const site = property.name;
-      if (!site) return [];
-      const isAccessor = /^["']?(get|set)["']?$/.test(site.getText());
-      const accessed = name === undefined ? undefined : accessorName(name, /set/.test(site.getText()));
-      if (ts.isMethodDeclaration(property)) return isAccessor ? [{ site, value: property, name: accessed }] : [];
-      if (ts.isShorthandPropertyAssignment(property)) return isAccessor ? [{ site, value: property.name, name: accessed }] : [];
-      if (!ts.isPropertyAssignment(property)) return [];
-      if (isAccessor) return [{ site, value: property.initializer, name: accessed }];
-      return isNested ? [] : find(property.initializer, true, isOne ? undefined : hiddenNameOf(checker, site));
+const descriptorsIn = (context: Context, node: ts.Node): HiddenFunction[] => {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return [];
+  const { checker } = context;
+  // The type tells which function it is, also under another name. Only without a type, there is more to find out.
+  const typed = checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.Any ? undefined : checker.getResolvedSignature(node)?.declaration;
+  const called = typed && !ts.isJSDocSignature(typed) ? [typed] : calleeOf(context, node).targets.flatMap((target) => (target.kind === "function" ? [target.declaration] : []));
+  return called.flatMap((declaration) => {
+    const index = bodyOf(declaration) ? undefined : DESCRIPTIONS.get(nameOf(checker, declaration));
+    const description = index === undefined ? undefined : node.arguments[index];
+    if (!description) return [];
+    if (index === 2) {
+      const key = node.arguments[1]!;
+      const isExec = replacesExec(context, node.arguments[0]!, key);
+      return [...describedBy(context, description, hiddenNameOf(checker, key)), ...(isExec || (hiddenNameOf(checker, key) === undefined && isHiddenName(context, key)) ? valueIn(context, description, isExec ? "exec" : ANY) : [])];
+    }
+    const object = unwrap(description);
+    // `Object.defineProperties(box, { size: { get } })`
+    const isPlain = ts.isObjectLiteralExpression(object) && object.properties.every(ts.isPropertyAssignment);
+    if (!isPlain) return describedBy(context, description, undefined);
+    return object.properties.flatMap((property) => {
+      const { name, initializer } = property as ts.PropertyAssignment;
+      const key = ts.isComputedPropertyName(name) ? name.expression : name;
+      return [...describedBy(context, initializer, hiddenNameOf(checker, name)), ...(isHiddenName(context, key) ? valueIn(context, initializer, hiddenNameOf(checker, name) ?? ANY) : [])];
     });
+  });
+};
+
+/** The method in `{ value: f }`. */
+const valueIn = (context: Context, description: ts.Expression, name: string): HiddenFunction[] => {
+  const object = objectLiteralOf(context, description);
+  return (object?.properties ?? []).flatMap((property): HiddenFunction[] => {
+    if (!property.name || hiddenNameOf(context.checker, property.name) !== "value") return [];
+    if (ts.isMethodDeclaration(property)) return [{ site: property, value: property, name }];
+    const value = ts.isPropertyAssignment(property) ? property.initializer : ts.isShorthandPropertyAssignment(property) ? property.name : undefined;
+    return value ? [{ site: value, value, name }] : [];
+  });
+};
+
+/** What runs for a property that has this name. */
+const describedBy = (context: Context, description: ts.Expression, name: string | undefined): HiddenFunction[] => {
+  const found = (kind: AccessorKind, name?: string): HiddenFunction[] => {
+    const targets = accessorsInside(context, description, kind);
+    return targets.length === 0 ? [] : [{ site: description, value: undefined, targets, isAccessor: true, name }];
   };
-  const key = isOne ? node.arguments[1] : undefined;
-  const name = key && hiddenNameOf(checker, key);
-  return node.arguments.slice(1).flatMap((argument) => find(argument, false, name));
+  return name === undefined ? found("get or set") : [...found("get", getterOf(name)), ...found("set", setterOf(name))];
 };
 
 const accessorsOf = ({ checker }: Context, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): ImplicitCall[] => {
@@ -252,6 +349,9 @@ const conversionsByBuiltin = (context: Context, call: ts.CallExpression | ts.New
   const [target] = calleeOf(context, call).targets;
   const builtin = target?.kind === "function" && !bodyOf(target.declaration) ? builtinIn(context, call, target.declaration) : undefined;
   const { implicit = {}, rest } = builtin ?? {};
+  // `RegExp.prototype.test.call(object, text)` calls `object.exec`.
+  const [borrower] = isIndirect(call) && builtin?.name.startsWith("RegExp.") ? argumentsOf(call) : [];
+  if (borrower && context.checker.getTypeAtLocation(borrower).symbol?.name !== "RegExp") return [{ declaration: undefined, object: borrower }];
   return Object.entries(CONVERSIONS).flatMap(([kind, names]) => {
     // `set.union(other)` calls methods of `other`, which can be any object that has these.
     const places = kind === "asSet" ? (/^(Readonly)?Set\./.test(builtin?.name ?? "") ? implicit.getters : undefined) : implicit[kind as "convert"];

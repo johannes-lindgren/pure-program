@@ -19,6 +19,9 @@ import {
   isGlobalGetter,
   isPureType,
   isRunInPlace,
+  calls,
+  insideCalled,
+  keyOf,
   keepsArguments,
   laterValue,
   nameOf,
@@ -147,6 +150,32 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     return target.kind === "unresolved" || target.kind === "parameter" ? ["unknown"] : [];
   };
 
+  const requiresPure = (node: FunctionNode): boolean => {
+    // Without that type, there is no need to find the type that is expected of each expression.
+    if (!isPureDeclared(context.program)) return false;
+    const type = expectedType(checker, node);
+    return type !== undefined && isPureType(type);
+  };
+
+  /**
+   * A parameter of a function around this one that this one calls, as in
+   * `(f) => computed(() => f())`. If `computed` needs a pure function, whoever
+   * passes `f` does not get to know that, unless the type of `f` says so.
+   */
+  const callbackAround = (node: FunctionNode): ts.ParameterDeclaration | undefined => {
+    if (!requiresPure(node)) return undefined;
+    for (const target of targetsOf(node)) {
+      if (target.kind !== "function" || !bodyOf(target.declaration)) continue;
+      const { declaration } = target;
+      for (let outer = ts.findAncestor(declaration.parent, ts.isFunctionLike); outer; outer = ts.findAncestor(outer.parent, ts.isFunctionLike)) {
+        if (!isWithin(node, outer)) continue;
+        const called = outer.parameters.find((parameter) => [false, true].some((isInside) => calls(context, declaration, keyOf(parameter, isInside))));
+        if (called) return called;
+      }
+    }
+    return undefined;
+  };
+
   const purityOfAll = (targets: readonly Target[]): Purity => purityOf(targets.flatMap(effectsOf));
 
   const purityOf = (found: readonly Effect[]): Purity => {
@@ -181,19 +210,17 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     (node: T, ...rest: Rest): R => withTimeLimit(node.getSourceFile(), context.settings.timeLimit, () => answer(node, ...rest));
 
   return {
-    requiresPure: (node) => {
-      // Without that type, there is no need to find the type that is expected of each expression.
-      if (!isPureDeclared(context.program)) return false;
-      const type = expectedType(checker, node);
-      return type !== undefined && isPureType(type);
-    },
-    purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
+    requiresPure,
+    purityOf: limited((node: FunctionNode) => {
+      const purity = purityOfAll(targetsOf(node));
+      return purity === "pure" && callbackAround(node) ? "unknown" : purity;
+    }),
     purityOfCall: limited((call: Call) => {
       const callee = calleeOf(context, call);
-      const passed = passedBy(context, call, callee).flatMap(({ argument, isCalled, isInsideCalled, methods }) => [
-        ...methods.map(({ target }) => target),
-        ...(isCalled ? functionsOf(context, argument) : []),
-        ...(isInsideCalled ? functionsInside(context, argument) : []),
+      const passed = passedBy(context, call, callee).flatMap((passed) => [
+        ...passed.methods.map(({ target }) => target),
+        ...(passed.isCalled ? functionsOf(context, passed.argument) : []),
+        ...insideCalled(context, passed),
       ]);
       const given = givenToCallbacks(context, call, callee).flatMap(({ targets, by }) => (by === "callback" ? targets : []));
       return purityOf([
@@ -215,6 +242,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     effectsOf: limited((node: FunctionNode) => [...new Set(targetsOf(node).flatMap(effectsOf))]),
     explain: limited((node: FunctionNode, effect: Effect) => {
       const targets = targetsOf(node);
+      const callback = effect === "unknown" && purityOfAll(targets) === "pure" ? callbackAround(node) : undefined;
+      if (callback) return { effect, calls: [], cause: { effect, code: callback.name.getText() } };
       const target = targets.find((target) => effectsOf(target).includes(effect));
       const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
       if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
@@ -727,12 +756,13 @@ const factsOf = (
       if (!isLater) {
         for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);
       }
-      for (const { argument, isCalled, isInsideCalled, methods } of isLater ? [] : passedBy(context, node, value)) {
+      for (const passed of isLater ? [] : passedBy(context, node, value)) {
+        const { argument, isCalled, methods } = passed;
         for (const { target, object } of methods) {
           const mayChange = object !== undefined && isChangeable(object);
           addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
         }
-        if (isInsideCalled) for (const target of functionsInside(context, argument)) addTarget(target, argument, {}, asCallback);
+        for (const target of insideCalled(context, passed)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
         const literal = unwrap(argument);
         if (isFunctionLiteral(literal)) visitFunction(literal);
@@ -741,6 +771,8 @@ const factsOf = (
     }
     if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node.expression);
     if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node);
+    // Every name in it can be a property of the object, with a getter.
+    if (ts.isWithStatement(node)) addEffect("unknown", node.expression);
     addImplicitCalls(node);
     if (isHiddenApart) addTriggers(triggersIn(context, node), node);
     for (const target of assignmentTargets(node)) {

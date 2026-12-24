@@ -14,6 +14,7 @@ import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./impli
 import { callInPlace, isDeferred, isExports, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
+import { hiddenNameOf } from "./triggers.js";
 import {
   accessedName,
   argumentsOf,
@@ -125,8 +126,8 @@ export const functionsOf = (context: Context, expression: ts.Expression): readon
 
 export const all = ({ targets, captured }: Value): readonly Target[] => (captured.length === 0 ? targets : unique([...targets, ...captured]));
 
-export const hiddenValue = (context: Context, { value }: HiddenFunction): Value =>
-  !value ? UNRESOLVED : ts.isFunctionLike(value) ? valueOf(value) : evaluate(context, value as ts.Expression);
+export const hiddenValue = (context: Context, { value, targets }: HiddenFunction): Value =>
+  targets ? { targets, captured: [] } : !value ? UNRESOLVED : ts.isFunctionLike(value) ? valueOf(value) : evaluate(context, value as ts.Expression);
 
 /** What a call runs, without the arguments of this call. */
 export const calleeOf = (context: Context, call: Call, env?: Environment): Value => evaluateCallee(context, call, env);
@@ -165,6 +166,8 @@ interface Passed {
   isCalled: boolean;
   /** Whether it calls functions inside the object or list that the argument is. */
   isInsideCalled: boolean;
+  /** Whether it only uses what is inside to describe properties, so that it only runs getters and setters. */
+  isDescription: boolean;
   /** The methods of the object that it can call. */
   methods: readonly PassedMethod[];
 }
@@ -210,8 +213,23 @@ export const passedBy = (context: Context, call: Call, callee: Value): Passed[] 
       return methodsCalled(context, argument, declaration, parameters);
     });
     // `f.apply(object, [a, b])` passes what is in the list.
-    if (ts.isSpreadElement(argument) || (isIndirect(call) && !isCallable(context.checker, argument))) return { argument, methods, isCalled: false, isInsideCalled: isAnyCalled(false) || isAnyCalled(true) };
-    return { argument, methods, isCalled: mayBeFunction(context.checker, argument) && isAnyCalled(false), isInsideCalled: isAnyCalled(true) };
+    if (ts.isSpreadElement(argument) || (isIndirect(call) && !isCallable(context.checker, argument))) return { argument, methods, isCalled: false, isInsideCalled: isAnyCalled(false) || isAnyCalled(true), isDescription: false };
+    return { argument, methods, isCalled: mayBeFunction(context.checker, argument) && isAnyCalled(false), isInsideCalled: isAnyCalled(true), isDescription: targets.every((target) => isOnlyDescribedBy(context, call, target, index)) };
+  });
+};
+
+/** The functions inside an argument that a call can run. */
+export const insideCalled = (context: Context, { argument, isInsideCalled, isDescription }: Passed): readonly Target[] =>
+  !isInsideCalled ? [] : isDescription ? accessorsInside(context, argument) : functionsInside(context, argument);
+
+/** Whether a function only passes what is inside an argument to functions such as `Object.defineProperty`. */
+const isOnlyDescribedBy = (context: Context, call: Call, target: Target, index: number): boolean => {
+  if (target.kind !== "function" || !bodyOf(target.declaration) || target.isBound || isOnlyInArguments(target, call, index)) return false;
+  const { declaration } = target;
+  const calledContext = context.contextOf(declaration.getSourceFile());
+  return parametersFor(declaration, call, index).every((parameter) => {
+    const names = namesCalled(calledContext, declaration, parameter);
+    return names !== "any" && [...names].every((name) => name === DESCRIBED) && !passesOn(calledContext, declaration, parameter, true);
   });
 };
 
@@ -1111,15 +1129,22 @@ const isKeptAsIs = (reference: ts.Identifier, name: string): boolean => {
   return target !== undefined && ts.isPropertyAccessExpression(target) && (isModuleExports(target) || (ts.isIdentifier(target.expression) && target.expression.text === reference.text));
 };
 
+const onlyExports = new WeakMap<ts.SourceFile, { value: ts.Expression | undefined }>();
+
 /** The value of `module.exports`, if that is set once. */
 const onlyExport = (file: ts.SourceFile): ts.Expression | undefined => {
-  const values: (ts.Expression | undefined)[] = [];
-  const visit = (node: ts.Node): void => {
-    for (const target of assignmentTargets(node).map(unwrap)) if (isExports(target)) values.push(ts.isBinaryExpression(node) && unwrap(node.left) === target ? node.right : undefined);
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  return values.length === 1 ? values[0] : undefined;
+  let found = onlyExports.get(file);
+  if (!found) {
+    const values: (ts.Expression | undefined)[] = [];
+    const visit = (node: ts.Node): void => {
+      for (const target of assignmentTargets(node).map(unwrap)) if (isExports(target)) values.push(ts.isBinaryExpression(node) && unwrap(node.left) === target ? node.right : undefined);
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    found = { value: values.length === 1 ? values[0] : undefined };
+    onlyExports.set(file, found);
+  }
+  return found.value;
 };
 
 /** The value of `mod.exports` in what bundlers write: `var mod = { exports: {} }; mod.exports = create();` */
@@ -1475,6 +1500,79 @@ const findFunctionsInside = (context: Context, expression: ts.Expression, env?: 
   return functionsBehind(context, node, env);
 };
 
+/** Stands for the name of a getter or setter in an object that describes a property. */
+const DESCRIBED = "@descriptor";
+
+export type AccessorKind = "get" | "set" | "get or set";
+
+/**
+ * The getters and setters in an object that describes properties: `f` in
+ * `{ get: f }` and in `{ size: { get: f } }`. Its other functions do not run.
+ */
+export const accessorsInside = (context: Context, expression: ts.Expression, meant: AccessorKind = "get or set", seen: readonly ts.Node[] = []): readonly Target[] => {
+  const node = unwrap(expression);
+  const inside = (value: ts.Expression): readonly Target[] => accessorsInside(context, value, meant, seen);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((property): readonly Target[] => {
+      if (ts.isSpreadAssignment(property)) return inside(property.expression);
+      const name = hiddenNameOf(context.checker, property.name);
+      const isAccessor = name === undefined || name === "get" || name === "set";
+      if (isAccessor && name !== undefined && !meant.includes(name)) return [];
+      if (ts.isAccessor(property)) return isAccessor ? UNRESOLVED.targets : [];
+      if (ts.isMethodDeclaration(property)) return isAccessor ? valueOf(property).targets : [];
+      const value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+      if (isAccessor) return all(evaluate(context, value));
+      return DATA_IN_DESCRIPTOR.test(name) && !ts.isObjectLiteralExpression(unwrap(value)) ? [] : inside(value);
+    });
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((element) => inside(ts.isSpreadElement(element) ? element.expression : element));
+  const branches = branchesOf(context, node);
+  if (branches) return branches.flatMap(inside);
+  const literal = objectLiteralOf(context, node);
+  if (literal) return inside(literal);
+  const made = ts.isCallExpression(node) && seen.length < 5 ? accessorsMadeBy(context, node, meant, seen) : undefined;
+  if (made) return made;
+  const values = ts.isIdentifier(node) ? descriptorsIn(context, node) : undefined;
+  if (values && seen.length < 5) return values.flatMap((value) => accessorsInside(context, value, meant, [...seen, node]));
+  if (isPrimitive(context.checker, node) || copiesDescriptor(context, node)) return [];
+  const methods = methodsInside(context, node, new Set(["get", "set"])).map(({ target }) => target);
+  const found = functionsInside(context, node).map((target): Target => (target.kind === "parameter" && target.isInside ? { ...target, name: DESCRIBED } : target));
+  return [...methods, ...found];
+};
+
+/** What a variable stands for, if nothing gives it another getter or setter: `var item = items[i]; item.writable = true;`. */
+const descriptorsIn = (context: Context, variable: ts.Identifier): readonly ts.Expression[] | undefined => {
+  const declaration = symbolOf(context.checker, variable)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return undefined;
+  const isPlain = referencesTo(context, declaration).every((reference) => {
+    const { parent } = reference;
+    if (parent === declaration || reference === variable) return true;
+    if (ts.isBinaryExpression(parent)) return parent.operatorToken.kind === ts.SyntaxKind.InKeyword;
+    if (!ts.isPropertyAccessExpression(parent) || parent.expression !== reference) return false;
+    return !/^[gs]et$/.test(parent.name.text) && !(ts.isCallExpression(parent.parent) && parent.parent.expression === parent);
+  });
+  return isPlain ? valuesOf(context, variable, declaration) : undefined;
+};
+
+/** The same for `describe(f)`, if `describe` is `(get) => ({ get })`. */
+const accessorsMadeBy = (context: Context, call: ts.CallExpression, meant: AccessorKind, seen: readonly ts.Node[]): readonly Target[] | undefined => {
+  const declaration = directCallee(context, call);
+  if (!declaration || !bodyOf(declaration) || isDeferred(declaration) || seen.includes(declaration)) return undefined;
+  const calledContext = context.contextOf(declaration.getSourceFile());
+  const made = returnedBy(declaration).flatMap((value) => accessorsInside(calledContext, value, meant, [...seen, declaration]));
+  if (!made.some(({ kind }) => kind === "parameter")) return made;
+  const passed = call.arguments.flatMap((argument) => [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)]);
+  return [...made.filter(({ kind }) => kind !== "parameter"), ...passed];
+};
+
+const DATA_IN_DESCRIPTOR = /^(value|writable|enumerable|configurable|key)$/;
+
+/** `Object.getOwnPropertyDescriptor(object, key)`: the getters in it are those of an object that was looked at where it was created. */
+const copiesDescriptor = (context: Context, node: ts.Expression): boolean => {
+  const [target, ...others] = ts.isCallExpression(node) ? calleeOf(context, node).targets : [];
+  return target?.kind === "function" && others.length === 0 && !bodyOf(target.declaration) && /^(ObjectConstructor|Reflect)\.getOwnPropertyDescriptors?$/.test(nameOf(context.checker, target.declaration));
+};
+
 /**
  * Which methods of texts, numbers and lists give such a value again: either
  * `"always"`, or only if that is what they get. What they do is in the catalog.
@@ -1594,8 +1692,9 @@ const DATA_TYPES = /^(Array|Boolean|Date|Map|Number|Promise|ReadonlyArray|Readon
  * deeper inside. Functions in object literals and properties are in `functionsInside`.
  * A function without types that gets the object can call any of them.
  */
-export const methodsInside = (context: Context, expression: ts.Expression, names: Names): PassedMethod[] => {
+export const methodsInside = (context: Context, expression: ts.Expression, meant: Names): PassedMethod[] => {
   const { checker, program } = context;
+  const names = meant !== "any" && meant.has(DESCRIBED) ? new Set([...meant, "get", "set"]) : meant;
   const found: PassedMethod[] = [];
   const add = (method: ts.Symbol, object: ts.Expression | undefined): void => {
     const of = object && { object };
