@@ -76,9 +76,14 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
   ),
   ...Object.fromEntries(["AbortController", "Headers", "TextDecoder", "TextEncoder", "URL", "URLSearchParams"].map((name) => [`new ${name}`, { effects: [], returns: "new", throws: "when what it gets is not valid" }])),
   // Writing to what these give is not fine: setting the `src` of an image loads it.
-  ...Object.fromEntries(["Document.createComment", "Document.createDocumentFragment", "Document.createTextNode", "Document.createTreeWalker"].map((name) => [name, { effects: [] }])),
+  ...Object.fromEntries(["Document.createComment", "Document.createDocumentFragment", "Document.createRange", "Document.createTextNode", "Document.createTreeWalker", "DOMImplementation.createHTMLDocument", "DOMImplementation.hasFeature", "new EventTarget", "new MessageChannel"].map((name) => [name, { effects: [] }])),
+  ...Object.fromEntries(["CSS.escape", "CSS.supports", "FormData.has", "Headers.get", "Headers.has", "URLSearchParams.get", "URLSearchParams.has", "URLSearchParams.toString", "URL.canParse", "URL.toJSON", "URL.toString"].map((name) => [name, { effects: [], returns: "primitive" }])),
+  ...Object.fromEntries(["TextEncoder.encode", "URLSearchParams.getAll"].map((name) => [name, { effects: [], returns: "new" }])),
+  ...Object.fromEntries(["FormData.append", "FormData.delete", "FormData.set", "Headers.append", "Headers.delete", "Headers.set", "URLSearchParams.append", "URLSearchParams.delete", "URLSearchParams.set", "URLSearchParams.sort"].map((name) => [name, { effects: [], mutates: ["this"], throws: "when what it gets is not valid" }])),
+  // It can remember the start of a character for the next call.
+  "TextDecoder.decode": { effects: [], mutates: ["this"], returns: "primitive", throws: "when what it gets is not valid" },
   ...Object.fromEntries(["new Blob", "new CustomEvent", "new DOMParser", "new Event", "new File", "new FormData", "new Request", "new Response", "new WebAssembly.Module", "new XMLSerializer", "WebAssembly.validate"].map((name) => [name, { effects: [], throws: "when what it gets is not valid" }])),
-  ...Object.fromEntries(["ParentNode.querySelector", "ParentNode.querySelectorAll", "getComputedStyle", "matchMedia"].map((name) => [name, { effects: ["readsMutable"] }])),
+  ...Object.fromEntries(["Element.closest", "Element.getAttribute", "Element.hasAttribute", "Element.matches", "Node.contains", "ParentNode.querySelector", "ParentNode.querySelectorAll", "getComputedStyle", "matchMedia"].map((name) => [name, { effects: ["readsMutable"] }])),
   "Document.createElement": { effects: ["unknown"], unless: [{ when: "argument 0 is the name of an element of HTML", effects: [] }] },
   "NonElementParentNode.getElementById": { effects: ["readsMutable"] },
   atob: { effects: [], returns: "primitive", throws: "when it is not valid" },

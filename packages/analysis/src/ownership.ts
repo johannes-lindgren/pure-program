@@ -11,6 +11,7 @@ import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import {
+  accessedName,
   argumentsOf,
   assignmentTargets,
   bodyOf,
@@ -447,6 +448,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   }
   // `for (const group of Object.values(styles))`
   if (key === undefined && isListOf(context, variable, "values")) return ownersInside(question, variable.arguments[0]!, at);
+  if (isPropertyOrElement(variable) && typeof key === "string") return ownersInPath(question, variable, at, key);
   if (!ts.isIdentifier(variable)) return undefined;
   const declaration = symbolOf(checker, variable)?.valueDeclaration;
   // The prototype of a function that is passed belongs to it, and so to whoever has the function.
@@ -470,7 +472,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   let isNewRecord = false;
   for (const value of created) {
     if (ts.isFunctionLike(value) || ts.isClassLike(value)) {
-      if (name === undefined || (ts.isClassLike(value) && value.members.some((member) => isStaticNamed(member, name)))) return undefined;
+      if (name === undefined || (ts.isClassLike(value) && mayHaveStatic(value, name))) return undefined;
       isPrototype ||= name === "prototype" && !ts.isArrowFunction(value);
       continue;
     }
@@ -504,6 +506,86 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   }
   if (values.length === 0) return isPrototype || isNewRecord ? CREATED : undefined;
   return allOwners(question, values);
+};
+
+/** `["to", "rgb"]` with `colors` for `colors.to.rgb`. */
+const pathOf = (checker: ts.TypeChecker, expression: ts.Expression): { root: ts.Identifier; path: string[] } | undefined => {
+  const node = unwrap(expression);
+  if (ts.isIdentifier(node)) return { root: node, path: [] };
+  const name = isPropertyOrElement(node) ? accessedName(checker, node) : undefined;
+  const before = name === undefined ? undefined : pathOf(checker, (node as ts.PropertyAccessExpression).expression);
+  return before && { root: before.root, path: [...before.path, name!] };
+};
+
+/**
+ * The same for an object inside of a variable: whose `colors.to.rgb` is. All
+ * objects on the way have to be written in place, so that they have no other
+ * name, and nothing else may get hold of them.
+ */
+const ownersInPath = (question: Question, object: ts.Expression, at: ts.Node, key: string): Owners => {
+  const { context, run } = question;
+  const { root, path } = pathOf(context.checker, object) ?? {};
+  const declaration = root && symbolOf(context.checker, root)?.valueDeclaration;
+  if (!root || !path || !declaration || !ts.isVariableDeclaration(declaration) || !isWithin(declaration, run) || isInGenerator(declaration)) return undefined;
+  let holders = valuesOf(context, root, declaration)?.map(unwrap);
+  const references = referencesTo(context, declaration).filter((reference) => !(run === reference.getSourceFile() && isOnlyExported(context, reference)) && !isLater(reference, at, run, declaration));
+  for (const [depth, name] of [...path, key].entries()) {
+    if (!holders?.length) return undefined;
+    const isLast = depth === path.length;
+    const values: ts.Expression[] = [];
+    let isPrototype = false;
+    for (const holder of holders) {
+      if (isFunctionLiteral(holder) || ts.isClassExpression(holder)) {
+        if (ts.isClassExpression(holder) && mayHaveStatic(holder, name)) return undefined;
+        isPrototype ||= name === "prototype" && !ts.isArrowFunction(holder);
+        if (isInherited(name) && !(isPrototype && isLast)) return undefined;
+        continue;
+      }
+      const contents = ts.isObjectLiteralExpression(holder) ? contentsOf(holder, name) : undefined;
+      if (!contents || (isInherited(name) && contents.length === 0)) return undefined;
+      values.push(...contents);
+    }
+    for (const reference of references) {
+      const written = writtenInPath(context, reference, path.slice(0, depth), name);
+      if (!written) return undefined;
+      values.push(...written);
+    }
+    const objects = values.filter((value) => !isPrimitive(context.checker, value));
+    if (isLast) return objects.length > 0 ? allOwners(question, objects) : isPrototype ? CREATED : undefined;
+    holders = objects.map(unwrap);
+  }
+  return undefined;
+};
+
+/** What the use of a variable puts in `name` of the object at a path in there, or undefined if that is not clear. */
+const writtenInPath = (context: Context, reference: ts.Identifier, path: readonly string[], name: string): ts.Expression[] | undefined => {
+  let node: ts.Expression = reference;
+  for (const step of path) {
+    while (ts.isExpression(node.parent) && unwrap(node.parent) === unwrap(node)) node = node.parent;
+    const { parent } = node;
+    // Its own declaration, and `typeof colors`.
+    if (ts.isVariableDeclaration(parent) && parent.name === node) return [];
+    if (!isPropertyOrElement(parent) || parent.expression !== node) return ts.isTypeOfExpression(parent) ? [] : undefined;
+    const found = accessedName(context.checker, parent);
+    if (found === undefined) return undefined;
+    // `colors.reset()` gets all of `colors` as `this`.
+    const isMethod = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+    if (isMethod && writtenBy(context, node) !== "nothing") return undefined;
+    if (found !== step) return [];
+    // What is written there is looked at as a value of its own.
+    if (assignmentTargets(parent.parent).some((target) => unwrap(target) === parent)) return [];
+    node = parent;
+  }
+  const written = writtenBy(context, node);
+  if (written === "nothing") return [];
+  if (written === "unknown") return undefined;
+  const values: ts.Expression[] = [];
+  for (const write of written) {
+    if (write.isNewFunction || (write.name !== undefined && write.name !== name)) continue;
+    if (!write.value) return undefined;
+    values.push(write.value);
+  }
+  return values;
 };
 
 /** `Object.entries(object)` or `Object.values(object)` */
@@ -692,6 +774,14 @@ const isFirstPrototype = (context: Context, expression: ts.Expression): boolean 
 /** Whether a text is only compared with others, or a part of a list. */
 const isCompared = ({ parent }: ts.Node): boolean =>
   ts.isCaseClause(parent) || ts.isArrayLiteralExpression(parent) || (ts.isBinaryExpression(parent) && /^([!=]==?|in)$/.test(parent.operatorToken.getText()));
+
+/** Whether a class may have a static property that is not assigned to its name, which it can also have from a class that it extends. */
+const mayHaveStatic = (declaration: ts.ClassLikeDeclaration, name: string): boolean => {
+  if (declaration.members.some((member) => isStaticNamed(member, name))) return true;
+  // Each class has its own prototype, which cannot be replaced.
+  if (name === "prototype") return false;
+  return declaration.members.some(ts.isClassStaticBlockDeclaration) || declaration.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword) === true;
+};
 
 const isStaticNamed = (member: ts.ClassElement, name: string): boolean =>
   ts.canHaveModifiers(member) &&
@@ -969,7 +1059,7 @@ const isPatternTarget = (expression: ts.Expression): boolean => {
  * What the use of a variable puts in its object. It is `"unknown"` if other code
  * can get hold of the object, and could put something in it.
  */
-export const writtenBy = (context: Context, reference: ts.Identifier): Write[] | "nothing" | "unknown" => {
+export const writtenBy = (context: Context, reference: ts.Expression): Write[] | "nothing" | "unknown" => {
   const { checker, program } = context;
   let node: ts.Expression = reference;
   while (ts.isExpression(node.parent) && unwrap(node.parent) === reference) node = node.parent;
