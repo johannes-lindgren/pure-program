@@ -32,6 +32,29 @@ test("the rules check what the facts say, on the same lines", async () => {
   expect(others[0]).toMatch(/^3: .*Math\.random/);
 }, 60_000);
 
+test("a list allows what is in it, and nothing else", async () => {
+  const repo = createRepo({
+    "src/lists.pts": `
+      export const roll = (sides: number) ⊨ { effects: ["random"] } => Math.random() * sides;
+      export const late = () ⊨ { effects: ["random"] } => Date.now();
+      export const parse = (text: string) ⊨ { effects: ["throws"] } => { if (!text) throw new Error("empty"); return text; };
+      export const add = (list: number[], item: number) ⊨ { effects: [{ mutates: 0 }] } => { list.push(item); };
+      export const wrong = (list: number[], other: number[]) ⊨ { effects: [{ mutates: 0 }] } => { other.push(1); };
+      export class Box { n = 0; set(n: number) ⊨ { effects: [{ mutates: "this" }] } { this.n = n; } }
+      export function run<T>(callback: () ⊨ { allow: ["random"] } => T) { return callback(); }
+      run(() => Math.random());
+      run(() => Date.now());
+      export const far = (a: number[]) ⊨ { effects: [{ mutates: 3 }] } => a.length;
+      export const typo = () ⊨ { effects: ["randon"] } => 1;
+      /** Has a text of its own. */
+      export function told() ⊨ { effects: ["random"] } { return Date.now(); }
+    `,
+  });
+  expect(repo.run(["strip"])).toEqual({ code: 0, output: "Wrote src/lists.ts" });
+  const problems = await repo.lint("src/lists.ts", {}, ".", rules);
+  expect(problems.map((problem) => Number(/^\d+/.exec(problem)![0]))).toEqual([3, 6, 10, 11, 12, 14]);
+}, 60_000);
+
 test("it does not write over a file of a person, and writes nothing if there is a mistake", () => {
   const repo = createRepo({ "src/a.pts": "export const a = 1;", "src/b.pts": "export const b = 1;", "src/b.ts": "// Mine", "src/box.d.pts": "", "node_modules/x/x.pts": "wrong wrong" });
   expect(repo.run(["strip"])).toMatchObject({ code: 1, output: expect.stringContaining("src/b.ts was not made by this command") });
