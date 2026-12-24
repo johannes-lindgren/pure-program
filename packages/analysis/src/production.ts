@@ -1,7 +1,7 @@
 /** Leaves out the code of a package that never runs, as bundlers do. */
 import { dirname } from "node:path";
 import ts from "typescript";
-import { assignmentTargets, isPropertyOrElement, unwrap } from "./syntax.js";
+import { assignmentTargets, isCalledInPlace, isFirst, isPropertyOrElement, unwrap } from "./syntax.js";
 
 interface Edit {
   start: number;
@@ -192,14 +192,69 @@ const STANDARD: ReadonlyMap<string, string> = new Map([
   ...["ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"].map((name) => [name, "function"] as const),
 ]);
 
-const ASKS_FOR_STANDARD = new RegExp(`\\btypeof (?:${[...STANDARD.keys()].join("|")})\\b`);
+/** What these have in every browser since 2020, and in Node.js if that has them at all. */
+const STANDARD_MEMBERS: Readonly<Record<string, string>> = {
+  Array: "from isArray of",
+  "Array.prototype": "concat copyWithin entries every fill filter find findIndex flat flatMap forEach includes indexOf join keys lastIndexOf map pop push reduce reduceRight reverse shift slice some sort splice unshift values",
+  ArrayBuffer: "isView",
+  "ArrayBuffer.prototype": "slice",
+  Date: "UTC now parse",
+  "Date.prototype": "toISOString toJSON",
+  "Element.prototype": "after append before closest matches prepend remove replaceWith",
+  "Function.prototype": "apply bind call",
+  JSON: "parse stringify",
+  Math: "acosh asinh atanh cbrt clz32 cosh expm1 fround hypot imul log10 log1p log2 sign sinh tanh trunc",
+  "NodeList.prototype": "forEach",
+  Number: "isFinite isInteger isNaN isSafeInteger parseFloat parseInt",
+  Object: "assign create defineProperties defineProperty entries freeze fromEntries getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames getOwnPropertySymbols getPrototypeOf is isExtensible isFrozen isSealed keys preventExtensions seal setPrototypeOf values",
+  "Object.prototype": "hasOwnProperty isPrototypeOf propertyIsEnumerable toString",
+  Promise: "all race reject resolve",
+  "Promise.prototype": "catch finally then",
+  Reflect: "apply construct defineProperty deleteProperty get getOwnPropertyDescriptor getPrototypeOf has isExtensible ownKeys preventExtensions set setPrototypeOf",
+  "RegExp.prototype": "exec test",
+  String: "fromCharCode fromCodePoint raw",
+  "String.prototype": "codePointAt endsWith includes indexOf match normalize padEnd padStart repeat replace search slice split startsWith trim trimEnd trimStart",
+  Symbol: "asyncIterator for hasInstance iterator toPrimitive toStringTag",
+};
 
-/** Whether the file assigns something else than a function to a name. */
-const mayTakeAway = ({ assigned }: Facts, name: string): boolean =>
+const MEMBERS: ReadonlyMap<string, ReadonlySet<string>> = new Map(Object.entries(STANDARD_MEMBERS).map(([owner, names]) => [owner, new Set(names.split(" "))]));
+
+const ASKS_FOR_STANDARD = new RegExp(
+  `\\btypeof (?:${[...STANDARD.keys()].join("|")})\\b|(?:${[...new Set([...MEMBERS.keys()].map((owner) => owner.split(".")[0]))].join("|")}|\\[\\])\\.(?:prototype\\.)?\\w+\\s*(?:\\|\\||&&|\\?(?!\\.)|[!=]=|[),;])`,
+);
+
+/** `Array.isArray` or `[].map`, if the file leaves it as it is. */
+const isStandardMember = (facts: Facts, node: ts.Expression): boolean => {
+  const name = nameOfProperty(node);
+  if (name === undefined || mayTakeAway(facts, name, node)) return false;
+  const owner = unwrap((node as ts.PropertyAccessExpression).expression);
+  if (ts.isArrayLiteralExpression(owner)) return owner.elements.length === 0 && isIn("Array.prototype", name);
+  const isPrototype = nameOfProperty(owner) === "prototype";
+  const object = isPrototype ? unwrap((owner as ts.PropertyAccessExpression).expression) : owner;
+  if (!ts.isIdentifier(object) || !isFree(facts, object) || isAssigned(facts, object.text)) return false;
+  if (facts.assigned.get("prototype")?.some((target) => isPropertyOrElement(target) && unwrap(target.expression).getText() === object.text)) return false;
+  return isIn(isPrototype ? `${object.text}.prototype` : object.text, name);
+};
+
+const isIn = (owner: string, name: string): boolean => MEMBERS.get(owner)?.has(name) === true;
+
+/** Whether the file may have assigned something else than a function to a name, before this place asks for it. */
+const mayTakeAway = ({ assigned }: Facts, name: string, place: ts.Node): boolean =>
   (assigned.get(name) ?? []).some((target) => {
     const { parent } = target;
-    return !(ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isFunctionLike(unwrap(parent.right)));
+    return !isBefore(place, target) && !isReplacementFor(place, target) && !(ts.isBinaryExpression(parent) && parent.left === target && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isFunctionLike(unwrap(parent.right)));
   });
+
+/** Whether this only runs if that is missing: `if (!Array.isArray) { Array.isArray = isArray; }` */
+const isReplacementFor = (place: ts.Node, target: ts.Node): boolean => {
+  let node = place;
+  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  if (!ts.isPrefixUnaryExpression(node.parent) || node.parent.operator !== ts.SyntaxKind.ExclamationToken) return false;
+  node = node.parent;
+  while (ts.isParenthesizedExpression(node.parent) || (ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)) node = node.parent;
+  const { parent } = node;
+  return ts.isIfStatement(parent) && parent.expression === node && ts.findAncestor(target, (outer) => outer === parent.thenStatement) !== undefined;
+};
 
 /** The value of an expression with `process.env.NODE_ENV` in it. If more is in it, only whether it counts as true. */
 const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.Node[] = []): Known | undefined => {
@@ -208,15 +263,19 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
   if (variables.isProduction && isNodeEnv(variables, node)) return { value: "production", isOnly: true };
   if (ts.isTypeOfExpression(node)) {
     const name = unwrap(node.expression);
-    const standard = ts.isIdentifier(name) && isFree(variables, name) && !mayTakeAway(variables, name.text) ? STANDARD.get(name.text) : undefined;
+    const standard = ts.isIdentifier(name) && isFree(variables, name) && !mayTakeAway(variables, name.text, name) ? STANDARD.get(name.text) : undefined;
     if (standard) return { value: standard, isOnly: true };
+    if (isStandardMember(variables, name) && !/^Symbol\b/.test(name.getText())) return { value: "function", isOnly: true };
     if (!variables.isCommonJs) return undefined;
+    if (isMissingInExports(variables, name)) return { value: "undefined", isOnly: true };
     if (isModuleExports(variables, name)) return { value: "object", isOnly: true };
     if (!ts.isIdentifier(name) || !isFree(variables, name) || isAssignedBefore(variables, name)) return undefined;
     // Only a page with a loader of AMD modules has `define`, and those are not in a bundle.
     const type = TYPES_IN_COMMON_JS.get(name.text);
     return type === undefined ? undefined : { value: type, isOnly: true };
   }
+  if (isMissingInExports(variables, node)) return { value: undefined, isOnly: true };
+  if (isStandardMember(variables, node)) return { value: {}, isOnly: true };
   if (variables.isCommonJs && isModuleExports(variables, node)) return { value: {}, isOnly: true };
   if (variables.isCommonJs && ts.isIdentifier(node) && /^(exports|module)$/.test(node.text)) {
     return isFree(variables, node) && !isAssignedBefore(variables, node) ? { value: {}, isOnly: true } : undefined;
@@ -235,6 +294,11 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
     }
     const isEqual = /^[!=]==?$/.exec(node.operatorToken.getText())?.[0].startsWith("=");
     if (isEqual === undefined) return undefined;
+    // Which of the two it is does not matter here.
+    if ([node.left, node.right].some((side) => isNullish(variables, unwrap(side)))) {
+      const other = [node.left, node.right].filter((side) => !isNullish(variables, unwrap(side))).map(inside);
+      return other.length === 1 && other[0]?.isOnly && typeof other[0].value !== "boolean" && other[0].value !== undefined ? { value: !isEqual, isOnly: true } : undefined;
+    }
     const [left, right] = [node.left, node.right].map((side) => (ts.isStringLiteralLike(unwrap(side)) ? { value: (unwrap(side) as ts.StringLiteralLike).text, isOnly: true } : inside(side)));
     // `exports` and `module.exports` are the same object, but another one than `module`.
     if (typeof left?.value === "object" && typeof right?.value === "object") return undefined;
@@ -248,8 +312,19 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
   if (!known?.isOnly) return undefined;
   // Before it is set, a `var` is undefined, which counts as false too.
   const isConst = (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0;
-  return isConst || (!known.value && !isAssigned(variables, node.text)) ? known : undefined;
+  return isConst || (!isAssigned(variables, node.text) && (!known.value || isBefore(declaration, node))) ? known : undefined;
 };
+
+/** `exports.nodeName` before anything ran, when a module has nothing in its exports. */
+const isMissingInExports = (facts: Facts, node: ts.Expression): boolean => {
+  const name = nameOfProperty(node);
+  if (!facts.isCommonJs || name === undefined || name in {}) return false;
+  const owner = unwrap((node as ts.PropertyAccessExpression).expression);
+  const isExports = ts.isIdentifier(owner) ? owner.text === "exports" && isFree(facts, owner) : isModuleExports(facts, owner);
+  return isExports && isFirst(node);
+};
+
+const isNullish = (facts: Facts, node: ts.Expression): boolean => node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === "undefined" && isFree(facts, node));
 
 /** `module.exports` is an object, until something else is assigned to it. */
 const isModuleExports = (facts: Facts, node: ts.Expression): boolean => {
@@ -262,20 +337,12 @@ const isModuleExports = (facts: Facts, node: ts.Expression): boolean => {
 /** Whether one place in the code always runs before another. */
 const isBefore = (first: ts.Node, second: ts.Node): boolean => {
   if (first.getStart() >= second.getStart()) return false;
-  // A function further down can be called earlier.
-  const outer = ts.findAncestor(second, (node) => ts.isFunctionLike(node) && !isCalledInPlace(node));
-  if (outer && !ts.findAncestor(first, (node) => node === outer)) return false;
+  // A declared function further down can be called earlier. Others do not exist yet, with everything inside them.
+  let outer: ts.Node | undefined;
+  for (let node = second; node.parent; node = node.parent) if (ts.isFunctionLike(node) && !isCalledInPlace(node) && !ts.findAncestor(first, (around) => around === node)) outer = node;
+  if (outer && (ts.isFunctionDeclaration(outer) || outer.getStart() < first.getStart())) return false;
   // The second one can run in an earlier round of a loop, or before a call of this function.
   return ts.findAncestor(first, (node) => ts.isIterationStatement(node, false) || (ts.isFunctionLike(node) && !isCalledInPlace(node))) === undefined;
-};
-
-/** `(function () { ... })()`, which runs once, if what is around it does. */
-const isCalledInPlace = (node: ts.Node): boolean => {
-  let outer = node;
-  while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
-  if (ts.isPropertyAccessExpression(outer.parent) && outer.parent.name.text === "call") outer = outer.parent;
-  const isOnce = ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && node.name === undefined && !node.asteriskToken);
-  return isOnce && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) && ts.isCallExpression(outer.parent) && outer.parent.expression === outer;
 };
 
 const isNodeEnv = (facts: Facts, node: ts.Expression): boolean => {

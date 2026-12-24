@@ -12,7 +12,7 @@ import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, is
 import type { Context } from "./context.js";
 import { allowedAt, isInsideRunAt, isRunAt, type FunctionEffects, type ResultEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
-import { assignmentsIn, callInPlace, isDeferred, isExports, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
+import { assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
 import { hiddenNameOf } from "./triggers.js";
@@ -418,9 +418,25 @@ export const usesArguments = (declaration: ts.SignatureDeclaration): boolean => 
 const isOnlyInArguments = ({ declaration, isBound }: Extract<Target, { kind: "function" }>, call: Call, index: number): boolean =>
   usesArguments(declaration) && (isBound === true || isIndirect(call) || parametersFor(declaration, call, index).length === 0);
 
+/**
+ * What a call can pass for a parameter of a function. For `f.call(object, a, b)`,
+ * the first one gets `a`. It is `object` if someone gave a method the name `call`,
+ * and `b` if `f` is the `call` of another function, so this gives all of those.
+ */
+export const argumentsGiven = (call: Call, index: number): readonly ts.Expression[] | undefined => {
+  const args = argumentsOf(call);
+  if (isIndirect(call)) {
+    const method = unwrap((call as ts.CallExpression).expression) as ts.PropertyAccessExpression;
+    return method.name.text === "call" && !args.some(ts.isSpreadElement) ? args.slice(index) : undefined;
+  }
+  // A tag gets the text first.
+  const place = ts.isTaggedTemplateExpression(call) ? index - 1 : index;
+  return args.slice(0, place + 1).some(ts.isSpreadElement) ? undefined : args.slice(Math.max(place, 0), place + 1);
+};
+
 /** The parameters that an argument can be passed for. */
 const parametersFor = (declaration: ts.SignatureDeclaration, call: Call, index: number): ts.ParameterDeclaration[] => {
-  if (isIndirect(call)) return [...declaration.parameters];
+  if (isIndirect(call)) return declaration.parameters.filter((_, position) => argumentsGiven(call, position)?.includes(argumentsOf(call)[index]!) !== false);
   // A tag gets the text first.
   const place = ts.isTaggedTemplateExpression(call) ? index + 1 : index;
   const spread = argumentsOf(call).findIndex(ts.isSpreadElement);
@@ -506,6 +522,7 @@ const evaluateNode = (context: Context, node: ts.Expression, env?: Environment):
   const { checker } = context;
   const written = writtenValue(context, node);
   if (written) return written;
+  if (isPropertyOrElement(node) && isReplacedByOthers(context, node)) return UNRESOLVED;
   if (isFunctionLiteral(node)) return { targets: [{ kind: "function", declaration: node, isCreated: false, ...(env && { env }) }], captured: [] };
   const definitions = resolveFunctions(checker, node);
   if (definitions.length > 0) return merge(...definitions.map((definition) => definedValue(context, node, definition, env)));
@@ -669,6 +686,18 @@ interface UnclearWrites {
 
 const unclearWrites = new WeakMap<ts.Program, UnclearWrites>();
 
+/** The functions of `Object` and `Reflect` that put something in an object. */
+const WRITES_PROPERTIES = /^(assign|create|defineProperty|defineProperties|set|setPrototypeOf)$/;
+
+/** Whether this is a property of `Object` or `Reflect`, or can be. */
+const isOfObject = (checker: ts.TypeChecker, node: ts.Expression): boolean => {
+  if (!isPropertyOrElement(node)) return false;
+  const object = unwrap(node.expression);
+  if (ts.isIdentifier(object) && /^(Object|Reflect)$/.test(object.text)) return true;
+  const { symbol } = checker.getTypeAtLocation(object);
+  return symbol?.name === "ObjectConstructor" || symbol?.name === "Reflect";
+};
+
 const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
   const known = unclearWrites.get(program);
   if (known) return known;
@@ -696,20 +725,104 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
       const name = ts.isComputedPropertyName(node.name) ? constantName(checker, node.name.expression) : node.name.text;
       if (name !== undefined) add(members, name, node);
     }
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && /^(assign|create|defineProperty|defineProperties|set|setPrototypeOf)$/.test(node.expression.name.text) && (node.expression.name.text !== "create" || node.arguments.length > 1)) {
-      const method = node.expression.name.text;
-      const [first, second] = node.arguments.map(unwrap);
-      const isCopy = method === "assign" || method === "setPrototypeOf";
-      // `map.set(key, value)` is something else than `Reflect.set(object, key, value)`.
-      if (method !== "set" || node.arguments.length > 2) copies.push({ target: method === "create" ? undefined : first, ...(isCopy && !node.arguments.some(ts.isSpreadElement) && { sources: node.arguments.slice(1) }) });
-      const isMany = method === "defineProperties" || method === "create";
-      const names = second && isMany && ts.isObjectLiteralExpression(second) ? second.properties.flatMap(({ name }) => (name ? (ts.isComputedPropertyName(name) ? constantName(checker, name.expression) : name.text) ?? [] : [])) : [];
-      const name = second && (node.expression.name.text === "defineProperty" || (node.expression.name.text === "set" && node.arguments.length > 2)) ? constantName(checker, second) : undefined;
-      for (const described of [...names, ...(name === undefined ? [] : [name])]) add(byName, described, {});
+    if (isPropertyOrElement(node)) {
+      const method = accessedName(checker, node);
+      if (method !== undefined && WRITES_PROPERTIES.test(method)) addUse(node, method);
     }
+    // `const { assign } = Object`
+    if (ts.isBindingElement(node) && ts.isVariableDeclaration(node.parent.parent) && node.parent.parent.initializer && /^(globalThis\.)?(Object|Reflect)$/.test(node.parent.parent.initializer.getText())) {
+      const method = (node.propertyName ?? node.name).getText();
+      if (node.dotDotDotToken) copies.push({ target: undefined });
+      else if (WRITES_PROPERTIES.test(method)) addName(node, method);
+    }
+    if (ts.isImportSpecifier(node) || ts.isImportClause(node)) imports.push(node);
     ts.forEachChild(node, visit);
   };
+
+  /** What a call of `Object.assign` or one of the others does. */
+  const addCall = (method: string, args: readonly ts.Expression[]): void => {
+    if (method === "create" && args.length < 2 && !args.some(ts.isSpreadElement)) return;
+    const [first, second] = args.map(unwrap);
+    const isCopy = method === "assign" || method === "setPrototypeOf";
+    const isSpread = args.some(ts.isSpreadElement);
+    // `map.set(key, value)` is something else than `Reflect.set(object, key, value)`.
+    if (method !== "set" || args.length > 2) copies.push({ target: method === "create" || isSpread ? undefined : first, ...(isCopy && !isSpread && { sources: args.slice(1) }) });
+    const isMany = method === "defineProperties" || method === "create";
+    const names = second && isMany && ts.isObjectLiteralExpression(second) ? second.properties.flatMap(({ name }) => (name ? (ts.isComputedPropertyName(name) ? constantName(checker, name.expression) : name.text) ?? [] : [])) : [];
+    const name = second && (method === "defineProperty" || (method === "set" && args.length > 2)) ? constantName(checker, second) : undefined;
+    for (const described of [...names, ...(name === undefined ? [] : [name])]) add(byName, described, {});
+  };
+  const imports: (ts.ImportSpecifier | ts.ImportClause)[] = [];
+  /** Variables that can hold such a function, and which one. */
+  const otherNames = new Map<ts.Declaration, Set<string>>();
+  const waiting: (() => void)[] = [];
+  const addName = (declaration: ts.Declaration, method: string): void => {
+    const methods = otherNames.get(declaration) ?? new Set<string>();
+    if (methods.has(method)) return;
+    otherNames.set(declaration, methods.add(method));
+    const name = ts.getNameOfDeclaration(declaration);
+    if (!name || !ts.isIdentifier(name)) return void copies.push({ target: undefined });
+    waiting.push(() => {
+      const isIt = (reference: ts.Identifier): boolean => reference !== name && !isNameOfProperty(reference) && symbolOf(checker, reference)?.valueDeclaration === declaration;
+      const files = new Map([[name.getSourceFile(), new Set([name.text])]]);
+      for (const other of imports) {
+        if (!other.name || symbolOf(checker, other.name)?.valueDeclaration !== declaration) continue;
+        const file = other.getSourceFile();
+        files.set(file, (files.get(file) ?? new Set()).add(other.name.text));
+      }
+      for (const [file, texts] of files) for (const text of texts) for (const reference of names.get(text) ?? []) if (reference.getSourceFile() === file && isIt(reference)) addUse(reference, method, declaration);
+    });
+  };
+  /** One place where such a function is called, or gets another name. */
+  const addUse = (expression: ts.Expression, method: string, variable?: ts.Declaration): void => {
+    let node: ts.Node = expression;
+    for (;;) {
+      const { parent } = node;
+      if (ts.isCallExpression(parent) && parent.expression === node) return addCall(method, parent.arguments);
+      const isObject = (variable !== undefined || node !== expression || isOfObject(checker, expression)) && !ts.isImportSpecifier(parent) && !ts.isImportClause(parent);
+      // `map.set` that is only passed on has nothing to do with this.
+      if (!isObject) return;
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ts.isCallExpression(parent.parent) && parent.parent.expression === parent) {
+        const call = parent.parent;
+        const [first, list] = call.arguments;
+        if (parent.name.text === "bind" && call.arguments.length < 2 && !(first && ts.isSpreadElement(first))) {
+          node = call;
+          continue;
+        }
+        if (parent.name.text === "call" && !(first && ts.isSpreadElement(first))) return addCall(method, call.arguments.slice(1));
+        if (parent.name.text === "apply" && list && ts.isArrayLiteralExpression(unwrap(list))) return addCall(method, (unwrap(list) as ts.ArrayLiteralExpression).elements);
+        // `extend.apply(this, arguments)` inside of `extend` passes what that got.
+        if (parent.name.text === "apply" && list && ts.isIdentifier(list) && list.text === "arguments" && variable && ts.findAncestor(call, ts.isFunctionLike) === variable) return;
+        return void copies.push({ target: undefined });
+      }
+      if (ts.isTypeOfExpression(parent) || ts.isPrefixUnaryExpression(parent) || ts.isExpressionStatement(parent) || ts.isIfStatement(parent) || ts.isTypeQueryNode(parent)) return;
+      if (ts.isConditionalExpression(parent) && parent.condition === node) return;
+      if (ts.isBinaryExpression(parent)) {
+        const operator = parent.operatorToken.kind;
+        if (parent.left === node && operator === ts.SyntaxKind.EqualsToken) return;
+        if (/^([!=]==?|in|instanceof)$/.test(parent.operatorToken.getText()) || (operator === ts.SyntaxKind.CommaToken && parent.left === node)) return;
+        if (operator === ts.SyntaxKind.EqualsToken) {
+          const target = unwrap(parent.left);
+          const declaration = ts.isIdentifier(target) ? symbolOf(checker, target)?.valueDeclaration : undefined;
+          // `Object.assign = Object.assign || function () { ... }`
+          if (isPropertyOrElement(target) && isOfObject(checker, target)) return;
+          if (!declaration || declaration.getSourceFile() !== parent.getSourceFile()) return void copies.push({ target: undefined });
+          addName(declaration, method);
+        }
+        node = parent;
+        continue;
+      }
+      if (ts.isParenthesizedExpression(parent) || ts.isConditionalExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent) || ts.isSatisfiesExpression(parent)) {
+        node = parent;
+        continue;
+      }
+      if (ts.isVariableDeclaration(parent) && parent.initializer === node && ts.isIdentifier(parent.name)) return addName(parent, method);
+      if (ts.isExportSpecifier(parent) || ts.isExportAssignment(parent)) return;
+      return void copies.push({ target: undefined });
+    }
+  };
   for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  for (const next of waiting) next();
   const found = { byName, members, unnamed, copies, names };
   unclearWrites.set(program, found);
   return found;
@@ -1531,6 +1644,144 @@ const findAddedFunctions = (context: Context, declaration: ts.Declaration): bool
   // Then it can have another name, so look at everything that the file writes.
   const { byName, others } = propertyWritesIn(checker, declaration.getSourceFile());
   return [...byName.values()].flat().some((value) => !value || isCallable(checker, value)) || others.some((value) => isCallable(checker, value));
+};
+
+const replaced = new WeakMap<ts.Declaration, Map<string, boolean>>();
+let isTracing = false;
+
+/**
+ * Whether code that gets the object of `box.run` gives it another `run`, as in
+ * `fill(box, "run", run)`. What is assigned to `box.run` itself is not meant.
+ */
+const isReplacedByOthers = (context: Context, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+  const { checker, program } = context;
+  const object = unwrap(node.expression);
+  const name = ts.isIdentifier(object) ? accessedName(checker, node) : undefined;
+  const variable = name !== undefined ? symbolOf(checker, object as ts.Identifier)?.valueDeclaration : undefined;
+  if (name === undefined || !variable || variable.getSourceFile().isDeclarationFile) return false;
+  if (!ts.isVariableDeclaration(variable) && !ts.isParameter(variable) && !ts.isFunctionDeclaration(variable) && !ts.isClassDeclaration(variable)) return false;
+  // `list[i] = f` is not another `push`.
+  const type = checker.getTypeAtLocation(object);
+  if (type.symbol?.declarations?.some((declaration) => isStandardLibrary(program, declaration))) return false;
+  const known = replaced.get(variable) ?? new Map<string, boolean>();
+  replaced.set(variable, known);
+  const answer = known.get(name);
+  if (answer !== undefined) return answer;
+  // Who gets the object depends on which functions are called. If one of those is
+  // replaced as well, its own call tells that, so do not go on forever here.
+  if (isTracing) {
+    stateOf(context).cuts++;
+    return false;
+  }
+  isTracing = true;
+  try {
+    const found = putsFunctionIn(context.contextOf(variable.getSourceFile()), variable, name);
+    known.set(name, found);
+    return found;
+  } finally {
+    isTracing = false;
+  }
+};
+
+/** Whether a function gets put under a name in the object of a variable, by something that gets the object from there. */
+const putsFunctionIn = (context: Context, variable: ts.Declaration, name: string, seen = new Set<ts.Node>()): boolean => {
+  if (seen.has(variable) || seen.size > 50) return false;
+  const isFirst = seen.size === 0 || (ts.isParameter(variable) && callInPlace(variable.parent) !== undefined);
+  seen.add(variable);
+  return referencesTo(context, variable).some((reference) => putsFunctionAt(context, reference, name, isFirst, seen));
+};
+
+/** The same for one place where the object is used. */
+const putsFunctionAt = (context: Context, place: ts.Expression, name: string, isFirst: boolean, seen: Set<ts.Node>): boolean => {
+  const { checker } = context;
+  const mayBeName = (key: ts.Expression): boolean => {
+    const known = constantName(checker, key);
+    if (known !== undefined) return known === name;
+    return !(checker.getTypeAtLocation(key).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike));
+  };
+  const mayPut = (value: ts.Expression): boolean => mayBeFunction(checker, value) && !isBoundToItself(value, name);
+  /** Whether copying all properties of an object can bring a function with this name. */
+  const mayHave = (source: ts.Expression): boolean => {
+    const node = unwrap(source);
+    if (ts.isSpreadElement(source)) return true;
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.some((property) => {
+        if (ts.isSpreadAssignment(property)) return mayHave(property.expression);
+        if (ts.isComputedPropertyName(property.name) ? !mayBeName(property.name.expression) : property.name.text !== name) return false;
+        return ts.isPropertyAssignment(property) ? mayPut(property.initializer) : true;
+      });
+    }
+    const type = checker.getTypeAtLocation(node);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || checker.getPropertyOfType(type, name) !== undefined;
+  };
+  const mayDescribe = (descriptions: ts.Expression | undefined): boolean => {
+    const node = descriptions && unwrap(descriptions);
+    if (!node || !ts.isObjectLiteralExpression(node)) return true;
+    return node.properties.some(({ name: key }) => !key || (ts.isComputedPropertyName(key) ? mayBeName(key.expression) : key.text === name));
+  };
+  /** The same for `this` in a function that is called with the object. */
+  const isPuttingInThis = (declaration: ts.SignatureDeclaration): boolean => {
+    if (seen.has(declaration) || ts.isArrowFunction(declaration)) return false;
+    seen.add(declaration);
+    const own = context.contextOf(declaration.getSourceFile());
+    const visit = (node: ts.Node): boolean =>
+      node.kind === ts.SyntaxKind.ThisKeyword
+        ? putsFunctionAt(own, node as ts.Expression, name, false, seen)
+        : !(ts.isFunctionLike(node) && !ts.isArrowFunction(node)) && !ts.isClassLike(node) && (ts.forEachChild(node, visit) ?? false);
+    return ts.forEachChild(declaration, visit) ?? false;
+  };
+  const isPutting = (reference: ts.Expression): boolean => {
+    let node: ts.Expression = reference;
+    while (ts.isExpression(node.parent) && unwrap(node.parent) === reference) node = node.parent;
+    const { parent } = node;
+    if (isPropertyOrElement(parent) && parent.expression === node) {
+      const { parent: user } = parent;
+      if (ts.isCallExpression(user) && user.expression === parent) return resolveFunctions(checker, parent).some((method) => bodyOf(method) !== undefined && isPuttingInThis(method));
+      if (!assignmentTargets(user).some((target) => unwrap(target) === parent) || ts.isDeleteExpression(user)) return false;
+      const isNamed = ts.isPropertyAccessExpression(parent) || constantName(checker, parent.argumentExpression) !== undefined;
+      // For the variable itself, and for `(function (box) { box.run = ... })(box)`, the value is known.
+      if (isFirst && isNamed) return false;
+      const isIt = ts.isPropertyAccessExpression(parent) ? parent.name.text === name : mayBeName(parent.argumentExpression);
+      return isIt && (!ts.isBinaryExpression(user) || mayPut(user.right));
+    }
+    if (ts.isVariableDeclaration(parent)) return parent.initializer === node && ts.isIdentifier(parent.name) && putsFunctionIn(context, parent, name, seen);
+    if (ts.isBinaryExpression(parent)) {
+      const other = parent.right === node && ts.isIdentifier(unwrap(parent.left)) ? symbolOf(checker, unwrap(parent.left) as ts.Identifier)?.valueDeclaration : undefined;
+      return other !== undefined && other.getSourceFile() === parent.getSourceFile() && assignmentTargets(parent).length > 0 && putsFunctionIn(context, other, name, seen);
+    }
+    // `const all = { box }`, and then `all.box`
+    const literal = (ts.isPropertyAssignment(parent) && parent.initializer === node) || ts.isShorthandPropertyAssignment(parent) ? parent.parent : undefined;
+    const holder = literal && ts.isObjectLiteralExpression(literal) && ts.isVariableDeclaration(literal.parent) && ts.isIdentifier(literal.parent.name) ? literal.parent : undefined;
+    if (holder && !seen.has(holder)) {
+      seen.add(holder);
+      const key = (parent as ts.PropertyAssignment).name.getText();
+      return referencesTo(context, holder).some((other) => isPropertyOrElement(other.parent) && other.parent.expression === other && [undefined, key].includes(accessedName(checker, other.parent)) && putsFunctionAt(context, other.parent, name, false, seen));
+    }
+    if (!ts.isCallExpression(parent) && !ts.isNewExpression(parent)) return false;
+    const args = argumentsOf(parent);
+    const index = args.indexOf(node);
+    if (index < 0) return false;
+    return calleeOf(context, parent).targets.some((target) => {
+      if (target.kind !== "function") return false;
+      const { declaration } = target;
+      if (bodyOf(declaration)) {
+        const own = context.contextOf(declaration.getSourceFile());
+        const parameters = target.isBound ? [...declaration.parameters] : parametersFor(declaration, parent, index);
+        if (isIndirect(parent) && index === 0 && isPuttingInThis(declaration)) return true;
+        return parameters.some((parameter) => ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken && putsFunctionIn(own, parameter, name, seen));
+      }
+      const method = /^(?:ObjectConstructor|Reflect)\.(\w+)$/.exec(nameOf(checker, declaration))?.[1];
+      if (method === undefined || !WRITES_PROPERTIES.test(method) || method === "create") return false;
+      const [target0, ...others] = isIndirect(parent) ? args.slice(1) : args;
+      if (target0 !== node || (isIndirect(parent) && !/\.call$/.test(parent.expression.getText()))) return isIndirect(parent);
+      if (method === "assign") return others.some(mayHave);
+      // What an object has itself goes before what is in its prototype.
+      if (method === "setPrototypeOf") return others.some(mayHave);
+      if (method === "defineProperties") return mayDescribe(others[0]);
+      return !others[0] || ts.isSpreadElement(others[0]) || (mayBeName(others[0]) && !(method === "set" && others[1] && !mayPut(others[1])));
+    });
+  };
+  return isPutting(place);
 };
 
 const added = new WeakMap<ts.Declaration, boolean>();
@@ -2516,6 +2767,55 @@ interface PassedMethod {
 /** The names of the methods that are called of something. It is `"any"` if that is not clear. */
 export type Names = ReadonlySet<string> | "any";
 
+/**
+ * What a function or class can have under this name, without TypeScript seeing it
+ * at that function: `Object.assign(parse, { strict })`, or `f.strict = strict`
+ * where `f` is a parameter. What is inside `parse.modes = { strict }` counts too.
+ */
+const functionsAddedTo = (context: Context, owner: ts.Declaration, name: string): readonly Target[] => {
+  const { checker } = context;
+  const { byName, members, copies, unnamed } = unclearWritesIn(context);
+  const mayBeOwner = (expression: ts.Expression | undefined, depth = 0): boolean => {
+    if (!expression || depth > 3) return true;
+    const node = unwrap(expression);
+    if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) || ts.isNewExpression(node) || isExports(node)) return false;
+    if (isFunctionLiteral(node) || ts.isClassExpression(node)) return (node as ts.Node) === owner;
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype") return false;
+    const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+    if (!declaration || declaration === owner) return true;
+    if (ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration)) return isAssignedVariable(checker, declaration);
+    if (ts.isVariableDeclaration(declaration)) return !declaration.initializer || !keepsInitialValue(checker, declaration) || mayBeOwner(declaration.initializer, depth + 1);
+    if (!ts.isParameter(declaration) || !ts.isIdentifier(declaration.name) || declaration.dotDotDotToken || isAssignedVariable(checker, declaration) || usesArguments(declaration.parent)) return true;
+    const passed = argumentsAnywhere(context, declaration);
+    return !passed || passed.some((argument) => mayBeOwner(argument, depth + 1));
+  };
+  const isSeen = ({ target }: ReplacingWrite): boolean => {
+    const object = target && unwrap(target.expression);
+    const declaration = object && ts.isIdentifier(object) ? symbolOf(checker, object)?.valueDeclaration : undefined;
+    return declaration !== undefined && (declaration === owner || (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && (unwrap(declaration.initializer) as ts.Node) === owner));
+  };
+  const written = (byName.get(name) ?? []).filter((write) => !isSeen(write) && (!write.value || mayBeFunction(checker, write.value)) && mayBeOwner(write.target?.expression));
+  const added = written.flatMap(({ value }) => (value ? all(evaluate(context, value)) : UNRESOLVED.targets));
+  if (name in Function.prototype) return added;
+  const mayHave = (source: ts.Expression): boolean => checker.getPropertyOfType(checker.getTypeAtLocation(source), name) !== undefined;
+  const isCopied = members.has(name) && copies.some(({ target, sources }) => (!sources || sources.some(mayHave)) && mayBeOwner(target));
+  const isUnnamed = unnamed.some(({ target, value }) => (!value || isCallable(checker, value)) && mayBeOwner(target?.expression));
+  return isCopied || isUnnamed ? [...added, ...UNRESOLVED.targets] : added;
+};
+
+/** What else a method of a class can be, because something is assigned to it: `box.run = run`. */
+const replacementsOf = (context: Context, definition: ts.MethodDeclaration, method: ts.Symbol): readonly Target[] => {
+  const { checker } = context;
+  const { name } = method;
+  const isTyped = !isJavaScript(definition.getSourceFile());
+  const mayBeIt = (object: ts.Expression): boolean => (isTyped ? mayBeObjectWith(context, object, method) : mayBeObjectInJavaScript(context, object, method));
+  return (unclearWritesIn(context).byName.get(name) ?? []).flatMap(({ target, value }) => {
+    if (value && (unwrap(value) === (definition as ts.Node) || !mayBeFunction(checker, value) || isBoundToItself(value, name))) return [];
+    if (target && !mayBeIt(target.expression)) return [];
+    return value ? all(evaluate(context, value)) : UNRESOLVED.targets;
+  });
+};
+
 /** Of these, all methods are known: they do nothing else than change the object itself. */
 const DATA_TYPES = /^(Array|Boolean|Date|Map|Number|Promise|ReadonlyArray|ReadonlyMap|ReadonlySet|RegExp|Set|String|WeakMap|WeakSet|(Big)?(Ui|I)nt\d+(Clamped)?Array|Float\d+Array|ArrayBuffer|DataView)$/;
 
@@ -2534,6 +2834,7 @@ export const methodsInside = (context: Context, expression: ts.Expression, meant
       if (ts.isMethodDeclaration(declaration) && ts.isObjectLiteralExpression(declaration.parent)) continue;
       if (ts.isMethodDeclaration(declaration) && declaration.body) {
         for (const each of [declaration, ...overridesOf(context, declaration)]) found.push({ target: { kind: "function", declaration: each, isCreated: false }, ...of });
+        found.push(...replacementsOf(context, declaration, method).map((target): PassedMethod => ({ target })));
         continue;
       }
       const isSignature = ts.isMethodSignature(declaration) || ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration);
@@ -2560,11 +2861,21 @@ export const methodsInside = (context: Context, expression: ts.Expression, meant
       for (const name of names) {
         const symbols = name.startsWith("[") ? checker.getPropertiesOfType(type).filter(({ declarations }) => declarations?.some((declaration) => ts.getNameOfDeclaration(declaration)?.getText() === name)) : [];
         for (const method of [type.getProperty(name), ...symbols]) if (method) add(method, object);
+        const owner = type.symbol?.valueDeclaration;
+        // A function is no description of a property, unless it visibly has a `get`.
+        if (owner && meant !== "any" && meant.has(name) && !owner.getSourceFile().isDeclarationFile && (isFunctionType(checker, type) || ts.isClassLike(owner) && type.getConstructSignatures().length > 0)) found.push(...functionsAddedTo(context, owner, name).map((target): PassedMethod => ({ target })));
       }
     } else if (!isStandard) for (const property of checker.getPropertiesOfType(type).filter(isMethod)) add(property, object);
     else if (!DATA_TYPES.test(symbol!.name)) found.push({ target: { kind: "unresolved" } });
     const next = [...seen, type];
     for (const part of contentsOfType(checker, type)) visitType(part, undefined, next);
+    if (isFunctionType(checker, type) && symbol && !symbol.valueDeclaration?.getSourceFile().isDeclarationFile) {
+      for (const property of checker.getPropertiesOfType(type)) {
+        // `parse.modes = { strict: () => ... }`
+        const values = property.declarations?.flatMap(({ parent }) => (ts.isBinaryExpression(parent) && isPropertyOrElement(unwrap(parent.left)) ? [unwrap(parent.right)] : ts.isPropertyAccessExpression(parent) && ts.isBinaryExpression(parent.parent) && parent.parent.left === parent ? [unwrap(parent.parent.right)] : [])) ?? [];
+        for (const value of values) if (!isFunctionLiteral(value) && !isCallable(checker, value) && !isPrimitive(checker, value) && property.name !== "prototype") found.push(...functionsInside(context, value).map((target): PassedMethod => ({ target })));
+      }
+    }
     if (isStandard || isFunctionType(checker, type)) return;
     for (const property of checker.getPropertiesOfType(type)) if (!isMethod(property)) visitType(checker.getTypeOfSymbol(property), undefined, next);
     for (const info of checker.getIndexInfosOfType(type)) visitType(info.type, undefined, next);
@@ -2657,7 +2968,7 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
     // The function may add others to it itself.
     if (bound) return addsFunctionsTo(context, declaration) ? [...bound.inside, ...UNRESOLVED.targets] : bound.inside;
     const always = argumentInPlace(context, declaration);
-    if (always) return getsFunctions(context, declaration) && !isUntouched(context, node) ? UNRESOLVED.targets : functionsInside(context, always, env);
+    if (always) return getsFunctions(context, declaration) && !isUntouched(context, node) && !isFixedList(context, declaration) ? UNRESOLVED.targets : functionsInside(context, always, env);
     const list = listOfCallback(context, declaration);
     if (list) return functionsInside(context, list, env);
     const source = untypedSourceOf(context, declaration);
@@ -2667,7 +2978,7 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
   if (!ts.isVariableDeclaration(declaration)) return UNRESOLVED.targets;
   if (isLoopVariable(declaration)) return functionsInside(context, declaration.parent.parent.expression, env);
   const { initializer } = declaration;
-  if (!initializer || !keepsInitialValue(checker, declaration) || (getsFunctions(context, declaration) && !isUntouched(context, node))) return UNRESOLVED.targets;
+  if (!initializer || !keepsInitialValue(checker, declaration) || (getsFunctions(context, declaration) && !isUntouched(context, node) && !isFixedList(context, declaration))) return UNRESOLVED.targets;
 
   const state = stateOf(context);
   const { active } = state;
@@ -2966,7 +3277,7 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
     const isOfFunction = isStandardLibrary(program, target.declaration) && /Function\.(call|apply)$/.test(nameOf(checker, target.declaration));
     if (isOfFunction) return evaluate(context, method.expression, env);
   }
-  if (target?.kind !== "unresolved" || value.targets.length > 1 || isReassignable(checker, expression)) return value;
+  if (target?.kind !== "unresolved" || value.targets.length > 1 || isReassignable(checker, expression) || (isPropertyOrElement(method) && isReplacedByOthers(context, method))) return value;
   // Covers calls through types, and picks the right overload.
   return declaredValue(context, expression, declarationOf(checker.getResolvedSignature(call)));
 };
@@ -3018,6 +3329,11 @@ export const passesOn = (context: Context, declaration: ts.SignatureDeclaration,
 /** Whether a function changes the object that is passed for this parameter, or as `this`. */
 export const changes = (context: Context, declaration: ts.SignatureDeclaration, parameter: Source): boolean =>
   calls(context, declaration, keysFor(parameter).changed);
+
+/** Whether a function changes an argument, or can call a function that is inside of one. A caller that only knows the name of the function reports neither. */
+export const usesWhatItGets = (context: Context, declaration: ts.SignatureDeclaration): boolean =>
+  bodyOf(declaration) !== undefined &&
+  (usesArguments(declaration) || declaration.parameters.some((parameter) => changes(context, declaration, parameter) || calls(context, declaration, keyOf(parameter, true))));
 
 /** What a function does with what was passed to it, or to a function around it. */
 interface Uses {

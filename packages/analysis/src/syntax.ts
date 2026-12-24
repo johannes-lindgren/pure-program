@@ -174,9 +174,9 @@ const declarationNamed = (name: ts.Identifier): ts.Identifier | undefined => {
 /** Whether `exports` or `module` is what the file gets, and not a parameter or variable that is called the same. */
 export const isOfModule = (name: ts.Identifier): boolean => declarationNamed(name) === undefined;
 
-/** TypeScript takes `exports` in `exports.x = 1` for that of the file, also if a parameter is called that. */
+/** TypeScript takes `exports` in `exports.x = 1`, and `module`, for those of the file, also if a parameter is called that. */
 const isExportsOfOther = (node: ts.Node): boolean =>
-  ts.isIdentifier(node) && node.text === "exports" && isJavaScript(node.getSourceFile()) && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && !isOfModule(node);
+  ts.isIdentifier(node) && /^(exports|module)$/.test(node.text) && isJavaScript(node.getSourceFile()) && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && !isOfModule(node);
 
 /** The variable, function or property that is referred to, also if it is imported. */
 export const symbolOf = (checker: ts.TypeChecker, node: ts.Identifier | ts.PropertyAccessExpression): ts.Symbol | undefined => {
@@ -262,4 +262,37 @@ export const isIndirect = (call: Call): boolean => {
   if (!ts.isCallExpression(call)) return false;
   const method = unwrap(call.expression);
   return ts.isPropertyAccessExpression(method) && /^(call|apply)$/.test(method.name.text);
+};
+
+/** Whether nothing that can change something runs before this, in the file or in this node around it. */
+export const isFirst = (node: ts.Node, within?: ts.Node): boolean => {
+  const { parent } = node;
+  if (!parent || node === within) return true;
+  if (ts.isFunctionLike(node) && !isCalledInPlace(node)) return false;
+  if (ts.isIterationStatement(parent, false) || ts.isTryStatement(parent) || ts.isSwitchStatement(parent) || ts.isClassLike(parent) || ts.isLabeledStatement(parent)) return false;
+  const before: ts.Node[] = [];
+  ts.forEachChild(parent, (child) => {
+    // What a function is called with comes before what it does.
+    if (child !== node && (child.pos < node.pos || ts.isCallExpression(parent))) before.push(child);
+  });
+  const isBranch = (ts.isIfStatement(parent) && parent.expression !== node) || (ts.isConditionalExpression(parent) && parent.condition !== node);
+  return (isBranch ? [ts.isIfStatement(parent) ? parent.expression : (parent as ts.ConditionalExpression).condition] : before).every(isHarmless) && isFirst(parent, within);
+};
+
+/** Whether this only asks for something, and calls and changes nothing. */
+const isHarmless = (node: ts.Node): boolean => {
+  if (ts.isFunctionLike(node)) return ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isArrowFunction(node);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return false;
+  if (ts.isPostfixUnaryExpression(node) || (ts.isPrefixUnaryExpression(node) && node.operator !== ts.SyntaxKind.ExclamationToken)) return false;
+  const isAsking = ts.isStatement(node) ? ts.isExpressionStatement(node) || ts.isVariableStatement(node) || ts.isEmptyStatement(node) : !(ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node) || ts.isDeleteExpression(node) || ts.isClassLike(node) || ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isSpreadElement(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node) || ts.isTemplateExpression(node));
+  return isAsking && !ts.forEachChild(node, (child) => !isHarmless(child));
+};
+
+/** `(function () { ... })()`, which runs once, if what is around it does. */
+export const isCalledInPlace = (node: ts.Node): boolean => {
+  let outer = node;
+  while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
+  if (ts.isPropertyAccessExpression(outer.parent) && outer.parent.name.text === "call") outer = outer.parent;
+  const isOnce = ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && node.name === undefined && !node.asteriskToken);
+  return isOnce && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) && ts.isCallExpression(outer.parent) && outer.parent.expression === outer;
 };
