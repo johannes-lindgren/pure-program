@@ -33,6 +33,8 @@ import {
   type Target,
   isTrustedEntry,
   restrictedIn,
+  passedAt,
+  usesWhatItGets,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
@@ -583,15 +585,9 @@ const factsOf = (
     // `new Box()` creates what is `this` in `function Box() { ... }`.
     const receiver = objectOfCall(call);
     if (changes(calledContext, called, called) && !ts.isNewExpression(call) && !(receiver && isOwn(receiver))) return false;
-    if (isIndirect(call)) return called.parameters.every((source) => !changes(calledContext, called, source));
-    const args = argumentsOf(call);
-    const offset = ts.isTaggedTemplateExpression(call) ? 1 : 0;
     return called.parameters.every((parameter, index) => {
       if (parameter.dotDotDotToken || !changes(calledContext, called, parameter)) return true;
-      const passed = args.slice(0, index - offset + 1);
-      if (passed.some(ts.isSpreadElement)) return false;
-      const argument = passed[index - offset];
-      return !argument || (isChangeable(argument) && !mayChangeSharedPrototype(context, argument, calledContext, parameter));
+      return passedAt(call, index)?.every((argument) => isChangeable(argument) && !mayChangeSharedPrototype(context, argument, calledContext, parameter)) === true;
     });
   };
 
@@ -807,7 +803,9 @@ const factsOf = (
         const { argument, isCalled, methods } = passed;
         for (const { target, object } of methods) {
           const mayChange = object !== undefined && isChangeable(object);
-          addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
+          // It is not known here what the method gets from the function that calls it.
+          if (target.kind === "function" && usesWhatItGets(context.contextOf(target.declaration.getSourceFile()), target.declaration)) addTarget(target, argument, {}, asCallback);
+          else addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
         }
         for (const target of insideRun(context, node, value, passed, given)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
