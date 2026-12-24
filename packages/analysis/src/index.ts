@@ -1,11 +1,10 @@
-export type { Effect, Purity } from "@pure-program/core";
+export { EFFECTS, isAction, isNamed, type Effect, type KnownEffect, type NamedEffect, type Purity } from "@pure-program/core";
 export { loadConfig, readForCommand, rootOf, type PureConfig } from "./config.js";
 export { describe } from "./describe.js";
 export { describeImport, describeLibrary, describeSource, type Described } from "./describe-library.js";
 
 export { isInRepo, packageNameOf, staleness } from "./effect-files.js";
 export {
-  entryOf,
   isMade,
   isRecord,
   madeWith,
@@ -15,17 +14,19 @@ export {
   type Effects,
   type EntryPoint,
   type FunctionEffects,
+  type GlobalEffects,
   type ImportEffects,
   type LibraryEffects,
   type MadeEffects,
   type ResultEffects,
 } from "./effects.js";
+export { distance } from "./spelling.js";
 export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";
 export { DEFAULT_TARGET, targetOf, type Platform, type Target } from "./resolve.js";
 export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";
-export { isComponent, isHook, nameNodeOf } from "./react.js";
 export type { Call } from "./syntax.js";
-export { readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
+export { DEFAULT_NAMES } from "./builtins.js";
+export { hasAllow, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
 export { analyze, isFunctionDefinition, type Explanation, type FunctionNode } from "./typescript-host.js";
 export { isInSetup, isVueFile, readVueFile } from "./vue.js";

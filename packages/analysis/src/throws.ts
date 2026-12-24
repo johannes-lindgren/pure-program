@@ -1,17 +1,15 @@
 /** Tells whether a call of a standard function can throw. The catalog says when, and here, the arguments can rule that out. */
 import ts from "typescript";
-import type { Builtin } from "./builtins.js";
+import { mayThrow, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive, referencesTo } from "./ownership.js";
 import { argumentsOf, assignmentTargets, isIndirect, keepsInitialValue, symbolOf, unwrap, type Call } from "./syntax.js";
 
 /** Without a call, this is about the function itself, which can be called with anything that its type allows. */
 export const canThrow = (context: Context, builtin: Builtin | undefined, call?: Call): boolean => {
-  if (!builtin?.throws) return false;
+  if (!builtin || !mayThrow(builtin)) return false;
   const { throwsUnless } = builtin;
   if (throwsUnless === undefined) return true;
-  // An assignment to a frozen object throws too, and no type tells that.
-  if (/^(the types are right|nothing is (frozen|detached))$/.test(throwsUnless)) return false;
   const args = call && !isIndirect(call) ? argumentsOf(call) : undefined;
   if (!args || args.some(ts.isSpreadElement)) return true;
   return !(RULES[throwsUnless]?.(context, builtin, args) ?? false);

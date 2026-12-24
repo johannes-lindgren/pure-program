@@ -8,16 +8,16 @@ const create = (config: string) =>
   createRepo({
     "package.json": { name: "app" },
     "pure-program.config.ts": config,
-    "base.cjs": `module.exports = { effects: { math: { functions: { roll: "pure" } } } };`,
+    "base.cjs": `module.exports = { effects: { math: { functions: { roll: { effects: [] } } } } };`,
     "src/main.ts": `import { roll, other } from "math";\nroll();\nother();`,
     ...library("math", "1.0.0", { "index.js": "", "index.d.ts": "export declare const roll: () => number; export declare const other: () => number;" }),
   });
 const linesOf = (problems: string[]): string => problems.map((problem) => problem.split(":")[0]).join(" ");
 
 test("ESLint reads the file, and adds the settings of its own config", async () => {
-  const repo = create(`import base from "./base.cjs"; export default { extends: [base], effects: { math: { import: "pure" } } as const };`);
+  const repo = create(`import base from "./base.cjs"; export default { extends: [base], effects: { math: { import: { effects: [] } } } as const };`);
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("3");
-  expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { functions: { other: "pure" } } } }))).toBe("");
+  expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { functions: { other: { effects: [] } } } } }))).toBe("");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { import: { effects: ["sideEffect"] } } } }))).toBe("1 3");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: false } }))).toBe("1 2 3");
 }, 60_000);
@@ -42,7 +42,7 @@ test("counts what only runs in development if the config says so", async () => {
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("has side effects")]);
 
   // Files from before these were noted down say less than they should.
-  repo.write({ "effects/warns.ts": repo.read("effects/warns.ts").replace("format: 4", "format: 3, other: true") });
+  repo.write({ "effects/warns.ts": repo.read("effects/warns.ts").replace("format: 5", "format: 3, other: true") });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described by another version of pure-program: run `pure-program generate warns`")]);
   expect(generate()).toContain("effects: warns 1.0.0");
 });
@@ -50,7 +50,7 @@ test("counts what only runs in development if the config says so", async () => {
 test("notices that the file changed", async () => {
   const repo = create(`export default {};`);
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("1 2 3");
-  repo.write({ "pure-program.config.ts": `export default { effects: { math: "pure" } };` });
+  repo.write({ "pure-program.config.ts": `export default { effects: { math: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };` });
   utimesSync(join(repo.root, "pure-program.config.ts"), new Date(), new Date(Date.now() + 5000));
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("");
 }, 60_000);

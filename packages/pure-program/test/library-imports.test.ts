@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describeLibrary, type EntryPoint, type MadeEffects } from "@pure-program/analysis";
+import { describeLibrary, isAction, type EntryPoint, type MadeEffects } from "@pure-program/analysis";
 import { afterAll, describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
 
@@ -22,7 +22,7 @@ const describeFiles = (files: Record<string, string>): EntryPoint => {
 };
 const importOf = (code: string): EntryPoint["import"] => describeFiles({ "index.js": code }).import;
 /** Whether the import passes. An error that it can throw does not matter. */
-const isPure = (code: string): boolean => importOf(code).effects.every((effect) => effect !== "sideEffect" && effect !== "unknown");
+const isPure = (code: string): boolean => importOf(code).effects.every((effect) => !isAction(effect));
 
 const EFFECT = "globalThis.count = 1";
 
@@ -82,7 +82,7 @@ describe("functions that JavaScript calls by itself", () => {
     `export const box = { toString() { ${EFFECT}; } }; export const same = box === null || box == undefined;`,
   ])("nothing calls them on import: %s", (code) => {
     const { effects, hidden } = importOf(code);
-    expect({ isPure: !effects.includes("sideEffect") && !effects.includes("unknown"), isKept: (hidden ?? []).length > 0 }).toEqual({ isPure: true, isKept: true });
+    expect({ isPure: !effects.some(isAction), isKept: (hidden ?? []).length > 0 }).toEqual({ isPure: true, isKept: true });
   });
 
   const text = `toString() { ${EFFECT}; return ""; }`;

@@ -25,13 +25,9 @@ struct Callee {
 }
 
 impl Callee {
-    /// What gets from the callee to the caller.
-    fn pass(self, effects: Effects) -> Effects {
-        if self.is_caught {
-            effects.without(Effect::Throws)
-        } else {
-            effects
-        }
+    /// Whether an effect of the callee gets to the caller.
+    fn passes(self, effect: &Effect) -> bool {
+        !(self.is_caught && *effect == Effect::Throws)
     }
 }
 
@@ -45,9 +41,9 @@ impl<H: Host> Analyzer<H> {
 
     /// Returns the effects of `function`, first analyzing it and everything it
     /// calls if that has not been done yet.
-    pub fn effects_of(&mut self, function: FunctionId) -> Result<Effects, H::Error> {
-        if let Some(known) = self.answers.get(&function) {
-            return Ok(known.effects);
+    pub fn effects_of(&mut self, function: FunctionId) -> Result<&Effects, H::Error> {
+        if self.answers.contains_key(&function) {
+            return Ok(&self.answers[&function].effects);
         }
         let mut walk = Walk {
             host: &self.host,
@@ -56,7 +52,7 @@ impl<H: Host> Analyzer<H> {
             open: Vec::new(),
         };
         walk.visit(function)?;
-        Ok(self.answers[&function].effects)
+        Ok(&self.answers[&function].effects)
     }
 
     /// Returns the shortest chain of calls that explains why `function` has an
@@ -65,7 +61,7 @@ impl<H: Host> Analyzer<H> {
     pub fn explain(
         &mut self,
         function: FunctionId,
-        effect: Effect,
+        effect: &Effect,
     ) -> Result<Vec<FunctionId>, H::Error> {
         if !self.effects_of(function)?.contains(effect) {
             return Ok(Vec::new());
@@ -82,8 +78,9 @@ impl<H: Host> Analyzer<H> {
                 return Ok(path);
             }
             for &callee in &answer.callees {
-                let passed = callee.pass(self.answers[&callee.id].effects);
-                if passed.contains(effect) && !callers.contains_key(&callee.id) {
+                let is_passed =
+                    callee.passes(effect) && self.answers[&callee.id].effects.contains(effect);
+                if is_passed && !callers.contains_key(&callee.id) {
                     callers.insert(callee.id, Some(reached));
                     queue.push_back(callee.id);
                 }
@@ -146,7 +143,7 @@ impl<H: Host> Walk<'_, H> {
                 continue;
             };
             if let Some(known) = self.done.get(&callee.id) {
-                answer.effects = answer.effects.union(callee.pass(known.effects));
+                answer.effects.add(&known.effects, callee.is_caught);
                 step.handled += 1;
             } else if let Some(&open) = self.depth.get(&callee.id) {
                 // It is in a circle with this function.
@@ -171,11 +168,11 @@ impl<H: Host> Walk<'_, H> {
             .map(with(false))
             .chain(caught.into_iter().map(with(true)))
             .collect();
-        let own = effects.into_iter().collect();
+        let own: Effects = effects.into_iter().collect();
         let position = self.open.len();
         self.depth.insert(function, position);
         let answer = Answer {
-            effects: own,
+            effects: own.clone(),
             own,
             callees,
         };
@@ -190,15 +187,16 @@ impl<H: Host> Walk<'_, H> {
     /// Gives the functions from `position` on, which form a circle, their answer.
     fn close(&mut self, position: usize) {
         let circle = self.open.split_off(position);
-        let effects = circle
-            .iter()
-            .fold(Effects::NONE, |all, (_, answer)| all.union(answer.effects));
+        let mut effects = Effects::NONE;
+        for (_, answer) in &circle {
+            effects.add(&answer.effects, false);
+        }
         let throwing = throwing_in(&circle);
         for (member, answer) in circle {
             self.depth.remove(&member);
             let effects = match throwing.contains(&member) {
-                true => effects,
-                false => effects.without(Effect::Throws),
+                true => effects.clone(),
+                false => effects.clone().without(&Effect::Throws),
             };
             self.done.insert(member, Answer { effects, ..answer });
         }
@@ -209,7 +207,7 @@ impl<H: Host> Walk<'_, H> {
 fn throwing_in(circle: &[(FunctionId, Answer)]) -> HashSet<FunctionId> {
     let mut throwing: HashSet<_> = circle
         .iter()
-        .filter(|(_, answer)| answer.effects.contains(Effect::Throws))
+        .filter(|(_, answer)| answer.effects.contains(&Effect::Throws))
         .map(|&(id, _)| id)
         .collect();
     if throwing.is_empty() {
@@ -301,7 +299,7 @@ mod tests {
     #[test]
     fn recursion_alone_is_pure() {
         let mut analyzer = analyzer(&[&[0, 1], &[0]], &[]);
-        assert_eq!(analyzer.effects_of(FunctionId(0)), Ok(Effects::NONE));
+        assert_eq!(analyzer.effects_of(FunctionId(0)), Ok(&Effects::NONE));
     }
 
     #[test]
@@ -315,10 +313,10 @@ mod tests {
             for id in 0..3 {
                 assert_eq!(
                     analyzer.effects_of(FunctionId(id)),
-                    Ok(Effect::SideEffect.into())
+                    Ok(&Effect::SideEffect.into())
                 );
             }
-            assert_eq!(analyzer.effects_of(FunctionId(4)), Ok(Effects::NONE));
+            assert_eq!(analyzer.effects_of(FunctionId(4)), Ok(&Effects::NONE));
         }
     }
 
@@ -330,7 +328,7 @@ mod tests {
 
         let mut explain = |id| {
             let path = analyzer
-                .explain(FunctionId(id), Effect::SideEffect)
+                .explain(FunctionId(id), &Effect::SideEffect)
                 .unwrap();
             path.iter().map(|id| id.0).collect::<Vec<_>>()
         };
@@ -433,12 +431,14 @@ mod tests {
                 };
                 let effects = analyzer.effects_of(FunctionId(start)).unwrap();
                 assert_eq!(
-                    effects.contains(Effect::Throws),
+                    effects.contains(&Effect::Throws),
                     reaches(true),
                     "{calls:?} from {start}"
                 );
-                assert_eq!(effects.contains(Effect::ReadsMutable), reaches(false));
-                let path = analyzer.explain(FunctionId(start), Effect::Throws).unwrap();
+                assert_eq!(effects.contains(&Effect::ReadsMutable), reaches(false));
+                let path = analyzer
+                    .explain(FunctionId(start), &Effect::Throws)
+                    .unwrap();
                 assert_eq!(!path.is_empty(), reaches(true));
             }
         }
@@ -450,7 +450,9 @@ mod tests {
         let calls = (1..=last).map(|callee| vec![callee]).chain([vec![]]);
         let mut analyzer = Analyzer::new(Graph(calls.collect(), last));
 
-        let path = analyzer.explain(FunctionId(0), Effect::SideEffect).unwrap();
+        let path = analyzer
+            .explain(FunctionId(0), &Effect::SideEffect)
+            .unwrap();
         assert_eq!(path.len(), last as usize + 1);
     }
 
@@ -481,7 +483,7 @@ mod tests {
                 }
                 let effects = analyzer.effects_of(FunctionId(start)).unwrap();
                 assert_eq!(
-                    effects.contains(Effect::SideEffect),
+                    effects.contains(&Effect::SideEffect),
                     reached.contains(&impure),
                     "{calls:?} from {start} to {impure}"
                 );

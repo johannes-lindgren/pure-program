@@ -2,7 +2,7 @@
  * Everything that knows about the TypeScript compiler API. Supporting
  * TypeScript 7 means writing another version of this file.
  */
-import { createAnalyzer, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
+import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "typescript";
 import {
@@ -29,9 +29,11 @@ import {
   type Value,
   type Target,
   isTrustedEntry,
+  restrictedIn,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
+import { effectsOfEntry } from "./effects.js";
 import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
@@ -71,6 +73,8 @@ export interface ProgramAnalysis {
   explainTag(node: FunctionNode, tag: Tag): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
+  /** The arguments of a call that may only have some effects, because the settings have `allow` for them. */
+  restrictedIn(call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Tag[];
   /** Everything that function does besides returning a value. */
@@ -83,6 +87,8 @@ export interface ProgramAnalysis {
   explain(node: FunctionNode, effect: Effect): Explanation | undefined;
   /** The same for the top-level statement around a node, which runs when its file is imported. */
   explainImport(node: ts.Node, effect: Effect): Explanation | undefined;
+  /** Everything that this statement does. */
+  effectsOfImport(node: ts.Node): Effect[];
 }
 
 export interface Explanation {
@@ -236,7 +242,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       const trusted = targets.find((target) => target.kind === "trusted" && target.changes?.length);
       if (trusted) return explainFunction(node, "sideEffect");
     }
-    for (const effect of FORBIDDEN[tag]) {
+    const forbidden = FORBIDDEN[tag];
+    // An effect with a name is a side effect, whatever it stands for.
+    const named = forbidden.includes("sideEffect") ? targets.flatMap((target) => effectsOf(target, tag === "noEffect")).filter(isNamed) : [];
+    for (const effect of new Set(forbidden.flatMap((effect) => (effect === "sideEffect" ? [effect, ...named] : [effect])))) {
       // Without objects, there is nothing to change.
       if (tag === "noMutation" && targets.every((target) => target.kind === "function" && !takesObjects(context, target.declaration))) continue;
       const explanation = explainFunction(node, effect, tag === "noEffect");
@@ -247,6 +256,12 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 
   const limited = <T extends ts.Node, Rest extends unknown[], R>(answer: (node: T, ...rest: Rest) => R) =>
     (node: T, ...rest: Rest): R => withTimeLimit(node.getSourceFile(), context.settings.timeLimit, () => answer(node, ...rest));
+
+  /** The function that stands for a statement at the top level, if it does anything. */
+  const importIdOf = (node: ts.Node): number | undefined => {
+    const statement = topLevelStatement(node);
+    return statement && !isInert(statement) ? idOf(statement) : undefined;
+  };
 
   return {
     purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
@@ -278,17 +293,22 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     explain: limited((node: FunctionNode, effect: Effect) => explainFunction(node, effect)),
     explainTag: limited(explainTag),
     tagsRequiredBy: (call) => tagsRequiredBy(context, call),
+    restrictedIn: limited((call: ts.CallExpression | ts.NewExpression) => restrictedIn(context, call)),
     tagsLostAt: (expression) => tagsLostAt(context, expression),
     explainImport: limited((node: ts.Node, effect: Effect) => {
-      const statement = topLevelStatement(node);
-      return statement && !isInert(statement) ? explain(idOf(statement), effect) : undefined;
+      const id = importIdOf(node);
+      return id === undefined ? undefined : explain(id, effect);
+    }),
+    effectsOfImport: limited((node: ts.Node) => {
+      const id = importIdOf(node);
+      return id === undefined ? [] : analyzer.effectsOf(id);
     }),
   };
 };
 
 /** What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this. */
 const FORBIDDEN: Record<Tag, readonly Effect[]> = {
-  pure: ["sideEffect", "throws", "readsMutable", "readsReactive", "unknown"],
+  pure: EFFECTS,
   noThrow: ["throws", "unknown"],
   noMutation: ["unknown"],
   noEffect: ["sideEffect", "readsMutable", "readsReactive", "unknown"],
@@ -366,7 +386,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   };
   /** While the facts are being looked for, nothing is known. */
   const isUnclear: IsUnclear = (id) => {
-    const isOwn = (id: number): boolean => !active.has(id) && host.facts(id).effects.some((effect) => effect === "sideEffect" || effect === "unknown");
+    const isOwn = (id: number): boolean => !active.has(id) && host.facts(id).effects.some(isAction);
     return isOwn(id) || (!active.has(id) && host.facts(id).callees.some(isOwn));
   };
 
@@ -637,15 +657,18 @@ const factsOf = (
   const addCallees = (targets: readonly Target[], site: ts.Expression, circumstances: Circumstances = {}, use?: Use): void => {
     const { reactive, react } = context.settings;
     const isTracked = reactive?.functions && context.refersTo(site, reactive.functions);
-    if (isTracked || (react && isForeignHook(site, targets))) addEffect("readsReactive", site);
+    if (isTracked || (react && isTrustedHook(site, targets))) addEffect("readsReactive", site);
     else for (const target of targets) addTarget(target, site, circumstances, use);
   };
+
+  /** What a person wrote about a hook says more than its name. */
+  const isTrustedHook = (expression: ts.Expression, targets: readonly Target[]): boolean => isForeignHook(expression, targets) && context.findWritten(expression) === undefined;
 
   const addImport = (specifier: ts.StringLiteral, hasNames: boolean): void => {
     const module = context.findModule(specifier);
     const written = context.findWrittenImport(specifier, module);
     if (written) {
-      for (const effect of written.effects) addEffect(effect, specifier);
+      for (const effect of effectsOfEntry(written)) addEffect(effect, specifier);
       return;
     }
     const described = context.findImportEffects(specifier);
@@ -757,11 +780,9 @@ const factsOf = (
         addCallees(value.captured.filter((target) => !isSeen(target)), callee, {}, { call: node, as: "callee" });
       }
 
-      const { later = {}, react, reactive } = context.settings;
-      const isLater =
-        context.refersTo(callee, later) ||
-        // Of the hooks in the settings, such as `useMemo`, it is known which ones do.
-        (react && isForeignHook(callee, value.targets) && !context.refersTo(callee, reactive?.functions ?? {}));
+      const { react, reactive } = context.settings;
+      // For the hooks in the settings, such as `useMemo`, their entry tells it.
+      const isLater = react && isTrustedHook(callee, value.targets) && !context.refersTo(callee, reactive?.functions ?? {});
       const asCallback: Use = { call: node, as: "callback" };
       if (!isLater) {
         for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);

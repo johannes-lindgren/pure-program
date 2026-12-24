@@ -13,8 +13,6 @@ export default [
     ...purity.configs.react,
     rules: {
       ...purity.configs.react.rules,
-      // Optional: rendering a component must be pure too, apart from hooks.
-      "pure-program/pure-components": "error",
       // Optional: importing a file must not do anything yet.
       "pure-program/pure-modules": "error",
     },

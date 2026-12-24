@@ -97,7 +97,7 @@ test.each([
   [`window.addEventListener("resize", () => {});`, ["1: calls `window.addEventListener` (main.ts:1)"]],
   [`document.title = "a";`, ["1: assigns to `document.title` (main.ts:1)"]],
   [`const setUp = () => { console.log(1); };\nsetUp();`, ["2: calls `setUp` → `console.log` (main.ts:1)"]],
-  [`if (Math.random() > 0.5) { console.log(1); }`, ["1: calls `Math.random` (main.ts:1)"]],
+  [`if (Math.random() > 0.5) { console.log(1); }`, ["1: calls `console.log` (main.ts:1)"]],
   [`declare const register: () => void; register();`, ["1: uses a function that cannot be traced: `register` (main.ts:1)"]],
   [`class A { static id = Math.random(); }`, ["1: calls `Math.random` (main.ts:1)"]],
   [`const log = (target: unknown) => { console.log(target); };\n@log class A {}`, ["2: calls `log` → `console.log` (main.ts:1)"]],
@@ -121,8 +121,8 @@ test("accepts listed imports, also in other files", async () => {
   write({ "styled.ts": `import "./style.css"; import { f } from "closed"; export const g = f;` });
   const code = `import { g } from "./styled"; import "loud"; export { g };`;
   expect(await lint(code)).toHaveLength(2);
-  expect(await lint(code, { effects: { "*.css": "pure", closed: { import: "pure" }, loud: { import: "pure" } } })).toEqual([]);
-  expect(await lint(code, { effects: { "*.css": "pure", closed: { import: "pure" } } })).toHaveLength(1);
+  expect(await lint(code, { effects: { "*.css": { import: { effects: [] } }, closed: { import: { effects: [] } }, loud: { import: { effects: [] } } } })).toEqual([]);
+  expect(await lint(code, { effects: { "*.css": { import: { effects: [] } }, closed: { import: { effects: [] } } } })).toHaveLength(1);
 });
 
 test("reads the scripts of Vue files", async () => {
@@ -136,7 +136,7 @@ test("reads the scripts of Vue files", async () => {
 });
 
 test("adds imports to the ones that are built in", async () => {
-  expect(await lint(`import "vue"; import "react-dom/client";`, { effects: { vue: "pure", "react-dom/*": { import: "pure" } } })).toEqual([]);
+  expect(await lint(`import "vue"; import "react-dom/client";`, { effects: { vue: { import: { effects: [] } }, "react-dom/*": { import: { effects: [] } } } })).toEqual([]);
 });
 
 test("does not count functions that a call only keeps for later", async () => {
@@ -154,7 +154,7 @@ test("follows functions that a package creates", async () => {
 });
 
 test("trusts what a trusted function returns, but not what is passed to it", async () => {
-  const settings = { effects: { closed: "pure" } };
+  const settings = { effects: { closed: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };
   const code = (last: string) => `import { f } from "closed"; const make = f as unknown as (o: object) => () => number;\n${last}`;
   expect(await lint(code(`export const a = (f as any as (o: object) => () => number)({ b: () => 1 })();`), settings)).toEqual([]);
   expect(await lint(code(`export const a = make({ b: () => console.log(1) })();`), settings)).toEqual([
@@ -167,14 +167,14 @@ test("trusts functions of the project by file and name", async () => {
     "own/memo.ts": `export const memo = <T extends object, R>(f: (x: T) => R) => { const known = new WeakMap<T, R>(); return (x: T): R => { known.set(x, f(x)); return known.get(x)!; }; }; export const other = () => console.log(1); export const nested = () => { const memo = () => console.log(2); memo(); };`,
   });
   const code = `import { memo, nested, other } from "./own/memo";\n`;
-  const effects = { "own/memo.ts": { functions: { memo: "pure" } } };
+  const effects = { "own/memo.ts": { functions: { memo: { effects: [] } } } };
   expect(await lint(`${code}export const a = memo((x: object) => x)({});`)).toHaveLength(1);
   expect(await lint(`${code}export const a = memo((x: object) => x)({});`, { effects })).toEqual([]);
   expect(await lint(`${code}export const a = memo((x: object) => console.log(x))({});`, { effects })).toHaveLength(1);
   expect(await lint(`${code}other();`, { effects })).toHaveLength(1);
   // It has a function of the same name inside.
   expect(await lint(`${code}nested();`, { effects })).toHaveLength(1);
-  await expect(lint(code, { effects: { "own/gone.ts": { functions: { memo: "pure" } } } })).rejects.toThrow(`lists the file "own/gone.ts", which does not exist`);
+  await expect(lint(code, { effects: { "own/gone.ts": { functions: { memo: { effects: [] } } } } })).rejects.toThrow(`lists the file "own/gone.ts", which does not exist`);
 });
 
 test("does not stop at code that TypeScript cannot handle", async () => {
@@ -236,7 +236,7 @@ test("accepts functions of a package that only change certain arguments", async 
     "node_modules/matrix/package.json": `{ "name": "matrix", "types": "index.d.ts" }`,
     "node_modules/matrix/index.d.ts": `export declare const vec3: { add(out: number[], a: number[], b: number[]): number[] }; export declare class List { sort(): void }`,
   });
-  const settings = { effects: { matrix: { import: "pure", functions: { List: "pure", "vec3.add": { effects: [], mutates: [0] }, "List.sort": { effects: [], mutates: ["this"] } } } } };
+  const settings = { effects: { matrix: { import: { effects: [] }, functions: { List: { effects: [] }, "vec3.add": { effects: [], mutates: [0] }, "List.sort": { effects: [], mutates: ["this"] } } } } };
   const code = (last: string) => `import { List, vec3 } from "matrix"; const shared: number[] = []; const own = () => { ${last} }; export {}; const other = (f: (o: number[], a: number[], b: number[]) => void) => f(shared, [], []);\n`;
   const run = (last: string, own = "") => lint(`${code(own)}${last}`, settings);
   expect(await run(`vec3.add([], [1], [2]); const out: number[] = []; vec3.add(out, [1], [2]); new List().sort();`)).toEqual([]);
@@ -256,7 +256,7 @@ test("looks at every function that a package exports under one name", async () =
       [`node_modules/${name}/index.d.ts`]: `export declare function make(): object;`,
       [`node_modules/${name}/index.js`]: `if (process.env.NODE_ENV === "production") { exports.make = function () { return {}; }; } else { ${last} }`,
     });
-    return lint(`import { make } from "${name}"; make();`, { effects: { [name]: { import: "pure" } }, productionOnly: false });
+    return lint(`import { make } from "${name}"; make();`, { effects: { [name]: { import: { effects: [] } } }, productionOnly: false });
   };
   expect(await imports("double-a", `exports.make = function () { return []; };`)).toEqual([]);
   expect(await imports("double-b", `exports.make = function () { console.log(1); };`)).toHaveLength(1);

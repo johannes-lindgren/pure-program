@@ -40,7 +40,7 @@ test("looks up standard library functions", () => {
   const code = `function subject() { [1].map(String); return Math.random() + new Date().getTime() + new Date(0).getTime(); }`;
   expect(factsAbout({ "/main.ts": code })).toEqual({
     // `map`, `String`, `random`, `getTime`, and `new Date` without and with an argument.
-    callees: [[], [], ["sideEffect"], [], ["sideEffect"], []].map((effects) => ({ callees: [], effects })),
+    callees: [[], [], ["random"], [], ["time"], []].map((effects) => ({ callees: [], effects })),
     effects: [],
   });
 });

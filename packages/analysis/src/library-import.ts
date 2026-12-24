@@ -4,7 +4,7 @@
  * objects, nothing happens. So these functions only count if the import also has
  * code that could run one with that name.
  */
-import { createAnalyzer, type Effect } from "@pure-program/core";
+import { createAnalyzer, isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import type { Context } from "./context.js";
 import { isTriggered } from "./triggers.js";
@@ -21,9 +21,6 @@ export interface Imports {
   /** The names of the hidden functions that a function could run. */
   triggersOf(unit: ts.SignatureDeclaration): ReadonlySet<string>;
 }
-
-/** The effects that matter to an import. */
-const COUNTED: readonly Effect[] = ["sideEffect", "unknown"];
 
 export const createImports = (context: Context): Imports => {
   const { host, idOf, sitesOf } = createHost(context, { isHiddenApart: true });
@@ -54,7 +51,7 @@ export const createImports = (context: Context): Imports => {
     const seen = new Set<number>();
     const waiting = [first];
     for (let next = waiting.pop(); next; next = waiting.pop()) {
-      if (effectsOf(next).some((effect) => COUNTED.includes(effect))) return true;
+      if (effectsOf(next).some(isAction)) return true;
       waiting.push(...walk(next.callees, seen).hidden);
     }
     return false;

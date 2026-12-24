@@ -2,7 +2,6 @@
 import { join, relative } from "node:path";
 import {
   describeLibrary,
-  entryOf,
   findLibrary,
   importOf,
   isInRepo,
@@ -152,7 +151,7 @@ const generate = (root: string, out: string, { name, specifiers }: Library, { is
   const libraries = outdated.map(({ old }, index): MadeEffects => ({ package: packageName, version, ...madeWith(VERSION, target), dependencies, ...withReviewed(entryPoints[index]!, old) }));
   for (const [index, { specifier }] of outdated.entries()) writeFile(out, specifier, libraries[index]!);
 
-  const all = libraries.flatMap(({ functions }) => Object.entries(functions)).map(([name, entry]) => ({ name, entry: entryOf(entry) }));
+  const all = libraries.flatMap(({ functions }) => Object.entries(functions)).map(([name, entry]) => ({ name, entry }));
   const unknown = all.filter(({ entry }) => entry.effects.includes("unknown")).length;
   const paths = outdated.map(({ specifier }) => specifier).join(", ");
   print(`${relative(root, out).replaceAll("\\", "/")}: ${paths} ${version}, ${all.length} functions, of which ${unknown} unknown (${((performance.now() - start) / 1000).toFixed(1)} s)`);
@@ -164,7 +163,7 @@ const generate = (root: string, out: string, { name, specifiers }: Library, { is
 
 /** Keeps what a person wrote. */
 const withReviewed = (made: EntryPoint, old: MadeEffects | undefined): Pick<MadeEffects, "commonJs" | "functions" | "import"> => {
-  const isReviewed = (entry: object | string): boolean => typeof entry === "object" && "reviewed" in entry;
+  const isReviewed = (entry: object | undefined): boolean => entry !== undefined && "reviewed" in entry;
   const kept = Object.entries(old?.functions ?? {}).filter(([, entry]) => isReviewed(entry));
   const functions = { ...(made.functions as MadeEffects["functions"]), ...Object.fromEntries(kept) };
   return {

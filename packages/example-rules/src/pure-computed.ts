@@ -1,8 +1,5 @@
-import { createPurityRule, type Effect } from "@pure-program/eslint-utils";
+import { createPurityRule } from "@pure-program/eslint-utils";
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
-
-/** Reading a reactive value is left out: that is what a computed property is for. */
-const FORBIDDEN: readonly Effect[] = ["sideEffect", "throws", "readsMutable", "unknown"];
 
 /** Shows how to allow some effects and forbid others. */
 export const pureComputed = createPurityRule({
@@ -17,9 +14,8 @@ export const pureComputed = createPurityRule({
       if (!argument || !purity.refersTo(callee, { vue: ["computed"] })) return;
       const getter = getterOf(argument);
       if (!getter) return;
-      for (const effect of FORBIDDEN) {
-        const reason = purity.reason(getter, effect);
-        if (reason !== undefined) context.report({ node: getter, messageId: "notPure", data: { reason } });
+      for (const { reason } of purity.effectsBesides(getter, ["readsReactive"])) {
+        context.report({ node: getter, messageId: "notPure", data: { reason } });
       }
     },
   }),

@@ -16,11 +16,10 @@ import tseslint from "typescript-eslint";
 const typed = (tsconfigRootDir) => ({ languageOptions: { parserOptions: { projectService: true, tsconfigRootDir } } });
 const ours = { plugins: { "pure-program": purity }, ...purity.configs.react };
 
-/** All rules of pure-program. The last three are not in the config for React. */
+/** All rules of pure-program. The last two are not in the config for React. */
 const ourRules = {
   ...ours.rules,
   "pure-program/require-pure": "error",
-  "pure-program/pure-components": "error",
   "pure-program/pure-modules": "error",
 };
 
@@ -37,12 +36,12 @@ export const setups = {
   untyped: () => [...tseslint.configs.recommended],
   typed: (root) => [...tseslint.configs.recommendedTypeChecked, typed(root)],
   "typed + pure-program": (root) => [...tseslint.configs.recommendedTypeChecked, typed(root), ours],
-  // With the optional rules, which check every component and every module.
+  // With the optional rule, which checks every module.
   "typed + all of pure-program": (root) => [
     ...tseslint.configs.recommendedTypeChecked,
     typed(root),
     ours,
-    { rules: { "pure-program/pure-components": "error", "pure-program/pure-modules": "error" } },
+    { rules: { "pure-program/pure-modules": "error" } },
   ],
   "types, no rules": (root) => inOrder(root),
   "only typescript-eslint": (root) => inOrder(root, theirRules),

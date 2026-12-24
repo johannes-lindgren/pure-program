@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
 import ts from "typescript";
+import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { readConfigFile, rootOf } from "./config.js";
-import { isMade, isRecord, parseLibraryEffects, type Effects } from "./effects.js";
+import { isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type Callback, type Effects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
@@ -22,7 +24,8 @@ export interface PuritySettings {
   /**
    * What libraries do, by import path. Most of it comes from an effects package,
    * which `pure-program generate` writes, and the rest is what you take on trust:
-   * `{ ...effects, "*.css": "pure", dayjs: { functions: { "Dayjs.add": "pure" } } }`.
+   * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`. Under
+   * `globals`, it has what JavaScript itself does.
    */
   effects?: Effects;
   /** How to recognize values of which changes are tracked. */
@@ -34,8 +37,6 @@ export interface PuritySettings {
   };
   /** Types of objects that can change at any time, such as refs in React. */
   mutable?: FunctionList;
-  /** Functions that call their callbacks later, such as `useEffect`. */
-  later?: FunctionList;
   /**
    * Trust that hooks of other packages follow the rules of React: rendering a
    * component that uses them has no side effects, and they call their callbacks later.
@@ -68,7 +69,9 @@ export interface PuritySettings {
 /** Settings from every source together, with full paths. */
 export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
   /** Those of each source, with the ones that count most last. */
-  effects?: readonly Effects[];
+  effects?: readonly Libraries[];
+  /** By name, those of all sources together. */
+  globals?: GlobalEffects;
 }
 
 export interface Settings extends ParsedSettings {
@@ -88,6 +91,11 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   if (last?.cwd === cwd && last.file === file) return last.settings;
   const own = parseSettings(all["pure-program"], `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
+  const names = namesIn(settings);
+  // Otherwise, a typing error would only show as an error about something else.
+  for (const effect of callbacksIn(settings).flatMap(({ allow = [] }) => allow)) {
+    if (!isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
+  }
   known.set(all, { cwd, file, settings });
   return settings;
 };
@@ -105,6 +113,29 @@ const merge = (first: unknown, second: unknown): unknown => {
   const keys = new Set([...Object.keys(first), ...Object.keys(second)]);
   return Object.fromEntries([...keys].map((key) => [key, merge(first[key], second[key])]));
 };
+
+/** All names that effects have: those of the built-ins, and those in the settings. */
+export const namesIn = ({ effects = [], globals = {} }: ParsedSettings): ReadonlySet<string> => {
+  const names = new Set<string>(Object.values(DEFAULT_NAMES));
+  const visit = (value: unknown): void => {
+    if (!isRecord(value)) return;
+    for (const [key, item] of Object.entries(value)) {
+      if (key === "effects" && Array.isArray(item)) for (const effect of (item as Effect[]).filter(isNamed)) names.add(effect);
+      else visit(item);
+    }
+  };
+  for (const all of [...effects, globals]) visit(all);
+  return names;
+};
+
+const callbacksIn = ({ effects = [] }: ParsedSettings): readonly Callback[] =>
+  effects
+    .flatMap((libraries) => Object.values(libraries))
+    .flatMap((library) => (library ? Object.values(library.functions ?? {}) : []))
+    .flatMap(({ callbacks = {} }) => Object.values(callbacks) as Callback[]);
+
+/** Whether some callback may only have some effects. */
+export const hasAllow = (settings: ParsedSettings): boolean => callbacksIn(settings).some(({ allow }) => allow !== undefined);
 
 /** Checks settings, where `source` is what to call them in an error, and `folder` is where paths start. */
 export const parseSettings = (value: unknown = {}, source: string, folder: string): ParsedSettings => {
@@ -131,17 +162,27 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
         return [fileName.replaceAll("\\", "/"), item];
       }),
     );
-  const readEffects = (value: unknown): Effects => {
-    if (!isRecord(value)) return fail(".effects must give a declaration for each import path");
-    const entries = Object.entries(value).map(([key, library]) => [key, library === "pure" || library === false ? library : parseLibraryEffects(library, `${source}.effects["${key}"]`)] as const);
-    const isOfPerson = ([, library]: (typeof entries)[number]): boolean => !library || library === "pure" || !isMade(library);
+  const readLibraries = (value: Record<string, unknown>): Libraries => {
+    const entries = Object.entries(value).map(([key, library]) => [key, library === false ? library : parseLibraryEffects(library, `${source}.effects["${key}"]`)] as const);
+    const isOfPerson = ([, library]: (typeof entries)[number]): boolean => !library || !isMade(library);
     // What was made is about a library, also if its path looks like a file.
     return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects") };
   };
+  const readGlobals = (value: unknown): GlobalEffects | undefined => {
+    if (value === undefined) return undefined;
+    const globals = parseGlobalEffects(value, `${source}.effects.globals`);
+    for (const [name, entry] of Object.entries(globals)) {
+      const mistake = mistakeInGlobal(name, entry);
+      if (mistake !== undefined) fail(`.effects.globals: ${mistake}`);
+    }
+    return globals;
+  };
 
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, later, react, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
+  const { effects, reactive, mutable, react, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
   rejectOthers(others, "");
+  if (effects !== undefined && !isRecord(effects)) fail(".effects must give a declaration for each import path");
+  const { globals, ...libraries } = (effects ?? {}) as Record<string, unknown>;
   if (reactive !== undefined && !isRecord(reactive)) fail(".reactive must be an object");
   const { types, functions, ...otherReactive } = (reactive ?? {}) as Record<string, unknown>;
   rejectOthers(otherReactive, ".reactive");
@@ -153,13 +194,13 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     fail(".maxDependencyDepth must be a whole number");
   }
   const parsed: Record<keyof ParsedSettings, unknown> = {
-    effects: effects === undefined ? undefined : [readEffects(effects)],
+    effects: effects === undefined ? undefined : [readLibraries(libraries)],
+    globals: readGlobals(globals),
     reactive: reactive && {
       ...(types !== undefined && { types: readList(types, "reactive.types") }),
       ...(functions !== undefined && { functions: readList(functions, "reactive.functions") }),
     },
     mutable: mutable && readList(mutable, "mutable"),
-    later: later && readList(later, "later"),
     react,
     timeLimit,
     maxDependencyDepth,

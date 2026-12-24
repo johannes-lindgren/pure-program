@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
-import { createAnalyzer, type Effect, type FunctionFacts } from "../src/index.js";
+import { createAnalyzer, EFFECTS, type Effect, type FunctionFacts } from "../src/index.js";
 
 interface Case {
   name: string;
@@ -24,7 +24,7 @@ test.each(cases)("$name", ({ functions, function: id, expected }) => {
   });
 
   expect(analyzer.effectsOf(id)).toEqual(expected.effects);
-  for (const effect of ["sideEffect", "unknown", "readsReactive", "readsMutable", "throws"] as const) {
+  for (const effect of [...EFFECTS, "app:random", "react:hook"] as const) {
     expect(Array.from(analyzer.explain(id, effect)), effect).toEqual(expected.explanations[effect] ?? []);
   }
   expect(asked.toSorted((a, b) => a - b)).toEqual(expected.analyzed);
