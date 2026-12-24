@@ -4,7 +4,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { initialValue, nameOf } from "./callees.js";
 import type { Context } from "./context.js";
-import { effectsOfEntry, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { effectsOfEntry, escapingIn, mutatedBy, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -25,6 +25,8 @@ export interface Builtin {
   touches?: readonly string[];
   mutates?: readonly Place[];
   stores?: readonly Place[];
+  /** For an entry that a person wrote, or of an effect file: what is kept after the call. */
+  escapes?: readonly Place[];
   shares?: readonly Place[];
   returns?: Place | "new" | "inside" | "callback" | "primitive";
   calls?: readonly Place[];
@@ -112,21 +114,27 @@ export const mistakeInGlobal = (name: string): string | undefined =>
 
 const replaced = new WeakMap<GlobalEffects, Map<Builtin, Builtin>>();
 
-/** What an entry leaves out stays as it is. */
+/** The list of an entry says everything that the function does. */
 const withGlobals = (builtin: Builtin, globals: GlobalEffects = {}): Builtin => {
   if (builtin.global === undefined || !Object.hasOwn(globals, builtin.global)) return builtin;
   const all = replaced.get(globals) ?? new Map<Builtin, Builtin>();
   replaced.set(globals, all);
   let result = all.get(builtin);
   if (!result) {
-    const { effects = builtin.effects, mutates, throws = mayThrow(builtin) } = globals[builtin.global]!;
-    const { throws: when, throwsUnless, ...others } = builtin;
+    const written = globals[builtin.global]!;
+    const names = effectsOfEntry(written);
+    const { throws: when, throwsUnless, mutates: _, ...others } = builtin;
     // For which arguments it throws is still known, if it does by default.
-    const conditions = !throws ? {} : mayThrow(builtin) ? { throws: when!, ...(throwsUnless !== undefined && { throwsUnless }) } : { throws: "always" };
-    result = { ...others, ...conditions, effects, ...(mutates && { mutates }) };
+    const conditions = !names.includes("throws") ? {} : mayThrow(builtin) ? { throws: when!, ...(throwsUnless !== undefined && { throwsUnless }) } : { throws: "always" };
+    result = { ...others, ...conditions, effects: names.filter((effect) => effect !== "throws"), ...placesOf(written) };
     all.set(builtin, result);
   }
   return result;
+};
+
+const placesOf = (entry: Pick<FunctionEffects, "effects">): Pick<Builtin, "mutates" | "escapes"> => {
+  const [mutates, escapes] = [mutatedBy(entry), escapingIn(entry)];
+  return { ...(mutates.length > 0 && { mutates }), ...(escapes.length > 0 && { escapes }) };
 };
 
 const known = new WeakMap<ts.Declaration, Builtin | "none">();
@@ -139,13 +147,13 @@ export const declarationFor = (described: FunctionEffects, file: ts.SourceFile):
   if (!declaration) {
     declaration = ts.factory.createFunctionDeclaration(undefined, undefined, undefined, undefined, [], undefined, undefined);
     Object.assign(declaration, { parent: file });
-    const { mutates, params = {}, rest, returns } = described;
+    const { params = {}, rest, returns } = described;
     const calls = (Object.entries(params) as [string, ParameterEffects][]).flatMap(([key, { runs }]) => (key !== "*" && runs === "now" ? [Number(key)] : []));
     known.set(declaration, {
       name: "a function in an effect file",
       described,
       effects: effectsOfEntry(described),
-      ...(mutates?.length && { mutates }),
+      ...placesOf(described),
       ...(calls.length > 0 && { calls }),
       ...(rest !== undefined && { rest }),
       ...ownershipOf(returns),

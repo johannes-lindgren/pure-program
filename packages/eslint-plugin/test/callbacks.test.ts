@@ -119,7 +119,7 @@ it.each([
   [{ 0: { runs: "now", params: { 0: { effects: ["sideEfect"] } } } }, "params.0.params.0.effects is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: {} } } }, "params.0.params.0 is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: { runs: "now" } } } }, "params.0.params.0.runs is missing or not valid"],
-  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { mutates: [] } } } } } }, "params.0.params.0.params.0.mutates is missing or not valid"],
+  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { escapes: [] } } } } } }, "params.0.params.0.params.0.escapes is missing or not valid"],
   [{ 0: { runs: "now", returns: "new" } }, "params.0.returns is missing or not valid"],
   [{ 0: { runs: "now", inside: "now" } }, "params.0.inside is missing or not valid"],
   [{ 0: { runs: "now", inside: { done: { runs: "soon" } } } }, "params.0.inside.done.runs is missing or not valid"],
@@ -135,7 +135,8 @@ it.each([
   ["old", "returns is missing or not valid"],
   [0, "returns is missing or not valid"],
   [{}, "returns is missing or not valid"],
-  [{ inside: { stop: { effects: ["throws"] } } }, "returns.inside.stop.effects is missing or not valid"],
+  [{ inside: { stop: { effects: ["sideeffect"] } } }, "returns.inside.stop.effects is missing or not valid"],
+  [{ inside: { stop: { effects: [{ mutates: -1 }] } } }, "returns.inside.stop.effects is missing or not valid"],
   [{ effects: [], returns: { effects: [], returns: { new: false } } }, "returns.returns.returns.new is missing or not valid"],
 ])("reports a result of %j as a mistake in the config", (returns, message) => {
   expect(() => verify({ memo: { effects: [], returns } })).toThrow(message);

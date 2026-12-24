@@ -5,7 +5,8 @@ import ts from "typescript";
 import { builtinOf, effectsIn, type Place } from "./builtins.js";
 import { calleeOf, calls, changes, evaluate, functionsInside, isCallable, isFunctionType, isRewritten, keyOf, mayBeFunction, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
 import { createContext, type Context } from "./context.js";
-import { effectsOfEntry, givenAt, insideAt, isFunctionValue, isInsideRunAt, isRunAt, mapFunctions, parameterAt, toEntry, type EntryPoint, type FunctionEffects, type FunctionValue, type ImportEffects, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
+import { givenAt, insideAt, isAboutArgument, isFunctionValue, isInsideRunAt, isRunAt, parameterAt, toEntry, unite, type DeclaredEffect, type EntryPoint, type FunctionEffects, type FunctionValue, type ImportEffects, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
+import { escapingFrom } from "./escapes.js";
 import { libraryOptions, loadLibrary } from "./library-source.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
 import { DEFAULT_TARGET } from "./resolve.js";
@@ -181,13 +182,7 @@ const callsOf = (program: ts.Program, symbol: ts.Symbol, name: string, code: str
   return [...own, ...parts];
 };
 
-const isUnknown: FunctionEffects = { effects: ["unknown"] };
-
-/** In here, throwing is among the effects, as it is for the core. */
-const withThrows = (all: FunctionEffects): FunctionEffects => {
-  const { throws, ...entry } = mapFunctions(all, withThrows);
-  return { ...entry, effects: effectsOfEntry({ effects: entry.effects, ...(throws && { throws }) }) };
-};
+const isUnknown = { effects: ["unknown"] } as const satisfies FunctionEffects;
 
 export const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   const { host, idOf } = createHost(context);
@@ -225,7 +220,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
   };
 
   /** What a function does with its parameters. */
-  const placesOf = (declaration: ts.SignatureDeclaration): Omit<FunctionEffects, "effects"> => {
+  const placesOf = (declaration: ts.SignatureDeclaration, names: readonly DeclaredEffect[]): FunctionEffects => {
     const context = contextFor(declaration);
     const at = (isMeant: (parameter: ts.ParameterDeclaration) => boolean): Place[] => declaration.parameters.flatMap((parameter, index) => (isMeant(parameter) ? [index] : []));
     const mutates: Place[] = [...at((parameter) => changes(context, declaration, parameter)), ...(changes(context, declaration, declaration) ? ["this" as const] : [])];
@@ -237,7 +232,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     const insidePassedOn = at((parameter) => isPassedOn(parameter, true));
     const rest = declaration.parameters.findIndex(({ dotDotDotToken }) => dotDotDotToken);
     return {
-      ...(mutates.length > 0 && { mutates }),
+      effects: unite(names, mutates.map((place) => ({ mutates: place })), escapingFrom(context, declaration).map((place) => ({ escapes: place }))),
       params: paramsOf(called, calledInside, declaration.parameters.length, (place) => givenBy(declaration, declaration.parameters[place]!, passedOn.length + insidePassedOn.length > 0)),
       ...(passedOn.length > 0 && { passesOn: passedOn }),
       ...(insidePassedOn.length > 0 && { passesOnInside: insidePassedOn }),
@@ -379,10 +374,8 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
       });
     const [keeps, keepsInside] = [keptAt(false), keptAt(true)];
     const inner = resultOf(declaration);
-    const effects = [...analyzer.effectsOf(idOf(declaration, { isCreated: true, isCalled: true, mayChange: true }))].sort();
     return {
-      effects,
-      ...placesOf(declaration),
+      ...placesOf(declaration, analyzer.effectsOf(idOf(declaration, { isCreated: true, isCalled: true, mayChange: true }))),
       ...returnsOf(declaration, returnedBy(declaration).every((value) => ts.isFunctionLike(value)) ? inner : undefined),
       ...(keeps.length > 0 && { keeps }),
       ...(keepsInside.length > 0 && { keepsInside }),
@@ -392,13 +385,12 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
   /** For a function without source, such as one of JavaScript itself. */
   const described = (declaration: ts.SignatureDeclaration): FunctionEffects => {
     const known = effectsIn(declaration);
-    if (known) return withThrows(known);
+    if (known) return known;
     const builtin = builtinOf(context, declaration);
     if (!builtin || builtin.implicit) return isUnknown;
-    const { effects, mutates, calls = [], later = [], rest, returns } = builtin;
+    const { effects, mutates = [], stores = [], calls = [], later = [], rest, returns } = builtin;
     return {
-      effects: canThrow(context, builtin) ? [...effects, "throws"] : effects,
-      ...(mutates && { mutates }),
+      effects: unite(effects, canThrow(context, builtin) ? ["throws"] : [], mutates.map((place) => ({ mutates: place })), stores.map((place) => ({ escapes: place }))),
       params: paramsOf([...calls, ...later]),
       ...(rest !== undefined && { rest }),
       ...(returns !== undefined && returns !== "inside" && returns !== "callback" && { returns: valueFrom(returns)! }),
@@ -411,7 +403,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
       // Functions can return each other.
       known.set(declaration, isUnknown);
       found = bodyOf(declaration)
-        ? { effects: effectsOf(declaration), ...placesOf(declaration), ...returnsOf(declaration) }
+        ? { ...placesOf(declaration, effectsOf(declaration)), ...returnsOf(declaration) }
         : described(declaration);
       known.set(declaration, found);
     }
@@ -431,16 +423,17 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     const { targets, captured } = calleeOf(context, call);
     const parts = targets.map((target) => (target.kind === "function" && !target.isBound ? describeFunction(target.declaration) : isUnknown));
     const { returns, ...entry } = merge(parts);
+    const places = entry.effects.filter(isAboutArgument);
     // The result can hold what this function was made with.
     const isKnown = captured.length === 0 || !isFunctionValue(returns);
-    return { ...entry, effects: parts.includes(isUnknown) ? withUnknown(effects) : effects, ...(returns !== undefined && { returns: isKnown ? returns : { ...(returns.param !== undefined && { param: returns.param }), ...(returns.new && { new: true }), effects: ["unknown"] } }) };
+    return { ...entry, effects: unite(parts.includes(isUnknown) ? withUnknown(effects) : effects, places), ...(returns !== undefined && { returns: isKnown ? returns : { ...(returns.param !== undefined && { param: returns.param }), ...(returns.new && { new: true }), effects: ["unknown"] } }) };
   };
 
   const describeConstructor = (call: ts.NewExpression, effects: readonly Effect[]): FunctionEffects => {
     const declaration = context.checker.getResolvedSignature(call)?.declaration;
     if (!declaration || !ts.isConstructorDeclaration(declaration)) return { effects };
     const isNew = bodyOf(declaration) !== undefined && returnedBy(declaration).every((value) => isPrimitive(contextFor(declaration).checker, value));
-    return { effects: isNew ? effects : withUnknown(effects), ...placesOf(declaration) };
+    return placesOf(declaration, isNew ? effects : withUnknown(effects));
   };
 
   /** What the methods of a class do, for each object that is an instance of it. */
@@ -474,7 +467,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
   return { describeImport, describeValue, describeCall: (caller: ts.ArrowFunction, call: Call) => guarded(describeCall(caller, call)), describeMethods: (call: ts.NewExpression) => describeMethods(call).map(([name, entry]): [string, FunctionEffects] => [name, guarded(entry)]) };
 };
 
-const withUnknown = (effects: readonly Effect[]): readonly Effect[] => (effects.includes("unknown") ? effects : [...effects, "unknown"]);
+const withUnknown = <E extends DeclaredEffect>(effects: readonly E[]): readonly (E | "unknown")[] => (effects.some((effect) => effect === "unknown") ? effects : [...effects, "unknown" as const]);
 
 const functionsIn = (declaration: ts.SignatureDeclaration): ts.SignatureDeclaration[] => {
   const found: ts.SignatureDeclaration[] = [];
@@ -544,7 +537,7 @@ const mergeValues = (values: readonly ValueEffects[]): ValueEffects | undefined 
 const merge = (all: readonly FunctionValue[]): FunctionValue => {
   const [first, ...others] = all;
   if (!first || others.length === 0) return first ?? isUnknownValue;
-  const places = (key: "mutates" | "passesOn" | "passesOnInside" | "keeps" | "keepsInside") => {
+  const places = (key: "passesOn" | "passesOnInside" | "keeps" | "keepsInside") => {
     const found = [...new Set(all.flatMap((effects) => effects[key] ?? []))].sort();
     return found.length > 0 && { [key]: found };
   };
@@ -553,8 +546,7 @@ const merge = (all: readonly FunctionValue[]): FunctionValue => {
   const returns = values.every((value) => value !== undefined) ? mergeValues(values) : undefined;
   const [rest] = rests;
   return {
-    effects: [...new Set([...all.flatMap(({ effects }) => effects), ...(rests.size > 1 ? ["unknown" as const] : [])])].sort(),
-    ...places("mutates"),
+    effects: unite(...all.map(({ effects }) => effects), rests.size > 1 ? ["unknown"] : []),
     ...(all.every(({ params }) => params) && { params: mergeParams(all) }),
     ...places("passesOn"),
     ...places("passesOnInside"),

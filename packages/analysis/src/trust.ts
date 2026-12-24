@@ -4,7 +4,7 @@ import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { readConfigFile, rootOf } from "./config.js";
-import { hasAllowIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
+import { hasAllowIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
@@ -120,7 +120,7 @@ export const namesIn = ({ effects = [], globals = {} }: ParsedSettings): Readonl
   const visit = (value: unknown): void => {
     if (!isRecord(value)) return;
     for (const [key, item] of Object.entries(value)) {
-      if (key === "effects" && Array.isArray(item)) for (const effect of (item as Effect[]).filter(isNamed)) names.add(effect);
+      if (key === "effects" && Array.isArray(item)) for (const effect of (item as DeclaredEffect[]).filter((effect): effect is Effect => typeof effect === "string" && isNamed(effect))) names.add(effect);
       else visit(item);
     }
   };

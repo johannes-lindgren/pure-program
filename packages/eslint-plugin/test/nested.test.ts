@@ -122,7 +122,7 @@ new RuleTester({ languageOptions }).run("what a callback gets", plugin.rules["al
     fails("an argument", `withLock((other) => other(), log);`, gives({ param: 1 })),
     fails("an argument by name", `withLock(run, log);`, gives({ param: 1 }), `const run = (other: () => void) => other();`),
     fails("an argument that it keeps", `withLock((release) => release(), log);`, gives({ effects: [], keeps: [1] })),
-    fails("a function that throws", `withLock((release) => release());`, gives({ effects: [], throws: true })),
+    fails("a function that throws", `withLock((release) => release());`, gives({ effects: ["throws"] })),
     fails("a callback for what it gets", `open((api) => api.on(log));`, opens({ inside: { on: { effects: [], params: { 0: now } } } })),
     fails("a callback for what it gets, by name", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: now } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`),
     fails("three levels", `deep((second) => second((fourth) => fourth()));`, { deep: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: [], params: { 0: { runs: "now", params: { 0: loud } } } } } } } } }),

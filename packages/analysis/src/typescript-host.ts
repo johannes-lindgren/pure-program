@@ -2,6 +2,7 @@
  * Everything that knows about the TypeScript compiler API. Supporting
  * TypeScript 7 means writing another version of this file.
  */
+import { hasEscapedBefore } from "./escapes.js";
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "typescript";
@@ -529,7 +530,7 @@ const factsOf = (
   if (ts.isSourceFile(unit)) {
     const isTrustedName = (specifier: string, name: string): boolean => {
       const written = context.findWrittenFor(specifier, name, unit.fileName);
-      return written !== undefined && effectsOfEntry(written).length === 0 && !written.mutates?.length;
+      return written?.effects.length === 0;
     };
     const isRun = (statement: ts.Statement): boolean =>
       !isInert(statement) && !(isUntyped(unit) && isPlainDefinition(statement, isTrustedName)) && !isSetupCode(statement);
@@ -571,6 +572,8 @@ const factsOf = (
   const isOwn = (expression: ts.Expression): boolean => {
     const owners = ownersOf(context, run, expression, env);
     if (!owners) return mayChangeInside && ts.isFunctionLike(declaration) && isInsideArgument(context, declaration, expression);
+    // Something outside may keep it by now.
+    if (owners.size === 0 && ts.isFunctionLike(run) && hasEscapedBefore(context, run, expression)) return false;
     const mayChangeThis = mayChange && (!mayChangeInside || ts.isConstructorDeclaration(declaration));
     return [...owners].every((source) => (source === declaration ? mayChangeThis : mayChange && source.parent === declaration));
   };

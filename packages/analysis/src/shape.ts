@@ -3,7 +3,7 @@ import ts from "typescript";
 import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
 import { fits, packageNameOf } from "./effect-files.js";
-import { isMade, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type WrittenEffects } from "./effects.js";
+import { escapingIn, isMade, mutatedBy, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type WrittenEffects } from "./effects.js";
 import { isJavaScript } from "./syntax.js";
 import { packageOf, type ParsedSettings } from "./trust.js";
 
@@ -191,12 +191,12 @@ const mistakeIn = (checker: ts.TypeChecker, all: readonly ts.Type[], entry: Writ
     return undefined;
   };
 
-  const inFunction = (types: readonly ts.Type[], { params = {}, returns, mutates = [], passesOn = [], passesOnInside = [] }: Partial<FunctionEffects>, path: readonly string[]): string | undefined => {
+  const inFunction = (types: readonly ts.Type[], { effects = [], params = {}, returns, passesOn = [], passesOnInside = [] }: Partial<FunctionEffects>, path: readonly string[]): string | undefined => {
     const parts = types.flatMap((type) => partsOf(checker, type));
     if (parts.some((type) => isLoose(checker, type))) return undefined;
     const signatures = parts.flatMap((type) => signaturesOf(checker, type));
     if (signatures.length === 0) return `${at(path)}is not a function`;
-    const place = [...mutates, ...passesOn, ...passesOnInside].find((place) => place !== "this" && !parameterTypes(checker, signatures, place));
+    const place = [...mutatedBy({ effects }), ...escapingIn({ effects }), ...passesOn, ...passesOnInside].find((place) => place !== "this" && !parameterTypes(checker, signatures, place));
     if (place !== undefined) return `${at(path)}has no parameter at position ${place}`;
     const results = signatures.map((signature) => signature.getReturnType());
     return (
