@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import ts from "typescript";
+import { checkerOf } from "./checker.js";
 import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveScript, type Target } from "./resolve.js";
 import { withoutDeadCode } from "./production.js";
 
@@ -137,7 +138,7 @@ export const loadLibrary = (fileNames: readonly string[], { options, target, max
  * is asked about, this creates a second program, that reads the JavaScript.
  */
 export const createLibrarySources = (main: ts.Program, maxDepth: number, target = DEFAULT_TARGET): LibrarySources => {
-  const mainChecker = main.getTypeChecker();
+  const mainChecker = checkerOf(main);
   const libraries = new Map<string, { program: ts.Program; module: ts.Symbol } | undefined>();
   const files = new Map<string, ts.SourceFile | undefined>();
   const options = libraryOptions(target, main.getCompilerOptions());

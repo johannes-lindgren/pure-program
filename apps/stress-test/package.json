@@ -6,6 +6,7 @@
     "generate": "node generate.js",
     "measure": "node measure.js",
     "measure-rules": "node measure-rules.js",
+    "measure-warm": "node measure-warm.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {

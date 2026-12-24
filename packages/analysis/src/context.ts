@@ -2,6 +2,7 @@
 import { dirname } from "node:path";
 import type { Effect } from "@pure-program/core";
 import ts from "typescript";
+import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./effect-files.js";
 import type { FunctionEffects, ImportEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
@@ -45,7 +46,7 @@ export interface Context {
 }
 
 export const createContext = (program: ts.Program, settings: Settings = { root: program.getCurrentDirectory() }): Context => {
-  const checker = program.getTypeChecker();
+  const checker = checkerOf(program);
   const { maxDependencyDepth = 0 } = settings;
   const target = targetOf(settings);
   const libraries = createLibrarySources(program, maxDependencyDepth, target);
@@ -56,7 +57,7 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
   const libraryContext = (library: ts.Program): Context => {
     let context = libraryContexts.get(library);
     if (!context) {
-      const checker = library.getTypeChecker();
+      const checker = checkerOf(library);
       context = {
         program: library,
         checker,
@@ -132,7 +133,7 @@ const lookUpEffects = (
   effectFiles: EffectFiles,
   settings: Settings,
 ): Pick<Context, "findEffects" | "findWritten" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
-  const checker = program.getTypeChecker();
+  const checker = checkerOf(program);
 
   const isFromLibrary = (specifier: ts.StringLiteral): boolean => {
     const fromFile = specifier.getSourceFile().fileName;
