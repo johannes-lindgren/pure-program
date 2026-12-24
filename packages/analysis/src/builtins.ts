@@ -33,7 +33,7 @@ export interface Builtin {
   unless?: readonly ({ when: string } & Partial<Omit<Builtin, "name" | "unless">>)[];
 }
 
-const standard = new Map(Object.entries(catalog.functions as unknown as Record<string, Omit<Builtin, "name">>));
+const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>));
 
 /** What browsers and Node.js add to JavaScript. Both declare some of these. */
 const PLATFORM: Record<string, Omit<Builtin, "name">> = {
@@ -99,9 +99,11 @@ export const builtinOf = ({ program, checker }: Context, declaration: ts.Signatu
     const isStandard = isStandardLibrary(program, declaration);
     // Another library can have, say, its own `Array.map`.
     const isPlatform = isStandard || declaration.getSourceFile().fileName.includes("/node_modules/@types/node/");
+    // `window.atob` is the same as `atob`.
+    const short = name.replace(/^Window\./, "");
     const entry =
       (isStandard ? standard.get(name) : undefined) ??
-      (isPlatform && Object.hasOwn(PLATFORM, name) ? PLATFORM[name] : undefined) ??
+      (isPlatform && Object.hasOwn(PLATFORM, short) ? PLATFORM[short] : undefined) ??
       (IMPURE.test(name) ? { effects: ["sideEffect" as const] } : undefined);
     found = entry ? { ...entry, name } : "none";
     known.set(declaration, found);

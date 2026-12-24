@@ -279,7 +279,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   const functions: Variant[] = [];
   const sites = new Map<number, Sites>();
 
-  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, hasArguments = false, isCreated = false, isCalled = false, mayChange = false, run, env } = {}) => {
+  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, run, env } = {}) => {
     // These only matter to some functions. The others are analyzed once.
     const isFunction = ts.isFunctionLike(declaration) && hasBody(declaration);
     const isVariable = isFunction && callsInside(context.contextOf(declaration.getSourceFile()), declaration);
@@ -287,14 +287,14 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       declaration,
       isOnOwnObject: isOnOwnObject && !hasBody(declaration),
       cannotThrow: cannotThrow && !hasBody(declaration),
-      hasArguments: hasArguments && !hasBody(declaration),
+      isExcepted: isExcepted && !hasBody(declaration),
       isCreated: isCreated && isVariable,
       isCalled: isCalled && isVariable,
       mayChange: mayChange && isFunction,
       ...(run && isFunction && { run }),
       ...(env && isFunction && { env }),
     };
-    const { isOnOwnObject: isOwn, hasArguments: d, isCreated: a, isCalled: b, mayChange: c } = variant;
+    const { isOnOwnObject: isOwn, isExcepted: d, isCreated: a, isCalled: b, mayChange: c } = variant;
     const key = [isOwn, a, b, c, d, variant.cannotThrow, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
     const known = ids.get(declaration) ?? new Map<string, number>();
     ids.set(declaration, known);
@@ -359,7 +359,7 @@ interface Circumstances {
   /** For functions without source: `JSON.parse` can throw, but not for every argument. */
   cannotThrow?: boolean;
   /** For functions without source: `new Date()` reads the clock, and `new Date(0)` does not. */
-  hasArguments?: boolean;
+  isExcepted?: boolean;
   /** Whether the functions inside objects that were passed to the functions around it are reported by their callers. */
   isCreated?: boolean;
   /** The same for what is passed to this function itself. */
@@ -428,7 +428,7 @@ const factsOf = (
   context: Context,
   idOf: IdOf,
   isUnclear: IsUnclear,
-  { declaration: unit, isOnOwnObject, cannotThrow, hasArguments, isCreated, isCalled, mayChange, run: outerRun, env }: Variant,
+  { declaration: unit, isOnOwnObject, cannotThrow, isExcepted, isCreated, isCalled, mayChange, run: outerRun, env }: Variant,
   isHiddenApart: boolean,
 ): { facts: FunctionFacts } & Sites => {
   const { program, checker } = context;
@@ -446,7 +446,7 @@ const factsOf = (
   const declaration = ts.isFunctionLike(unit) ? unit : unit.getSourceFile();
   if (ts.isFunctionLike(declaration) && !bodyOf(declaration)) {
     const builtin = builtinOf(context, declaration);
-    const own = (hasArguments ? builtin?.unless?.find(({ when }) => when === "it has arguments")?.effects : undefined) ?? builtin?.effects ?? ["unknown"];
+    const own = (isExcepted ? builtin?.unless?.find(({ effects }) => effects)?.effects : undefined) ?? builtin?.effects ?? ["unknown"];
     const facts: FunctionFacts = { callees: [], effects: [...own, ...(builtin?.mutates && !isOnOwnObject ? ["sideEffect" as const] : []), ...(canThrow(context, builtin) && !cannotThrow ? ["throws" as const] : [])] };
     return { facts, calls: new Map(), effects: new Map() };
   }
@@ -686,7 +686,7 @@ const factsOf = (
           const builtin = target.kind === "function" && !target.isBound ? builtinIn(context, node, target.declaration) : undefined;
           if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && !target.isBound) addTriggers(builtin && !builtin.described ? triggersOfBuiltin(context, builtin, node) : triggersOfAnyCall(builtin), node);
           const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
-          addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), hasArguments: argumentsOf(node).length > 0 && !argumentsOf(node).some(ts.isSpreadElement) && !isIndirect(node), isCalled: true, mayChange }, { call: node, as: "callee" });
+          addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), isExcepted: target.kind === "function" && builtin !== undefined && builtin.effects !== builtinOf(context, target.declaration)?.effects, isCalled: true, mayChange }, { call: node, as: "callee" });
         }
         // What it keeps was looked at together with it, if that was possible.
         const isSeen = isKnownWithKept(value, node) ? isOnlyCalledBy(context, value.targets[0]!) : () => false;

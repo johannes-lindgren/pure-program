@@ -466,7 +466,7 @@ You can have the same map in the config of ESLint, under `settings["pure-program
 
 ### Popular packages
 
-`apps/libraries` has 120 popular packages with fixed versions, and `results.json` there says what importing each of them does, with nothing trusted. A test compares that with what the checker finds, so a package that stops passing is noticed, and so is one that starts to.
+`apps/libraries` has 120 popular packages with fixed versions, and `results.json` there says what importing each of them does, with nothing trusted. A test compares that with what the checker finds, so a package that stops passing is noticed, and so is one that starts to. `pnpm --filter libraries check-more` does the same for 163 more, which it installs in a folder of their own first.
 
 | Result | Packages |
 | --- | --- |

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "node check.js",
+    "check-more": "node more.js",
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {

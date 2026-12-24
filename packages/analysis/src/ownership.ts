@@ -14,6 +14,7 @@ import {
   argumentsOf,
   assignmentTargets,
   bodyOf,
+  constantName,
   isFunctionLiteral,
   isIndirect,
   isJavaScript,
@@ -410,6 +411,8 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   const created = isFunction ? [declaration] : ts.isVariableDeclaration(declaration) ? valuesOf(context, variable, declaration)?.map(unwrap) : undefined;
   if (!created || created.length === 0) return undefined;
 
+  // What every object has is not in what was put in this one.
+  if (name !== undefined && name !== "prototype" && isInherited(name) && created.some((value) => !contentsOf(value, name)?.length)) return undefined;
   const values: ts.Expression[] = [];
   let isPrototype = false;
   let isNewRecord = false;
@@ -424,7 +427,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
       continue;
     }
     // `object["__proto__"]` is an object that everything shares.
-    if (key !== undefined && typeof key !== "string" && !isSafeKey(checker, key) && !isWithoutPrototype(value)) return undefined;
+    if (key !== undefined && typeof key !== "string" && !isSafeKey(context, key) && !isWithoutPrototype(value)) return undefined;
     const record = ts.isCallExpression(value) ? recordMadeBy(question, value) : undefined;
     const contents = contentsOf(record ?? value, name);
     if (!contents) return undefined;
@@ -435,6 +438,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   }
 
   for (const reference of referencesTo(context, declaration)) {
+    if (run === reference.getSourceFile() && isOnlyExported(context, reference)) continue;
     const written = writtenBy(context, reference);
     if (written === "nothing") continue;
     if (written === "unknown") {
@@ -449,6 +453,17 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   }
   if (values.length === 0) return isPrototype || isNewRecord ? CREATED : undefined;
   return allOwners(question, values);
+};
+
+/**
+ * Whether this only exports a variable. During the import of a module, other
+ * modules can change what it exports, but then that is a side effect of theirs.
+ */
+const isOnlyExported = ({ checker }: Context, reference: ts.Identifier): boolean => {
+  if (!ts.isExportSpecifier(reference.parent) && !(ts.isExportAssignment(reference.parent) && !reference.parent.isExportEquals)) return false;
+  const file = reference.getSourceFile();
+  // A module can import itself.
+  return !file.statements.some((statement) => ts.isImportDeclaration(statement) && checker.getSymbolAtLocation(statement.moduleSpecifier)?.valueDeclaration === file);
 };
 
 /**
@@ -605,13 +620,72 @@ const isStaticNamed = (member: ts.ClassElement, name: string): boolean =>
   ts.getModifiers(member)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword) === true &&
   (!member.name || ts.isComputedPropertyName(member.name) || member.name.getText() === name);
 
-const isSafeKey = (checker: ts.TypeChecker, key: ts.Expression): boolean => {
+/** Whether every object has this, so that it is shared by all of them. */
+const isInherited = (name: string): boolean => name === "prototype" || name in Object.prototype || name in Array.prototype || name in Function.prototype;
+
+/** Whether a computed name cannot be that of something that every object has. */
+const isSafeKey = (context: Context, key: ts.Expression): boolean => {
+  const { checker } = context;
   const isSafe = (type: ts.Type): boolean => {
     if (type.isUnion()) return type.types.every(isSafe);
-    if (type.isStringLiteral()) return !["__proto__", "constructor", "prototype"].includes(type.value);
+    if (type.isStringLiteral()) return !isInherited(type.value);
     return (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)) !== 0;
   };
-  return isFromForIn(checker, key) || isSafe(checker.getTypeAtLocation(key));
+  return isFromForIn(checker, key) || isSafe(checker.getTypeAtLocation(key)) || keysGivenFor(context, key)?.every((name) => !isInherited(name)) === true;
+};
+
+const givenKeys = new WeakMap<ts.ParameterDeclaration, readonly string[] | undefined>();
+
+/**
+ * Every name that a computed one can stand for, if that is a parameter and each
+ * call gives a fixed text: `mode` in `define("math", "+")`. That needs to know
+ * every call, so the function may not be used for anything but calls.
+ */
+const keysGivenFor = (context: Context, key: ts.Expression): readonly string[] | undefined => {
+  const { checker } = context;
+  const node = unwrap(key);
+  const constant = constantName(checker, node);
+  if (constant !== undefined) return [constant];
+  const parameter = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  // `for (const mode of ["math", "text"])`
+  if (parameter && ts.isVariableDeclaration(parameter) && ts.isForOfStatement(parameter.parent.parent)) {
+    const list = unwrap(parameter.parent.parent.expression);
+    const isConst = (ts.getCombinedNodeFlags(parameter) & ts.NodeFlags.Const) !== 0;
+    const names = ts.isArrayLiteralExpression(list) && isConst ? list.elements.map((element) => constantName(checker, element)) : [undefined];
+    return names.every((name) => name !== undefined) ? names : undefined;
+  }
+  if (!parameter || !ts.isParameter(parameter)) return undefined;
+  if (givenKeys.has(parameter)) return givenKeys.get(parameter);
+  // If this depends on itself, it is not known.
+  givenKeys.set(parameter, undefined);
+  const found = keysPassedTo(context, parameter);
+  givenKeys.set(parameter, found);
+  return found;
+};
+
+const keysPassedTo = (context: Context, parameter: ts.ParameterDeclaration): readonly string[] | undefined => {
+  const { parent: declaration } = parameter;
+  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || usesArguments(declaration)) return undefined;
+  if ((assignmentsIn(context, parameter.getSourceFile()).get(parameter) ?? []).length > 0) return undefined;
+  const owner = ts.isFunctionDeclaration(declaration) ? declaration : isFunctionLiteral(declaration) && ts.isVariableDeclaration(declaration.parent) ? declaration.parent : undefined;
+  if (!owner?.name || !ts.isIdentifier(owner.name)) return undefined;
+  const { name } = owner;
+  if (ts.isVariableDeclaration(owner) && !keepsInitialValue(context.checker, owner)) return undefined;
+  if ((assignmentsIn(context, owner.getSourceFile()).get(owner) ?? []).length > 0) return undefined;
+  const index = declaration.parameters.indexOf(parameter);
+  const keys = new Set<string>();
+  for (const reference of referencesTo(context, owner)) {
+    if (reference === name) continue;
+    const { parent } = reference;
+    // Who imports it calls it in another run, which does not own the object.
+    if (ts.isExportSpecifier(parent) || ts.isExportAssignment(parent)) continue;
+    if (!ts.isCallExpression(parent) || parent.expression !== reference || parent.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return undefined;
+    const argument = parent.arguments[index];
+    const given = argument ? keysGivenFor(context, argument) : ["undefined"];
+    if (!given) return undefined;
+    for (const each of given) keys.add(each);
+  }
+  return [...keys];
 };
 
 /** Whether this is `key` in `for (const key in object)`, which skips what every object has. */
