@@ -20,7 +20,7 @@ export default {
     Component: { effects: ["sideEffect"], mutates: ["this"], returns: "primitive" },
     PureComponent: { effects: ["sideEffect"], mutates: ["this"], returns: "primitive" },
     "__COMPILER_RUNTIME.c": { effects: ["unknown"] },
-    addTransitionType: { effects: ["readsMutable", "sideEffect", "unknown"], returns: "primitive" },
+    addTransitionType: { effects: ["readsMutable", "sideEffect", "unknown"], callsInside: [0], returns: "primitive" },
     cache: { effects: [], returns: "new", result: { effects: [], keeps: [0], keepsInside: [0] } },
     cacheSignal: { effects: [], returns: "primitive" },
     cloneElement: { effects: ["throws"], calls: [0, 1, 2], callsInside: [0, 1, 2], passesOn: [0, 1, 2], passesOnInside: [0, 1, 2], returns: "new" },

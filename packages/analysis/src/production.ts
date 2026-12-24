@@ -23,7 +23,7 @@ interface Known {
 export const withoutDeadCode = (file: ts.SourceFile, options: ts.ScriptTarget | ts.CreateSourceFileOptions, productionOnly: boolean): ts.SourceFile => {
   // Code that sets it itself is left as it is.
   const isProduction = productionOnly && file.text.includes("NODE_ENV") && !/\bprocess\.env(?:\.NODE_ENV)?\s*=(?!=)/.test(file.text);
-  const isUniversal = /\b(?:typeof exports|module|define)\b/.test(file.text) && isCommonJs(file);
+  const isUniversal = /\b(?:typeof exports|typeof require|module|define)\b/.test(file.text) && isCommonJs(file);
   if (!isProduction && !isUniversal) return file;
   const source = ts.createSourceFile(file.fileName, file.text, options, true);
   const variables: Facts = { declarations: variablesIn(source), isProduction, isCommonJs: isUniversal };
@@ -161,6 +161,9 @@ const isImportOfProcess = (node: ts.Node): boolean => {
 const isLogical = (node: ts.BinaryExpression): boolean =>
   node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken;
 
+/** What `typeof` gives for the names that module systems have. */
+const TYPES_IN_COMMON_JS: ReadonlyMap<string, string> = new Map([["exports", "object"], ["module", "object"], ["require", "function"], ["define", "undefined"]]);
+
 /** The value of an expression with `process.env.NODE_ENV` in it. If more is in it, only whether it counts as true. */
 const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.Node[] = []): Known | undefined => {
   const node = unwrap(expression);
@@ -170,7 +173,8 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
     const name = unwrap(node.expression);
     if (!ts.isIdentifier(name) || !isFree(variables, name)) return undefined;
     // Only a page with a loader of AMD modules has `define`, and those are not in a bundle.
-    return /^(exports|module)$/.test(name.text) ? { value: "object", isOnly: true } : name.text === "define" ? { value: "undefined", isOnly: true } : undefined;
+    const type = TYPES_IN_COMMON_JS.get(name.text);
+    return type === undefined ? undefined : { value: type, isOnly: true };
   }
   if (variables.isCommonJs && isModuleExports(variables, node)) return { value: {}, isOnly: true };
   if (variables.isCommonJs && ts.isIdentifier(node) && /^(exports|module)$/.test(node.text)) {

@@ -2,7 +2,7 @@
 import { createAnalyzer, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { builtinOf, effectsIn, type Place } from "./builtins.js";
-import { calleeOf, calls, changes, evaluate, isFunctionType, isRewritten, keyOf, overridesOf, passesOn, type Target } from "./callees.js";
+import { calleeOf, calls, changes, evaluate, isFunctionType, isRewritten, keyOf, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
 import { createContext, type Context } from "./context.js";
 import type { EntryPoint, FunctionEffects, ResultEffects } from "./effects.js";
 import { libraryOptions, loadLibrary } from "./library-source.js";
@@ -196,9 +196,14 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
     return [...hidden].some((name) => isTriggered(name, triggers));
   };
 
-  const findEffects = (unit: ts.SignatureDeclaration): readonly Effect[] =>
+  const findEffects = (unit: ts.SignatureDeclaration): readonly Effect[] => {
     // The caller answers for what it passes: it may be changed or called, which is written down apart from this.
-    [...analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true }))].sort();
+    const effects = new Set(analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true })));
+    // An effect file cannot tell that a function is only known for texts and lists of those.
+    const context = contextFor(unit);
+    if (unit.parameters.some((parameter) => calls(context, unit, resultKeyOf(parameter)))) effects.add("unknown");
+    return [...effects].sort();
+  };
 
   /** What a function does with its parameters. */
   const placesOf = (declaration: ts.SignatureDeclaration): Omit<FunctionEffects, "effects"> => {
@@ -267,10 +272,10 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   };
 
   const resultFor = (outer: ts.SignatureDeclaration, target: Target): ResultEffects | undefined => {
-    if (target.kind === "pure") return { effects: [] };
+    if (target.kind === "pure" || target.kind === "data") return { effects: [] };
     if (target.kind === "parameter") {
       const index = outer.parameters.indexOf(target.declaration);
-      return index >= 0 && !target.isElement ? { effects: [], [target.isInside ? "keepsInside" : "keeps"]: [index] } : undefined;
+      return index >= 0 && !target.isElement && !target.isFromResult ? { effects: [], [target.isInside ? "keepsInside" : "keeps"]: [index] } : undefined;
     }
     if (target.kind !== "function" || target.isBound) return undefined;
     const { declaration } = target;

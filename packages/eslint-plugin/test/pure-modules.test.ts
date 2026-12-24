@@ -142,7 +142,7 @@ test("adds imports to the ones that are built in", async () => {
 test("does not count functions that a call only keeps for later", async () => {
   expect(await lint(`import { compileKept } from "wraps"; const wrap = (f: () => void) => () => f(); export const log = wrap(() => console.log(1)); export const compile = () => compileKept("1");`)).toEqual([]);
   expect(await lint(`import { compileKept } from "wraps";\nexport const f = compileKept("1");`)).toEqual([
-    expect.stringMatching(/^2: calls `compileKept` → `Function`/),
+    expect.stringMatching(/^2: calls `compileKept\("1"\)` → `f` → `Function`/),
   ]);
 });
 
@@ -373,4 +373,29 @@ test("creates an instance of a class without a name or constructor", async () =>
   expect(await lint(`const Box = class { #n = 1; set(n: number) { this.#n = n; } }; export const box = new Box();`)).toEqual([]);
   expect(await lint(`const Box = class { n = Math.random(); }; export const box = new Box();`)).toHaveLength(1);
   expect(await lint(`let Box = class { n = 1; }; Box = class { n = Math.random(); }; export const box = new Box();`)).toHaveLength(1);
+});
+
+// The object that is passed does not need to mention the type of the parameter.
+test.each([
+  ["interface", "class X{ go(){ console.log(1) } } interface G { go(): void } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["interface prop", "class X{ go=()=>{ console.log(1) } } interface G { go: () => void } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["interface console", "const f=(o:{log(x:string):void})=>o.log(\"x\"); export const a=f(console);"],
+  ["interface Console", "const f=(o:Console)=>o.log(\"x\"); export const a=f(console);"],
+  ["interface Math", "const f=(o:{random():number})=>o.random(); export const a=f(Math);"],
+  ["interface storage", "const f=(o:Pick<Storage,\"setItem\">)=>o.setItem(\"x\",\"y\"); export const a=f(localStorage);"],
+  ["generic", "class X{ go(){ console.log(1) } } const f=<T extends {go():void}>(o:T)=>o.go(); export const a=f(new X());"],
+  ["literal", "interface G { go(): void } const f=(o:G)=>o.go(); export const a=f({go(){console.log(1)}});"],
+  ["var", "class X{ go(){ console.log(1) } } interface G { go(): void } const o:G=new X(); export const a=o.go();"],
+  ["list", "class X{ go(){ console.log(1) } } interface G { go(): void } const f=(o:G[])=>o.forEach((x)=>x.go()); f([new X()]);"],
+  ["implements", "class X implements G { go(){ console.log(1) } } interface G { go(): void } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["abstract", "abstract class G { abstract go(): void } class X extends G { go(){ console.log(1) } } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["base", "class G { go(): void {} } class X extends G { go(){ console.log(1) } } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["structural", "class G { go(): void {} } class X { go(){ console.log(1) } } const f=(o:G)=>o.go(); export const a=f(new X());"],
+  ["ctor param", "class X{ go(){ console.log(1) } } interface G { go(): void } class U { constructor(readonly g:G){ g.go() } } export const a=new U(new X());"],
+  ["field", "class X{ go(){ console.log(1) } } interface G { go(): void } class U { constructor(readonly g:G){} run(){ this.g.go() } } export const a=new U(new X()); a.run();"],
+  ["any", "class X{ go(){ console.log(1) } } const f=(o:any)=>o.go(); export const a=f(new X());"],
+  ["Iterable", "class X{ *[Symbol.iterator](){ console.log(1); yield 1 } } const f=(o:Iterable<number>)=>[...o]; export const a=f(new X());"],
+  ["toString", "class X{ toString(){ console.log(1); return \"\" } } const f=(o:{toString():string})=>o.toString(); export const a=f(new X());"],
+])("notices the method of an object that is passed as another type: %s", async (_, code) => {
+  expect(await lint(code)).not.toEqual([]);
 });

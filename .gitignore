@@ -5,3 +5,4 @@ dist/
 *.tsbuildinfo
 
 /apps/stress-test/generated/
+/apps/libraries/more/

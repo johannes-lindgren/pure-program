@@ -33,7 +33,7 @@ export interface Builtin {
   unless?: readonly ({ when: string } & Partial<Omit<Builtin, "name" | "unless">>)[];
 }
 
-const standard = new Map(Object.entries(catalog.functions as unknown as Record<string, Omit<Builtin, "name">>));
+const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>));
 
 /** What browsers and Node.js add to JavaScript. Both declare some of these. */
 const PLATFORM: Record<string, Omit<Builtin, "name">> = {
@@ -44,6 +44,14 @@ const PLATFORM: Record<string, Omit<Builtin, "name">> = {
     ].map((name) => [name, { effects: ["sideEffect"] }]),
   ),
   ...Object.fromEntries(["AbortController", "Headers", "TextDecoder", "TextEncoder", "URL", "URLSearchParams"].map((name) => [`new ${name}`, { effects: [], returns: "new", throws: "when what it gets is not valid" }])),
+  // Writing to what these give is not fine: setting the `src` of an image loads it.
+  ...Object.fromEntries(["Document.createComment", "Document.createDocumentFragment", "Document.createTextNode", "Document.createTreeWalker"].map((name) => [name, { effects: [] }])),
+  ...Object.fromEntries(["new Blob", "new CustomEvent", "new DOMParser", "new Event", "new File", "new FormData", "new Request", "new Response", "new WebAssembly.Module", "new XMLSerializer", "WebAssembly.validate"].map((name) => [name, { effects: [], throws: "when what it gets is not valid" }])),
+  ...Object.fromEntries(["ParentNode.querySelector", "ParentNode.querySelectorAll", "getComputedStyle", "matchMedia"].map((name) => [name, { effects: ["readsMutable"] }])),
+  "Document.createElement": { effects: ["unknown"], unless: [{ when: "argument 0 is the name of an element of HTML", effects: [] }] },
+  "NonElementParentNode.getElementById": { effects: ["readsMutable"] },
+  atob: { effects: [], returns: "primitive", throws: "when it is not valid" },
+  btoa: { effects: [], returns: "primitive", throws: "when it is not valid" },
   fetch: { effects: ["sideEffect"], throws: "when there is no connection, as a promise that is rejected" },
   structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
 };
@@ -91,9 +99,11 @@ export const builtinOf = ({ program, checker }: Context, declaration: ts.Signatu
     const isStandard = isStandardLibrary(program, declaration);
     // Another library can have, say, its own `Array.map`.
     const isPlatform = isStandard || declaration.getSourceFile().fileName.includes("/node_modules/@types/node/");
+    // `window.atob` is the same as `atob`.
+    const short = name.replace(/^Window\./, "");
     const entry =
       (isStandard ? standard.get(name) : undefined) ??
-      (isPlatform && Object.hasOwn(PLATFORM, name) ? PLATFORM[name] : undefined) ??
+      (isPlatform && Object.hasOwn(PLATFORM, short) ? PLATFORM[short] : undefined) ??
       (IMPURE.test(name) ? { effects: ["sideEffect" as const] } : undefined);
     found = entry ? { ...entry, name } : "none";
     known.set(declaration, found);
@@ -105,6 +115,11 @@ export const builtinOf = ({ program, checker }: Context, declaration: ts.Signatu
 const CONDITIONS: Record<string, (context: Context, call: Call) => boolean> = {
   "it has arguments": (_, call) => argumentsOf(call).length > 0 && !ts.isSpreadElement(argumentsOf(call)[0]!),
   "there is no argument 1": (_, call) => argumentsOf(call).length < 2 && !argumentsOf(call).some(ts.isSpreadElement),
+  // An element with a dash in its name is made by code of the page.
+  "argument 0 is the name of an element of HTML": (_, call) => {
+    const [name] = argumentsOf(call);
+    return name !== undefined && ts.isStringLiteralLike(name) && /^[a-z]\w*$/i.test(name.text);
+  },
   "argument 0 is not an object": ({ checker }, call) => isMissingOr(call, (argument) => isPrimitive(checker, argument)),
   "argument 0 is not an ArrayBuffer or SharedArrayBuffer": ({ checker }, call) =>
     isMissingOr(call, (argument) => {

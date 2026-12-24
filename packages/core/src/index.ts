@@ -55,4 +55,36 @@ export interface Analyzer {
   readonly analyzedCount: number;
 }
 
-export const createAnalyzer = (host: Host): Analyzer => new WasmAnalyzer(host);
+/**
+ * WebAssembly keeps what it is given until the garbage collector gets time to
+ * report that the analyzer is no longer used, and that does not happen in a
+ * loop without pauses. A host can hold a whole TypeScript program, so
+ * WebAssembly only gets to see it during a call.
+ */
+export const createAnalyzer = (host: Host): Analyzer => {
+  const { current, analyzer } = withoutHost();
+
+  const withHost = <T>(run: () => T): T => {
+    current.host = host;
+    try {
+      return run();
+    } finally {
+      delete current.host;
+    }
+  };
+
+  return {
+    purityOf: (id) => withHost(() => analyzer.purityOf(id)),
+    effectsOf: (id) => withHost(() => analyzer.effectsOf(id)),
+    explain: (id, effect) => withHost(() => analyzer.explain(id, effect)),
+    get analyzedCount() {
+      return analyzer.analyzedCount;
+    },
+  };
+};
+
+/** A function of its own, because a function in `createAnalyzer` would keep the host in memory. */
+const withoutHost = (): { current: { host?: Host }; analyzer: WasmAnalyzer } => {
+  const current: { host?: Host } = {};
+  return { current, analyzer: new WasmAnalyzer({ facts: (id: FunctionId) => current.host!.facts(id) }) };
+};

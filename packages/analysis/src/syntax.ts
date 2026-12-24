@@ -112,10 +112,41 @@ export const unwrap = (expression: ts.Expression): ts.Expression =>
     ? unwrap(expression.expression)
     : expression;
 
+const declaredIn = new WeakMap<ts.SourceFile, { name: ts.Identifier; scope: ts.Node }[]>();
+
+/** What declares the name `exports` or `module` around this place, if anything does. */
+const declarationNamed = (name: ts.Identifier): ts.Identifier | undefined => {
+  const file = name.getSourceFile();
+  let declared = declaredIn.get(file);
+  if (!declared) {
+    const found: { name: ts.Identifier; scope: ts.Node }[] = [];
+    const visit = (node: ts.Node): void => {
+      const isDeclared = ts.isParameter(node) || ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isFunctionExpression(node);
+      if (isDeclared && node.name && ts.isIdentifier(node.name) && /^(exports|module)$/.test(node.name.text)) {
+        found.push({ name: node.name, scope: ts.isFunctionExpression(node) ? node : (ts.findAncestor(ts.isParameter(node) ? node : node.parent, ts.isFunctionLike) ?? file) });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    declaredIn.set(file, (declared = found));
+  }
+  // The one in the innermost function comes last.
+  return declared.findLast((other) => other.name.text === name.text && isWithin(name, other.scope))?.name;
+};
+
+/** Whether `exports` or `module` is what the file gets, and not a parameter or variable that is called the same. */
+export const isOfModule = (name: ts.Identifier): boolean => declarationNamed(name) === undefined;
+
+/** TypeScript takes `exports` in `exports.x = 1` for that of the file, also if a parameter is called that. */
+const isExportsOfOther = (node: ts.Node): boolean =>
+  ts.isIdentifier(node) && node.text === "exports" && isJavaScript(node.getSourceFile()) && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && !isOfModule(node);
+
 /** The variable, function or property that is referred to, also if it is imported. */
 export const symbolOf = (checker: ts.TypeChecker, node: ts.Identifier | ts.PropertyAccessExpression): ts.Symbol | undefined => {
   // In `{ f }`, the name stands for both the new property and the variable.
-  const symbol = ts.isShorthandPropertyAssignment(node.parent)
+  const symbol = isExportsOfOther(node)
+    ? checker.getSymbolAtLocation(declarationNamed(node as ts.Identifier)!)
+    : ts.isShorthandPropertyAssignment(node.parent)
     ? checker.getShorthandAssignmentValueSymbol(node.parent)
     : checker.getSymbolAtLocation(node);
   return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;

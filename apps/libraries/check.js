@@ -1,24 +1,25 @@
 /**
  * Checks what each library in this package does when it is imported, without
  * settings: `pnpm check`, or `pnpm check rxjs dayjs` for some of them.
- * `results.json` has what is expected.
+ * `results.json` has what is expected. `more.js` does the same for libraries that
+ * are not installed with this repository.
  */
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isMainThread, parentPort, Worker } from "node:worker_threads";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
 const TIME_LIMIT = 300_000;
 
 export const readResults = () => JSON.parse(readFileSync(new URL("results.json", import.meta.url), "utf8"));
 
-/** The effects of importing each of these, by name. */
-export const check = async (names, onResult = () => {}) => {
+/** The effects of importing each of these from a file, by name. */
+export const check = async (names, onResult = () => {}, from = fileURLToPath(import.meta.url)) => {
   const waiting = [...names];
   const found = {};
   const run = () =>
     new Promise((resolve, reject) => {
-      const worker = new Worker(new URL(import.meta.url));
+      const worker = new Worker(new URL(import.meta.url), { workerData: from });
       const next = () => {
         const name = waiting.shift();
         if (name === undefined) worker.terminate().then(resolve, reject);
@@ -42,7 +43,7 @@ export const isPure = (effects) => !effects.includes("sideEffect") && !effects.i
 if (!isMainThread) {
   const { describeImport, findLibrary, libraryOptions } = await import("@pure-program/analysis");
   parentPort.on("message", (name) => {
-    const file = findLibrary(name, fileURLToPath(import.meta.url), libraryOptions());
+    const file = findLibrary(name, workerData, libraryOptions());
     parentPort.postMessage({ name, effects: [...describeImport(file.resolvedFileName, TIME_LIMIT).effects] });
   });
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
