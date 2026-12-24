@@ -94,6 +94,20 @@ export const keepsFunction = (checker: ts.TypeChecker, declaration: ts.VariableD
   return assignedVariables(checker, file).get(declaration) === "nothing to call";
 };
 
+/**
+ * The function that a declaration replaces, which JavaScript allows outside of
+ * modules: `function f() { ... } var f = ...`, or another `f` inside of a block.
+ */
+const replacedFunction = (node: ts.Node): ts.FunctionDeclaration | undefined => {
+  const isVariable = ts.isVariableDeclaration(node) && node.initializer !== undefined && !(ts.getCombinedNodeFlags(node) & ts.NodeFlags.BlockScoped);
+  const isInBlock = ts.isFunctionDeclaration(node) && ts.isBlock(node.parent) && !ts.isFunctionLike(node.parent.parent);
+  if (!(isVariable || isInBlock) || !node.name || !ts.isIdentifier(node.name) || !isJavaScript(node.getSourceFile())) return undefined;
+  const { text } = node.name;
+  const container = ts.findAncestor(node.parent, (outer) => ts.isSourceFile(outer) || ts.isFunctionLike(outer))!;
+  const statements = ts.isSourceFile(container) ? container.statements : "body" in container && container.body && ts.isBlock(container.body as ts.Node) ? (container.body as ts.Block).statements : [];
+  return [...statements].filter(ts.isFunctionDeclaration).findLast(({ name, body }) => name?.text === text && body !== undefined);
+};
+
 const assignedVariablesOf = new WeakMap<ts.SourceFile, Map<ts.Node, "nothing to call" | "anything">>();
 
 const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts.Node, "nothing to call" | "anything"> => {
@@ -109,6 +123,8 @@ const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts
         const isNothing = value !== undefined && (isEmpty(value) || value.kind === ts.SyntaxKind.FalseKeyword) && assigned!.get(declaration) !== "anything";
         assigned!.set(declaration, isNothing ? "nothing to call" : "anything");
       }
+      const earlier = replacedFunction(node);
+      if (earlier) assigned!.set(earlier, "anything");
       ts.forEachChild(node, visit);
     };
     visit(file);
@@ -116,6 +132,10 @@ const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Map<ts
   }
   return assigned;
 };
+
+/** Whether code assigns to the name of a variable, a function or a class in its file. */
+export const isAssignedVariable = (checker: ts.TypeChecker, declaration: ts.Declaration): boolean =>
+  !declaration.getSourceFile().isDeclarationFile && assignedVariables(checker, declaration.getSourceFile()).has(declaration);
 
 export const isFunctionLiteral = (node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression =>
   ts.isArrowFunction(node) || ts.isFunctionExpression(node);
