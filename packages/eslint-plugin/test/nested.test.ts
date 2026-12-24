@@ -9,7 +9,7 @@ RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
 const settings = (functions: object) => ({ "pure-program": { effects: { nested: { import: { effects: [] }, functions: { known: { effects: ["lock"] }, ...functions } } } } });
-const names = "withLock, open, connect, pair, wait, deep, setup, start, same, curry, produce, each";
+const names = "withLock, open, connect, pair, wait, deep, setup, start, same, curry, produce, each, transaction, watch";
 const selector = "VariableDeclarator[id.name='main'] > ArrowFunctionExpression";
 
 /** The code of `main`, which may only have the effect `lock`, and what goes before it. */
@@ -255,4 +255,24 @@ new RuleTester({ languageOptions }).run("`allow` at any depth", plugin.rules["al
 new RuleTester({ languageOptions }).run("`allow` for what a callback calls, by name", plugin.rules["allowed-effects"], {
   valid: [],
   invalid: [fails("it cannot be checked there", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: { runs: "later", allow: [] } } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`)],
+} as never);
+
+/** The examples in the README. */
+const examples = {
+  transaction: {
+    effects: ["lock"],
+    params: { 0: { runs: "now", params: { 0: { inside: { query: { effects: ["lock"], params: { 1: { runs: "now", allow: [] } } } } } } } },
+  },
+  watch: { effects: ["lock"], params: { 0: later }, returns: { inside: { stop: lock } } },
+};
+
+new RuleTester({ languageOptions }).run("the examples in the README", plugin.rules["allowed-effects"], {
+  valid: [
+    passes("a query", `transaction((db) => db.query("", (row) => row.id));`, examples),
+    passes("a watcher", `const { stop } = watch(log); stop();`, examples),
+  ],
+  invalid: [
+    inMain("a query that logs", `transaction((db) => db.query("", (row) => { log(); return row.id; }));`, examples, { errors: [{ messageId: "notAllowed" }, { messageId: "impure" }] }),
+    fails("a watcher", `const { stop } = watch(log); stop();`, { watch: { ...examples.watch, returns: { inside: { stop: loud } } } }),
+  ],
 } as never);

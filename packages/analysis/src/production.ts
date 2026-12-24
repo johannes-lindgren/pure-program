@@ -171,6 +171,9 @@ const assignedIn = (source: ts.SourceFile): Facts["assigned"] => {
 /** Whether something is assigned to a variable with this name. */
 const isAssigned = ({ assigned }: Facts, name: string): boolean => assigned.get(name)?.some(ts.isIdentifier) === true;
 
+/** Whether it may already have happened at this place. */
+const isAssignedBefore = ({ assigned }: Facts, name: ts.Identifier): boolean => assigned.get(name.text)?.some((target) => ts.isIdentifier(target) && !isBefore(name, target)) === true;
+
 const isImportOfProcess = (node: ts.Node): boolean => {
   const from = ts.findAncestor(node, ts.isImportDeclaration)?.moduleSpecifier;
   return from !== undefined && ts.isStringLiteral(from) && /^(node:)?process$/.test(from.text);
@@ -209,14 +212,14 @@ const valueOf = (variables: Facts, expression: ts.Expression, seen: readonly ts.
     if (standard) return { value: standard, isOnly: true };
     if (!variables.isCommonJs) return undefined;
     if (isModuleExports(variables, name)) return { value: "object", isOnly: true };
-    if (!ts.isIdentifier(name) || !isFree(variables, name) || isAssigned(variables, name.text)) return undefined;
+    if (!ts.isIdentifier(name) || !isFree(variables, name) || isAssignedBefore(variables, name)) return undefined;
     // Only a page with a loader of AMD modules has `define`, and those are not in a bundle.
     const type = TYPES_IN_COMMON_JS.get(name.text);
     return type === undefined ? undefined : { value: type, isOnly: true };
   }
   if (variables.isCommonJs && isModuleExports(variables, node)) return { value: {}, isOnly: true };
   if (variables.isCommonJs && ts.isIdentifier(node) && /^(exports|module)$/.test(node.text)) {
-    return isFree(variables, node) && !isAssigned(variables, node.text) ? { value: {}, isOnly: true } : undefined;
+    return isFree(variables, node) && !isAssignedBefore(variables, node) ? { value: {}, isOnly: true } : undefined;
   }
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
     const operand = inside(node.operand);
@@ -259,6 +262,9 @@ const isModuleExports = (facts: Facts, node: ts.Expression): boolean => {
 /** Whether one place in the code always runs before another. */
 const isBefore = (first: ts.Node, second: ts.Node): boolean => {
   if (first.getStart() >= second.getStart()) return false;
+  // A function further down can be called earlier.
+  const outer = ts.findAncestor(second, (node) => ts.isFunctionLike(node) && !isCalledInPlace(node));
+  if (outer && !ts.findAncestor(first, (node) => node === outer)) return false;
   // The second one can run in an earlier round of a loop, or before a call of this function.
   return ts.findAncestor(first, (node) => ts.isIterationStatement(node, false) || (ts.isFunctionLike(node) && !isCalledInPlace(node))) === undefined;
 };

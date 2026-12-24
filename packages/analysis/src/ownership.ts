@@ -320,7 +320,8 @@ const ownersOfResult = (question: Question, call: ts.CallExpression): Owners => 
   for (const target of targets) {
     if (target.kind !== "function") return undefined;
     const { declaration } = target;
-    if (!bodyOf(declaration) || ts.isConstructorDeclaration(declaration) || isDeferred(declaration)) return undefined;
+    // What `f.bind(null, box)` was given is not among the arguments of the call.
+    if (target.isBound || !bodyOf(declaration) || ts.isConstructorDeclaration(declaration) || isDeferred(declaration)) return undefined;
     const returned = returnedBy(declaration);
     // Without a result, there is no object to change.
     if (returned.length === 0) continue;
@@ -1134,7 +1135,7 @@ const references = new WeakMap<ts.Declaration, ts.Identifier[]>();
 const identifiers = new WeakMap<ts.SourceFile, Map<string, ts.Identifier[]>>();
 
 /** The values that are assigned to each variable in a file. They are undefined if they are not simply written there. */
-const assignmentsIn = ({ checker }: Context, file: ts.SourceFile): Assignments => {
+export const assignmentsIn = ({ checker }: Context, file: ts.SourceFile): Assignments => {
   const known = assignments.get(file);
   if (known) return known;
   const found: Assignments = new Map();

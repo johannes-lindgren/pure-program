@@ -196,6 +196,8 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   /** What the entry points create on import can come from any of their functions. */
   const hidden = new Set(files.flatMap((file) => imports.describe(file).hidden));
   const known = new Map<ts.SignatureDeclaration, FunctionEffects>();
+  /** What was found about what they pass to their parameters. */
+  const given = new Map<ts.ParameterDeclaration, Positions<ValueEffects>>();
   /** The functions of which the result is being described now. */
   const active = new Set<ts.SignatureDeclaration>();
   const contextFor = (node: ts.Node): Context => context.contextOf(node.getSourceFile());
@@ -248,8 +250,17 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
     !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async);
 
   /** What a function passes to one of its parameters when it calls that. Only functions matter. */
-  const givenBy = (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration, isAnyPassedOn: boolean, seen: readonly ts.Node[] = []): Positions<ValueEffects> => {
-    if (seen.includes(parameter)) return {};
+  const givenBy = (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration, isAnyPassedOn: boolean): Positions<ValueEffects> => {
+    const known = given.get(parameter);
+    if (known) return known;
+    // A function can pass itself to its callback, or a function that gets the same callback.
+    given.set(parameter, { "*": isUnknownValue });
+    const found = findGivenBy(declaration, parameter, isAnyPassedOn);
+    given.set(parameter, found);
+    return found;
+  };
+
+  const findGivenBy = (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration, isAnyPassedOn: boolean): Positions<ValueEffects> => {
     const context = contextFor(declaration);
     const { checker } = context;
     const isMeant = (expression: ts.Expression): boolean => mayBeFunction(checker, expression) && evaluate(context, expression).targets.some((target) => target.kind === "parameter" && target.declaration === parameter && !target.isInside);
@@ -287,9 +298,9 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
           if (target.kind !== "function") continue;
           const next = bodyOf(target.declaration) && !target.isBound && !isIndirect(call) ? target.declaration.parameters[index] : undefined;
           const entry = effectsIn(target.declaration);
-          const given = next ? givenBy(target.declaration, next, isAnyPassedOn, [...seen, parameter]) : ((entry && parameterAt(entry, index)?.params) ?? {});
+          const passed = next ? givenBy(target.declaration, next, isAnyPassedOn) : ((entry && parameterAt(entry, index)?.params) ?? {});
           // The places in it are those of the other function.
-          for (const [place, value] of Object.entries(given) as [string, ValueEffects][]) add(place, dependsOnCall(value) ? isUnknownValue : value);
+          for (const [place, value] of Object.entries(passed) as [string, ValueEffects][]) add(place, dependsOnCall(value) ? isUnknownValue : value);
         }
       });
     };

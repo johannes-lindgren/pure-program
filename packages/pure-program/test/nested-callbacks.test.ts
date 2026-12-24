@@ -18,6 +18,8 @@ const code = `
   export const mixed = (work, ...all) => work(...all, () => console.log(1));
   export const same = (value) => value;
   export const keep = (work) => () => work(() => console.log(1));
+  export const repeat = (work) => work(repeat, () => again(work));
+  const again = (work) => work(() => again(work));
   export const steps = (all) => all.first(() => console.log(1));
 `;
 const types = `
@@ -35,6 +37,7 @@ const types = `
   export declare const mixed: (work: (one: Run, two: Run) => void, one: Run) => void;
   export declare const same: <T>(value: T) => T;
   export declare const keep: (work: (release: Run) => void) => Run;
+  export declare const repeat: (work: (self: (work: unknown) => void, next: Run) => void) => void;
   export declare const steps: (all: { first: (release: Run) => void }) => void;
 `;
 
@@ -59,12 +62,13 @@ const lines = [
   `mixed((one, two) => two(), () => {});`,
   `same(log)();`,
   `keep((release) => release())();`,
+  `repeat((_, next) => next());`,
   `steps({ first: (release) => release() });`,
   `withQuiet(() => log());`,
 ];
 
 test("describes what a library passes to a callback", async () => {
-  const names = "withLoud, withQuiet, withLock, through, deep, each, both, some, spread, applied, mixed, same, keep, steps";
+  const names = "withLoud, withQuiet, withLock, through, deep, each, both, some, spread, applied, mixed, same, keep, repeat, steps";
   const repo = createRepo({
     "package.json": { name: "repo", private: true, dependencies: { nested: "1.0.0" } },
     "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", strict: true, types: [] }, include: ["src"] },
@@ -74,7 +78,7 @@ test("describes what a library passes to a callback", async () => {
   repo.generate("--all");
   const written = repo.read("effects/nested.ts");
   const entryOf = (name: string): string => new RegExp(`^ *${name}: (.*),$`, "m").exec(written)![1]!;
-  expect(["withLoud", "withQuiet", "withLock", "through", "deep", "each", "both", "some", "spread", "applied", "mixed", "same", "keep", "steps"].map((name) => `${name}: ${entryOf(name)}`)).toMatchInlineSnapshot(`
+  expect(["withLoud", "withQuiet", "withLock", "through", "deep", "each", "both", "some", "spread", "applied", "mixed", "same", "keep", "repeat", "steps"].map((name) => `${name}: ${entryOf(name)}`)).toMatchInlineSnapshot(`
     [
       "withLoud: { effects: ["log"], params: { 0: { runs: "now", params: { 0: { effects: ["log"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",
       "withQuiet: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: [], params: { "*": { runs: "later" } } } } } } }",
@@ -89,6 +93,7 @@ test("describes what a library passes to a callback", async () => {
       "mixed: { effects: ["log"], params: { 0: { runs: "now", params: { "*": { effects: ["unknown"] } } }, "*": { runs: "later" } }, passesOn: [1], passesOnInside: [1], rest: 1 }",
       "same: { effects: [], params: { "*": { runs: "later" } }, returns: { param: 0 } }",
       "keep: { effects: [], params: { "*": { runs: "later" } }, returns: { effects: ["log"], params: { "*": { runs: "later" } }, new: true, keeps: [0] } }",
+      "repeat: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: ["unknown"], keeps: [0] }, 1: { effects: ["unknown"], keeps: [0] }, "*": { effects: ["unknown"] } } } } }",
       "steps: { effects: ["log"], params: { 0: { runs: "later", inside: { "*": { runs: "now" } } } } }",
     ]
   `);

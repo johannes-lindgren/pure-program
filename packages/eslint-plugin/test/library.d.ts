@@ -17,6 +17,8 @@ declare module "nested" {
   export function pair(): [number, Run];
   export function wait(): Promise<{ release: Run }>;
   export function deep(first: (second: (third: (fourth: Run) => void) => void) => void): void;
+  export function transaction<T>(work: (db: { query: <R>(text: string, map: (row: { id: number }) => R) => R[] }) => T): T;
+  export function watch(run: Run): { stop: Run };
   export function setup(create: () => void | Run): void;
   export function start(all: { ready?: Run; done?: (stop: Run) => void; steps?: { first?: Run } }): void;
   export function same<F>(value: F): F;
