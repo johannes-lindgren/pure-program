@@ -179,6 +179,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 
   return {
     requiresPure: (node) => {
+      // Without that type, there is no need to find the type that is expected of each expression.
+      if (!isPureDeclared(context.program)) return false;
       const type = expectedType(checker, node);
       return type !== undefined && isPureType(type);
     },
@@ -226,6 +228,29 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       return statement && !isInert(statement) ? explain(idOf(statement), effect) : undefined;
     }),
   };
+};
+
+const pureDeclarations = new WeakMap<ts.SourceFile, boolean>();
+const programsWithPure = new WeakMap<ts.Program, boolean>();
+
+/** Whether a file of the program, or of a package that it uses, declares a type `Pure`. */
+const isPureDeclared = (program: ts.Program): boolean => {
+  let isDeclared = programsWithPure.get(program);
+  if (isDeclared === undefined) {
+    isDeclared = program.getSourceFiles().some(declaresPure);
+    programsWithPure.set(program, isDeclared);
+  }
+  return isDeclared;
+};
+
+/** A new program has most of its files in common with the last one. */
+const declaresPure = (file: ts.SourceFile): boolean => {
+  let isDeclared = pureDeclarations.get(file);
+  if (isDeclared === undefined) {
+    isDeclared = /\btype\s+Pure\b/.test(file.text);
+    pureDeclarations.set(file, isDeclared);
+  }
+  return isDeclared;
 };
 
 /** Whether this is the text in `import "text"`. */

@@ -290,9 +290,22 @@ The app `apps/stress-test` generates React apps and lints them with and without 
 | 1,000 | 88,512 | 7.0 s | 33.4 s | 39.0 s | 48.0 s |
 | 2,000 | 176,992 | | 71.0 s | 83.7 s | |
 
-These times are from before the checks for ownership and hidden calls were added, which made linting slower, and before effect files, which made it faster. In two runs of the current version on 1,000 files, typed linting took 44 and 45 s, and 68 and 69 s with all rules of pure-program. That is about 53% more.
+These times are from an older version. In the current one, on 1,000 files, a whole lint takes about 35 to 39 s with "typed", and about 58 to 67 s with all rules in the last column. Memory use is about 2.0 and 2.2 to 2.6 GB.
 
-Most of the cost is type information. Memory use was about the same.
+TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the same app, when the types that typescript-eslint asks for are already loaded:
+
+| Rules | Seconds |
+| --- | ---: |
+| All of `recommendedTypeChecked` | 7.6 |
+| All of pure-program | 18.6 |
+| `pure-program/pure-arguments` | 1.6 |
+| `pure-program/require-pure` | 0.4 |
+| `pure-program/pure-components` | 15.4 |
+| `pure-program/pure-modules` | 1.2 |
+
+The app does not use `Pure<F>`. In a project that does, `require-pure` has to find the type that is expected of each expression, which took 7.6 s here before it was skipped.
+
+So loading types is not what makes pure-program slower than typescript-eslint. In a profile from before the last speedup, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
 
 The time per rule, in seconds, for the app with 1,000 files:
 
@@ -307,9 +320,9 @@ The time per rule, in seconds, for the app with 1,000 files:
 | `@typescript-eslint/no-unsafe-argument` | 11.9 | 0.4–0.5 |
 | `@typescript-eslint/no-floating-promises` | 1.8 | 0.4 |
 
-TypeScript finds types when a rule first asks for them, and remembers them. So a rule that runs alone pays for that, and rules that run together share it. The second column has two values where it mattered whether the rules of pure-program ran last or first.
+These are from the older version too. A rule that runs alone pays for finding the types, and rules that run together share that. The second column has two values where it mattered whether the rules of pure-program ran last or first.
 
-Measure it again with `pnpm stress-test`, and per rule with `pnpm --filter stress-test measure-rules`.
+Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
 
 ## Effect files
 
