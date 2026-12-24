@@ -2,10 +2,11 @@
  * Everything that knows about the TypeScript compiler API. Supporting
  * TypeScript 7 means writing another version of this file.
  */
-import { hasEscapedBefore } from "./escapes.js";
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "typescript";
+import { covers, effectsAllowedBy, type EffectList, type Requirement, type Tag } from "./effect-list.js";
+import { hasEscapedBefore, keptBy } from "./escapes.js";
 import { checkShapes } from "./shape.js";
 import {
   calleeOf,
@@ -63,7 +64,7 @@ import {
   unwrap,
   type Call,
 } from "./syntax.js";
-import { changeOfArgument, isInsideArgument, isTagged, outerCallbackIn, tagsLostAt, tagsRequiredBy, takesObjects, type RequiredTag, type Tag } from "./tags.js";
+import { callbackBeyond, changeOfArgument, isInsideArgument, isInsideThis, isTagged, outerCallbackIn, tagsLostAt, tagsOf, tagsRequiredBy, takesObjects, type RequiredTag } from "./tags.js";
 import { isListed, type FunctionList, type Settings } from "./trust.js";
 import { isPlainDefinition, isSetupCode, isUntyped, isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
@@ -76,13 +77,13 @@ export interface ProgramAnalysis {
    */
   purityOfCall(call: Call): Purity;
   /** Why a function does not do what a tag such as `@noThrow` says, or undefined if it does. */
-  explainTag(node: FunctionNode, tag: Tag): Explanation | undefined;
+  explainTag(node: FunctionNode, required: Requirement): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
   /** What a call passes that may only have some effects, because the settings have `allow` for it, and what else it does. */
   restrictedIn(call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
-  tagsLostAt(expression: ts.Expression): Tag[];
+  tagsLostAt(expression: ts.Expression): Requirement[];
   /** Everything that function does besides returning a value. */
   effectsOf(node: FunctionNode): Effect[];
   /** Whether the expression is a function. */
@@ -161,16 +162,18 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
   const targetsOf = (node: FunctionNode): readonly Target[] =>
     isFunctionDefinition(node) ? [{ kind: "function", declaration: node, isCreated: false }] : functionsOf(context, node);
 
-  /** With `mayChangeArguments`, only what else it does counts, which includes changing `this`. */
-  const targetId = (target: Extract<Target, { kind: "function" }>, mayChangeArguments: boolean): number => {
+  /** With `mayChangeArguments`, only what else it does counts, which includes changing `this`, unless that is fine too. */
+  const targetId = (target: Extract<Target, { kind: "function" }>, mayChangeArguments: MayChange): number => {
     if (!mayChangeArguments) return idOf(target.declaration, target);
-    const isOnOwnObject = !bodyOf(target.declaration) && !builtinOf(context, target.declaration)?.mutates?.includes("this");
-    return idOf(target.declaration, { ...target, isOnOwnObject, mayChange: true, mayChangeInside: true });
+    const mayChangeThis = mayChangeArguments === "also this";
+    const isOnOwnObject = !bodyOf(target.declaration) && (mayChangeThis || !builtinOf(context, target.declaration)?.mutates?.includes("this"));
+    return idOf(target.declaration, { ...target, isOnOwnObject, mayChange: true, mayChangeInside: true, mayChangeThis });
   };
 
-  const effectsOf = (target: Target, mayChangeArguments = false): Effect[] => {
+  const effectsOf = (target: Target, mayChangeArguments: MayChange = false): Effect[] => {
     if (target.kind === "function") return analyzer.effectsOf(targetId(target, mayChangeArguments));
-    if (target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, "pure")) return [];
+    const allowed = target.kind === "parameter" && !target.isInside ? effectsAllowedBy(tagsOf(context, target.declaration)) : undefined;
+    if (allowed) return [...allowed];
     return target.kind === "unresolved" || target.kind === "parameter" ? ["unknown"] : [];
   };
 
@@ -204,10 +207,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     };
   };
 
-  const explainFunction = (node: FunctionNode, effect: Effect, mayChangeArguments = false): Explanation | undefined => explainTargets(node, targetsOf(node), effect, mayChangeArguments);
+  const explainFunction = (node: FunctionNode, effect: Effect, mayChangeArguments: MayChange = false): Explanation | undefined => explainTargets(node, targetsOf(node), effect, mayChangeArguments);
 
   /** The same, if it is already known which functions it can be. */
-  const explainTargets = (node: FunctionNode, targets: readonly Target[], effect: Effect, mayChangeArguments = false): Explanation | undefined => {
+  const explainTargets = (node: FunctionNode, targets: readonly Target[], effect: Effect, mayChangeArguments: MayChange = false): Explanation | undefined => {
     const target = targets.find((target) => effectsOf(target, mayChangeArguments).includes(effect));
     const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
     if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
@@ -221,20 +224,67 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     return explanation && name !== undefined ? { ...explanation, calls: [name, ...explanation.calls] } : explanation;
   };
 
-  const explainTag = (node: FunctionNode, tag: Tag): Explanation | undefined => {
+  /** What only a tag with a list asks for: that it does not change, or keep, any other arguments than those in the list. */
+  const explainPlaces = (node: FunctionNode, target: Target, list: EffectList, mayChange: MayChange): Explanation | undefined => {
+    const about = (site: ts.Node, problem: string, effect: Effect = "sideEffect"): Explanation => ({ effect, calls: [], problem, location: locationOf(site) });
+    if (target.kind === "parameter") {
+      const lists = tagsOf(context, target.declaration).flatMap(({ list }) => list ?? []);
+      return target.isInside || covers(tagsOf(context, target.declaration), { tag: "effects", list }) || lists.length === 0 ? undefined : about(target.declaration, `may change or keep other arguments, according to the tag of \`${target.declaration.name.getText()}\``);
+    }
+    if (target.kind !== "function") return undefined;
+    const { declaration } = target;
+    const parameters = declaration.parameters.filter(({ name }) => name.getText() !== "this");
+    const at = (places: readonly Place[]): ts.ParameterDeclaration[] => (target.isBound ? [] : parameters.filter((parameter, index) => {
+      // `(...both) => {}` for a function with two parameters gets both of them.
+      const last = parameter.dotDotDotToken ? Math.max(index + 1, list.count ?? 0) : index + 1;
+      return Array.from({ length: last - index }, (_, offset) => index + offset).every((place) => places.includes(place));
+    }));
+    if (!bodyOf(declaration)) {
+      const { mutates = [], stores = [], escapes = [] } = builtinOf(context, declaration) ?? {};
+      const isListed = (places: readonly Place[]) => (place: Place): boolean => !target.isBound && places.includes(place);
+      if (!mutates.every(isListed(list.mutates))) return about(node, `may change an argument with \`${codeOf(node)}\``, "unknown");
+      return (mutates.length > 0 ? [...stores, ...escapes] : escapes).every(isListed(list.escapes)) ? undefined : about(node, `may keep an argument with \`${codeOf(node)}\``, "unknown");
+    }
+    const effects = effectsOf(target);
+    if (!effects.some(isAction)) return undefined;
+    const reached = reachedFrom(targetId(target, mayChange));
+    const change = changeOfArgument(context, declaration, () => reached, at(list.mutates), list.mutates.includes("this"));
+    if (change) return change.isCertain ? { effect: "sideEffect", calls: [], cause: { effect: "sideEffect", code: codeOf(change.site), isChange: true }, location: locationOf(change.site) } : about(change.site, `may change an argument with \`${codeOf(change.site)}\``, "unknown");
+    const mayKeep = new Set<ts.Node>([...at(list.escapes), ...(list.escapes.includes("this") ? [declaration] : [])]);
+    for (const [source, site] of keptBy(context, declaration, reached, effectsOf(target, mayChange))) {
+      if (!mayKeep.has(source)) return about(site, `keeps \`${ts.isParameter(source) ? codeOf(source.name) : "this"}\` after the call`);
+    }
+    return undefined;
+  };
+
+  const explainList = (node: FunctionNode, targets: readonly Target[], list: EffectList): Explanation | undefined => {
+    // This stands for every change of something that the function did not create.
+    const isAnyChangeFine = list.names.includes("sideEffect");
+    const mayChange = isAnyChangeFine ? false : list.mutates.includes("this") ? "also this" : true;
+    const found = new Set(targets.flatMap((target) => effectsOf(target, mayChange)).filter((effect) => !list.names.includes(effect)));
+    const [first] = [...EFFECTS.filter((effect) => effect !== "unknown"), ...[...found].filter(isNamed), "unknown" as const].filter((effect) => found.has(effect));
+    if (first) return explainFunction(node, first, mayChange);
+    return isAnyChangeFine ? undefined : targets.map((target) => explainPlaces(node, target, list, mayChange)).find((explanation) => explanation);
+  };
+
+  const explainTag = (node: FunctionNode, required: Requirement): Explanation | undefined => {
+    const { tag, list } = required;
     // A function that was passed in was checked where it was passed, if its parameter has the tag too.
-    const targets = targetsOf(node).filter((target) => !(target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, tag)));
+    const targets = targetsOf(node).filter((target) => !(target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, required)));
     if (targets.length === 0) return undefined;
     const unclear = (site: ts.Node, problem: string): Explanation => {
       const effect = "unknown";
       return { effect, calls: [], problem, location: locationOf(site) };
     };
     for (const target of targets) {
-      const outer = target.kind === "function" ? outerCallbackIn(context, target.declaration, tag, node) : undefined;
+      const outer = target.kind === "function" ? outerCallbackIn(context, target.declaration, required, node) : undefined;
       if (outer) return unclear(outer, `calls \`${outer.name.getText()}\`, a parameter without \`@${tag}\``);
+      const callback = target.kind === "function" ? callbackBeyond(context, target.declaration, required) : undefined;
+      if (callback) return { ...unclear(callback, "may do more than that, according to its own tag"), effect: "sideEffect", calls: [callback.name.getText()] };
     }
     // A constructor does change `this`, but that is new.
-    if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainTag(node, "noEffect") ?? explainTag(node, "noThrow") ?? explainTag(node, "noMutation");
+    if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainTag(node, { tag: "noEffect" }) ?? explainTag(node, { tag: "noThrow" }) ?? explainTag(node, { tag: "noMutation" });
+    if (tag === "effects") return explainList(node, targets, list!);
     if (tag === "noMutation") {
       for (const target of targets) {
         if (target.kind !== "function") continue;
@@ -320,12 +370,15 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 };
 
 /** What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this. */
-const FORBIDDEN: Record<Tag, readonly Effect[]> = {
+const FORBIDDEN: Record<Exclude<Tag, "effects">, readonly Effect[]> = {
   pure: EFFECTS,
   noThrow: ["throws", "unknown"],
   noMutation: ["unknown"],
   noEffect: ["sideEffect", "readsMutable", "readsReactive", "unknown"],
 };
+
+/** Whether changing what was passed to a function is fine, and changing `this`. */
+type MayChange = boolean | "also this";
 
 /** Whether this is the text in `import "text"`. */
 const isImported = (node: ts.Node): boolean =>
@@ -361,7 +414,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   const functions: Variant[] = [];
   const sites = new Map<number, Sites>();
 
-  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, run, env } = {}) => {
+  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, mayChangeThis = false, run, env } = {}) => {
     // These only matter to some functions. The others are analyzed once.
     const isFunction = ts.isFunctionLike(declaration) && hasBody(declaration);
     const isVariable = isFunction && callsInside(context.contextOf(declaration.getSourceFile()), declaration);
@@ -374,11 +427,12 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       isCalled: isCalled && isVariable,
       mayChange: mayChange && isFunction,
       mayChangeInside: mayChangeInside && isFunction,
+      mayChangeThis: mayChangeThis && isFunction,
       ...(run && isFunction && { run }),
       ...(env && isFunction && { env }),
     };
     const { isOnOwnObject: isOwn, isExcepted: d, isCreated: a, isCalled: b, mayChange: c } = variant;
-    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.cannotThrow, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
+    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.mayChangeThis, variant.cannotThrow, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
     const known = ids.get(declaration) ?? new Map<string, number>();
     ids.set(declaration, known);
     let id = known.get(key);
@@ -461,6 +515,8 @@ interface Circumstances {
   mayChange?: boolean;
   /** To find what a function does besides changing its arguments: it may change what is inside of them too, but not `this`. */
   mayChangeInside?: boolean;
+  /** Together with that, it may change `this` as well, and what is inside of it. */
+  mayChangeThis?: boolean;
   /** What its parameters are in this call. */
   env?: Environment;
   /** What this call is a part of, if the function is defined in there and so can use its variables. */
@@ -523,7 +579,7 @@ const factsOf = (
   context: Context,
   idOf: IdOf,
   isUnclear: IsUnclear,
-  { declaration: unit, isOnOwnObject, cannotThrow, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, run: outerRun, env }: Variant,
+  { declaration: unit, isOnOwnObject, cannotThrow, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, run: outerRun, env }: Variant,
   isHiddenApart: boolean,
 ): { facts: FunctionFacts } & Sites => {
   const { program, checker } = context;
@@ -571,11 +627,11 @@ const factsOf = (
   let run: Run = outerRun ?? declaration;
   const isOwn = (expression: ts.Expression): boolean => {
     const owners = ownersOf(context, run, expression, env);
-    if (!owners) return mayChangeInside && ts.isFunctionLike(declaration) && isInsideArgument(context, declaration, expression);
+    if (!owners) return mayChangeInside && ts.isFunctionLike(declaration) && (isInsideArgument(context, declaration, expression) || (mayChangeThis && isInsideThis(context, declaration, expression)));
     // Something outside may keep it by now.
     if (owners.size === 0 && ts.isFunctionLike(run) && hasEscapedBefore(context, run, expression)) return false;
-    const mayChangeThis = mayChange && (!mayChangeInside || ts.isConstructorDeclaration(declaration));
-    return [...owners].every((source) => (source === declaration ? mayChangeThis : mayChange && source.parent === declaration));
+    const mayChangeOwn = mayChange && (!mayChangeInside || mayChangeThis || ts.isConstructorDeclaration(declaration));
+    return [...owners].every((source) => (source === declaration ? mayChangeOwn : mayChange && source.parent === declaration));
   };
   /** Whether changing an object is fine. For some, there is nothing that can be changed. */
   const isChangeable = (object: ts.Expression): boolean => isOwn(object) || isPrimitive(checker, object) || isStatelessRegExp(checker, object);

@@ -185,7 +185,7 @@ const callsOf = (program: ts.Program, symbol: ts.Symbol, name: string, code: str
 const isUnknown = { effects: ["unknown"] } as const satisfies FunctionEffects;
 
 export const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
-  const { host, idOf } = createHost(context);
+  const { host, idOf, reachedFrom } = createHost(context);
   const analyzer = createAnalyzer(host);
   const imports = createImports(context);
   /** What the entry points create on import can come from any of their functions. */
@@ -232,7 +232,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     const insidePassedOn = at((parameter) => isPassedOn(parameter, true));
     const rest = declaration.parameters.findIndex(({ dotDotDotToken }) => dotDotDotToken);
     return {
-      effects: unite(names, mutates.map((place) => ({ mutates: place })), escapingFrom(context, declaration).map((place) => ({ escapes: place }))),
+      effects: unite(names, mutates.map((place) => ({ mutates: place })), escapingFrom(context, declaration, reachedFrom(idOf(declaration, { isCreated: true, isCalled: true, mayChange: true })), names.filter((name) => typeof name === "string")).map((place) => ({ escapes: place }))),
       params: paramsOf(called, calledInside, declaration.parameters.length, (place) => givenBy(declaration, declaration.parameters[place]!, passedOn.length + insidePassedOn.length > 0)),
       ...(passedOn.length > 0 && { passesOn: passedOn }),
       ...(insidePassedOn.length > 0 && { passesOnInside: insidePassedOn }),
@@ -390,7 +390,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     if (!builtin || builtin.implicit) return isUnknown;
     const { effects, mutates = [], stores = [], calls = [], later = [], rest, returns } = builtin;
     return {
-      effects: unite(effects, canThrow(context, builtin) ? ["throws"] : [], mutates.map((place) => ({ mutates: place })), stores.map((place) => ({ escapes: place }))),
+      effects: unite(effects, canThrow(context, builtin) ? ["throws"] : [], mutates.map((place) => ({ mutates: place })), (mutates.length > 0 ? stores : []).map((place) => ({ escapes: place }))),
       params: paramsOf([...calls, ...later]),
       ...(rest !== undefined && { rest }),
       ...(returns !== undefined && returns !== "inside" && returns !== "callback" && { returns: valueFrom(returns)! }),

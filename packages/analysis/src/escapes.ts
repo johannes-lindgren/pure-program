@@ -7,13 +7,15 @@
  * caller, or using it in a function that runs later, such as the callback of a
  * timer: what that does is a part of the effects already.
  */
+import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { builtinIn, builtinOf, isAt, objectsAt, type Builtin, type Place } from "./builtins.js";
-import { calleeOf, evaluate, listChangedBy, mayBeFunction, passedAt } from "./callees.js";
+import { calleeOf, evaluate, isRunInPlace, listChangedBy, mayBeFunction, passedAt } from "./callees.js";
 import type { Context } from "./context.js";
 import { keepsOutside } from "./effects.js";
 import { isDeferred, isPrimitive, objectOfCall, ownersOf, type Source } from "./ownership.js";
-import { argumentsOf, assignmentTargets, bodyOf, isIndirect, isPropertyOrElement, isWithin, returnedBy, symbolOf, unwrap, type Call } from "./syntax.js";
+import { argumentsOf, assignmentTargets, bodyOf, isIndirect, isPropertyOrElement, isWithin, returnedBy, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
+import { isThisOf, parameterAround } from "./tags.js";
 import { isOutOfTime } from "./time-limit.js";
 
 /** Where an object is kept: in another argument, in `this`, for which the function stands, or anywhere else. */
@@ -21,7 +23,7 @@ type Goal = Source | "outside";
 
 interface Flow {
   /** For each argument that is kept, where that is, and what in the code keeps it. */
-  kept: ReadonlyMap<Source, ReadonlyMap<Goal, ts.Node>>;
+  kept: ReadonlyMap<Source, ReadonlyMap<Goal, ReadonlySet<ts.Node>>>;
   /** The arguments that can be in what it returns. */
   returned: ReadonlySet<Source>;
 }
@@ -66,7 +68,7 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
   const body = bodyOf(declaration);
   if (!body) return NOTHING;
   const { checker } = context;
-  const kept = new Map<Source, Map<Goal, ts.Node>>();
+  const kept = new Map<Source, Map<Goal, Set<ts.Node>>>();
   const returned = new Set<Source>();
   /** The arguments that can be in each variable, and in `this`, for which the function stands. */
   const holders = new Map<ts.Node, Set<Source>>();
@@ -93,16 +95,16 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
     for (const source of sources) {
       // An object that holds itself is not kept by anything else.
       if (source === goal) continue;
-      const goals = kept.get(source) ?? new Map<Goal, ts.Node>();
+      const goals = kept.get(source) ?? new Map<Goal, Set<ts.Node>>();
       kept.set(source, goals);
-      if (!goals.has(goal)) goals.set(goal, site);
+      goals.set(goal, (goals.get(goal) ?? new Set()).add(site));
     }
   };
 
   const variablesIn = (expression: ts.Node): ts.Node[] => {
     const found: ts.Node[] = [];
     const look = (node: ts.Node): void => {
-      if (node.kind === ts.SyntaxKind.ThisKeyword && isOwnThis(node, declaration)) found.push(declaration);
+      if (node.kind === ts.SyntaxKind.ThisKeyword && isThisOf(node, declaration)) found.push(declaration);
       if (ts.isIdentifier(node)) {
         const variable = variableOf(context, node);
         if (variable && isWithin(variable, declaration)) found.push(variable);
@@ -130,7 +132,7 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
       const variable = variableOf(context, node);
       return (variable && holders.get(variable)) ?? NONE;
     }
-    if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return isOwnThis(node, declaration) ? holders.get(declaration)! : NONE;
+    if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return isThisOf(node, declaration) ? holders.get(declaration)! : NONE;
     if (isPropertyOrElement(node)) return heldBy(node.expression);
     if (ts.isConditionalExpression(node)) return union([heldBy(node.whenTrue), heldBy(node.whenFalse)]);
     if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.CommaToken ? heldBy(node.right) : union([heldBy(node.left), heldBy(node.right)]);
@@ -178,13 +180,17 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
   const store = (sources: ReadonlySet<Source>, object: ts.Expression | undefined, site: ts.Node): void => {
     if (sources.size === 0) return;
     if (!object) return keep(sources, "outside", site);
-    // What holds that object leads to this too.
-    for (const variable of variablesIn(object)) add(variable, sources);
+    // What holds that object, or is another name for it, leads to this too.
+    for (const variable of linkedTo(variablesIn(object))) add(variable, sources);
     const node = unwrap(object);
     // In a constructor, this is a part of the object that it makes.
-    if (node.kind === ts.SyntaxKind.SuperKeyword || (node.kind === ts.SyntaxKind.ThisKeyword && isOwnThis(node, declaration))) return keep(sources, declaration, site);
+    if (node.kind === ts.SyntaxKind.SuperKeyword || (node.kind === ts.SyntaxKind.ThisKeyword && isThisOf(node, declaration))) return keep(sources, declaration, site);
     const owners = ownersOf(context, declaration, object);
-    if (!owners) return keep(sources, "outside", site);
+    if (!owners) {
+      const root = rootOf(object);
+      const isInThis = root.kind === ts.SyntaxKind.ThisKeyword && isThisOf(root, declaration);
+      return keep(sources, isInThis ? declaration : (parameterAround(context, declaration, object) ?? "outside"), site);
+    }
     for (const owner of owners) keep(sources, owner === declaration || owner.parent === declaration ? owner : "outside", site);
   };
 
@@ -282,6 +288,9 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
   for (const parameter of declaration.parameters) collect(parameter);
   collect(body);
 
+  const links = linksIn(context, declaration);
+  const linkedTo = (variables: readonly ts.Node[]): ReadonlySet<ts.Node> => new Set([...variables.filter((variable) => variable === declaration), ...connected(links(), variables.filter((variable) => variable !== declaration))]);
+
   add(declaration, [declaration]);
   for (const parameter of declaration.parameters) addAll(parameter.name, new Set([parameter]));
   do {
@@ -311,10 +320,6 @@ const variableOf = ({ checker }: Context, node: ts.Identifier): ts.Declaration |
   return symbol?.valueDeclaration;
 };
 
-/** Whether `this` is that of a function, and not of another one inside of it. */
-const isOwnThis = (node: ts.Node, declaration: ts.SignatureDeclaration): boolean =>
-  ts.findAncestor(node.parent, (ancestor) => ancestor === declaration || (ts.isFunctionLike(ancestor) && !ts.isArrowFunction(ancestor)) || ts.isClassLike(ancestor)) === declaration;
-
 /** The expressions right inside of a value, such as those in a list. */
 const partsOf = (node: ts.Node): ts.Expression[] => {
   const found: ts.Expression[] = [];
@@ -333,8 +338,8 @@ const partsOf = (node: ts.Node): ts.Expression[] => {
 const hasOnlyPrimitives = (checker: ts.TypeChecker, list: ts.Expression): boolean => {
   const type = checker.getTypeAtLocation(list);
   if (!checker.isArrayType(type) && !checker.isTupleType(type)) return false;
-  const { Any, Unknown, Object: IsObject, NonPrimitive, Instantiable } = ts.TypeFlags;
-  const mayBeObject = (type: ts.Type): boolean => (type.isUnionOrIntersection() ? type.types.some(mayBeObject) : (type.flags & (Any | Unknown | IsObject | NonPrimitive | Instantiable)) !== 0);
+  const { Any, Unknown, Never, Object: IsObject, NonPrimitive, Instantiable } = ts.TypeFlags;
+  const mayBeObject = (type: ts.Type): boolean => (type.isUnionOrIntersection() ? type.types.some(mayBeObject) : (type.flags & (Any | Unknown | Never | IsObject | NonPrimitive | Instantiable)) !== 0);
   return !checker.getTypeArguments(type as ts.TypeReference).some(mayBeObject);
 };
 
@@ -344,13 +349,29 @@ const isKeeping = (context: Context, declaration: ts.SignatureDeclaration): bool
   return stores.length + escapes.length > 0;
 };
 
-/** What of a function's arguments is kept after the call, with what in the code keeps it. */
-export const keptBy = (context: Context, declaration: ts.SignatureDeclaration): ReadonlyMap<Source, ts.Node> =>
-  new Map([...flowOf(context, declaration).kept].flatMap(([source, goals]) => [...goals.values()].slice(0, 1).map((site) => [source, site] as const)));
+/**
+ * What of a function's arguments is kept after the call, with what in the code
+ * keeps it. Only the functions that it can run count, and without an effect on
+ * anything outside, it can only be kept by the arguments.
+ */
+export const keptBy = (context: Context, declaration: ts.SignatureDeclaration, reached: readonly ts.Node[], effects: readonly Effect[]): ReadonlyMap<Source, ts.Node> => {
+  const hasOutside = effects.some(isAction);
+  const run = new Set(reached);
+  const isRun = (site: ts.Node): boolean => {
+    const around = ts.findAncestor(site, ts.isFunctionLike);
+    return around === undefined || around === declaration || run.has(around) || isRunInPlace(around);
+  };
+  const found = new Map<Source, ts.Node>();
+  for (const [source, goals] of flowOf(context, declaration).kept) {
+    const site = [...goals].filter(([goal]) => goal !== "outside" || hasOutside).flatMap(([, sites]) => [...sites]).find(isRun);
+    if (site) found.set(source, site);
+  }
+  return found;
+};
 
 /** The same as places, for an effect file. */
-export const escapingFrom = (context: Context, declaration: ts.SignatureDeclaration): Place[] =>
-  [...keptBy(context, declaration).keys()].map((source) => (source === declaration ? "this" : declaration.parameters.indexOf(source as ts.ParameterDeclaration)));
+export const escapingFrom = (context: Context, declaration: ts.SignatureDeclaration, reached: readonly ts.Node[], effects: readonly Effect[]): Place[] =>
+  [...keptBy(context, declaration, reached, effects).keys()].map((source) => (source === declaration ? "this" : declaration.parameters.indexOf(source as ts.ParameterDeclaration)));
 
 interface Leaks {
   /** The variables that can lead to an object that is kept by something outside. */
@@ -374,23 +395,52 @@ export const hasEscapedBefore = (context: Context, declaration: ts.SignatureDecl
   return all.some((leak) => variables.some((variable) => leak.variables.has(variable)) && !isBefore(object, leak.site, declaration, leak.variables));
 };
 
-const mentionedIn = (context: Context, declaration: ts.SignatureDeclaration, node: ts.Node): ts.Node[] => {
+/** The variables of a function that something uses, other than for what is in them that cannot be changed. */
+const mentionedIn = (context: Context, declaration: ts.SignatureDeclaration, whole: ts.Node): ts.Node[] => {
   const found: ts.Node[] = [];
   const look = (node: ts.Node): void => {
+    if (ts.isTypeNode(node)) return;
+    if (node !== whole && ts.isExpression(node) && isPropertyOrElement(node) && isPrimitive(context.checker, node)) return;
     if (ts.isIdentifier(node)) {
       const variable = variableOf(context, node);
       if (variable && isWithin(variable, declaration) && !isPrimitive(context.checker, node)) found.push(variable);
     }
     ts.forEachChild(node, look);
   };
-  look(node);
+  look(whole);
   return found;
+};
+
+/** The variables that can lead to the same object, because of one place in the code: `const same = item`, or `list.push(item)`. */
+const linksIn = (context: Context, declaration: ts.SignatureDeclaration): (() => readonly ts.Node[][]) => {
+  let found: ts.Node[][] | undefined;
+  return () => {
+    if (found) return found;
+    const links: ts.Node[][] = [];
+    const look = (node: ts.Node): void => {
+      if (ts.isTypeNode(node)) return;
+      if (ts.isForOfStatement(node)) links.push([...mentionedIn(context, declaration, node.initializer), ...mentionedIn(context, declaration, node.expression)]);
+      else if (ts.isVariableDeclaration(node) || ts.isCallExpression(node) || ts.isNewExpression(node) || assignmentTargets(node).length > 0) links.push(mentionedIn(context, declaration, node));
+      ts.forEachChild(node, look);
+    };
+    look(declaration);
+    return (found = links.filter((link) => link.length > 1));
+  };
+};
+
+const connected = (links: readonly ts.Node[][], from: readonly ts.Node[]): ReadonlySet<ts.Node> => {
+  const all = new Set(from);
+  for (let size = -1; size !== all.size; ) {
+    size = all.size;
+    for (const link of links) if (link.some((variable) => all.has(variable))) for (const variable of link) all.add(variable);
+  }
+  return all;
 };
 
 /** Whether code only runs before other code does. */
 const isBefore = (node: ts.Node, other: ts.Node, declaration: ts.SignatureDeclaration, variables: ReadonlySet<ts.Node>): boolean => {
   if (node.end > other.getStart()) return false;
-  for (let around: ts.Node = node.parent; around !== declaration; around = around.parent) {
+  for (let around: ts.Node | undefined = node.parent; around && around !== declaration; around = around.parent) {
     // It can run at any time.
     if (ts.isFunctionLike(around)) return false;
     // In the next round, it comes after it, unless each round has an object of its own.
@@ -402,36 +452,37 @@ const isBefore = (node: ts.Node, other: ts.Node, declaration: ts.SignatureDeclar
 const findLeaks = (context: Context, declaration: ts.SignatureDeclaration): readonly Leaks[] => {
   const body = bodyOf(declaration);
   const found: { objects: readonly ts.Expression[]; site: ts.Node }[] = [];
-  /** Variables that can lead to the same object, as pairs. */
-  const pairs: ts.Node[][] = [];
   const look = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
-      const objects = leakedBy(context, node);
+      const objects = leakedBy(context, declaration, node);
       if (objects.length > 0) found.push({ objects, site: node });
     }
-    const isLinking = ts.isVariableDeclaration(node) || ts.isForOfStatement(node) || ts.isCallExpression(node) || assignmentTargets(node).length > 0;
-    if (isLinking) pairs.push([node]);
     ts.forEachChild(node, look);
   };
   if (body) look(body);
   if (found.length === 0) return [];
-  const links = pairs.map(([node]) => (ts.isForOfStatement(node!) ? [...mentionedIn(context, declaration, node.initializer), ...mentionedIn(context, declaration, node.expression)] : mentionedIn(context, declaration, node!)));
-  return found.map(({ objects, site }) => {
-    const variables = new Set(objects.flatMap((object) => mentionedIn(context, declaration, object)));
-    for (let size = -1; size !== variables.size; ) {
-      size = variables.size;
-      for (const link of links) if (link.some((variable) => variables.has(variable))) for (const variable of link) variables.add(variable);
-    }
-    return { variables, site };
-  });
+  const links = linksIn(context, declaration)();
+  return found.map(({ objects, site }) => ({ site, variables: connected(links, objects.flatMap((object) => mentionedIn(context, declaration, object))) }));
+};
+
+const keepsAnyOutside = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  if (bodyOf(declaration)) return [...flowOf(context, declaration).kept.values()].some((goals) => goals.has("outside"));
+  const builtin = builtinOf(context, declaration);
+  return builtin?.escapes !== undefined && (!builtin.described || keepsOutside(builtin.described));
 };
 
 /** What a call passes to a function that keeps it outside. */
-const leakedBy = (context: Context, call: Call): readonly ts.Expression[] => {
+const leakedBy = (context: Context, declaration: ts.SignatureDeclaration, call: Call): readonly ts.Expression[] => {
   const receiver = objectOfCall(call);
   const all = [...argumentsOf(call), ...(receiver ? [receiver] : [])];
   if (all.every((argument) => isPrimitive(context.checker, argument))) return [];
+  // `list.forEach(save)`. What a function that is written here does is looked at as well.
+  const isPassedOn = argumentsOf(call).some((argument) => {
+    const expression = ts.isSpreadElement(argument) ? argument.expression : argument;
+    return mayBeFunction(context.checker, expression) && evaluate(context, expression).targets.some((target) => target.kind === "function" && !isWithin(target.declaration, declaration) && keepsAnyOutside(context, target.declaration));
+  });
+  if (isPassedOn) return all;
   return calleeOf(context, call).targets.flatMap((target): readonly ts.Expression[] => {
     if (target.kind !== "function") return [];
     const { declaration: called, isBound } = target;

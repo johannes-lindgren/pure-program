@@ -1,16 +1,17 @@
-import { createPurityRule, tagNamesIn } from "@pure-program/eslint-utils";
+import { createPurityRule, labelOf, tagNamesIn, type Requirement } from "@pure-program/eslint-utils";
 import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
 import { similarTag } from "./tags.js";
 
 export const requirePure = createPurityRule({
   meta: {
     type: "problem",
-    docs: { description: "Require functions with `@pure`, `@noThrow`, `@noMutation` or `@noEffect` to be what that says" },
+    docs: { description: "Require functions with `@pure`, `@effects`, `@noThrow`, `@noMutation` or `@noEffect` to be what that says" },
     messages: {
       impure: "This function must be `@{{tag}}`, but it {{reason}}.",
       unknown: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
       spread: "This must be a `@{{tag}}` function, but that cannot be determined for a list of arguments.",
       lost: "This function needs a `@{{tag}}` function, but nothing checks what it gets here. Call it directly, or add the tag to the type that is expected.",
+      mistake: "{{mistake}}",
       misspelled: "There is no tag `@{{name}}`. Did you mean `@{{tag}}`?",
       misplaced: "`@{{tag}}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function.",
     },
@@ -21,17 +22,18 @@ export const requirePure = createPurityRule({
 
     const checkValue = (node: TSESTree.Node): void => {
       if (isPropertyName(node) || isCallee(node)) return;
-      for (const tag of purity.tagsLostAt(node)) context.report({ node, messageId: "lost", data: { tag } });
+      for (const required of purity.tagsLostAt(node)) context.report({ node, messageId: "lost", data: { tag: labelOf(required) } });
     };
 
-    const checkTag = (node: TSESTree.Node, tag: string, problem: ReturnType<typeof purity.tagProblem>): void => {
-      if (problem) context.report({ node, messageId: problem.isCertain ? "impure" : "unknown", data: { tag, reason: problem.reason } });
+    const checkTag = (node: TSESTree.Node, required: Requirement): void => {
+      const problem = purity.tagProblem(node, required);
+      if (problem) context.report({ node, messageId: problem.isCertain ? "impure" : "unknown", data: { tag: labelOf(required), reason: problem.reason } });
     };
 
     const checkCall = (node: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.TaggedTemplateExpression): void => {
-      for (const { tag, argument, isClear } of purity.tagsRequiredBy(node)) {
-        if (isClear) checkTag(argument, tag, purity.tagProblem(argument, tag));
-        else context.report({ node: argument, messageId: "spread", data: { tag } });
+      for (const { argument, isClear, ...required } of purity.tagsRequiredBy(node)) {
+        if (isClear) checkTag(argument, required);
+        else context.report({ node: argument, messageId: "spread", data: { tag: labelOf(required) } });
       }
     };
 
@@ -39,7 +41,11 @@ export const requirePure = createPurityRule({
       const written = sourceCode.getAllComments().flatMap((comment) => tagNamesIn(comment.value).map((name) => ({ comment, name })));
       if (written.length === 0) return;
       const tags = purity.tags();
-      for (const { tag, checked } of tags) if (checked) checkTag(checked, tag, purity.tagProblem(checked, tag));
+      for (const { checked, comment, mistake, ...required } of tags) {
+        const loc = written.find(({ comment: { range } }) => range[0] === comment)?.comment.loc;
+        if (mistake !== undefined && loc) context.report({ loc, messageId: "mistake", data: { mistake } });
+        else if (checked) checkTag(checked, required);
+      }
       for (const { comment, name } of written) {
         const tag = similarTag(name);
         if (tag === undefined) continue;
