@@ -23,11 +23,13 @@ The point is that the return type of a pure function tells everything: it has no
 
 ### Tags
 
-Three other tags ask for less than `@pure`, which helps to move code towards it step by step:
+Use `@pure` for most functions. It stands for the three other tags together, so there is no need to write those next to it.
+
+The others are for a function that cannot be fully pure, or not yet. They keep the part that does hold:
 
 ```ts
 /** @noThrow @noMutation */
-const report = (items: Item[]) => console.log(items); // Fine: this has another effect, but not one of these
+const report = (items: Item[]) => console.log(items); // Fine: this logs, so it cannot be `@pure`
 ```
 
 | Tag | The function, with everything it calls |
