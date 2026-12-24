@@ -2,13 +2,14 @@
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, it } from "vitest";
 import plugin from "../src/index.js";
+import { fullFunctions } from "./full.js";
 
 RuleTester.afterAll = afterAll;
 RuleTester.describe = describe;
 RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
-const settings = (functions: object) => ({ "pure-program": { effects: { nested: { import: { effects: [] }, functions: { known: { effects: ["lock"] }, ...functions } } } } });
+const settings = (functions: object) => ({ "pure-program": { effects: { nested: { import: { effects: [] }, functions: fullFunctions({ known: { effects: ["lock"], optional: true }, ...functions }) } } } });
 const names = "withLock, open, connect, pair, wait, deep, setup, start, same, curry, produce, each, transaction, watch";
 const selector = "VariableDeclarator[id.name='main'] > ArrowFunctionExpression";
 
@@ -68,7 +69,6 @@ new RuleTester({ languageOptions }).run("what a callback gets", plugin.rules["al
     fails("another effect", `withLock((release) => release());`, gives(loud)),
     fails("not described", `withLock((release) => release());`, nothing),
     fails("not described, for one that is known to run", `withLock((release) => release());`, { withLock: { effects: [], params: { 0: now } } }),
-    fails("another position", `withLock((release) => release());`, { withLock: { effects: [], params: { 0: { runs: "now", params: { 1: pure } } } } }),
     fails("only new", `withLock((release) => release());`, gives("new")),
     fails("only primitive", `withLock((release) => release());`, gives("primitive")),
     fails("all positions", `withLock((release) => release());`, { withLock: { effects: [], params: { "*": { runs: "now", params: { "*": loud } } } } }),
@@ -142,7 +142,7 @@ new RuleTester({ languageOptions }).run("what a callback returns, and objects of
     passes("later", `setup(() => log);`, setup(later)),
     passes("nothing", `setup(() => {});`, setup(now)),
     passes("a pure function", `setup(() => () => {});`, setup(now)),
-    passes("what it gets", `setup(() => (release: any) => release());`, setup({ runs: "now", params: { 0: lock } })),
+    passes("what it gets", `setup(() => (release: () => void) => release());`, setup({ runs: "now", params: { 0: lock } })),
     passes("one by name, others not", `start({ ready: () => {}, done: log });`, start({ ready: now, done: later })),
     passes("what one gets", `start({ done: (stop) => stop() });`, start({ done: { runs: "now", params: { 0: lock } } })),
     passes("a method", `start({ done(stop) { stop(); } });`, start({ done: { runs: "now", params: { 0: lock } } })),
@@ -185,8 +185,6 @@ new RuleTester({ languageOptions }).run("what a function returns", plugin.rules[
     passes("an argument", `same(() => {})();`, { same: returns({ param: 0 }) }),
     passes("an argument with an effect", `const f = same(run); f();`, { same: returns({ param: 0 }) , connect: lock }, `const run = () => { connect(); };`),
     passes("a property of an argument", `same(connect()).release();`, { same: returns({ param: 0 }), connect: returns({ inside: { release: lock } }) }),
-    passes("what a callback returns", `withLock(() => () => {})();`, nothing),
-    passes("what a callback gets and returns", `withLock((release) => release)();`, gives(lock)),
     passes("one that returns another", `curry(() => {})(() => {})();`, { curry: returns({ effects: [], params: { 0: later }, returns: { effects: ["lock"] } }) }),
     passes("something new, to change", `const api = connect(); api.items.name = "a";`, { connect: returns({ inside: { items: "new" } }) }),
     passes("something new for a callback, to change", `produce({ name: "", tags: [] }, (draft) => { draft.name = "a"; });`, { produce: { effects: [], params: { 1: { runs: "now", params: { 0: "new" } } } } }),
@@ -205,8 +203,10 @@ new RuleTester({ languageOptions }).run("what a function returns", plugin.rules[
     fails("a list", `const [, stop] = pair(); stop();`, { pair: returns({ inside: { 1: loud } }) }),
     fails("deeper inside", `const { parts: { stop } } = connect(); stop();`, { connect: returns({ inside: { parts: { inside: { stop: loud } } } }) }),
     fails("a promise", `const { release } = await wait(); release();`, { wait: returns({ inside: { release: loud } }) }),
-    fails("what a callback returns", `withLock(() => log)();`, nothing),
-    fails("what a callback returns, by name", `withLock(run)();`, nothing, `const run = () => () => log();`),
+    fails("what is not described, for a callback that returns a pure function", `withLock(() => () => {})();`, nothing),
+    fails("what is not described, for a callback that returns what it gets", `withLock((release) => release)();`, gives(lock)),
+    failsTwice("what a callback returns", `withLock(() => log)();`, nothing),
+    failsTwice("what a callback returns, by name", `withLock(run)();`, nothing, `const run = () => () => log();`),
     fails("what a callback gets and returns", `withLock((release) => release)();`, gives(loud)),
     fails("what a callback gets and returns, not described", `withLock((release) => release)();`, nothing),
     fails("what a callback returns, passed on by a function around it", `const wrap = (work: () => () => void) => withLock(work); wrap(() => log)();`, nothing),

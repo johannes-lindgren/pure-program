@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
-import { readConfigFile, rootOf } from "./config.js";
+import { changesOf, readConfigFile, rootOf } from "./config.js";
+import { readDpts } from "./dpts.js";
 import { hasAllowIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
@@ -26,8 +27,12 @@ export interface PuritySettings {
    * which `pure-program generate` writes, and the rest is what you take on trust:
    * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`. Under
    * `globals`, it has what JavaScript itself does.
+   *
+   * It can also be the path of a `.d.pts` file, from the folder of the config, or
+   * a list of paths and objects, in which a later one goes before those that come
+   * before it: `[effects, "./effects/react.d.pts"]`.
    */
-  effects?: Effects;
+  effects?: Effects | string | readonly (Effects | string)[];
   /** How to recognize values of which changes are tracked. */
   reactive?: {
     /** Types of such values. */
@@ -79,7 +84,7 @@ export interface Settings extends ParsedSettings {
   root: string;
 }
 
-const known = new WeakMap<object, { cwd: string; file: unknown; settings: Settings }>();
+const known = new WeakMap<object, { cwd: string; file: unknown; changed: string; settings: Settings }>();
 
 /**
  * Adds the settings of ESLint to those in the config file. Each rule asks for
@@ -88,7 +93,8 @@ const known = new WeakMap<object, { cwd: string; file: unknown; settings: Settin
 export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string): Settings => {
   const file = readConfigFile(cwd);
   const last = known.get(all);
-  if (last?.cwd === cwd && last.file === file) return last.settings;
+  const changed = changesOf(effectFilesIn(all["pure-program"], cwd));
+  if (last?.cwd === cwd && last.file === file && last.changed === changed) return last.settings;
   const own = parseSettings(all["pure-program"], `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
   const names = namesIn(settings);
@@ -96,7 +102,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   for (const effect of parametersIn(settings).flatMap(({ allow = [] }) => allow)) {
     if (!isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
   }
-  known.set(all, { cwd, file, settings });
+  known.set(all, { cwd, file, changed, settings });
   return settings;
 };
 
@@ -164,6 +170,17 @@ export const hasAllow = (settings: ParsedSettings): boolean => parametersIn(sett
 /** Whether that goes for functions that are inside of something that is passed. */
 export const hasAllowInside = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ inside = {} }) => Object.values(inside).some(hasAllowIn));
 
+const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);
+
+/** The full paths of the `.d.pts` files that settings name. */
+export const effectFilesIn = (settings: unknown, folder: string): string[] =>
+  isRecord(settings) ? listOfEffects(settings.effects).flatMap((item) => (typeof item === "string" ? [resolve(folder, item)] : [])) : [];
+
+/** Throws an error if there is a mistake in declarations. */
+export const checkEffects = (effects: Effects, source: string, folder: string): void => {
+  parseSettings({ effects }, source, folder);
+};
+
 /** Checks settings, where `source` is what to call them in an error, and `folder` is where paths start. */
 export const parseSettings = (value: unknown = {}, source: string, folder: string): ParsedSettings => {
   const fail = (message: string): never => {
@@ -189,18 +206,24 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
         return [fileName.replaceAll("\\", "/"), item];
       }),
     );
-  const readLibraries = (value: Record<string, unknown>): Libraries => {
-    const entries = Object.entries(value).map(([key, library]) => [key, library === false ? library : parseLibraryEffects(library, `${source}.effects["${key}"]`)] as const);
+  const readFile = (path: string): Effects => {
+    if (!path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but only a .d.pts file can be named. Import another one instead`);
+    const fileName = resolve(folder, path);
+    if (!existsSync(fileName)) fail(`.effects names the file "${path}", which does not exist`);
+    return readDpts(readFileSync(fileName, "utf8").replace(/^\uFEFF/, ""), fileName);
+  };
+  const readLibraries = (value: Record<string, unknown>, where: string): Libraries => {
+    const entries = Object.entries(value).map(([key, library]) => [key, library === false ? library : parseLibraryEffects(library, `${where}["${key}"]`)] as const);
     const isOfPerson = ([, library]: (typeof entries)[number]): boolean => !library || !isMade(library);
     // What was made is about a library, also if its path looks like a file.
     return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects") };
   };
-  const readGlobals = (value: unknown): GlobalEffects | undefined => {
+  const readGlobals = (value: unknown, where: string): GlobalEffects | undefined => {
     if (value === undefined) return undefined;
-    const globals = parseGlobalEffects(value, `${source}.effects.globals`);
-    for (const [name, entry] of Object.entries(globals)) {
-      const mistake = mistakeInGlobal(name, entry);
-      if (mistake !== undefined) fail(`.effects.globals: ${mistake}`);
+    const globals = parseGlobalEffects(value, `${where}.globals`);
+    for (const name of Object.keys(globals)) {
+      const mistake = mistakeInGlobal(name);
+      if (mistake !== undefined) throw new Error(`${where}.globals: ${mistake}`);
     }
     return globals;
   };
@@ -208,8 +231,14 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   if (!isRecord(value)) return fail(" must be an object");
   const { effects, reactive, mutable, react, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
   rejectOthers(others, "");
-  if (effects !== undefined && !isRecord(effects)) fail(".effects must give a declaration for each import path");
-  const { globals, ...libraries } = (effects ?? {}) as Record<string, unknown>;
+  const layers = listOfEffects(effects).map((item, index) => {
+    const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
+    const all = typeof item === "string" ? readFile(item) : item;
+    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .d.pts file");
+    const { globals, ...libraries } = all;
+    const where = typeof item === "string" ? item : own;
+    return { libraries: readLibraries(libraries, where), globals: readGlobals(globals, where) };
+  });
   if (reactive !== undefined && !isRecord(reactive)) fail(".reactive must be an object");
   const { types, functions, ...otherReactive } = (reactive ?? {}) as Record<string, unknown>;
   rejectOthers(otherReactive, ".reactive");
@@ -221,8 +250,8 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     fail(".maxDependencyDepth must be a whole number");
   }
   const parsed: Record<keyof ParsedSettings, unknown> = {
-    effects: effects === undefined ? undefined : [readLibraries(libraries)],
-    globals: readGlobals(globals),
+    effects: effects === undefined ? undefined : layers.map(({ libraries }) => libraries),
+    globals: layers.map(({ globals }) => globals).reduce(merge, undefined),
     reactive: reactive && {
       ...(types !== undefined && { types: readList(types, "reactive.types") }),
       ...(functions !== undefined && { functions: readList(functions, "reactive.functions") }),

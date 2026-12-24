@@ -6,7 +6,7 @@ import { compileFunction } from "node:vm";
 import ts from "typescript";
 import { isRecord } from "./effects.js";
 import { DEFAULT_TARGET, targetOf, type Target } from "./resolve.js";
-import { combine, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
+import { combine, effectFilesIn, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
 
 export interface PureConfig extends PuritySettings {
   /** Settings to start from, such as those for React. The ones in the file itself are added to these. */
@@ -48,19 +48,26 @@ export const readConfigFile = (folder: string): ParsedSettings => {
     known.checked = now;
     if (known.changed === changesOf(known.config.files)) return known.settings;
   }
-  const config = loadConfig(fileName);
+  const { value, files } = loadConfig(fileName);
+  const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
   const settings = parseConfig(config.value, fileName);
   configs.set(fileName, { config, changed: changesOf(config.files), checked: now, settings });
   return settings;
 };
 
-const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
+export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
+
+/** The settings to start from, and then the own ones. */
+const partsOf = (value: unknown): unknown[] => {
+  const { extends: bases, ...own } = isRecord(value) ? value : {};
+  return [...(Array.isArray(bases) ? bases : []), own];
+};
 
 const parseConfig = (value: unknown, fileName: string): ParsedSettings => {
   if (!isRecord(value)) throw new Error(`${fileName} must have a default export: export default defineConfig({ ... })`);
-  const { extends: bases = [], ...own } = value;
-  if (!Array.isArray(bases)) throw new Error(`${fileName}: extends must be a list of settings`);
-  const parts = [...bases, own].map((part, index) => parseSettings(part, `${fileName}: ${index < bases.length ? `extends[${index}]` : "the config"}`, dirname(fileName)));
+  if (value.extends !== undefined && !Array.isArray(value.extends)) throw new Error(`${fileName}: extends must be a list of settings`);
+  const all = partsOf(value);
+  const parts = all.map((part, index) => parseSettings(part, `${fileName}: ${index < all.length - 1 ? `extends[${index}]` : "the config"}`, dirname(fileName)));
   return parts.reduce(combine, NO_SETTINGS);
 };
 
@@ -69,8 +76,7 @@ export const readForCommand = (folder: string): { fileName?: string; files: read
   const fileName = findConfig(folder);
   if (!fileName) return { files: [], target: DEFAULT_TARGET };
   const { value, files } = loadConfig(fileName, true);
-  const { extends: bases, ...own } = isRecord(value) ? value : {};
-  const parts = [...(Array.isArray(bases) ? bases : []), own].filter(isRecord) as PuritySettings[];
+  const parts = partsOf(value).filter(isRecord) as PuritySettings[];
   const { productionOnly, platform } = Object.assign({}, ...parts) as PuritySettings;
   return { fileName, files, target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), ...(platform && { platform }) }) };
 };

@@ -54,7 +54,7 @@ export const createRepo = (files: Files) => {
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */
-    lint: async (path: string, settings: object = {}, folder = "."): Promise<string[]> => {
+    lint: async (path: string, settings: object = {}, folder = ".", rules: Linter.RulesRecord = { "pure-program/pure-modules": "error" }): Promise<string[]> => {
       // An editor does this when it sees that files changed.
       parser.clearCaches();
       // The plugin does not look for changes in the config all the time.
@@ -66,7 +66,7 @@ export const createRepo = (files: Files) => {
           files: ["**/*.ts"],
           languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: join(root, folder) } },
           plugins: { "pure-program": plugin },
-          rules: { "pure-program/pure-modules": "error" },
+          rules,
           settings: { "pure-program": settings },
         } as unknown as Linter.Config,
       });

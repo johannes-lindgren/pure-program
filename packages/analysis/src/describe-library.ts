@@ -189,13 +189,14 @@ const withThrows = (all: FunctionEffects): FunctionEffects => {
   return { ...entry, effects: effectsOfEntry({ effects: entry.effects, ...(throws && { throws }) }) };
 };
 
-const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
+export const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
   const { host, idOf } = createHost(context);
   const analyzer = createAnalyzer(host);
   const imports = createImports(context);
   /** What the entry points create on import can come from any of their functions. */
   const hidden = new Set(files.flatMap((file) => imports.describe(file).hidden));
   const known = new Map<ts.SignatureDeclaration, FunctionEffects>();
+  const entries = new WeakMap<FunctionEffects, FunctionEffects>();
   /** What was found about what they pass to their parameters. */
   const given = new Map<ts.ParameterDeclaration, Positions<ValueEffects>>();
   /** The functions of which the result is being described now. */
@@ -458,7 +459,19 @@ const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
     return { effects, ...(hidden.length > 0 && { hidden }) };
   };
 
-  return { describeImport, describeCall: (caller: ts.ArrowFunction, call: Call) => guarded(describeCall(caller, call)), describeMethods: (call: ts.NewExpression) => describeMethods(call).map(([name, entry]): [string, FunctionEffects] => [name, guarded(entry)]) };
+  /** What a function does that a person wrote about. Undefined if its code cannot be read. */
+  const describeValue = (targets: readonly Target[]): FunctionEffects | undefined => {
+    const parts = targets.flatMap((target) => (target.kind === "function" && !target.isBound && !target.env && bodyOf(target.declaration) ? [describeFunction(target.declaration)] : []));
+    const [first] = parts;
+    if (!first || parts.length < targets.length) return undefined;
+    const known = parts.length === 1 ? entries.get(first) : undefined;
+    const entry = known ?? toEntry(merge(parts));
+    // For the same function, it is the same object.
+    if (parts.length === 1) entries.set(first, entry);
+    return entry;
+  };
+
+  return { describeImport, describeValue, describeCall: (caller: ts.ArrowFunction, call: Call) => guarded(describeCall(caller, call)), describeMethods: (call: ts.NewExpression) => describeMethods(call).map(([name, entry]): [string, FunctionEffects] => [name, guarded(entry)]) };
 };
 
 const withUnknown = (effects: readonly Effect[]): readonly Effect[] => (effects.includes("unknown") ? effects : [...effects, "unknown"]);

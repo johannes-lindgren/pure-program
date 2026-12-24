@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
-import { effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects } from "./effects.js";
+import { complete, effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
 
@@ -64,17 +64,21 @@ export interface Written<Entry> {
   entry: Entry;
   /** The version that is installed, if the entry is for another one. */
   installed?: string;
+  /** What it does not say, if that is not known either. */
+  missing?: readonly string[];
+  /** The import path for which `pure-program generate` can find that. */
+  toGenerate?: string | undefined;
 }
 
 export interface EffectFiles {
-  /** What a person wrote about a function that is imported, by one of these names. */
-  writtenFor(reference: Reference, names: readonly string[]): Written<FunctionEffects> | undefined;
+  /** What people wrote about a function that is imported, by one of these names, with what counts most first. */
+  writtenFor(reference: Reference, names: readonly string[]): readonly Written<WrittenEffects>[];
   /**
    * The same by where a function is declared: in a file of the project, or in a
    * package. For another import path than that of the package itself, `isIn` has
    * to tell whether the function comes from there.
    */
-  writtenAt(place: { fileName?: string; packageName?: string }, names: readonly string[], fromFile: string, isIn: (specifier: string) => boolean): Written<FunctionEffects> | undefined;
+  writtenAt(place: { fileName?: string; packageName?: string }, names: readonly string[], fromFile: string, isIn: (specifier: string) => boolean): readonly Written<WrittenEffects>[];
   /** What a person wrote about an import, which leads to this file if it is one of the project. */
   writtenForImport(specifier: string, fromFile: string, fileName?: string): Written<ImportEffects> | undefined;
   /** What was made for a function that is imported. */
@@ -92,7 +96,7 @@ export interface EffectFiles {
 }
 
 /** Whether a path fits a key, where `*` stands for any text. */
-const fits = (key: string, specifier: string): boolean => {
+export const fits = (key: string, specifier: string): boolean => {
   const parts = key.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   return new RegExp(`^${parts.join(".*")}$`, "s").test(specifier);
 };
@@ -145,7 +149,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   const found = new Map<string, Found | undefined>();
 
   /** The entry if a person wrote it, and for this version. */
-  const writtenIn = <T extends FunctionEffects | ImportEffects>(library: LibraryEffects, entry: T | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
+  const writtenIn = <T extends WrittenEffects | ImportEffects>(library: LibraryEffects, entry: T | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
     if (entry === undefined) return undefined;
     const reviewed = entry.reviewed || (isMade(library) ? undefined : (library.version ?? "*"));
     if (reviewed === undefined) return undefined;
@@ -155,16 +159,16 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     return isAnyVersion || reviewed === installed ? { entry } : { entry: UNKNOWN, installed };
   };
 
-  const writtenFunction = (libraries: readonly LibraryEffects[], names: readonly string[], specifier: string, fromFile: string): Written<FunctionEffects> | undefined => {
-    for (const library of libraries) {
+  /** What people wrote about a function, with what counts most first. The next one tells what that leaves out. */
+  const writtenFunction = (libraries: readonly LibraryEffects[], names: readonly string[], specifier: string, fromFile: string): readonly Written<WrittenEffects>[] =>
+    libraries.flatMap((library) => {
       const functions = library.functions ?? {};
       for (const name of [...names, "*"]) {
         const written = Object.hasOwn(functions, name) ? writtenIn(library, functions[name], specifier, fromFile) : undefined;
-        if (written) return written;
+        if (written) return [written];
       }
-    }
-    return undefined;
-  };
+      return [];
+    });
 
   const find = (specifier: string, fromFile: string): Found | undefined => {
     const packageName = packageNameOf(specifier);
@@ -210,18 +214,18 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   };
 
   return {
-    writtenFor: ({ specifier, fromFile }, names) => (declarations.isEmpty ? undefined : writtenFunction(declarations.for(specifier), names, specifier, fromFile)),
+    writtenFor: ({ specifier, fromFile }, names) => (declarations.isEmpty ? [] : writtenFunction(declarations.for(specifier), names, specifier, fromFile)),
     writtenAt: ({ fileName, packageName }, names, fromFile, isIn) => {
-      if (declarations.isEmpty) return undefined;
-      const own = fileName === undefined ? undefined : writtenFunction(declarations.forFile(fileName), names, fileName, fromFile);
-      if (own || packageName === undefined) return own;
+      if (declarations.isEmpty) return [];
+      const own = fileName === undefined ? [] : writtenFunction(declarations.forFile(fileName), names, fileName, fromFile);
+      if (own.length > 0 || packageName === undefined) return own;
       const direct = writtenFunction(declarations.for(packageName), names, packageName, fromFile);
-      if (direct) return direct;
+      if (direct.length > 0) return direct;
       for (const path of declarations.pathsOf(packageName)) {
         const written = writtenFunction(declarations.for(path), names, path, fromFile);
-        if (written && isIn(path)) return written;
+        if (written.length > 0 && isIn(path)) return written;
       }
-      return undefined;
+      return [];
     },
     writtenForImport: (specifier, fromFile, fileName) => {
       for (const library of [...declarations.for(specifier), ...(fileName === undefined ? [] : declarations.forFile(fileName))]) {
@@ -273,5 +277,7 @@ const hiddenOf = ({ import: imported }: EntryPoint): readonly string[] => import
 export const entryIn = ({ functions = {}, commonJs }: EntryPoint, path: readonly string[]): FunctionEffects | undefined => {
   const names = [path.join(".") || "default", ...(commonJs && path[0] === "default" && path.length > 1 ? [path.slice(1).join(".")] : [])];
   const name = names.find((name) => Object.hasOwn(functions, name) && name !== "*");
-  return name === undefined ? undefined : functions[name];
+  const entry = name === undefined ? undefined : functions[name];
+  // One that a person changed can leave something out.
+  return entry && (entry.reviewed === undefined ? (entry as FunctionEffects) : complete(entry, entry.generated).entry);
 };

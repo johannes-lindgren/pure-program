@@ -111,25 +111,20 @@ for (const [name, entry] of [...[...standard.values()].map((entry) => [entry.js,
 export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>
   throws !== undefined && !/^(the types are right|nothing is (frozen|detached))$/.test(throwsUnless);
 
-/** What is wrong with an entry. It replaces the default, so what it takes away has to be said on purpose. */
-export const mistakeInGlobal = (name: string, { mutates, throws }: GlobalEffects[string]): string | undefined => {
-  const entries = byGlobalName.get(name);
-  if (!entries) return /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;
-  const known = entries.find((entry) => entry.mutates?.length);
-  if (known && !mutates) return `"${name}" changes something, so its entry needs mutates: ${JSON.stringify(known.mutates)}, or mutates: [] to ignore that`;
-  if (entries.some(mayThrow) && throws === undefined) return `"${name}" can throw, so its entry needs throws: true, or throws: false to ignore that`;
-  return undefined;
-};
+/** What is wrong with the name of an entry. */
+export const mistakeInGlobal = (name: string): string | undefined =>
+  byGlobalName.has(name) || /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;
 
 const replaced = new WeakMap<GlobalEffects, Map<Builtin, Builtin>>();
 
+/** What an entry leaves out stays as it is. */
 const withGlobals = (builtin: Builtin, globals: GlobalEffects = {}): Builtin => {
   if (builtin.global === undefined || !Object.hasOwn(globals, builtin.global)) return builtin;
   const all = replaced.get(globals) ?? new Map<Builtin, Builtin>();
   replaced.set(globals, all);
   let result = all.get(builtin);
   if (!result) {
-    const { effects, mutates, throws } = globals[builtin.global]!;
+    const { effects = builtin.effects, mutates, throws = mayThrow(builtin) } = globals[builtin.global]!;
     const { throws: when, throwsUnless, ...others } = builtin;
     // For which arguments it throws is still known, if it does by default.
     const conditions = !throws ? {} : mayThrow(builtin) ? { throws: when!, ...(throwsUnless !== undefined && { throwsUnless }) } : { throws: "always" };

@@ -24,7 +24,7 @@ write({
 });
 
 const effects = {
-  hooks: { import: { effects: [] }, functions: { useState: { effects: ["react:hook"] }, track: { effects: ["app:track"] } } },
+  hooks: { import: { effects: [] }, functions: { useState: { effects: ["react:hook"], throws: false, mutates: [] }, track: { effects: ["app:track"], throws: false, mutates: [] } } },
 };
 
 type Rules = Record<string, unknown>;
@@ -130,7 +130,7 @@ describe("globals", () => {
     expect(await lint(`/** @noEffect */ export const f = () => { ${code}; };`, requirePure)).toHaveLength(1);
   });
 
-  test("an entry replaces the default of one function", async () => {
+  test("an entry changes one function", async () => {
     const settings = { effects: { ...effects, globals: { "Math.random": { effects: ["math:random"] }, "console.log": { effects: [] } } } };
     const code = `export const f = () => Math.random(); export const g = () => { console.log(1); }; export const h = () => { console.warn(1); };`;
     expect(await lint(code, every("math:random"), settings)).toEqual(["`h` calls `console.warn`. The effect `log` is not allowed here, only `math:random`."]);
@@ -142,9 +142,12 @@ describe("globals", () => {
   test("what it changes and that it throws can only be taken away on purpose", async () => {
     const withGlobals = (globals: object) => ({ effects: { ...effects, globals } });
     const code = `export const f = (list: number[]) => { list.push(1); }; export const g = (text: string): unknown => JSON.parse(text); export const h = (): unknown => JSON.parse("1");`;
-    await expect(lint(code, every(), withGlobals({ "Array.prototype.push": { effects: [] } }))).rejects.toThrow(`so its entry needs mutates: ["this"]`);
-    await expect(lint(code, every(), withGlobals({ "JSON.parse": { effects: [] } }))).rejects.toThrow("so its entry needs throws: true");
     expect(await lint(code, every())).toHaveLength(2);
+    // What is left out stays as it is.
+    expect(await lint(code, every(), withGlobals({ "Array.prototype.push": { effects: [] }, "JSON.parse": { effects: [] } }))).toHaveLength(2);
+    expect(await lint(code, every(), withGlobals({ "Array.prototype.push": {}, "JSON.parse": {} }))).toHaveLength(2);
+    expect(await lint(code, every(), withGlobals({ "Array.prototype.push": { mutates: [] }, "JSON.parse": { throws: false } }))).toEqual([]);
+    expect(await lint(`export const f = () => Math.random();`, every(), withGlobals({ "Math.random": { throws: false } }))).toEqual([expect.stringContaining("`random`")]);
     // For which text it throws is still known.
     expect(await lint(code, every(), withGlobals({ "Array.prototype.push": { effects: [], mutates: ["this"] }, "JSON.parse": { effects: [], throws: true } }))).toHaveLength(2);
     expect(await lint(code, every(), withGlobals({ "Array.prototype.push": { effects: [], mutates: [] }, "JSON.parse": { effects: [], throws: false } }))).toEqual([]);
@@ -152,9 +155,8 @@ describe("globals", () => {
   });
 
   test.each([
-    [{ "Math.randon": { effects: [] } }, `there is no function "Math.randon"`],
+    [{ "Math.randon": { effects: [], throws: false, mutates: [] } }, `there is no function "Math.randon"`],
     [{ "Math.random": "random" }, "It has to be an object"],
-    [{ "Math.random": {} }, "effects is missing"],
     [{ "Math.random": { effects: "random" } }, "effects is missing or not valid"],
     [{ "Math.random": { effects: ["sideeffect"] } }, "effects is missing or not valid"],
     [{ fetch: { effects: ["network", "throws"] } }, "add throws: true"],

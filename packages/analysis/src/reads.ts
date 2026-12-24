@@ -118,7 +118,6 @@ const isChangedByCall = (context: Context, reference: ts.Identifier): boolean =>
   if (isReceiver && (node === start || ts.isNewExpression(parent))) return false;
   const index = argumentsOf(parent).indexOf(node);
   return calleeOf(context, parent).targets.some((target) => {
-    if (target.kind === "trusted") return target.changes?.includes(isReceiver ? "this" : index) ?? false;
     if (target.kind !== "function") return false;
     const { declaration } = target;
     if (!bodyOf(declaration)) {
