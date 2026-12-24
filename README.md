@@ -498,6 +498,53 @@ format: { effects: [], reviewed: "1.11.13" },
 
 The command keeps those entries, and writes what it found next to them, under `generated`. That is used for what your entry leaves out. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
 
+### `.d.pts` files
+
+The same declarations can also be written as signatures, which are easier to read and to review. A `.d.pts` file is to effects what a `.d.ts` file is to types. Name it in the config, from the folder that the config is in:
+
+```ts
+export default defineConfig({ effects: [effects, "./effects/my-library.d.pts"] });
+```
+
+```
+module "my-library" ⊨ { import: { effects: [] } } {
+  add(a, b) ⊨ { effects: [], throws: false, mutates: [] }
+  onIdle(callback ⊨ { runs: "later" }) ⊨ { effects: ["timer"], throws: false, mutates: [] }
+  withLock(run: (release: () ⊨ { effects: ["lock"] }) ⊨ { runs: "now" }) ⊨ { effects: [] }
+}
+```
+
+After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org) with the [same fields](#what-you-take-on-trust) as in the config. Only what the signature shows is not in the block:
+
+| Notation | Field |
+| --- | --- |
+| `f(a, b ⊨ { runs: "later" })` | `params: { 1: { runs: "later" } }`. The names are only there to read, and to use after `=>` |
+| `f(* ⊨ { ... })` | `params: { "*": ... }`, for all other parameters |
+| `f(a, ...others)` | `rest: 1` |
+| `f() => () ⊨ { ... }` | `returns`, for a function that is returned |
+| `f() => new`, `f() => primitive` | `returns: "new"`, `returns: "primitive"` |
+| `f(a, b) => b`, `f() => this` | `returns: { param: 1 }`, `returns: { param: "this" }` |
+| `f() => { stop: () ⊨ { ... } }` | `returns: { inside: { stop: ... } }` |
+| `() & { cancel: () ⊨ { ... } } ⊨ { ... }` | A function with others `inside` |
+| `generated f() ⊨ { ... }` | `generated`, next to an entry for `f` that a person wrote |
+| `globals { Math.random() ⊨ { ... } }` | [`globals`](#effects) |
+| `module "x" ⊨ false` | `false` for a library |
+
+A name with other characters goes between quotes: `"new Date"() ⊨ { ... }`. Comments are allowed. TypeScript's types cannot be written in it yet. They come from the library, which the declarations [have to fit](#functions-of-others).
+
+A mistake is an error with the line that it is on. That includes a field that does not exist, one that is there twice, and a character that only looks like `⊨` (U+22A8).
+
+A file only counts if your config names it. One that is inside of a library is ignored, so that a library cannot vouch for itself.
+
+To convert existing files, which gives parameters the names that they have in the types of the library, or to convert them back:
+
+```sh
+pnpm pure-program convert packages/effects/index.ts   # Writes packages/effects/index.d.pts
+pnpm pure-program convert my-library.d.pts            # Writes my-library.json
+```
+
+`pure-program generate` still writes TypeScript.
+
 ### Packages in your repository
 
 A package that exports its source needs nothing: ESLint reads that. A package with a build step names its effect files in `exports`, before `default`:
@@ -656,7 +703,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects) |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a [`.d.pts` file](#dpts-files), or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
 | `maxDependencyDepth` | `0` | How deep ESLint analyzes [packages without an effect file](#pure-programconfigts). At 0, they are unknown |
@@ -676,6 +723,8 @@ The rules have options of their own, in the config of ESLint:
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
 | `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `allow`](#functions-of-others) |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
+
+The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
 
 The command `pure-program generate` needs to know what to describe:
 

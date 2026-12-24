@@ -92,7 +92,7 @@ const importsOf = (program: ts.Program, checker: ts.TypeChecker): ReadonlyMap<st
 };
 
 /** Finds the types of a function by the name that an entry has. Undefined if it does not exist. */
-const createFinder = (checker: ts.TypeChecker, module: ts.Symbol | undefined, files: () => readonly ts.SourceFile[]) => {
+export const createFinder = (checker: ts.TypeChecker, module: ts.Symbol | undefined, files: () => readonly ts.SourceFile[]) => {
   const isOf = ({ flags }: ts.Symbol, kind: ts.SymbolFlags): boolean => (flags & kind) !== 0;
   const target = (symbol: ts.Symbol): ts.Symbol => (isOf(symbol, ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(symbol) : symbol);
   const typesOf = (symbol: ts.Symbol): ts.Type[] => [
@@ -148,7 +148,7 @@ const declaredIn = (checker: ts.TypeChecker, files: readonly ts.SourceFile[]): R
 };
 
 /** What a value of this type can be. */
-const partsOf = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Type[] => {
+export const partsOf = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Type[] => {
   if (type.isUnionOrIntersection()) return type.types.flatMap((part) => partsOf(checker, part));
   const constraint = type.flags & ts.TypeFlags.Instantiable ? checker.getBaseConstraintOfType(type) : undefined;
   return constraint && constraint !== type ? partsOf(checker, constraint) : [type];
@@ -160,10 +160,10 @@ const isLoose = (checker: ts.TypeChecker, type: ts.Type): boolean =>
   (type.symbol?.name === "Function" && checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0) ||
   ((type.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(type).length === 0 && signaturesOf(checker, type).length === 0 && checker.getIndexInfosOfType(type).length === 0);
 
-const signaturesOf = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Signature[] => [...checker.getSignaturesOfType(type, ts.SignatureKind.Call), ...checker.getSignaturesOfType(type, ts.SignatureKind.Construct)];
+export const signaturesOf = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Signature[] => [...checker.getSignaturesOfType(type, ts.SignatureKind.Call), ...checker.getSignaturesOfType(type, ts.SignatureKind.Construct)];
 
 /** What the types of an argument at this position are. Undefined if the function does not get that many. */
-const parameterTypes = (checker: ts.TypeChecker, signatures: readonly ts.Signature[], index: number): readonly ts.Type[] | undefined => {
+export const parameterTypes = (checker: ts.TypeChecker, signatures: readonly ts.Signature[], index: number): readonly ts.Type[] | undefined => {
   const found = signatures.flatMap((signature): ts.Type[] => {
     const parameters = signature.getParameters();
     const last = parameters.at(-1);
