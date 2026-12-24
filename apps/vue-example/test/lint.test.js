@@ -43,7 +43,7 @@ test("checks tags in comments", async () => {
 const add = (n: number) => n + 1;
 /** @pure */
 const log = () => console.log(add(1));
-const run = (/** @nothrow */ f: () => void) => f();
+const run = (/** @noThrow */ f: () => void) => f();
 run(log);
 </script>
 

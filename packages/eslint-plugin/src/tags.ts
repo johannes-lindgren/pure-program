@@ -8,7 +8,7 @@ const OTHERS = new Set(["pre"]);
 export const similarTag = (name: string): Tag | undefined => {
   if (OTHERS.has(name)) return undefined;
   const simple = name.toLowerCase().replace(/[-_]/g, "");
-  return TAGS.find((tag) => tag === name) ?? TAGS.find((tag) => distance(simple, tag) <= (tag.length > 4 ? 2 : 1));
+  return TAGS.find((tag) => tag === name) ?? TAGS.find((tag) => distance(simple, tag.toLowerCase()) <= Math.floor(tag.length / 3));
 };
 
 /** How many letters to add, remove, change or swap to get from one word to the other. */

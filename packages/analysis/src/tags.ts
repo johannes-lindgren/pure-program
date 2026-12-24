@@ -4,12 +4,13 @@
  * and on a parameter, what is passed for it.
  */
 import ts from "typescript";
-import { calls, changes, changesMadeIn, classOf, isChanged, isFunctionType, isRunInPlace, keyOf } from "./callees.js";
+import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
+import { builtinIn, isCallbackAt } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive, ownersOf, type Run, type Source } from "./ownership.js";
 import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
 
-export const TAGS = ["pure", "nothrow", "nomutate"] as const;
+export const TAGS = ["pure", "noThrow", "noMutation", "noEffect"] as const;
 
 export type Tag = (typeof TAGS)[number];
 
@@ -32,7 +33,7 @@ export interface RequiredTag {
   argument: ts.Expression;
 }
 
-/** Tags stand at the start of a line, and there can be more on one line: `@nothrow @nomutate`. */
+/** Tags stand at the start of a line, and there can be more on one line: `@noThrow @noMutation`. */
 export const tagNamesIn = (comment: string): string[] =>
   comment
     .split("\n")
@@ -133,7 +134,10 @@ const parameterTags = (parameter: ts.ParameterDeclaration): readonly Tag[] => (h
 export const isTagged = (context: Context, parameter: ts.ParameterDeclaration, tag: Tag): boolean => {
   const file = parameter.getSourceFile();
   const isOwn = context.program.getSourceFile(file.fileName) === file && !file.fileName.includes("/node_modules/");
-  return isOwn && !isChanged(context, parameter) && parameterTags(parameter).some((other) => other === tag || other === "pure");
+  if (!isOwn || isChanged(context, parameter)) return false;
+  const tags = parameterTags(parameter);
+  // The others together are the same as `@pure`.
+  return tags.includes(tag) || tags.includes("pure") || (tag === "pure" && TAGS.every((other) => other === "pure" || tags.includes(other)));
 };
 
 export const tagsRequiredBy = ({ program, checker }: Context, call: Call): RequiredTag[] => {
@@ -186,12 +190,14 @@ const parametersOf = (checker: ts.TypeChecker, type: ts.Type): [ts.ParameterDecl
 
 /**
  * A function that was passed to a function around this one, and that this one
- * calls. No caller of this function reports what that does.
+ * calls. No caller of this function reports what that does. This is not about
+ * `node` if it is `arrayOf(isText)`: outside of `arrayOf`, what was passed is known.
  */
-export const outerCallbackIn = (context: Context, declaration: ts.SignatureDeclaration, tag: Tag): ts.ParameterDeclaration | undefined => {
+export const outerCallbackIn = (context: Context, declaration: ts.SignatureDeclaration, tag: Tag, node: ts.Node): ts.ParameterDeclaration | undefined => {
   if (!bodyOf(declaration)) return undefined;
   const own = context.contextOf(declaration.getSourceFile());
   for (let outer = outerOf(declaration); outer; outer = outerOf(outer)) {
+    if (!isWithin(node, outer)) continue;
     const found = outer.parameters.find((parameter) => !isTagged(context, parameter, tag) && calls(own, declaration, keyOf(parameter, false)));
     if (found) return found;
   }
@@ -254,14 +260,76 @@ const originOf = (context: Context, declaration: ts.SignatureDeclaration, unit: 
   return isUnclear ? "unclear" : "elsewhere";
 };
 
-/** Whether this is `item.tags`, or `tags` of `({ tags }) => ...`. */
+/** Whether this is something inside an argument: `item.tags`, or `item` in `for (const item of items)`. */
 const isPartOfParameter = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean => {
-  const root = rootOf(object);
-  const variable = ts.isIdentifier(root) ? symbolOf(context.checker, root)?.valueDeclaration : undefined;
-  const parameter = variable && declaration.parameters.find((parameter) => isWithin(variable, parameter));
-  if (!parameter) return false;
-  return variable !== parameter || ownersOf(context, declaration, root)?.has(parameter) === true;
+  const { checker } = context;
+  const seen = new Set<ts.Node>();
+  let next: ts.Expression | undefined = object;
+  while (next) {
+    const root: ts.Expression = rootOf(next);
+    const variable: ts.Declaration | undefined = ts.isIdentifier(root) ? symbolOf(checker, root)?.valueDeclaration : undefined;
+    if (!variable || seen.has(variable)) return false;
+    seen.add(variable);
+    const definition = ts.findAncestor(variable, (node) => (ts.isParameter(node) || ts.isVariableDeclaration(node) ? true : ts.isBindingElement(node) || ts.isBindingName(node) ? hasDefault(node) && "quit" : "quit"));
+    if (!definition) return false;
+    if (ts.isParameter(definition)) {
+      if (definition.initializer) return false;
+      if (definition.parent === declaration) return true;
+      next = listOfCallback(context, definition);
+    } else if (ts.isVariableDeclaration(definition)) {
+      if (!(ts.getCombinedNodeFlags(definition) & ts.NodeFlags.Const)) return false;
+      const loop = definition.parent.parent;
+      next = ts.isForOfStatement(loop) ? loop.expression : definition.initializer;
+    }
+  }
+  return false;
 };
+
+const hasDefault = (node: ts.Node): boolean => ts.isBindingElement(node) && node.initializer !== undefined;
+
+const keeping = new WeakMap<ts.SignatureDeclaration, boolean>();
+
+/**
+ * Whether what is inside the arguments of a function was there when it was
+ * called. Not if the function may put another object in there, as in
+ * `item.tags = shared; item.tags.push("b")`, or replaces an argument.
+ */
+const keepsArguments = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  const { checker } = context;
+  const isParameter = (name: ts.Identifier): boolean => {
+    const variable = symbolOf(checker, name)?.valueDeclaration;
+    return variable !== undefined && ts.findAncestor(variable, ts.isParameter) !== undefined;
+  };
+  const mayStore = (call: Call): boolean =>
+    calleeOf(context, call).targets.some((target) => {
+      if (target.kind === "data") return listChangedBy(call) !== undefined && argumentsOf(call).some((argument) => !isPrimitive(checker, argument));
+      if (target.kind === "trusted") return target.changes !== undefined && target.changes.length > 0;
+      if (target.kind !== "function") return false;
+      const { declaration: called } = target;
+      const own = context.contextOf(called.getSourceFile());
+      if (bodyOf(called)) return [called, ...called.parameters].some((source) => changes(own, called, source));
+      const builtin = builtinIn(context, call, called);
+      return builtin?.mutates !== undefined && argumentsOf(call).some((argument) => !isPrimitive(checker, argument) && !isCallbackAt(builtin, call, argument));
+    });
+  const visit = (node: ts.Node): boolean => {
+    const isStored = assignmentTargets(node).some((target) => {
+      const place = unwrap(target);
+      if (ts.isIdentifier(place)) return isParameter(place);
+      if (ts.isDeleteExpression(node)) return false;
+      return !isPrimitive(checker, place) || (ts.isBinaryExpression(node) && !isPrimitive(checker, node.right));
+    });
+    if (isStored) return true;
+    if ((ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) && mayStore(node)) return true;
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  let result = keeping.get(declaration);
+  if (result === undefined) keeping.set(declaration, (result = !visit(declaration)));
+  return result;
+};
+
+/** Whether an object that a function changes is inside one of its arguments. */
+export const isInsideArgument = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean =>
+  isPartOfParameter(context, declaration, object) && keepsArguments(context, declaration);
 
 /** Whether this is a variable that always holds the same object, which was created for it, or which the browser declares. */
 const isMadeElsewhere = (context: Context, object: ts.Expression): boolean => {

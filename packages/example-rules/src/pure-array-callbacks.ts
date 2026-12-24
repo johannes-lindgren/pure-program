@@ -3,7 +3,7 @@ import { AST_NODE_TYPES } from "@typescript-eslint/utils";
 
 const METHODS = new Set(["every", "filter", "find", "findIndex", "flatMap", "map", "reduce", "some", "sort", "toSorted"]);
 
-/** Shows how to check functions in certain places, without `Pure<F>`. */
+/** Shows how to check functions in certain places, without a tag. */
 export const pureArrayCallbacks = createPurityRule({
   meta: {
     type: "suggestion",

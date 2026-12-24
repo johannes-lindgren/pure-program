@@ -5,12 +5,10 @@ import { similarTag } from "./tags.js";
 export const requirePure = createPurityRule({
   meta: {
     type: "problem",
-    docs: { description: "Require functions with `@pure`, `@nothrow` or `@nomutate`, or used as `Pure<F>`, to be what that says" },
+    docs: { description: "Require functions with `@pure`, `@noThrow`, `@noMutation` or `@noEffect` to be what that says" },
     messages: {
-      impure: "This function must be pure, but it {{reason}}.",
-      unknown: "This function must be pure, but that cannot be determined: it {{reason}}.",
-      broken: "This function must be `@{{tag}}`, but it {{reason}}.",
-      unclear: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
+      impure: "This function must be `@{{tag}}`, but it {{reason}}.",
+      unknown: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
       spread: "This must be a `@{{tag}}` function, but that cannot be determined for a list of arguments.",
       lost: "This function needs a `@{{tag}}` function, but nothing checks what it gets here. Call it directly, or add the tag to the type that is expected.",
       misspelled: "There is no tag `@{{name}}`. Did you mean `@{{tag}}`?",
@@ -21,17 +19,13 @@ export const requirePure = createPurityRule({
   create: (context, purity) => {
     const { sourceCode } = context;
 
-    const check = (node: TSESTree.Node): void => {
-      if (isPropertyName(node)) return;
-      if (!isCallee(node)) for (const tag of purity.tagsLostAt(node)) context.report({ node, messageId: "lost", data: { tag } });
-      if (!purity.requiresPure(node)) return;
-      const result = purity.purityOf(node);
-      if (result === "pure") return;
-      context.report({ node, messageId: result, data: { reason: purity.reason(node) } });
+    const checkValue = (node: TSESTree.Node): void => {
+      if (isPropertyName(node) || isCallee(node)) return;
+      for (const tag of purity.tagsLostAt(node)) context.report({ node, messageId: "lost", data: { tag } });
     };
 
     const checkTag = (node: TSESTree.Node, tag: string, problem: ReturnType<typeof purity.tagProblem>): void => {
-      if (problem) context.report({ node, messageId: problem.isCertain ? "broken" : "unclear", data: { tag, reason: problem.reason } });
+      if (problem) context.report({ node, messageId: problem.isCertain ? "impure" : "unknown", data: { tag, reason: problem.reason } });
     };
 
     const checkCall = (node: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.TaggedTemplateExpression): void => {
@@ -56,14 +50,14 @@ export const requirePure = createPurityRule({
 
     return {
       Program: checkComments,
-      ArrowFunctionExpression: check,
+      ArrowFunctionExpression: checkValue,
       CallExpression: (node) => {
-        check(node);
+        checkValue(node);
         checkCall(node);
       },
-      FunctionExpression: check,
-      Identifier: check,
-      MemberExpression: check,
+      FunctionExpression: checkValue,
+      Identifier: checkValue,
+      MemberExpression: checkValue,
       NewExpression: checkCall,
       TaggedTemplateExpression: checkCall,
     };

@@ -53,7 +53,7 @@ export type Target =
     }
   /** The settings say that it is pure, or that it only changes what is passed at these places. */
   | { kind: "trusted"; changes?: readonly Place[] }
-  /** Only its type is known, and that is `Pure<F>`. */
+  /** It gives the global object, and does nothing else. */
   | { kind: "pure" }
   /**
    * It was passed to the function that is being analyzed, or to one around it.
@@ -458,8 +458,6 @@ const evaluateNode = (context: Context, node: ts.Expression, env?: Environment):
     return possible.length > 0 ? merge(...possible.map((branch) => evaluate(context, branch, env))) : UNRESOLVED;
   }
   const type = checker.getTypeAtLocation(node);
-  // Whatever it holds was checked where it was assigned.
-  if (isPureType(type)) return { targets: [{ kind: "pure" }], captured: [] };
   if (ts.isCallExpression(node)) {
     if (isGlobalGetter(node.expression)) return UNRESOLVED;
     return moduleValueOf(context, node) ?? evaluateResult(context, node, env);
@@ -2670,18 +2668,3 @@ export const nameOf = (checker: ts.TypeChecker, declaration: ts.SignatureDeclara
     ? `new ${name}`
     : name;
 };
-
-/** Recognizes `Pure<F>` from @pure-program/types by its marker property. */
-export const isPureType = (type: ts.Type): boolean =>
-  (type.isUnion() && type.types.some(isPureType)) ||
-  type.getProperties().some((property) =>
-    property.declarations?.some(
-      (declaration) =>
-        ts.isPropertySignature(declaration) &&
-        ts.isComputedPropertyName(declaration.name) &&
-        ts.isIdentifier(declaration.name.expression) &&
-        declaration.name.expression.text === "pure" &&
-        ts.isTypeAliasDeclaration(declaration.parent.parent.parent) &&
-        declaration.parent.parent.parent.name.text === "Pure",
-    ),
-  );

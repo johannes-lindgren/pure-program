@@ -72,9 +72,7 @@ export interface PurityServices {
    * Undefined if it is neither.
    */
   reactName(node: TSESTree.Node): { kind: "component" | "hook"; name: string; node: TSESTree.Node } | undefined;
-  /** Whether the code around a function expects a `Pure<F>`. */
-  requiresPure(node: TSESTree.Node): boolean;
-  /** Why a function is not what a tag such as `@nothrow` says. Undefined if it is. */
+  /** Why a function is not what a tag such as `@noThrow` says. Undefined if it is. */
   tagProblem(node: TSESTree.Node, tag: Tag): { reason: string; isCertain: boolean } | undefined;
   /** The tags in this file that are at a place where they mean something, with where their comment starts. */
   tags(): { tag: Tag; comment: number; checked?: TSESTree.Node }[];
@@ -193,10 +191,6 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
         name,
         node: services.tsNodeToESTreeNodeMap.get(nameNode),
       };
-    },
-    requiresPure: (node) => {
-      const functionNode = functionNodeFor(node);
-      return functionNode !== undefined && analysis.requiresPure(functionNode);
     },
     tagProblem: (node, tag) => {
       const functionNode = functionNodeFor(node);

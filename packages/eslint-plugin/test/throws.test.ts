@@ -204,8 +204,8 @@ test("knows what an internal function of a library gets, without types", () => {
 });
 
 test("says what can throw", () => {
-  expect(reasonsFor(`need(() => { throw new Error("no"); });`)).toEqual(['This function must be pure, but it throws `new Error("no")` (file.ts:4).']);
+  expect(reasonsFor(`need(() => { throw new Error("no"); });`)).toEqual(['This function must be `@pure`, but it throws `new Error("no")` (file.ts:3).']);
   expect(reasonsFor(`declare const text: string; const read = () => JSON.parse(text);\nneed(() => read());`)).toEqual([
-    "This function must be pure, but it calls `read` → `JSON.parse`, which can throw (file.ts:4).",
+    "This function must be `@pure`, but it calls `read` → `JSON.parse`, which can throw (file.ts:3).",
   ]);
 });

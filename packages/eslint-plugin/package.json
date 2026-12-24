@@ -33,7 +33,6 @@
     "typescript": ">=5.9.0 <6.1.0"
   },
   "devDependencies": {
-    "@pure-program/types": "workspace:*",
     "@types/node": "catalog:",
     "@types/react": "^19.3.4",
     "@typescript-eslint/parser": "catalog:",
