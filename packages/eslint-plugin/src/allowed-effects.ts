@@ -100,7 +100,9 @@ const problemsOf = (purity: PurityServices, node: TSESTree.Node, allow: readonly
   const mutates = allow.flatMap((effect) => (typeof effect === "object" && "mutates" in effect ? [effect.mutates] : []));
   const escapes = allow.flatMap((effect) => (typeof effect === "object" && "escapes" in effect ? [effect.escapes] : []));
   const problem = purity.tagProblem(node, { tag: "effects", list: { text: "", names, mutates, escapes } });
-  return problem ? [{ effect: "", reason: problem.reason }] : [];
+  // It can be about an argument instead of an effect.
+  const effect = "";
+  return problem ? [{ effect, reason: problem.reason }] : [];
 };
 
 const textOf = (effect: DeclaredEffect): string => (typeof effect === "string" ? effect : "mutates" in effect ? `mutates(${effect.mutates})` : `escapes(${effect.escapes})`);

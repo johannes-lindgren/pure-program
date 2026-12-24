@@ -174,3 +174,25 @@ test("a library can have effects with a name, and calls what it gets", async () 
   const loud = { effects: { hooks: { import: { effects: ["app:start"] }, functions: {} } } };
   expect(await lint(`import "hooks";`, pureModules, loud)).toEqual(["Importing this module must not have side effects, but this imports `hooks`, which has side effects, according to `effects` in the config."]);
 });
+
+describe("arguments that may be changed or kept", () => {
+  const places = (...allow: unknown[]) => allowed({ selector: "VariableDeclarator[id.name='f'] > :function, MethodDefinition > :function", allow });
+  test.each<[code: string, allow: unknown[], problem?: string]>([
+    [`export const f = (list: number[]) => { list.push(1); };`, [{ mutates: 0 }]],
+    [`export const f = (list: number[]) => { list.push(1); };`, [], "`f` calls `list.push`"],
+    [`export const f = (list: number[]) => { list.push(1); };`, ["sideEffect"]],
+    [`export const f = (list: number[]) => { list.push(1); };`, [{ mutates: 1 }], "`f` changes `list`. Only `mutates(1)` is allowed here."],
+    [`export const f = (a: number[], b: number[]) => { a.push(1); b.push(1); };`, [{ mutates: 0 }], "changes `b`"],
+    [`export const f = (a: object[], b: object) => { a.push(b); };`, [{ mutates: 0 }, { escapes: 1 }]],
+    [`export const f = (a: object[], b: object) => { a.push(b); };`, [{ mutates: 0 }], "keeps `b` after the call"],
+    [`export const f = (list: number[]) => { list.push(Math.random()); };`, [{ mutates: 0 }], "`f` calls `Math.random`"],
+    [`export const f = (list: number[]) => { list.push(Math.random()); };`, ["random", { mutates: 0 }]],
+    [`export class A { n = 0; add() { this.n++; } }`, [{ mutates: "this" }]],
+    [`export class A { n = 0; add() { this.n++; } }`, [{ mutates: 0 }], "`this.n`"],
+  ])("%s with %j", async (code, allow, problem) => {
+    expect(await lint(code, places(...allow))).toEqual(problem === undefined ? [] : [expect.stringContaining(problem)]);
+  });
+  test.each([[{ mutates: -1 }], [{ mutates: "that" }], [{ changes: 0 }], [{ mutates: 0, escapes: 0 }], ["mutates"]])("%j is an error", async (item) => {
+    await expect(lint("export {};", places(item))).rejects.toThrow();
+  });
+});

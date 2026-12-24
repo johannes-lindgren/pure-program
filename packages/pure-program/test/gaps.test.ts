@@ -102,7 +102,7 @@ describe("from what was generated", () => {
 
 describe("from the code of the project", () => {
   test("what the entry does not say", async () => {
-    expect(await lint(`own.quiet(text);`, { quiet: {} }, { key: "src/own.ts" })).toEqual([expect.stringContaining("console.log")]);
+    expect(await lint(`own.quiet(text);`, { quiet: {} }, { key: "src/own.ts" })).toEqual([expect.stringContaining("own.quiet")]);
     expect(await lint(`own.strict(text);`, { strict: {} }, { key: "src/own.ts" })).toEqual([expect.stringContaining("throw")]);
     expect(await lint(`own.extend(["a"]);`, { extend: {} }, { key: "src/own.ts" })).toEqual([]);
     expect(await lint(`own.memo(text, () => 1);`, { memo: { effects: [] } }, { key: "src/own.ts" })).toEqual([]);
@@ -110,7 +110,7 @@ describe("from the code of the project", () => {
   }, 60_000);
 
   test("not for functions that call each other, since what one does is not known before the other", async () => {
-    const lintOuter = (entry: WrittenEffects) => lint(`own.outer(text);`, { outer: { effects: [] }, inner: entry }, { key: "src/own.ts" });
+    const lintOuter = (entry: WrittenEffects) => lint(`own.outer(text);`, { outer: {}, inner: entry }, { key: "src/own.ts" });
     expect(await lintOuter({})).toEqual([expect.stringContaining("does not say `effects`")]);
     expect(await lintOuter({ effects: [] })).toEqual([]);
   }, 60_000);

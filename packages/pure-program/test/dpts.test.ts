@@ -32,7 +32,7 @@ describe("a file", () => {
     [`load(globalThis);`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, "load"],
     // What is not described stays unknown.
     [`load({});`, `each() ⊨ { ${NONE} }`, "load"],
-    [`load({});`, `load(id) ⊨ { effects: [] }`, "load"],
+    [`load({});`, `load(id) => new`, "load"],
     [`each(log);`, `each(visit ⊨ { runs: "later" }) ⊨ { ${NONE} }`, undefined],
     [`each(log);`, `each(visit ⊨ { runs: "now" }) ⊨ { ${NONE} }`, "console.log"],
     [`each(log);`, `each(visit) ⊨ { ${NONE} }`, "console.log"],

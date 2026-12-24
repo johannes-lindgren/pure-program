@@ -224,9 +224,17 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     return explanation && name !== undefined ? { ...explanation, calls: [name, ...explanation.calls] } : explanation;
   };
 
+  const about = (site: ts.Node, problem: string, effect: Effect = "sideEffect"): Explanation => ({ effect, calls: [], problem, location: locationOf(site) });
+
+  const changeAt = ({ site, isCertain }: { site: ts.Node; isCertain: boolean }): Explanation => {
+    const code = codeOf(site);
+    if (!isCertain) return about(site, `may change an argument with \`${code}\``, "unknown");
+    const effect = "sideEffect";
+    return { effect, calls: [], cause: { effect, code, isChange: true }, location: locationOf(site) };
+  };
+
   /** What only a tag with a list asks for: that it does not change, or keep, any other arguments than those in the list. */
   const explainPlaces = (node: FunctionNode, target: Target, list: EffectList, mayChange: MayChange): Explanation | undefined => {
-    const about = (site: ts.Node, problem: string, effect: Effect = "sideEffect"): Explanation => ({ effect, calls: [], problem, location: locationOf(site) });
     if (target.kind === "parameter") {
       const lists = tagsOf(context, target.declaration).flatMap(({ list }) => list ?? []);
       return target.isInside || covers(tagsOf(context, target.declaration), { tag: "effects", list }) || lists.length === 0 ? undefined : about(target.declaration, `may change or keep other arguments, according to the tag of \`${target.declaration.name.getText()}\``);
@@ -249,7 +257,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     if (!effects.some(isAction)) return undefined;
     const reached = reachedFrom(targetId(target, mayChange));
     const change = changeOfArgument(context, declaration, () => reached, at(list.mutates), list.mutates.includes("this"));
-    if (change) return change.isCertain ? { effect: "sideEffect", calls: [], cause: { effect: "sideEffect", code: codeOf(change.site), isChange: true }, location: locationOf(change.site) } : about(change.site, `may change an argument with \`${codeOf(change.site)}\``, "unknown");
+    if (change) return changeAt(change);
     const mayKeep = new Set<ts.Node>([...at(list.escapes), ...(list.escapes.includes("this") ? [declaration] : [])]);
     for (const [source, site] of keptBy(context, declaration, reached, effectsOf(target, mayChange))) {
       if (!mayKeep.has(source)) return about(site, `keeps \`${ts.isParameter(source) ? codeOf(source.name) : "this"}\` after the call`);
@@ -272,15 +280,11 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     // A function that was passed in was checked where it was passed, if its parameter has the tag too.
     const targets = targetsOf(node).filter((target) => !(target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, required)));
     if (targets.length === 0) return undefined;
-    const unclear = (site: ts.Node, problem: string): Explanation => {
-      const effect = "unknown";
-      return { effect, calls: [], problem, location: locationOf(site) };
-    };
     for (const target of targets) {
       const outer = target.kind === "function" ? outerCallbackIn(context, target.declaration, required, node) : undefined;
-      if (outer) return unclear(outer, `calls \`${outer.name.getText()}\`, a parameter without \`@${tag}\``);
+      if (outer) return about(outer, `calls \`${outer.name.getText()}\`, a parameter without \`@${tag}\``, "unknown");
       const callback = target.kind === "function" ? callbackBeyond(context, target.declaration, required) : undefined;
-      if (callback) return { ...unclear(callback, "may do more than that, according to its own tag"), effect: "sideEffect", calls: [callback.name.getText()] };
+      if (callback) return { ...about(callback, "may do more than that, according to its own tag"), calls: [callback.name.getText()] };
     }
     // A constructor does change `this`, but that is new.
     if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainTag(node, { tag: "noEffect" }) ?? explainTag(node, { tag: "noThrow" }) ?? explainTag(node, { tag: "noMutation" });
@@ -288,16 +292,11 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     if (tag === "noMutation") {
       for (const target of targets) {
         if (target.kind !== "function") continue;
-        if (!bodyOf(target.declaration) && builtinOf(context, target.declaration)?.mutates?.length) return unclear(node, `may change an argument with \`${codeOf(node)}\``);
+        if (!bodyOf(target.declaration) && builtinOf(context, target.declaration)?.mutates?.length) return about(node, `may change an argument with \`${codeOf(node)}\``, "unknown");
         const effects = effectsOf(target);
         const isHarmless = !effects.includes("sideEffect") && !effects.includes("unknown");
         const change = isHarmless ? undefined : changeOfArgument(context, target.declaration, () => reachedFrom(idOf(target.declaration, target)));
-        if (!change) continue;
-        const { site, isCertain } = change;
-        const code = codeOf(site);
-        if (!isCertain) return unclear(site, `may change an argument with \`${code}\``);
-        const effect = "sideEffect";
-        return { effect, calls: [], cause: { effect, code, isChange: true }, location: locationOf(site) };
+        if (change) return changeAt(change);
       }
     }
     const forbidden = FORBIDDEN[tag];

@@ -135,7 +135,12 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
     if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return isThisOf(node, declaration) ? holders.get(declaration)! : NONE;
     if (isPropertyOrElement(node)) return heldBy(node.expression);
     if (ts.isConditionalExpression(node)) return union([heldBy(node.whenTrue), heldBy(node.whenFalse)]);
-    if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.CommaToken ? heldBy(node.right) : union([heldBy(node.left), heldBy(node.right)]);
+    if (ts.isBinaryExpression(node)) {
+      const { kind } = node.operatorToken;
+      if (kind === ts.SyntaxKind.CommaToken || kind === ts.SyntaxKind.EqualsToken) return heldBy(node.right);
+      // The others give a text or a number.
+      return givesOperand(kind) ? union([heldBy(node.left), heldBy(node.right)]) : NONE;
+    }
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return heldByResult(node);
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return heldInside(node);
     return union(partsOf(node).map(heldBy));
@@ -270,7 +275,7 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) visitCall(node);
     const targets = assignmentTargets(node);
     if (targets.length > 0) {
-      const value = ts.isBinaryExpression(node) ? node.right : ts.isForOfStatement(node) ? node.expression : undefined;
+      const value = ts.isBinaryExpression(node) ? (node.operatorToken.kind === ts.SyntaxKind.EqualsToken || givesOperand(node.operatorToken.kind) ? node.right : undefined) : ts.isForOfStatement(node) ? node.expression : undefined;
       const held = value ? heldBy(value) : NONE;
       for (const target of targets) assign(target, held, node);
     }
@@ -307,6 +312,10 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
 };
 
 const NONE: ReadonlySet<Source> = new Set();
+
+/** Whether the result of an operator can be one of the objects next to it, as with `??` and `??=`. */
+const givesOperand = (kind: ts.SyntaxKind): boolean =>
+  [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(kind);
 
 const union = (sets: readonly ReadonlySet<Source>[]): ReadonlySet<Source> => {
   const [first, ...others] = sets.filter(({ size }) => size > 0);
