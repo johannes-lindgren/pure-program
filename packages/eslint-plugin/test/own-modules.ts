@@ -34,6 +34,12 @@ export const pure: Record<string, OwnModule> = {
   "namespace: ns nested": {"box.ts":"export const o = { b: { a: () => 1 } };","main.ts":"import * as b from \"./box\"; b.o.b.a(); export {};"},
   "namespace: reexport": {"box.ts":"export const o = { a: () => 1, c: { n: 1 } };","again.ts":"export * from \"./box\";","main.ts":"import * as b from \"./again\"; b.o.a(); export {};"},
   "namespace: reexport ns": {"box.ts":"export const o = { a: () => 1, c: { n: 1 } };","again.ts":"export * as b from \"./box\";","main.ts":"import { b } from \"./again\"; b.o.a(); export {};"},
+  "symbol: own symbol": "const s = Symbol(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; export {};",
+  "symbol: own symbol literal": "const s = Symbol(\"a\"); const o = { [s]: () => { console.log(\"x\"); return 1; } }; `${o}`; export {};",
+  "symbol: own symbol class": "const s = Symbol(\"a\"); class A { [s]() { console.log(\"x\"); } } const o = new A(); export {};",
+  "symbol: own symbol for": "const s = Symbol.for(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; export {};",
+  "symbol: own symbol define": "const s = Symbol(\"a\"); const o = { run: () => { console.log(\"x\"); return 1; } }; Object.defineProperty(o, s, { value: { kind: 1 } }); export {};",
+  "symbol: own symbol on function": {"s.ts":"export const s = Symbol(\"a\");","main.ts":"import { s } from \"./s\"; const f = () => 1; (f as any)[s] = () => { console.log(\"x\"); return 1; }; export {};"},
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -290,4 +296,17 @@ export const impure: Record<string, OwnModule> = {
   "namespace: here copy": "const o = { a: () => 1 }; const s = (x: any, y: any) => { for (const k in y) x[k] = y[k]; }; s(o, { a: () => { console.log(\"x\"); return 1; } }); o.a(); export {};",
   "namespace: here assign var": "const o = { a: () => 1 }; const m = { a: () => { console.log(\"x\"); return 1; } }; Object.assign(o, m); o.a(); export {};",
   "namespace: method copy": {"box.ts":"export const o = { a() { return 1; } };","s.ts":"export const s = (x: any, y: any) => { for (const k in y) x[k] = y[k]; };","main.ts":"import { o } from \"./box\"; import { s } from \"./s\"; s(o, { a: () => { console.log(\"x\"); return 1; } }); o.a(); export {};"},
+  "symbol: iterator": "const s = Symbol.iterator; const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; for (const x of o) {} export {};",
+  "symbol: iterator cast": "const s = Symbol.iterator as unknown as symbol; const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; for (const x of o) {} export {};",
+  "symbol: own function": "const make = (n: string) => Symbol.toPrimitive; const s = make(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; export {};",
+  "symbol: own Symbol": "{ const Symbol = (n: string) => globalThis.Symbol.toPrimitive; const s = Symbol(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; } export {};",
+  "symbol: declared unique": "const s: unique symbol = Symbol.toPrimitive as any; const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; export {};",
+  "symbol: conditional": "const s = Math.max(1) ? Symbol.toPrimitive : Symbol(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; export {};",
+  "symbol: let": "let s: symbol = Symbol(\"a\"); s = Symbol.toPrimitive; const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; `${o}`; export {};",
+  "symbol: called own": "const s = Symbol(\"a\"); const o: any = {}; o[s] = () => { console.log(\"x\"); return 1; }; o[s](); export {};",
+  "symbol: called own typed": "const s = Symbol(\"a\"); const o = { [s]: () => { console.log(\"x\"); return 1; } }; o[s](); export {};",
+  "symbol: define own called": "const s = Symbol(\"a\"); const o: any = {}; Object.defineProperty(o, s, { value: () => { console.log(\"x\"); return 1; } }); o[s](); export {};",
+  "symbol: define getter": "const s = Symbol(\"a\"); const o: any = {}; Object.defineProperty(o, s, { get: () => { console.log(\"x\"); return 1; } }); o[s]; export {};",
+  "symbol: define getter read by assign": "const s = Symbol(\"a\"); const o: any = {}; Object.defineProperty(o, s, { get: () => { console.log(\"x\"); return 1; }, enumerable: true }); Object.assign({}, o); export {};",
+  "symbol: define toString": "const o = {}; Object.defineProperty(o, \"toString\", { value: () => { console.log(\"x\"); return 1; } }); `${o}`; export {};",
 };

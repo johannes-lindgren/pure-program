@@ -77,6 +77,7 @@ const isRegExp = (checker: ts.TypeChecker, type: ts.Type): boolean =>
 /** The name if this stands for one that JavaScript calls by itself: `"toString"` or `Symbol.iterator`. */
 const hiddenNameIn = ({ checker }: Context, expression: ts.Expression): string | undefined => {
   const node = unwrap(expression);
+  if (isOwnSymbol(checker, node)) return undefined;
   const name = constantName(checker, node) ?? symbolNameOf(checker, node);
   return name !== undefined && (name.startsWith("@") || HIDDEN_METHODS.test(name)) ? name : undefined;
 };
@@ -199,6 +200,17 @@ const isHiddenName = ({ checker }: Context, name: ts.Node): boolean => {
   return !isKnown(type);
 };
 
+/** Whether it is a symbol that was made with `Symbol("name")`, which JavaScript itself never looks for. */
+const isOwnSymbol = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
+  const type = checker.getTypeAtLocation(expression);
+  const declaration = type.flags & ts.TypeFlags.UniqueESSymbol ? type.symbol?.valueDeclaration : undefined;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  const made = unwrap(declaration.initializer);
+  if (!ts.isCallExpression(made)) return false;
+  const signature = checker.getResolvedSignature(made)?.declaration;
+  return signature !== undefined && !ts.isJSDocSignature(signature) && /^SymbolConstructor(\.for)?$/.test(nameOf(checker, signature));
+};
+
 /** The names in `HIDDEN_METHODS`. */
 const HIDDEN_NAMES = /\w+/g;
 
@@ -208,6 +220,7 @@ const HIDDEN_NAMES = /\w+/g;
  */
 const isOtherName = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
   const node = unwrap(expression);
+  if (isOwnSymbol(checker, node)) return true;
   if (ts.isTemplateExpression(node)) {
     const [start, end] = [node.head.text, node.templateSpans.at(-1)!.literal.text];
     const isPossible = (name: string): boolean => name.startsWith(start) && name.endsWith(end) && name.length >= start.length + end.length;
