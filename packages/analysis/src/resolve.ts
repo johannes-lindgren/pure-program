@@ -51,12 +51,17 @@ const rootFolderOf = (fileName: string): string | undefined => /^.*\/node_module
 
 const scriptHosts = new WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionHost>();
 
-/** TypeScript would apply `typesVersions` to the JavaScript too, and then not find it. */
+/**
+ * TypeScript would apply `typesVersions` to the JavaScript too, and then not find
+ * it. It would also take an `index.ts` that is published next to the JavaScript,
+ * even before the file that `main` names.
+ */
 const forScripts = (host: ts.ModuleResolutionHost): ts.ModuleResolutionHost => {
   let own = scriptHosts.get(host);
   if (!own) {
     own = {
       ...host,
+      fileExists: (fileName) => !(/\.[cm]?tsx?$/.test(fileName) && rootFolderOf(fileName) !== undefined) && host.fileExists(fileName),
       readFile: (fileName) => {
         const text = host.readFile(fileName);
         return fileName.endsWith("package.json") ? text?.replace(/"typesVersions"(?=\s*:)/, '"-"') : text;
@@ -69,7 +74,9 @@ const forScripts = (host: ts.ModuleResolutionHost): ts.ModuleResolutionHost => {
 
 export const resolveScript = (specifier: string, fromFile: string, options: ts.CompilerOptions, anyHost: ts.ModuleResolutionHost = ts.sys, mode?: ts.ResolutionMode): ts.ResolvedModuleFull | undefined => {
   const host = forScripts(anyHost);
-  const resolve = (specifier: string, fromFile: string): ts.ResolvedModuleFull | undefined => ts.resolveModuleName(specifier, fromFile, options, host, undefined, undefined, mode).resolvedModule;
+  // Some packages only have TypeScript.
+  const resolve = (specifier: string, fromFile: string): ts.ResolvedModuleFull | undefined =>
+    ts.resolveModuleName(specifier, fromFile, options, host, undefined, undefined, mode).resolvedModule ?? ts.resolveModuleName(specifier, fromFile, options, anyHost, undefined, undefined, mode).resolvedModule;
   if (!options.customConditions?.includes("browser")) return resolve(specifier, fromFile);
 
   const isRelative = /^\.{1,2}(?:\/|$)/.test(specifier);

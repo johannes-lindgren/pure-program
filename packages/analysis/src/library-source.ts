@@ -222,7 +222,10 @@ const findReference = (
     ? checker.getShorthandAssignmentValueSymbol(expression.parent)
     : checker.getSymbolAtLocation(expression);
   // The name can pass through other files of the project: `export { x } from "library"`.
-  while (symbol && symbol.flags & ts.SymbolFlags.Alias) {
+  // In JavaScript, it can lead back to itself: `module.exports = f; module.exports.default = f`.
+  const seen = new Set<ts.Symbol>();
+  while (symbol && symbol.flags & ts.SymbolFlags.Alias && !seen.has(symbol)) {
+    seen.add(symbol);
     const [declaration] = symbol.declarations ?? [];
     const imported = declaration && importedBy(declaration);
     if (imported) {

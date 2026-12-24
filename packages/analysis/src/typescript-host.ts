@@ -23,13 +23,16 @@ import {
   laterValue,
   nameOf,
   givenToCallbacks,
+  listChangedBy,
+  mayBeFunction,
   passedBy,
+  type Value,
   type Target,
   isTrustedEntry,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
-import { isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, type Run } from "./ownership.js";
+import { givesNewPrototypes, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
 import { cannotRun, isErrorCaught, isErrorOfCallbackCaught, isErrorOfCalleeCaught } from "./errors.js";
@@ -185,7 +188,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
     purityOfCall: limited((call: Call) => {
       const callee = calleeOf(context, call);
-      const passed = passedBy(context, call, callee).flatMap(({ argument, isCalled, isInsideCalled }) => [
+      const passed = passedBy(context, call, callee).flatMap(({ argument, isCalled, isInsideCalled, methods }) => [
+        ...methods.map(({ target }) => target),
         ...(isCalled ? functionsOf(context, argument) : []),
         ...(isInsideCalled ? functionsInside(context, argument) : []),
       ]);
@@ -479,6 +483,8 @@ const factsOf = (
   /** Whether a function only changes objects that this run created, of those that a call passes. */
   const passesOwn = (call: Call, called: ts.SignatureDeclaration, isBound = false): boolean => {
     const calledContext = context.contextOf(called.getSourceFile());
+    // A function of a package can change the prototype of what it gets.
+    if (calledContext !== context && !givesNewPrototypes(context) && argumentsOf(call).some((argument) => mayBeFunction(checker, argument)) && [...called.parameters].some((source) => changes(calledContext, called, source))) return false;
     if (isBound) return [called, ...called.parameters].every((source) => !changes(calledContext, called, source));
     // `new Box()` creates what is `this` in `function Box() { ... }`.
     const receiver = objectOfCall(call);
@@ -516,6 +522,21 @@ const factsOf = (
     const specific = isUnclear(idOf(called, circumstances)) ? environmentOf(context, use.call, called) : undefined;
     const id = specific && idOf(called, { ...circumstances, env: specific });
     return id !== undefined && !isUnclear(id) ? id : undefined;
+  };
+
+  /**
+   * For a function that another one returned: whether it does nothing else than
+   * calling others, with what was passed to that other function. What it keeps
+   * and calls is then a part of it, together with what those functions get.
+   */
+  const isKnownWithKept = ({ targets, captured }: Value, call: Call): boolean => {
+    const [target] = targets;
+    if (captured.length === 0 || env || targets.length !== 1 || target?.kind !== "function" || !target.env || target.isBound || !bodyOf(target.declaration)) return false;
+    const isPart = isWithin(target.declaration, run) && !isDeferred(target.declaration);
+    const id = idOf(target.declaration, { isCalled: true, env: target.env, ...(isPart && { run }) });
+    if (isUnclear(id)) return false;
+    calls.set(id, call);
+    return true;
   };
 
   /** Assumes that what was passed to this function is pure, if the function that passes it reports it. */
@@ -655,6 +676,8 @@ const factsOf = (
           const mayChange =
             target.kind === "function" && bodyOf(target.declaration) !== undefined && passesOwn(node, target.declaration, target.isBound);
           const isAllowed = (places: readonly Place[] = [], rest?: number): boolean => objectsAt(node, places, rest).every((object) => object && isChangeable(object));
+          const changedList = target.kind === "data" ? listChangedBy(node as Call) : undefined;
+          if (changedList && !isChangeable(changedList)) addEffect("sideEffect", callee);
           if (target.kind === "trusted") {
             for (const object of objectsAt(node, target.changes ?? [])) {
               if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
@@ -665,7 +688,9 @@ const factsOf = (
           const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
           addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), hasArguments: argumentsOf(node).length > 0 && !argumentsOf(node).some(ts.isSpreadElement) && !isIndirect(node), isCalled: true, mayChange }, { call: node, as: "callee" });
         }
-        addCallees(value.captured, callee, {}, { call: node, as: "callee" });
+        // What it keeps was looked at together with it, if that was possible.
+        const isSeen = isKnownWithKept(value, node) ? isOnlyCalledBy(context, value.targets[0]!) : () => false;
+        addCallees(value.captured.filter((target) => !isSeen(target)), callee, {}, { call: node, as: "callee" });
       }
 
       const { later = {}, react, reactive } = context.settings;
@@ -677,7 +702,11 @@ const factsOf = (
       if (!isLater) {
         for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);
       }
-      for (const { argument, isCalled, isInsideCalled } of isLater ? [] : passedBy(context, node, value)) {
+      for (const { argument, isCalled, isInsideCalled, methods } of isLater ? [] : passedBy(context, node, value)) {
+        for (const { target, object } of methods) {
+          const mayChange = object !== undefined && isChangeable(object);
+          addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
+        }
         if (isInsideCalled) for (const target of functionsInside(context, argument)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
         const literal = unwrap(argument);
@@ -796,6 +825,34 @@ const isLocalVariable = (
 };
 
 /** Whether a function replaces itself here by one that does the same. */
+/**
+ * Whether a function that was passed to the one around a closure is only called
+ * there, and not passed on, so that the calls of it tell everything.
+ */
+const isOnlyCalledBy = (context: Context, closure: Target): ((kept: Target) => boolean) => {
+  const env = closure.kind === "function" ? closure.env : undefined;
+  const isCalled = (reference: ts.Identifier): boolean => {
+    // A function inside of the closure does not know what was passed.
+    if (ts.findAncestor(reference, ts.isFunctionLike) !== (closure as { declaration?: ts.Node }).declaration) return false;
+    let node: ts.Node = reference;
+    for (;;) {
+      const { parent } = node;
+      const isPart = ts.isParenthesizedExpression(parent) || (isPropertyOrElement(parent) && parent.expression === node) || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.CommaToken && parent.right === node);
+      if (!isPart) break;
+      node = parent;
+    }
+    const { parent } = node;
+    if (!ts.isCallExpression(parent)) return false;
+    return parent.expression === node || (node === reference && parent.expression.getText() === "Object.keys");
+  };
+  return (kept) => {
+    if (kept.kind !== "function" || !env) return false;
+    const isKept = (target: Target): boolean => target.kind === "function" && target.declaration === kept.declaration;
+    const parameters = [...env].filter(([, { value, inside }]) => [...value.targets, ...value.captured, ...inside].some(isKept)).map(([parameter]) => parameter);
+    return parameters.length > 0 && parameters.every((parameter) => ts.isIdentifier(parameter.name) && referencesTo(context.contextOf(parameter.getSourceFile()), parameter).every((reference) => reference.parent === parameter || isCalled(reference)));
+  };
+};
+
 const isOwnReplacement = (context: Context, target: ts.Expression): boolean => {
   const declaration = ts.isIdentifier(target) ? symbolOf(context.checker, target)?.valueDeclaration : undefined;
   return declaration !== undefined && ts.isVariableDeclaration(declaration) && laterValue(context, declaration) !== undefined;
