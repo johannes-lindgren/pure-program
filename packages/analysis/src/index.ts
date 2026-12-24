@@ -5,6 +5,7 @@ export { describeImport, describeLibrary, describeSource, type Described } from 
 
 export { isInRepo, packageNameOf, staleness } from "./effect-files.js";
 export {
+  generatedIn,
   isMade,
   isRecord,
   madeWith,
@@ -21,6 +22,7 @@ export {
   type ObjectEffects,
   type ParameterEffects,
   type ValueEffects,
+  type WrittenEffects,
 } from "./effects.js";
 export { distance } from "./spelling.js";
 export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";

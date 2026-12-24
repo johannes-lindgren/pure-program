@@ -4,10 +4,12 @@ import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./effect-files.js";
-import type { FunctionEffects, ImportEffects } from "./effects.js";
+import { createDescriber } from "./describe-library.js";
+import { complete, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
 import { targetOf } from "./resolve.js";
-import { symbolOf, unwrap } from "./syntax.js";
+import { valueInCode } from "./callees.js";
+import { bodyOf, symbolOf, unwrap } from "./syntax.js";
 import { isImportListed, isListed, packageOf, placeOf, type FunctionList, type Settings } from "./trust.js";
 import { isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
@@ -25,6 +27,7 @@ export interface Context {
   /**
    * What a person wrote in the settings about a function, or the constructor of a
    * class. It counts even if the code is there, unless the version is another one.
+   * What it leaves out is filled in, or unknown.
    */
   findWritten(expression: ts.Expression): FunctionEffects | undefined;
   /** The same by the name of the type of a function, for one that is not exported, such as `Dispatch` for the state setters of React. */
@@ -71,7 +74,7 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
           const fileName = libraries.resolveInLibrary(specifier.text, specifier.getSourceFile().fileName);
           return fileName === undefined ? undefined : library.getSourceFile(fileName);
         },
-        ...lookUpEffects(library, libraries, effectFiles, settings),
+        ...lookUpEffects(library, libraries, effectFiles, settings, () => context!),
         contextOf,
       };
       libraryContexts.set(library, context);
@@ -98,7 +101,7 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
       const reference = libraries.referenceTo(unwrap(expression));
       return reference !== undefined && isImportListed(reference.specifier, reference.path, functions);
     },
-    ...lookUpEffects(program, libraries, effectFiles, settings),
+    ...lookUpEffects(program, libraries, effectFiles, settings, () => main),
     findInLibrary: (expression) => {
       const reference = libraries.referenceTo(unwrap(expression));
       if (!reference || effectFiles.isUnusable(reference.specifier, reference.fromFile)) return undefined;
@@ -134,6 +137,7 @@ const lookUpEffects = (
   libraries: LibrarySources,
   effectFiles: EffectFiles,
   settings: Settings,
+  contextOfProgram: () => Context,
 ): Pick<Context, "findEffects" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
   const checker = checkerOf(program);
 
@@ -183,16 +187,50 @@ const lookUpEffects = (
   };
   const withoutAlias = (symbol: ts.Symbol): ts.Symbol => (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol);
 
+  const findEffects = (expression: ts.Expression): FunctionEffects | undefined => {
+    const node = unwrap(expression);
+    const reference = libraries.referenceTo(node, checker);
+    const entry = reference && effectFiles.find(reference);
+    return entry ?? (ts.isPropertyAccessExpression(node) ? methodOf(node) : undefined);
+  };
+
+  let describer: ReturnType<typeof createDescriber> | undefined;
+  /** What was found for a function that a person wrote about: in an effect file, or in its code. */
+  const madeFor = (node: ts.Identifier | ts.PropertyAccessExpression): FunctionEffects | undefined => {
+    const made = findEffects(node);
+    if (made) return made;
+    const context = contextOfProgram();
+    if (context.hiddenIn(node).length > 0) return undefined;
+    const { targets, captured } = valueInCode(context, node);
+    if (captured.length > 0 || !targets.every((target) => target.kind === "function" && bodyOf(target.declaration))) return undefined;
+    describer ??= createDescriber(context, []);
+    return describer.describeValue(targets);
+  };
+
+  /** Fills in what an entry leaves out. */
+  const completeWith = ([first, ...others]: readonly Written<WrittenEffects>[], findMade: () => FunctionEffects | undefined, specifier?: string): Written<FunctionEffects> | undefined => {
+    if (!first) return undefined;
+    const made = findMade();
+    const other = others.filter(({ installed }) => installed === undefined).reduceRight<FunctionEffects | undefined>((made, { entry }) => complete(entry, made).entry, made);
+    const { entry, missing } = complete(first.entry, other);
+    return { ...first, entry, ...(missing.length > 0 && { missing, toGenerate: made ? undefined : specifier }) };
+  };
+
   const written = new Map<ts.Expression, Written<FunctionEffects> | undefined>();
   const writtenFor = (expression: ts.Expression): Written<FunctionEffects> | undefined => {
     if (!settings.effects?.length) return undefined;
     const node = unwrap(expression);
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return undefined;
-    if (!written.has(node)) written.set(node, findWritten(node));
+    if (!written.has(node)) {
+      const { all, specifier } = findWritten(node);
+      // Its own code can call it. Nothing is known about it then.
+      written.set(node, completeWith(all, () => undefined));
+      written.set(node, completeWith(all, () => madeFor(node), specifier));
+    }
     return written.get(node);
   };
 
-  const findWritten = (node: ts.Identifier | ts.PropertyAccessExpression): Written<FunctionEffects> | undefined => {
+  const findWritten = (node: ts.Identifier | ts.PropertyAccessExpression): { all: readonly Written<WrittenEffects>[]; specifier?: string } => {
     const fromFile = node.getSourceFile().fileName;
     const reference = libraries.referenceTo(node, checker);
     if (reference) {
@@ -201,18 +239,19 @@ const lookUpEffects = (
       // `import x from "x"` gives everything that a CommonJS module exports.
       const isWhole = path[0] === "default" && path.length > 1 && moduleOf(specifier, reference.fromFile)?.exports?.has(ts.InternalSymbolName.ExportEquals);
       const found = effectFiles.writtenFor(reference, [name, ...(isWhole ? [path.slice(1).join(".")] : [])]);
-      if (found) return found;
+      if (found.length > 0) return { all: found, specifier };
     }
 
     const symbol = symbolOf(checker, node);
     const place = symbol && placeOf(checker, symbol);
-    if (!place) return undefined;
+    if (!place) return { all: [] };
     // An import path has functions of its own, but a method goes by the name of its class.
     const [name = ""] = place.names;
-    if (reference && !name.includes(".")) return undefined;
+    if (reference && !name.includes(".")) return { all: [] };
     // `set` alone could be a method of any class.
     const names = name.includes(".") ? [name, ...suffixesOf(name)] : place.names;
-    return effectFiles.writtenAt(place, names, fromFile, (specifier) => exportsOf(specifier, fromFile).some((exported) => withoutAlias(exported).name === name.split(".")[0]));
+    const all = effectFiles.writtenAt(place, names, fromFile, (specifier) => exportsOf(specifier, fromFile).some((exported) => withoutAlias(exported).name === name.split(".")[0]));
+    return { all, ...(place.packageName !== undefined && { specifier: place.packageName }) };
   };
 
   return {
@@ -224,16 +263,14 @@ const lookUpEffects = (
       const { fileName } = expression.getSourceFile();
       // `React.Dispatch` can be listed as `Dispatch`.
       const names = new Set(place.names.flatMap((name) => [name, name.split(".").at(-1)!]));
-      return effectFiles.writtenAt(place, [...names], fileName, (specifier) => exportsOf(specifier, fileName).some((exported) => withoutAlias(exported) === aliasSymbol))?.entry;
+      return completeWith(effectFiles.writtenAt(place, [...names], fileName, (specifier) => exportsOf(specifier, fileName).some((exported) => withoutAlias(exported) === aliasSymbol)), () => undefined)?.entry;
     },
-    findWrittenFor: (specifier, name, fromFile) => effectFiles.writtenFor({ specifier, fromFile, path: [name] }, [name])?.entry,
+    findWrittenFor: (specifier, name, fromFile) => {
+      const reference = { specifier, fromFile, path: [name] };
+      return completeWith(effectFiles.writtenFor(reference, [name]), () => effectFiles.find(reference))?.entry;
+    },
     findWrittenImport: (specifier, module) => effectFiles.writtenForImport(specifier.text, specifier.getSourceFile().fileName, module?.fileName)?.entry,
-    findEffects: (expression) => {
-      const node = unwrap(expression);
-      const reference = libraries.referenceTo(node, checker);
-      const entry = reference && effectFiles.find(reference);
-      return entry ?? (ts.isPropertyAccessExpression(node) ? methodOf(node) : undefined);
-    },
+    findEffects,
     findImportEffects: (specifier) => (isFromLibrary(specifier) ? effectFiles.findImport(specifier.text, specifier.getSourceFile().fileName) : undefined),
     hiddenInImport: (specifier) => (isFromLibrary(specifier) ? effectFiles.hiddenIn(specifier.text, specifier.getSourceFile().fileName) : []),
     hiddenIn: (expression) => {
@@ -256,8 +293,9 @@ const lookUpEffects = (
 };
 
 /** What is wrong with an entry of a person, in words that go after "which". */
-const problemIn = ({ entry: { effects }, installed }: Written<FunctionEffects | ImportEffects>): string | undefined => {
+const problemIn = ({ entry: { effects }, installed, missing = [], toGenerate }: Written<FunctionEffects | ImportEffects>): string | undefined => {
   if (installed !== undefined) return `was reviewed for another version than ${installed}: check its entry in \`effects\` of the config`;
+  if (missing.length > 0) return `has an entry in \`effects\` of the config that does not say ${missing.map((field) => `\`${field}\``).join(", ")}: add that${toGenerate === undefined ? "" : `, or run \`pure-program generate ${toGenerate}\``}`;
   if (effects.some((effect) => effect !== "unknown" && isAction(effect))) return "has side effects, according to `effects` in the config";
   return effects.includes("unknown") ? "is marked as unknown in `effects` of the config" : undefined;
 };

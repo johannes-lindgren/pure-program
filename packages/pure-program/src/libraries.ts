@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import {
   describeLibrary,
   findLibrary,
+  generatedIn,
   importOf,
   isInRepo,
   isVueFile,
@@ -15,6 +16,7 @@ import {
   rootOf,
   staleness,
   type EntryPoint,
+  type FunctionEffects,
   type MadeEffects,
   type Target,
 } from "@pure-program/analysis";
@@ -152,7 +154,7 @@ const generate = (root: string, out: string, { name, specifiers }: Library, { is
   for (const [index, { specifier }] of outdated.entries()) writeFile(out, specifier, libraries[index]!);
 
   const all = libraries.flatMap(({ functions }) => Object.entries(functions)).map(([name, entry]) => ({ name, entry }));
-  const unknown = all.filter(({ entry }) => entry.effects.includes("unknown")).length;
+  const unknown = all.filter(({ entry }) => generatedIn(entry)?.effects.includes("unknown")).length;
   const paths = outdated.map(({ specifier }) => specifier).join(", ");
   print(`${relative(root, out).replaceAll("\\", "/")}: ${paths} ${version}, ${all.length} functions, of which ${unknown} unknown (${((performance.now() - start) / 1000).toFixed(1)} s)`);
   if (!isComplete) print("  This took too long, so the functions that were left are marked as unknown.");
@@ -161,10 +163,15 @@ const generate = (root: string, out: string, { name, specifiers }: Library, { is
   return true;
 };
 
-/** Keeps what a person wrote. */
+/** Keeps what a person wrote, next to what was found, which is for what they left out. */
 const withReviewed = (made: EntryPoint, old: MadeEffects | undefined): Pick<MadeEffects, "commonJs" | "functions" | "import"> => {
   const isReviewed = (entry: object | undefined): boolean => entry !== undefined && "reviewed" in entry;
-  const kept = Object.entries(old?.functions ?? {}).filter(([, entry]) => isReviewed(entry));
+  const kept = Object.entries(old?.functions ?? {}).flatMap(([name, entry]) => {
+    if (!isReviewed(entry)) return [];
+    const generated = made.functions?.[name] as FunctionEffects | undefined;
+    const { generated: _, ...own } = entry;
+    return [[name, { ...own, ...(generated && { generated }) }] as const];
+  });
   const functions = { ...(made.functions as MadeEffects["functions"]), ...Object.fromEntries(kept) };
   return {
     import: old && isReviewed(old.import) ? old.import : made.import!,

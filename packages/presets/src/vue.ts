@@ -1,16 +1,14 @@
-import type { FunctionEffects, PuritySettings } from "@pure-program/analysis";
-
-const PURE: FunctionEffects = { effects: [] };
+import type { PuritySettings, WrittenEffects } from "@pure-program/analysis";
 
 /** It only keeps what it gets, or calls it later. */
-const LATER: FunctionEffects = { effects: [], params: { "*": { runs: "later" } } };
+const LATER: WrittenEffects = { effects: [], throws: false, mutates: [], params: { "*": { runs: "later" } }, optional: true };
 
 /** What the checker has to know about Vue, and what to take on trust. */
 export const vue: PuritySettings = {
   effects: {
     vue: {
       // Importing it changes things, but nothing that matters to an app.
-      import: PURE,
+      import: { effects: [] },
       // For `pure-modules`: a module can create these when it is imported.
       functions: {
         computed: LATER,

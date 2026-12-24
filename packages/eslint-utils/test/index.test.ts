@@ -77,7 +77,7 @@ test("functions of other packages are unknown by default", async () => {
 });
 
 test("accepts the listed functions, but no others", async () => {
-  const effects = { library: { functions: { add: { effects: [] }, default: { effects: [] }, "Money.of": { effects: [] } } } };
+  const effects = { library: { functions: { add: { effects: [], throws: false, mutates: [] }, default: { effects: [], throws: false, mutates: [] }, "Money.of": { effects: [], throws: false, mutates: [] } } } };
   expect(await lint(`${imports} add(1); main(); Money.of(1); subtract(1); new Money(1);`, { effects })).toEqual([
     "pure",
     "pure",
@@ -88,28 +88,28 @@ test("accepts the listed functions, but no others", async () => {
 });
 
 test("accepts constants, constructors and methods", async () => {
-  const effects = { library: { functions: { subtract: { effects: [] }, Money: { effects: [] }, "Money.plus": { effects: [] } } } };
+  const effects = { library: { functions: { subtract: { effects: [], throws: false, mutates: [] }, Money: { effects: [], throws: false, mutates: [] }, "Money.plus": { effects: [], throws: false, mutates: [] } } } };
   // From the outside in: the call of `plus`, then `new Money`.
   expect(await lint(`${imports} subtract(1); new Money(1).plus(2);`, { effects })).toEqual(["pure", "pure", "pure"]);
 });
 
 test("does not accept a function with the same name in another package", async () => {
-  expect(await lint(`import { add } from "other-library"; add(1);`, { effects: { library: { functions: { add: { effects: [] } } } } })).toEqual(["unknown"]);
+  expect(await lint(`import { add } from "other-library"; add(1);`, { effects: { library: { functions: { add: { effects: [], throws: false, mutates: [] } } } } })).toEqual(["unknown"]);
 });
 
 test("accepts a whole package", async () => {
-  expect(await lint(`${imports} add(1); new Money(1);`, { effects: { library: { import: { effects: [] }, functions: { "*": { effects: [] } } } } })).toEqual(["pure", "pure"]);
+  expect(await lint(`${imports} add(1); new Money(1);`, { effects: { library: { import: { effects: [] }, functions: { "*": { effects: [], throws: false, mutates: [] } } } } })).toEqual(["pure", "pure"]);
 });
 
 test("finds packages with separate types, and ambient modules", async () => {
   const code = `import typed from "typed"; import { f } from "@scope/typed"; import { f as g } from "ambient"; typed.groupBy(); typed.sortBy(); f(); g();`;
-  const effects = { typed: { functions: { groupBy: { effects: [] }, "Static.sortBy": { effects: [] } } }, "@scope/typed": { functions: { f: { effects: [] } } }, ambient: { functions: { f: { effects: [] } } } };
+  const effects = { typed: { functions: { groupBy: { effects: [], throws: false, mutates: [] }, "Static.sortBy": { effects: [], throws: false, mutates: [] } } }, "@scope/typed": { functions: { f: { effects: [], throws: false, mutates: [] } } }, ambient: { functions: { f: { effects: [], throws: false, mutates: [] } } } };
   expect(await lint(code, { effects })).toEqual(["pure", "pure", "pure", "pure"]);
 });
 
 test("counts a listed function as pure where it is used", async () => {
   const code = `${imports} const f = () => add(1); f(); const g = () => subtract(1); g();`;
-  expect(await lint(code, { effects: { library: { functions: { add: { effects: [] } } } } })).toEqual(["pure", "pure", "unknown", "unknown"]);
+  expect(await lint(code, { effects: { library: { functions: { add: { effects: [], throws: false, mutates: [] } } } } })).toEqual(["pure", "pure", "unknown", "unknown"]);
 });
 
 test("rejects settings that would have no effect", async () => {
@@ -208,5 +208,5 @@ test("reads CommonJS, namespaces and names that pass through another file", asyn
 
 test("the settings win over the JavaScript of a library", async () => {
   const code = `import { log, dynamic } from "esm"; log(1); dynamic(1);`;
-  expect(await lint(code, { effects: { esm: { import: { effects: [] }, functions: { "*": { effects: [] } } } } })).toEqual(["pure", "pure"]);
+  expect(await lint(code, { effects: { esm: { import: { effects: [] }, functions: { "*": { effects: [], throws: false, mutates: [] } } } } })).toEqual(["pure", "pure"]);
 });
