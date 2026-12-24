@@ -715,7 +715,7 @@ const isBoundToItself = (value: ts.Expression, name: string): boolean => {
 };
 
 /** Whether an object cannot be the one with this property: the prototype of another class, or an object that is created there. */
-const isOtherObject = (context: Context, object: ts.Expression, { valueDeclaration }: ts.Symbol): boolean => {
+const isOtherObject = (context: Context, object: ts.Expression, { valueDeclaration, declarations = [] }: ts.Symbol): boolean => {
   const { checker } = context;
   const node = unwrap(object);
   const declarationAt = (name: ts.Expression): ts.Declaration | undefined => (ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined);
@@ -730,7 +730,14 @@ const isOtherObject = (context: Context, object: ts.Expression, { valueDeclarati
   if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer || !keepsInitialValue(checker, variable)) return false;
   // Other objects get what is in their prototype.
   const isPrototype = referencesTo(context, variable).some(({ parent }) => ts.isCallExpression(parent) && /setPrototypeOf$/i.test(parent.expression.getText()));
-  return ts.isObjectLiteralExpression(unwrap(variable.initializer)) && !isWithin(valueDeclaration, variable.initializer) && !isPrototype;
+  const literal = unwrap(variable.initializer);
+  if (!ts.isObjectLiteralExpression(literal) || isWithin(valueDeclaration, literal) || isPrototype) return false;
+  // `const box = { ...other }`, and `box.run = ...`, which is a declaration in JavaScript.
+  const isSetOn = (declaration: ts.Declaration): boolean => {
+    const target = ts.isBinaryExpression(declaration) ? unwrap(declaration.left) : declaration;
+    return isPropertyOrElement(target) && declarationAt(unwrap(target.expression)) === variable;
+  };
+  return !literal.properties.some(ts.isSpreadAssignment) && !declarations.some(isSetOn);
 };
 
 /**
@@ -775,7 +782,7 @@ const mayBeObjectWith = (context: Context, object: ts.Expression | undefined, pr
   if (hasProperty(checker, type, property)) return true;
   if (!mayHoldAnything(checker, type, property)) return false;
   const parameter = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
-  if (!parameter || !ts.isParameter(parameter) || parameter.dotDotDotToken || !ts.isFunctionLike(parameter.parent) || isChanged(context, parameter)) return true;
+  if (!parameter || !ts.isParameter(parameter) || parameter.dotDotDotToken || !ts.isFunctionLike(parameter.parent) || isAssignedVariable(checker, parameter)) return true;
   const passed = argumentsAnywhere(context, parameter);
   return !passed || passed.some((argument) => mayBeObjectWith(context, argument, property, depth + 1));
 };
@@ -801,6 +808,8 @@ const argumentsAnywhere = (context: Context, parameter: ts.ParameterDeclaration)
   const { parent } = parameter;
   const index = parent.parameters.indexOf(parameter);
   const owner = ts.isFunctionDeclaration(parent) || ts.isMethodDeclaration(parent) ? parent : isFunctionLiteral(parent) && ts.isVariableDeclaration(parent.parent) ? parent.parent : undefined;
+  const isTyped = !isJavaScript(parent.getSourceFile());
+  if (!isTyped && owner && (hasDefaultExport(owner) || isInEscapedModule(context, owner))) return undefined;
   if (!owner?.name || !ts.isIdentifier(owner.name)) {
     // `keys.reduce((all, key) => ..., {})` passes what the call gets.
     const call = parent.parent;
@@ -815,7 +824,10 @@ const argumentsAnywhere = (context: Context, parameter: ts.ParameterDeclaration)
       continue;
     }
     const access: ts.Identifier | ts.PropertyAccessExpression = ts.isPropertyAccessExpression(name.parent) && name.parent.name === name ? name.parent : name;
-    if (symbolOf(context.checker, access)?.valueDeclaration !== owner) continue;
+    const declaration: ts.Declaration | undefined = symbolOf(context.checker, access)?.valueDeclaration;
+    // In JavaScript, TypeScript often does not know what `utils.set` is.
+    if (!declaration && !isTyped) return undefined;
+    if (declaration !== owner) continue;
     const call = access.parent;
     if (!ts.isCallExpression(call) || call.expression !== access || call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return undefined;
     if (call.arguments[index]) found.push(call.arguments[index]);
@@ -823,23 +835,141 @@ const argumentsAnywhere = (context: Context, parameter: ts.ParameterDeclaration)
   return parameter.initializer ? [...found, parameter.initializer] : found;
 };
 
+/** Whether a name stands for what a module exports, and not for a copy of that. */
+const isImported = (context: Context, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isIdentifier(node)) return false;
+  const declarations = context.checker.getSymbolAtLocation(node)?.declarations ?? [];
+  return requiredModule(context, node) !== undefined || declarations.some((declaration) => ts.isImportClause(declaration) || ts.isNamespaceImport(declaration));
+};
+
+const isSymbol = (checker: ts.TypeChecker, node: ts.Expression): boolean => (checker.getTypeAtLocation(node).flags & ts.TypeFlags.ESSymbolLike) !== 0;
+
+/** The same for `box[key]` with a symbol, for which something else may be written: `other[key] = ...`. */
+const isSymbolReplaced = (context: Context, { argumentExpression: key }: ts.ElementAccessExpression, definition: ts.SignatureDeclaration): boolean => {
+  const { checker } = context;
+  const constantAt = (node: ts.Expression): ts.Declaration | undefined => {
+    const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+    return declaration && ts.isVariableDeclaration(declaration) && isOwnSymbolOf(declaration) ? declaration : undefined;
+  };
+  // `Symbol("name")` gives another symbol each time.
+  const isOwnSymbolOf = ({ initializer, parent }: ts.VariableDeclaration): boolean => initializer !== undefined && /^Symbol\(/.test(initializer.getText()) && (parent.flags & ts.NodeFlags.Const) !== 0;
+  const own = constantAt(key);
+  return unclearWritesIn(context).unnamed.some(({ target, value }) => {
+    if (!target || !ts.isElementAccessExpression(target) || (value && (unwrap(value) === definition || !mayBeFunction(checker, value)))) return false;
+    const { flags } = checker.getTypeAtLocation(target.argumentExpression);
+    if (!(flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) || !isSymbol(checker, key)) return false;
+    const other = constantAt(target.argumentExpression);
+    return !own || !other || own === other;
+  });
+};
+
+/** Whether this is all that an ES module exports, of which nothing can be replaced: `utils` in `import * as utils`. */
+const isOfModule = (context: Context, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isIdentifier(node)) return false;
+  const isNamespace = context.checker.getSymbolAtLocation(node)?.declarations?.every(ts.isNamespaceImport) === true;
+  const file = requiredModule(context, node) ?? (isNamespace ? symbolOf(context.checker, node)?.declarations?.find(ts.isSourceFile) : undefined);
+  return file !== undefined && file.statements.some((statement) => ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || (ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)));
+};
+
+const replacedExports = new WeakMap<ts.SourceFile, boolean>();
+
+/** The CommonJS module that has this in its own `exports`, and never exports another object instead. */
+const moduleExporting = ({ declarations = [] }: ts.Symbol): ts.SourceFile | undefined => {
+  const targets = declarations.map((declaration) => (ts.isBinaryExpression(declaration) ? unwrap(declaration.left) : declaration));
+  const [file, ...others] = new Set(targets.map((target) => (isPropertyOrElement(target) && isExports(target.expression) ? target.getSourceFile() : undefined)));
+  if (!file || others.length > 0) return undefined;
+  if (!replacedExports.has(file)) {
+    const isReplaced = (node: ts.Node): boolean => assignmentTargets(node).map(unwrap).some((target) => isExports(target)) || (ts.forEachChild(node, isReplaced) ?? false);
+    replacedExports.set(file, isReplaced(file));
+  }
+  return replacedExports.get(file) ? undefined : file;
+};
+
+/** Whether some call creates this object. Then it is not what a module exports. */
+const isCreatedInCall = (context: Context, object: ts.Expression, module: ts.SourceFile): boolean => {
+  const file = object.getSourceFile();
+  const own = context.contextOf(file);
+  for (let call = ts.findAncestor(object, ts.isFunctionLike); call; call = ts.findAncestor(call.parent, ts.isFunctionLike)) {
+    if (!callInPlace(call) && ownersOf(own, call, object)?.size === 0) return true;
+  }
+  return file !== module && ownersOf(own, file, object)?.size === 0;
+};
+
+const hasDefaultExport = (node: ts.Declaration): boolean => (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Default) !== 0;
+
+const escapedModules = new WeakMap<ts.Program, ReadonlySet<ts.Declaration>>();
+
+/** Whether a function is in a module that some code uses as an object, other than in `utils.set`: `each(utils)`, or `utils[name]`. */
+const isInEscapedModule = ({ program, checker }: Context, declaration: ts.Declaration): boolean => {
+  let found = escapedModules.get(program);
+  if (!found) {
+    const exported = new Set<ts.Declaration>();
+    const isPlain = ({ parent }: ts.Node): boolean => ts.isPropertyAccessExpression(parent) || ts.isNamespaceImport(parent);
+    const addExports = (name: ts.Node): void => {
+      const symbol = checker.getSymbolAtLocation(name);
+      const module = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+      if (!module || !(module.flags & ts.SymbolFlags.Module)) return;
+      for (const member of checker.getExportsOfModule(module)) {
+        const target = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member;
+        if (target.valueDeclaration) exported.add(target.valueDeclaration);
+      }
+    };
+    const { names } = unclearWritesIn({ program, checker } as Context);
+    const visit = (node: ts.Node): void => {
+      if (ts.isNamespaceImport(node) && (names.get(node.name.text) ?? []).some((name) => name.getSourceFile() === node.getSourceFile() && !isPlain(name))) addExports(node.name);
+      if (ts.isNamespaceExport(node)) addExports(node.name);
+      // `import("./utils")` and `require("./utils")`
+      if (ts.isCallExpression(node) && node.arguments[0] && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) addExports(node.arguments[0]);
+      ts.forEachChild(node, visit);
+    };
+    for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+    escapedModules.set(program, (found = exported));
+  }
+  return found.has(declaration);
+};
+
+/**
+ * The same as `mayBeObjectWith` for JavaScript, where the types do not tell what
+ * an object can be. What a function gets is only known from its calls.
+ */
+const mayBeObjectInJavaScript = (context: Context, object: ts.Expression | undefined, property: ts.Symbol, depth = 0): boolean => {
+  if (!object || depth > 3) return true;
+  if (isOtherObject(context, object, property)) return false;
+  const node = unwrap(object);
+  if (ts.isObjectLiteralExpression(node)) return false;
+  const parameter = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+  if (!parameter || !ts.isParameter(parameter) || !ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || isAssignedVariable(context.checker, parameter) || usesArguments(parameter.parent)) return true;
+  const passed = argumentsAnywhere(context, parameter);
+  return !passed || passed.some((argument) => mayBeObjectInJavaScript(context, argument, property, depth + 1));
+};
+
 /** The same if it happens through another name of the object, of which TypeScript often does not know the type. */
 const isReplacedElsewhere = (context: Context, expression: ts.Expression, definition: ts.SignatureDeclaration): boolean => {
   const { checker } = context;
   const node = unwrap(expression);
-  const symbolAt = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): ts.Symbol | undefined => checker.getSymbolAtLocation(ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression);
+  const symbolAt = (access: ts.PropertyAccessExpression | ts.ElementAccessExpression): ts.Symbol | undefined => {
+    if (ts.isPropertyAccessExpression(access)) return checker.getSymbolAtLocation(access.name);
+    if (ts.isStringLiteralLike(access.argumentExpression) || ts.isNumericLiteral(access.argumentExpression)) return checker.getSymbolAtLocation(access.argumentExpression);
+    const key = accessedName(checker, access);
+    return key === undefined ? undefined : checker.getPropertyOfType(checker.getApparentType(checker.getTypeAtLocation(access.expression)), key);
+  };
   // `run` in `const { run } = box` is the method, so it has the same name.
   const own = ts.isMethodDeclaration(definition) && ts.isMemberName(definition.name) ? definition.name : undefined;
   const name = isPropertyOrElement(node) ? accessedName(checker, node) : own?.text;
   const property = isPropertyOrElement(node) ? symbolAt(node) : own && checker.getSymbolAtLocation(own);
+  if (name === undefined && ts.isElementAccessExpression(node)) return isSymbolReplaced(context, node, definition);
   if (name === undefined || !property) return false;
+  if (isPropertyOrElement(node) && isOfModule(context, node.expression)) return false;
   const { byName, members, copies, unnamed } = unclearWritesIn(context);
   const isTyped = !isJavaScript(definition.getSourceFile());
   if (isTyped && ts.isObjectLiteralExpression(definition.parent) && isNeverShared(context, definition.parent)) return false;
-  const mayBeIt = (object: ts.Expression | undefined): boolean => (isTyped ? mayBeObjectWith(context, object, property) : object === undefined || !isOtherObject(context, object, property));
+  const imported = isPropertyOrElement(node) && isImported(context, node.expression) ? moduleExporting(property) : undefined;
+  const mayBeIt = (object: ts.Expression | undefined): boolean => (isTyped ? mayBeObjectWith(context, object, property) : mayBeObjectInJavaScript(context, object, property) && !(imported && object && isCreatedInCall(context, object, imported)));
   // The types are only asked for here, because that takes long in a large package.
   const isKeyOfList = ({ target }: ReplacingWrite): boolean =>
-    target !== undefined && ts.isElementAccessExpression(target) && (checker.getTypeAtLocation(target.argumentExpression).flags & ts.TypeFlags.NumberLike) !== 0;
+    target !== undefined && ts.isElementAccessExpression(target) && (checker.getTypeAtLocation(target.argumentExpression).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)) !== 0;
   if (unnamed.some((write) => write.value && isCallable(checker, write.value) && !isKeyOfList(write) && mayBeIt(write.target!.expression))) return true;
   const isReplacement = ({ target, value }: ReplacingWrite): boolean => {
     if (value && (unwrap(value) === definition || !mayBeFunction(checker, value) || isBoundToItself(value, name))) return false;
@@ -1137,6 +1267,37 @@ const findAddedFunctions = (context: Context, declaration: ts.Declaration): bool
   // Then it can have another name, so look at everything that the file writes.
   const { byName, others } = propertyWritesIn(checker, declaration.getSourceFile());
   return [...byName.values()].flat().some((value) => !value || isCallable(checker, value)) || others.some((value) => isCallable(checker, value));
+};
+
+const added = new WeakMap<ts.Declaration, boolean>();
+
+/** Whether a function puts another function in what it gets for a parameter, also through another variable or by passing it on. */
+const addsFunctionsTo = (context: Context, declaration: ts.Declaration): boolean => {
+  const known = added.get(declaration);
+  if (known !== undefined) return known;
+  added.set(declaration, false);
+  const { checker } = context;
+  const isAdding = (reference: ts.Identifier): boolean => {
+    let node: ts.Expression = reference;
+    while (ts.isExpression(node.parent) && unwrap(node.parent) === reference) node = node.parent;
+    const { parent } = node;
+    if (isPropertyOrElement(parent) && parent.expression === node) {
+      return ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && assignmentTargets(parent.parent).length > 0 && isCallable(checker, parent.parent.right);
+    }
+    if (ts.isVariableDeclaration(parent)) return parent.initializer === node && ts.isIdentifier(parent.name) && addsFunctionsTo(context, parent);
+    if (ts.isBinaryExpression(parent)) {
+      const other = parent.right === node && ts.isIdentifier(parent.left) ? symbolOf(checker, parent.left)?.valueDeclaration : undefined;
+      return other !== undefined && assignmentTargets(parent).length > 0 && addsFunctionsTo(context, other);
+    }
+    if (!ts.isCallExpression(parent) || isIndirect(parent) || !parent.arguments.includes(node)) return false;
+    const callee = directCallee(context, parent);
+    if (!callee || !bodyOf(callee)) return false;
+    const own = context.contextOf(callee.getSourceFile());
+    return parametersFor(callee, parent, parent.arguments.indexOf(node)).some((parameter) => ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken && addsFunctionsTo(own, parameter));
+  };
+  const result = referencesTo(context, declaration).some(isAdding);
+  added.set(declaration, result);
+  return result;
 };
 
 const isDataOrResult = ({ targets, captured }: Value): boolean => targets.length > 0 && captured.length === 0 && targets.every((target) => target.kind === "data" || (target.kind === "parameter" && target.isFromResult));
@@ -2223,12 +2384,15 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
   const declaration = ts.isBindingElement(variable) ? ts.walkUpBindingElementsAndPatterns(variable) : variable;
   if (ts.isParameter(declaration)) {
     const bound = env?.get(declaration);
-    if (bound) return bound.inside;
+    // The function may add others to it itself.
+    if (bound) return addsFunctionsTo(context, declaration) ? [...bound.inside, ...UNRESOLVED.targets] : bound.inside;
+    const always = argumentInPlace(context, declaration);
+    if (always) return getsFunctions(context, declaration) ? UNRESOLVED.targets : functionsInside(context, always, env);
     const list = listOfCallback(context, declaration);
     if (list) return functionsInside(context, list, env);
     const source = untypedSourceOf(context, declaration);
     if (source) return functionsInside(context, source, env).map((target): Target => (target.kind === "parameter" ? { kind: "parameter", declaration: target.declaration, isInside: true, isFromResult: true } : { kind: "unresolved" }));
-    return [{ kind: "parameter", declaration, isInside: true }];
+    return [{ kind: "parameter", declaration, isInside: true }, ...(addsFunctionsTo(context, declaration) ? UNRESOLVED.targets : [])];
   }
   if (!ts.isVariableDeclaration(declaration)) return UNRESOLVED.targets;
   if (isLoopVariable(declaration)) return functionsInside(context, declaration.parent.parent.expression, env);
