@@ -235,6 +235,7 @@ describe("an object that was kept is not the function's own any more", () => {
     `/** @effects disk */ const f = () => { const item = { price: 1 }; save({ price: item.price }); item.price = 2; };`,
     `/** @effects disk */ const f = () => { const a = { price: 1 }; const b = { price: 1 }; save(a); b.price = 2; };`,
     `/** @effects disk */ const f = () => { for (const n of [1, 2]) { const item = { price: 1 }; item.price = n; save(item); } };`,
+    `/** @pure */ const f = () => { const next = (): void => { save(next); }; next.count = 1; return next; };`,
     `/** @effects log */ const f = () => { log(); const mine = new Store(); const item = { price: 1 }; mine.add(item); item.price = 2; };`,
   );
   fails({
@@ -247,6 +248,8 @@ describe("an object that was kept is not the function's own any more", () => {
     "/** @effects disk */ const f = () => { const item = { price: 1 }; for (const n of [1, 2]) { item.price = n; save(item); } };": "`item.price`",
     "/** @effects disk */ const f = () => { const item = { price: 1 }; const change = () => { item.price = 2; }; save(item); change(); };": "`item.price`",
     "const pass = (item: object) => { save(item); }; /** @effects disk */ const f = () => { const item = { price: 1 }; pass(item); item.price = 2; };": "`item.price`",
+    "/** @effects disk */ const f = () => { const next = (): void => { save(next); }; next(); next.count = 1; return next; };": "count`",
+    "/** @effects disk */ const f = () => { const next = (): void => { save(next); }; [1].forEach(next); next.count = 1; return next; };": "count`",
     "/** @effects disk */ const f = () => { const list = [{ price: 1 }]; list.forEach(save); list.pop(); };": "`list.pop`",
   });
 });

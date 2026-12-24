@@ -458,6 +458,22 @@ const isBefore = (node: ts.Node, other: ts.Node, declaration: ts.SignatureDeclar
   return true;
 };
 
+/** Not if this is in a function that is only returned, such as `next` in `const next = () => { ... }; next.count = 0; return next;`. */
+const isMaybeRun = (context: Context, declaration: ts.SignatureDeclaration, node: ts.Node): boolean => {
+  const inner = ts.findAncestor(node, ts.isFunctionLike)!;
+  if (inner === declaration || !isWithin(inner, declaration)) return true;
+  const variable = ts.isFunctionDeclaration(inner) ? inner : ts.isVariableDeclaration(inner.parent) ? inner.parent : undefined;
+  if (!variable) return true;
+  const isUsed = (part: ts.Node): boolean => {
+    if (part === inner) return false;
+    if (!ts.isIdentifier(part) || part.parent === variable || variableOf(context, part) !== variable) return ts.forEachChild(part, isUsed) ?? false;
+    const { parent } = part;
+    const isTarget = ts.isPropertyAccessExpression(parent) && parent.expression === part && ts.isBinaryExpression(parent.parent) && parent.parent.left === parent && parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    return !isTarget && !ts.isReturnStatement(parent);
+  };
+  return isUsed(declaration);
+};
+
 const findLeaks = (context: Context, declaration: ts.SignatureDeclaration): readonly Leaks[] => {
   const body = bodyOf(declaration);
   const found: { objects: readonly ts.Expression[]; site: ts.Node }[] = [];
@@ -465,7 +481,7 @@ const findLeaks = (context: Context, declaration: ts.SignatureDeclaration): read
     if (ts.isTypeNode(node)) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
       const objects = leakedBy(context, declaration, node);
-      if (objects.length > 0) found.push({ objects, site: node });
+      if (objects.length > 0 && isMaybeRun(context, declaration, node)) found.push({ objects, site: node });
     }
     ts.forEachChild(node, look);
   };
