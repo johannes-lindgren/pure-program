@@ -153,10 +153,13 @@ test("follows functions that a package creates", async () => {
   expect(await lint(code(`export const a = loose(noisy)([1]);`))).toEqual([expect.stringMatching(/^2: calls .* → `console.log`/)]);
 });
 
-test("trusts what a trusted function returns, but not what is passed to it", async () => {
-  const settings = { effects: { closed: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };
+test("a result is only trusted if it is described, and not what is passed to it", async () => {
+  const pure = { effects: [], throws: false, mutates: [] };
+  const settingsWith = (entry: object) => ({ effects: { closed: { import: { effects: [] }, functions: { "*": entry } } } });
+  const settings = settingsWith({ ...pure, returns: pure });
   const code = (last: string) => `import { f } from "closed"; const make = f as unknown as (o: object) => () => number;\n${last}`;
   expect(await lint(code(`export const a = (f as any as (o: object) => () => number)({ b: () => 1 })();`), settings)).toEqual([]);
+  expect(await lint(code(`export const a = make({ b: () => 1 })();`), settingsWith(pure))).toHaveLength(1);
   expect(await lint(code(`export const a = make({ b: () => console.log(1) })();`), settings)).toEqual([
     expect.stringMatching(/^2: calls .*console.log/),
   ]);
@@ -167,14 +170,14 @@ test("trusts functions of the project by file and name", async () => {
     "own/memo.ts": `export const memo = <T extends object, R>(f: (x: T) => R) => { const known = new WeakMap<T, R>(); return (x: T): R => { known.set(x, f(x)); return known.get(x)!; }; }; export const other = () => console.log(1); export const nested = () => { const memo = () => console.log(2); memo(); };`,
   });
   const code = `import { memo, nested, other } from "./own/memo";\n`;
-  const effects = { "own/memo.ts": { functions: { memo: { effects: [] } } } };
+  const effects = { "own/memo.ts": { functions: { memo: { effects: [], returns: { effects: [] } } } } };
   expect(await lint(`${code}export const a = memo((x: object) => x)({});`)).toHaveLength(1);
   expect(await lint(`${code}export const a = memo((x: object) => x)({});`, { effects })).toEqual([]);
   expect(await lint(`${code}export const a = memo((x: object) => console.log(x))({});`, { effects })).toHaveLength(1);
   expect(await lint(`${code}other();`, { effects })).toHaveLength(1);
   // It has a function of the same name inside.
   expect(await lint(`${code}nested();`, { effects })).toHaveLength(1);
-  await expect(lint(code, { effects: { "own/gone.ts": { functions: { memo: { effects: [] } } } } })).rejects.toThrow(`lists the file "own/gone.ts", which does not exist`);
+  await expect(lint(code, { effects: { "own/gone.ts": { functions: { memo: { effects: [], throws: false, mutates: [] } } } } })).rejects.toThrow(`lists the file "own/gone.ts", which does not exist`);
 });
 
 test("does not stop at code that TypeScript cannot handle", async () => {
@@ -236,7 +239,7 @@ test("accepts functions of a package that only change certain arguments", async 
     "node_modules/matrix/package.json": `{ "name": "matrix", "types": "index.d.ts" }`,
     "node_modules/matrix/index.d.ts": `export declare const vec3: { add(out: number[], a: number[], b: number[]): number[] }; export declare class List { sort(): void }`,
   });
-  const settings = { effects: { matrix: { import: { effects: [] }, functions: { List: { effects: [] }, "vec3.add": { effects: [], mutates: [0] }, "List.sort": { effects: [], mutates: ["this"] } } } } };
+  const settings = { effects: { matrix: { import: { effects: [] }, functions: { List: { effects: [], throws: false, mutates: [] }, "vec3.add": { effects: [], throws: false, mutates: [0] }, "List.sort": { effects: [], throws: false, mutates: ["this"] } } } } };
   const code = (last: string) => `import { List, vec3 } from "matrix"; const shared: number[] = []; const own = () => { ${last} }; export {}; const other = (f: (o: number[], a: number[], b: number[]) => void) => f(shared, [], []);\n`;
   const run = (last: string, own = "") => lint(`${code(own)}${last}`, settings);
   expect(await run(`vec3.add([], [1], [2]); const out: number[] = []; vec3.add(out, [1], [2]); new List().sort();`)).toEqual([]);
@@ -246,7 +249,7 @@ test("accepts functions of a package that only change certain arguments", async 
   expect(await run(`const args = [globalThis] as any; (vec3.add as any)(...args);`)).toHaveLength(1);
   expect(await run(`other(vec3.add);`)).toHaveLength(1);
   expect(await run(`vec3.add.call(null, globalThis as any, [], []);`)).toHaveLength(1);
-  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [], mutates: ["out"] } } } } })).rejects.toThrow("mutates is missing or not valid in the entry for vec3.add");
+  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [], throws: false, mutates: ["out"] } } } } })).rejects.toThrow("mutates is missing or not valid in the entry for vec3.add");
 });
 
 test("looks at every function that a package exports under one name", async () => {

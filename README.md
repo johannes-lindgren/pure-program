@@ -55,8 +55,8 @@ A function of a library cannot get a tag, so the config says what it does with t
 effects: {
   react: {
     functions: {
-      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", allow: [] } } },
-      useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
+      useMemo: { effects: ["react:hook"], throws: false, mutates: [], params: { 0: { runs: "now", allow: [], returns: { runs: "later" } } } },
+      useCallback: { effects: ["react:hook"], throws: false, mutates: [], params: { "*": { runs: "later" } }, returns: { param: 0 } },
     },
   },
 },
@@ -70,10 +70,10 @@ effects: {
 | `runs: "later"` | It can only run after the call, if at all. So `useEffect(() => { document.title = "a"; })` has no side effect by itself |
 | `allow` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything |
 | `params` | What the function gets from the library, by position |
-| `returns` | What the library does with a function that it returns, such as `{ runs: "later" }`. Without this, that is not called |
+| `returns` | What the library does with a function that it returns. With `{ runs: "later" }`, it is only kept |
 | `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
 
-Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own:
+Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own. These examples are about where things go, so they leave out `throws` and `mutates`:
 
 ```ts
 // withLock((release) => release())
@@ -101,7 +101,11 @@ So there are two sides. What the library gives has `effects`, which say what it 
 | `"new"` | An object that was created for this call, so that you may change it, such as the draft in `produce(state, (draft) => { draft.done = true; })`. Together with `inside`, it is `{ new: true, inside: { ... } }` |
 | `"primitive"` | A text, a number or the like |
 
-What is not described is not known, so calling it is an error in every rule. That goes for a function that a callback gets while it runs too: with only `withLock: { effects: [] }`, `withLock((release) => release())` is an error. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
+**What you leave out** is filled in, like a type that TypeScript infers. This goes for every field, at any depth. It comes from what [`pure-program generate`](#libraries-from-npm) found for the same function. For [a function of your own](#what-you-take-on-trust), it comes from its code.
+
+If that does not tell either, it is unknown, and an unknown function could do anything: have any effect, throw, change its arguments, and call every function that it gets. Using it is an error in every rule, and the error names what is missing. So without an effect file, `withLock: { effects: [] }` is not enough to call `withLock`. With `throws: false` and `mutates: []` it is, but `withLock((release) => release())` is still an error, because nothing says what `release` does. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
+
+**It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
 
 The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions are ignored.
 
@@ -146,7 +150,7 @@ These have a name of their own by default:
 
 This is only about calling these functions. `document.title = "a"` is a `sideEffect`, and `window.innerWidth` is `readsMutable`. Functions of the browser that the checker does not know are `unknown`.
 
-You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. An entry there replaces the default for that one function, and the others stay as they are:
+You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. What an entry there says replaces the default, and what it leaves out stays as it is:
 
 ```ts
 effects: {
@@ -154,12 +158,12 @@ effects: {
   globals: {
     "Math.random": { effects: ["math:random"] },
     "console.debug": { effects: [] }, // This is allowed everywhere
-    fetch: { effects: ["api"], throws: true },
+    fetch: { effects: ["api"] }, // It can still throw
   },
 },
 ```
 
-If a function changes its arguments or can throw by default, its entry has to say so again. To ignore that on purpose, write `mutates: []` or `throws: false`.
+To ignore that a function changes its arguments or can throw, write `mutates: []` or `throws: false`.
 
 An effect belongs to where a function is declared, not to its name. If you write your own `fetch` or `useState`, the checker looks at what yours does. For `@pure` and for `pure-modules`, every named effect is an error, so giving something a name never makes it pass.
 
@@ -209,7 +213,7 @@ What the rule knows about React is in [`packages/presets`](packages/presets/src/
   settings: {
     "pure-program": {
       effects: {
-        "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
+        "my-library": { functions: { onIdle: { effects: ["react:hook"], throws: false, mutates: [], params: { 0: { runs: "later" } } } } },
       },
       // Types of objects that can change at any time, such as refs.
       mutable: { "my-library": ["Box"] },
@@ -492,7 +496,7 @@ Commit the files. Nothing depends on how they are made: `effects` takes any obje
 format: { effects: [], reviewed: "1.11.13" },
 ```
 
-The command keeps those entries. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
+The command keeps those entries, and writes what it found next to them, under `generated`. That is used for what your entry leaves out. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
 
 ### Packages in your repository
 
@@ -531,7 +535,7 @@ The file can import other files and packages, in TypeScript, JavaScript or JSON.
 
 By default, ESLint never analyzes libraries. With `maxDependencyDepth: 1`, it analyzes those without an effect file, and with 2 also the libraries that those use, and so on. That takes no setup, but time in each run.
 
-ESLint looks in this order: what a person wrote in `effects`, what `pure-program generate` made, the code if `maxDependencyDepth` allows that, and otherwise the function is unknown.
+For each thing that an entry can say, ESLint looks in this order: what a person wrote in `effects`, what `pure-program generate` made, the code if `maxDependencyDepth` allows that, and otherwise the function is unknown.
 
 ### Development and production
 
@@ -556,26 +560,30 @@ Finding out what a library does works well for small functions in plain JavaScri
 For those, write in `effects` what you know, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
 
 ```ts
+const PURE = { effects: [], throws: false, mutates: [] };
+
 effects: {
   ...effects,
   // Only importing it.
   "some-library": { import: { effects: [] } },
   // Importing it, and everything in it.
-  "chroma-js": { import: { effects: [] }, functions: { "*": { effects: [] } } },
+  "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
   // Functions by name. A method has the name of its class, and a class stands for its constructor.
-  dayjs: { import: { effects: [] }, functions: { default: { effects: [] }, "Dayjs.add": { effects: [] } } },
+  dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
 },
 ```
 
-An entry is always an object with `effects`, a list of [names](#effects) that is empty for a pure function. It can have more:
+An entry is an object with these fields. [What you leave out](#functions-of-others) is filled in from what was generated, and is unknown if there is nothing:
 
 | Field | Meaning |
 | --- | --- |
+| `effects` | A list of [names](#effects) of what else it does. It is empty for a pure function |
 | `throws: true` | It can throw an error. This is not one of the names in `effects` |
 | `mutates: [0]` | It changes the argument at this position, or `"this"` for the object that a method is called on |
 | `params` | [What it does with functions](#functions-of-others) that are passed to it |
 | `returns` | [What it returns](#functions-of-others): a function, an object with functions inside, or one of its arguments |
 | `reviewed` | The version that you looked at |
+| `optional: true` | Not every version of the library has this function |
 
 These also mean something in `effects`:
 
@@ -586,11 +594,11 @@ These also mean something in `effects`:
 | `false` for a library | Takes back what came before, such as from `extends` |
 | `globals` | [Functions of JavaScript and the browser](#effects), and not a library |
 
-A field that is misspelled is an error, so it cannot make a function pure by accident.
+A field that is misspelled is an error, and so is an entry that [does not fit the types](#functions-of-others) of the library, so neither can make a function pure by accident.
 
 An import path is exactly what you import, so `react/jsx-runtime` is another one than `react`. A function with the same name somewhere else is not accepted. What you write is taken at its word, but functions that are passed are still checked: `sortBy(items, log)` is impure if `log` is.
 
-This replaces the whole entry of a library. To change some functions and keep the others, use `withChanges`:
+This replaces the whole entry of a library, with what was generated for it. To change some functions and keep the others, use `withChanges`. Then you only have to write what is different:
 
 ```ts
 import { defineConfig, withChanges } from "pure-program";
@@ -601,7 +609,7 @@ effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], 
 Some functions change what is passed to them, and do nothing else. Give the positions of the arguments that they change, or `"this"` for the object that a method is called on:
 
 ```ts
-"gl-matrix": { functions: { "vec3.add": { effects: [], mutates: [0] } } },
+"gl-matrix": { functions: { "vec3.add": { effects: [], throws: false, mutates: [0] } } },
 ```
 
 Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`, and an error otherwise. All fields are explained in [`effects.ts`](packages/analysis/src/effects.ts).
@@ -609,10 +617,10 @@ Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`
 For a function of your own, use the path of its file, from the folder of the config. It is an error if that file does not exist. One use is a function that remembers results, which is impure to the checker because it writes to its cache:
 
 ```ts
-"src/memo.ts": { functions: { memo: { effects: [] } } },
+"src/memo.ts": { functions: { memo: { effects: [], returns: { effects: [] } } } },
 ```
 
-This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure, and so are the functions that `f` returns.
+This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure. The rest, such as that the result calls `f`, comes from the code of `memo`.
 
 You can have the same map in the config of ESLint, under `settings["pure-program"].effects`. If you import an effects package there, Node.js has to load TypeScript itself, which it does since 22.18.
 

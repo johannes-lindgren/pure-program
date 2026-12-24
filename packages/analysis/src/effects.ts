@@ -18,14 +18,15 @@ import type { Platform, Target } from "./resolve.js";
 export interface ParameterEffects {
   /**
    * Whether it can run during the call. What it does is then a part of what the
-   * call does. With `"later"`, it can only run after that, if at all.
+   * call does. With `"later"`, it can only run after that, if at all. If nothing
+   * says when, it is now.
    */
-  runs: "now" | "later";
+  runs?: "now" | "later";
   /** The only effects that it may have, now or later, for the rule `allowed-effects`. Without this, it can do anything. */
   allow?: readonly Effect[];
   /** What it gets, by position. `"*"` stands for all others. A function that it gets is unknown if it is not described. */
   params?: Positions<ValueEffects>;
-  /** What the library does with a function that it returns. Without this, that is not called. */
+  /** What the library does with a function that it returns. If nothing is known about that, it runs too. */
   returns?: ParameterEffects;
   /** What the library does with functions inside of it, by name. `"*"` stands for all others. Without this, they run when it does. */
   inside?: Readonly<Record<string, ParameterEffects>>;
@@ -36,14 +37,14 @@ export interface Positions<Item> {
   readonly "*"?: Item;
 }
 
-/** What a function does. */
+/** What a function does. In an entry that `pure-program generate` made, what is left out does not happen. */
 export interface FunctionEffects {
   /**
    * What it does besides the things below. It does not include what functions that
    * are passed to it do. An effect can have a name of its own, such as `react:hook`.
    */
   effects: readonly Effect[];
-  /** Whether it can throw an error, or return a promise that is rejected. It does not if this is left out. */
+  /** Whether it can throw an error, or return a promise that is rejected. */
   throws?: boolean;
   /** The arguments that it changes, or `"this"`. */
   mutates?: readonly Place[];
@@ -66,6 +67,21 @@ export interface FunctionEffects {
 }
 
 /**
+ * What a person writes about a function. What it leaves out, at any depth, comes
+ * from what `pure-program generate` found, or from the code if that can be read.
+ * If neither tells, it is unknown, so that the function could do anything.
+ */
+export interface WrittenEffects extends Partial<FunctionEffects> {
+  /**
+   * Whether the library can be without this function, for a declaration that
+   * several versions share. Otherwise, a function that its types do not have is a mistake.
+   */
+  optional?: boolean;
+  /** What `pure-program generate` found for the same function. It writes this, and `withChanges` does. */
+  generated?: FunctionEffects;
+}
+
+/**
  * A value that a library gives: what a function returns, or passes to a function
  * of its caller. `"new"` is something that was created in the call, so that its
  * caller may change it, and `"primitive"` is a text, a number or the like.
@@ -80,10 +96,12 @@ export interface ObjectEffects extends Partial<Omit<FunctionEffects, "reviewed">
   new?: true;
   /** The values inside of it, by name. `"*"` stands for all others. */
   inside?: Readonly<Record<string, ValueEffects>>;
-  /** For a function: the arguments of the function that gave it which it can call. */
-  keeps?: readonly Place[];
+  /** For a function: the arguments of the function that gave it which it can call. `"*"` stands for all of them, which is so if nothing is known. */
+  keeps?: readonly (Place | "*")[];
   /** The same for functions inside of those arguments. */
-  keepsInside?: readonly Place[];
+  keepsInside?: readonly (Place | "*")[];
+  /** Whether the library can be without it, for a declaration that several versions share. */
+  optional?: boolean;
 }
 
 /** What importing a module does. */
@@ -111,7 +129,7 @@ export interface EntryPoint {
    * By name, such as `add`, `vec3.add`, or for a method, `Duration.add`. A class
    * stands for its constructor, and `"*"` for all others.
    */
-  functions?: Readonly<Record<string, FunctionEffects>>;
+  functions?: Readonly<Record<string, WrittenEffects>>;
 }
 
 /** How a declaration was made. One that was made in another way does not count. */
@@ -140,15 +158,15 @@ export interface LibraryEffects extends EntryPoint, Partial<Origin> {}
 /** A declaration that `pure-program generate` made. */
 export interface MadeEffects extends EntryPoint, Origin {
   import: ImportEffects;
-  functions: Readonly<Record<string, FunctionEffects>>;
+  functions: Readonly<Record<string, WrittenEffects>>;
 }
 
 /**
  * What functions of JavaScript and the platform do, by name: `Math.random`,
- * `new Date`, `Array.prototype.push`. An entry replaces what is known by default
- * about its function. What it calls and returns stays as it is.
+ * `new Date`, `Array.prototype.push`. What an entry leaves out stays as it is by
+ * default, and so does what its function calls and returns.
  */
-export type GlobalEffects = Readonly<Record<string, Pick<FunctionEffects, "effects" | "mutates" | "throws">>>;
+export type GlobalEffects = Readonly<Record<string, Pick<WrittenEffects, "effects" | "mutates" | "throws">>>;
 
 /** Declarations by import path, without the globals. */
 export type Libraries = Readonly<Record<string, LibraryEffects | false>>;
@@ -194,6 +212,7 @@ const listOf =
     Array.isArray(value) && value.every((item) => isItem(item) === true);
 const isFlag = optional((value) => typeof value === "boolean");
 const isPlaces = optional(listOf(isPlace));
+const isAnyPlaces = optional(listOf((value) => value === "*" || isPlace(value) === true));
 const lettersOf = (name: string): string => name.toLowerCase().replace(/[^a-z]/g, "");
 const isSimilar = (name: string, effect: string): boolean => distance(lettersOf(name), lettersOf(effect)) <= Math.floor(effect.length / 5);
 /** An effect can have any name, but `"unknow"` is a mistake, and throwing has a field of its own. */
@@ -226,22 +245,20 @@ const isValue: Check = (value) => {
   if (value === "new" || value === "primitive") return true;
   const result = isObject(value);
   if (result !== true) return result;
-  const { param, new: isNew, inside, effects, ...others } = value as ObjectEffects;
-  // What it says about calling it means nothing if it does not say what that does.
-  if (effects === undefined && Object.values(others).some((field) => field !== undefined)) return "effects";
-  return [param, isNew, inside, effects].some((field) => field !== undefined);
+  const { optional: _, ...others } = value as ObjectEffects;
+  return Object.values(others).some((field) => field !== undefined);
 };
 
 const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
-  runs: (value) => value === "now" || value === "later",
+  runs: optional((value) => value === "now" || value === "later"),
   allow: optional(listOf(isText)),
   params: optional(positionsOf(isValue)),
   returns: optional(isParameter),
   inside: optional(namesOf(isParameter)),
 };
 
-const FIELDS: Record<keyof FunctionEffects, Check> = {
-  effects: isEffects,
+const FIELDS: Record<keyof WrittenEffects, Check> = {
+  effects: optional(isEffects),
   throws: isFlag,
   mutates: isPlaces,
   params: optional(positionsOf(isParameter)),
@@ -250,21 +267,23 @@ const FIELDS: Record<keyof FunctionEffects, Check> = {
   rest: optional(isPosition),
   returns: optional(isValue),
   reviewed: optional(isText),
+  optional: isFlag,
+  generated: optional((value) => findMistake(value, FIELDS) ?? findGap(value as WrittenEffects) ?? true),
 };
 
-const { reviewed: _, ...OF_FUNCTION } = FIELDS;
+const { reviewed: _, optional: __, generated: ___, ...OF_FUNCTION } = FIELDS;
 const OBJECT_FIELDS: Record<keyof ObjectEffects, Check> = {
   ...OF_FUNCTION,
-  effects: optional(isEffects),
   param: optional(isPlace),
   new: optional((value) => value === true),
   inside: optional(namesOf(isValue)),
-  keeps: isPlaces,
-  keepsInside: isPlaces,
+  keeps: isAnyPlaces,
+  keepsInside: isAnyPlaces,
+  optional: isFlag,
 };
 
 /** Those that an entry in `globals` can have. */
-const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: isEffects, throws: isFlag, mutates: isPlaces };
+const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: optional(isEffects), throws: isFlag, mutates: isPlaces };
 
 const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: isEffects, throws: isFlag, hidden: optional(listOf(isText)), reviewed: optional(isText) };
 
@@ -326,6 +345,115 @@ const findMistake = (value: unknown, fields: Record<string, Check>): string | un
   return undefined;
 };
 
+/** The place in an entry that was made where it does not say what a function does. There, that is always known, or `"unknown"`. */
+const findGap = (entry: WrittenEffects): string | undefined => {
+  const inValue = (value: ValueEffects | undefined, isFunction = false): string | undefined => {
+    if (typeof value !== "object") return undefined;
+    if (value.effects === undefined && (isFunction || saysOfCalling(value))) return "effects";
+    return inPart("params", value.params, inParameter) ?? inPart("inside", value.inside, inValue) ?? inPart("", { returns: value.returns }, inValue);
+  };
+  const inParameter = (parameter: ParameterEffects | undefined): string | undefined => {
+    if (!parameter) return undefined;
+    if (parameter.runs === undefined) return "runs";
+    return inPart("params", parameter.params, inValue) ?? inPart("inside", parameter.inside, inParameter) ?? inPart("", { returns: parameter.returns }, inParameter);
+  };
+  const inPart = <Item>(field: string, all: object = {}, find: (item: Item) => string | undefined): string | undefined => {
+    for (const [key, item] of Object.entries(all)) {
+      const gap = find(item as Item);
+      if (gap !== undefined) return [field, key, gap].filter((part) => part !== "").join(".");
+    }
+    return undefined;
+  };
+  const { reviewed: _, optional: __, generated: ___, ...value } = entry;
+  return inValue(value, true);
+};
+
+/** Whether something is said about a value that only a function has. */
+const saysOfCalling = ({ param: _, new: __, inside: ___, optional: ____, ...others }: ObjectEffects): boolean => Object.values(others).some((field) => field !== undefined);
+
+/** For a function about which nothing is said. It runs, and so does a function that it returns. */
+export const UNDESCRIBED: ParameterEffects = { runs: "now" };
+
+/** What happens to a function that a callback returns. */
+export const returnedOf = (parameter: ParameterEffects): ParameterEffects | undefined => (parameter === UNDESCRIBED ? UNDESCRIBED : parameter.returns);
+
+/** An entry without gaps. */
+export interface Completed {
+  entry: FunctionEffects;
+  /** What nothing is known about, such as `throws` or `returns.throws`. Because of that, `"unknown"` is among the effects. */
+  missing: readonly string[];
+}
+
+const completed = new WeakMap<WrittenEffects, Map<FunctionEffects | undefined, Completed>>();
+
+/**
+ * Fills in what a person left out from what was made for the same function. It
+ * gives the same object each time, by which answers are remembered.
+ */
+export const complete = (written: WrittenEffects, made?: FunctionEffects): Completed => {
+  const known = completed.get(written) ?? new Map<FunctionEffects | undefined, Completed>();
+  completed.set(written, known);
+  let result = known.get(made);
+  if (!result) {
+    const { reviewed: _, optional: __, generated: ___, ...own } = written;
+    const missing: string[] = [];
+    result = { entry: completeFunction(own, made, [], missing), missing };
+    known.set(made, result);
+  }
+  return result;
+};
+
+const completeFunction = (written: Partial<FunctionEffects>, made: FunctionEffects | undefined, path: readonly string[], missing: string[]): FunctionEffects => {
+  // If a part of it is unknown, what it does not say can happen too.
+  const known = made?.effects.includes("unknown") ? undefined : made;
+  const all = { ...known, ...withoutGaps(written) };
+  const gaps = known || written.effects?.includes("unknown") ? [] : (["effects", "throws", "mutates"] as const).filter((field) => written[field] === undefined);
+  missing.push(...gaps.map((field) => [...path, field].join(".")));
+  const effects = written.effects ?? made?.effects ?? [];
+  const { returns } = written;
+  const result = returns === undefined ? made?.returns : completeValue(returns, made?.returns, [...path, "returns"], missing);
+  const params = completeAll(written.params, known?.params, (key) => (known && key !== "*" ? parameterAt(known, Number(key)) : known?.params?.["*"]), (parameter, other, key) => completeParameter(parameter, other, [...path, "params", key], missing));
+  return {
+    ...all,
+    effects: gaps.length > 0 && !effects.includes("unknown") ? [...effects, "unknown"] : effects,
+    ...(params && { params }),
+    ...(result !== undefined && { returns: result }),
+  };
+};
+
+const completeParameter = (written: ParameterEffects, made: ParameterEffects | undefined, path: readonly string[], missing: string[]): ParameterEffects => {
+  const runs = written.runs ?? made?.runs ?? "now";
+  const returns = written.returns ? completeParameter(written.returns, made?.returns, [...path, "returns"], missing) : made ? made.returns : runs === "now" ? UNDESCRIBED : undefined;
+  const params = completeAll(written.params, made?.params, (key) => (made && key !== "*" ? givenAt(made, Number(key)) : made?.params?.["*"]), (value, other, key) => completeValue(value, other, [...path, "params", key], missing));
+  const inside = completeAll(written.inside, made?.inside, (key) => insideAt(made?.inside, key), (parameter, other, key) => completeParameter(parameter, other, [...path, "inside", key], missing));
+  return { ...withoutGaps(written), runs, ...(params && { params }), ...(returns && { returns }), ...(inside && { inside }) };
+};
+
+const completeValue = (written: ValueEffects, made: ValueEffects | undefined, path: readonly string[], missing: string[]): ValueEffects => {
+  if (written === "primitive") return written;
+  const own: ObjectEffects = written === "new" ? { new: true } : written;
+  // What a person says that it is goes before what was found.
+  const other = typeof made === "object" && own.param === undefined ? made : undefined;
+  const inside = completeAll(own.inside, other?.inside, (key) => insideAt(other?.inside, key), (value, found, key) => completeValue(value, found, [...path, "inside", key], missing));
+  if (!saysOfCalling(own) && !isFunctionValue(other)) return inside || typeof written === "object" ? { ...own, ...(inside && { inside }) } : written;
+  const called = isFunctionValue(other) ? other : undefined;
+  const { keeps = called ? called.keeps : EVERY, keepsInside = called ? called.keepsInside : EVERY } = own;
+  return { ...own, ...completeFunction(own, called, path, missing), ...(keeps && { keeps }), ...(keepsInside && { keepsInside }), ...(inside && { inside }) };
+};
+
+const EVERY = ["*"] as const;
+
+/** Fills in each item, and adds those that only `made` has. */
+const completeAll = <Item, All extends object>(written: All | undefined, made: All | undefined, madeAt: (key: string) => Item | undefined, change: (item: Item, made: Item | undefined, key: string) => Item): All | undefined => {
+  if (!written) return made;
+  const own = written as Readonly<Record<string, Item>>;
+  const found = Object.keys(own).map((key) => [key, change(own[key]!, madeAt(key), key)]);
+  const others = Object.entries((made ?? {}) as Readonly<Record<string, Item>>).filter(([key]) => !Object.hasOwn(own, key)).map(([key, item]) => [key, Object.hasOwn(own, "*") ? change(own["*"]!, item, key) : item]);
+  return Object.fromEntries([...found, ...others]) as All;
+};
+
+const withoutGaps = <T extends object>(all: T): T => Object.fromEntries(Object.entries(all).filter(([, value]) => value !== undefined)) as T;
+
 const at = <Item>(positions: Positions<Item> = {}, index: number, rest?: number): Item | undefined =>
   positions[index] ?? (rest !== undefined && index > rest ? positions[rest] : undefined) ?? positions["*"];
 
@@ -368,7 +496,7 @@ export const isInsideRun = ({ runs, inside }: ParameterEffects): IsRun =>
 /** The same for functions inside of the argument. */
 export const isInsideRunAt = (entry: FunctionEffects, index: number | undefined): IsRun => isRunIn(entry, index, isInsideRun);
 
-const hintFor = (mistake: string): string => (/(^|\.)effects$/.test(mistake) ? ". It is a list of names, which is empty for a pure function. For a function that can throw, add throws: true" : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
+const hintFor = (mistake: string): string => (/(^|\.)effects$/.test(mistake) ? ". It is a list of names, which is empty for a function that only depends on what it gets. For one that can throw, add throws: true" : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
 
 /** Checks a declaration, where `where` is what to call it in an error. */
 export const parseLibraryEffects = (value: unknown, where: string): LibraryEffects => {
@@ -380,7 +508,9 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
 
   reject(findMistake(value, LIBRARY_FIELDS));
   const library = value as LibraryEffects;
-  for (const [name, entry] of Object.entries(library.functions ?? {})) reject(findMistake(entry, FIELDS), ` in the entry for ${name}`);
+  for (const [name, entry] of Object.entries(library.functions ?? {})) {
+    reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
+  }
   if (isMade(library)) {
     for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }
@@ -399,20 +529,29 @@ export const parseGlobalEffects = (value: unknown, where: string): GlobalEffects
 
 /**
  * Changes what a declaration says about the import, or about some functions, and
- * keeps the rest. The changes count for every version of the library, unless they
+ * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
  * have `reviewed`.
  *
- *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
+ *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { throws: false } } }) }
  */
 export const withChanges = (library: LibraryEffects, { import: imported, functions = {} }: Pick<EntryPoint, "import" | "functions">): LibraryEffects => {
   const { hidden } = library.import ?? {};
-  const changed = Object.entries(functions).map(([name, entry]) => [name, { reviewed: "*", ...entry }]);
+  const changed = Object.entries(functions).map(([name, entry]) => {
+    const old = library.functions && Object.hasOwn(library.functions, name) ? library.functions[name] : undefined;
+    const generated = isMade(library) ? generatedIn(old) : undefined;
+    // For another change, what it leaves out comes from the first one.
+    const first = old && generated !== old ? old : undefined;
+    return [name, { ...first, reviewed: "*", ...entry, ...(generated && { generated }) }];
+  });
   return {
     ...library,
     ...(imported !== undefined && { import: { reviewed: "*", ...(hidden && { hidden }), ...imported } }),
     functions: { ...library.functions, ...Object.fromEntries(changed) },
   };
 };
+
+/** What `pure-program generate` found for a function, if a person changed the entry or not. */
+export const generatedIn = (entry: WrittenEffects | undefined): FunctionEffects | undefined => (entry?.reviewed === undefined ? (entry as FunctionEffects | undefined) : entry.generated);
 
 /** Writes each function on a line of its own, to make changes easy to review. `end` goes after the last one. */
 export const writeLines = (value: unknown, { keyOf = JSON.stringify, end = "" }: { keyOf?: (key: string) => string; end?: string } = {}): string => {

@@ -198,8 +198,8 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   const readGlobals = (value: unknown): GlobalEffects | undefined => {
     if (value === undefined) return undefined;
     const globals = parseGlobalEffects(value, `${source}.effects.globals`);
-    for (const [name, entry] of Object.entries(globals)) {
-      const mistake = mistakeInGlobal(name, entry);
+    for (const name of Object.keys(globals)) {
+      const mistake = mistakeInGlobal(name);
       if (mistake !== undefined) fail(`.effects.globals: ${mistake}`);
     }
     return globals;

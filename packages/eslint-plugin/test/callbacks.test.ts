@@ -4,6 +4,7 @@ import * as parser from "@typescript-eslint/parser";
 import { Linter } from "eslint";
 import { afterAll, describe, expect, it } from "vitest";
 import plugin from "../src/index.js";
+import { fullFunctions } from "./full.js";
 
 RuleTester.afterAll = afterAll;
 RuleTester.describe = describe;
@@ -11,7 +12,7 @@ RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
 const PURE = { runs: "now", allow: [] } as const;
-const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions } } } });
+const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
 const restricted = settings({
   memo: { effects: [], params: { 0: PURE } },
   Lazy: { effects: [], params: { 0: { ...PURE, runs: "later" } } },
@@ -107,7 +108,6 @@ new RuleTester({ languageOptions }).run("when callbacks run", plugin.rules["allo
 
 it.each([
   [{ 0: "now" }, "params.0 is missing or not valid in the entry for memo"],
-  [{ 0: {} }, "params.0.runs is missing or not valid"],
   [{ 0: { runs: "never" } }, "params.0.runs is missing or not valid"],
   [{ 0: { runs: "now", allowed: [] } }, "params.0.allowed is missing or not valid"],
   [{ first: { runs: "now" } }, "params.first is missing or not valid"],
@@ -118,9 +118,8 @@ it.each([
   [{ 0: { runs: "now", params: { 0: { effect: ["lock"] } } } }, "params.0.params.0.effect is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: { effects: ["sideEfect"] } } } }, "params.0.params.0.effects is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: {} } } }, "params.0.params.0 is missing or not valid"],
-  [{ 0: { runs: "now", params: { 0: { params: {} } } } }, "params.0.params.0.effects is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: { runs: "now" } } } }, "params.0.params.0.runs is missing or not valid"],
-  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { effects: [] } } } } } }, "params.0.params.0.params.0.runs is missing or not valid"],
+  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { mutates: [] } } } } } }, "params.0.params.0.params.0.mutates is missing or not valid"],
   [{ 0: { runs: "now", returns: "new" } }, "params.0.returns is missing or not valid"],
   [{ 0: { runs: "now", inside: "now" } }, "params.0.inside is missing or not valid"],
   [{ 0: { runs: "now", inside: { done: { runs: "soon" } } } }, "params.0.inside.done.runs is missing or not valid"],
@@ -136,7 +135,6 @@ it.each([
   ["old", "returns is missing or not valid"],
   [0, "returns is missing or not valid"],
   [{}, "returns is missing or not valid"],
-  [{ throws: true }, "returns.effects is missing or not valid"],
   [{ inside: { stop: { effects: ["throws"] } } }, "returns.inside.stop.effects is missing or not valid"],
   [{ effects: [], returns: { effects: [], returns: { new: false } } }, "returns.returns.returns.new is missing or not valid"],
 ])("reports a result of %j as a mistake in the config", (returns, message) => {

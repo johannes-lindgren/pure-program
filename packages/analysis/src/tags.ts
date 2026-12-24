@@ -5,7 +5,7 @@
  */
 import ts from "typescript";
 import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
-import { builtinIn, isCallbackAt } from "./builtins.js";
+import { builtinIn, effectsIn, isCallbackAt } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive, ownersOf, type Run, type Source } from "./ownership.js";
 import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
@@ -208,6 +208,8 @@ const outerOf = (node: ts.Node): ts.SignatureDeclaration | undefined => ts.findA
 
 /** Whether a function gets anything that can be changed. */
 export const takesObjects = ({ checker }: Context, declaration: ts.SignatureDeclaration): boolean =>
+  // The declaration of one that is described has no parameters.
+  effectsIn(declaration) !== undefined ||
   declaration.parameters.some((parameter) => !isThis(parameter) && !(ts.isIdentifier(parameter.name) && isPrimitive(checker, parameter.name)));
 
 /**
@@ -303,7 +305,6 @@ const keepsArguments = (context: Context, declaration: ts.SignatureDeclaration):
   const mayStore = (call: Call): boolean =>
     calleeOf(context, call).targets.some((target) => {
       if (target.kind === "data") return listChangedBy(call) !== undefined && argumentsOf(call).some((argument) => !isPrimitive(checker, argument));
-      if (target.kind === "trusted") return target.changes !== undefined && target.changes.length > 0;
       if (target.kind !== "function") return false;
       const { declaration: called } = target;
       const own = context.contextOf(called.getSourceFile());

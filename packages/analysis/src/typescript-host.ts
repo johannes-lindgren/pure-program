@@ -5,6 +5,7 @@
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "typescript";
+import { checkShapes } from "./shape.js";
 import {
   calleeOf,
   callsInside,
@@ -31,7 +32,6 @@ import {
   passedBy,
   type Value,
   type Target,
-  isTrustedEntry,
   restrictedIn,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
@@ -142,7 +142,10 @@ export const analyze = (program: ts.Program, settings: Settings): ProgramAnalysi
   analyses.set(program, bySettings);
 
   const key = JSON.stringify(settings);
-  const analysis = bySettings.get(key) ?? createAnalysis(createContext(program, settings));
+  const known = bySettings.get(key);
+  if (known) return known;
+  checkShapes(program, settings);
+  const analysis = createAnalysis(createContext(program, settings));
   bySettings.set(key, analysis);
   return analysis;
 };
@@ -164,7 +167,6 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 
   const effectsOf = (target: Target, mayChangeArguments = false): Effect[] => {
     if (target.kind === "function") return analyzer.effectsOf(targetId(target, mayChangeArguments));
-    if (target.kind === "trusted" && target.changes?.some((place) => !mayChangeArguments || place === "this")) return ["sideEffect"];
     if (target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, "pure")) return [];
     return target.kind === "unresolved" || target.kind === "parameter" ? ["unknown"] : [];
   };
@@ -244,8 +246,6 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
         const effect = "sideEffect";
         return { effect, calls: [], cause: { effect, code, isChange: true }, location: locationOf(site) };
       }
-      const trusted = targets.find((target) => target.kind === "trusted" && target.changes?.length);
-      if (trusted) return explainFunction(node, "sideEffect");
     }
     const forbidden = FORBIDDEN[tag];
     // An effect with a name is a side effect, whatever it stands for.
@@ -527,7 +527,7 @@ const factsOf = (
   if (ts.isSourceFile(unit)) {
     const isTrustedName = (specifier: string, name: string): boolean => {
       const written = context.findWrittenFor(specifier, name, unit.fileName);
-      return written !== undefined && isTrustedEntry(written) && !written.mutates?.length;
+      return written !== undefined && effectsOfEntry(written).length === 0 && !written.mutates?.length;
     };
     const isRun = (statement: ts.Statement): boolean =>
       !isInert(statement) && !(isUntyped(unit) && isPlainDefinition(statement, isTrustedName)) && !isSetupCode(statement);
@@ -637,10 +637,7 @@ const factsOf = (
   const addTarget = (target: Target, site: ts.Node, circumstances: Circumstances, use?: Use): void => {
     if (target.kind === "unresolved") addEffect("unknown", site);
     // Unless it is called right here, there is no telling what it gets.
-    if (isHiddenApart && target.kind === "trusted") addTriggers([ANY], site);
     if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && (!circumstances.isCalled || target.isBound)) addTriggers(triggersOfAnyCall(builtinOf(context, target.declaration)), site);
-    // Its caller cannot see what this changes. Calls are handled below.
-    if (target.kind === "trusted" && target.changes?.length && !circumstances.isCalled) addEffect("sideEffect", site);
     if (target.kind === "parameter" && target.isInside && !target.isElement) {
       const isOwn = target.declaration.parent === declaration;
       const isReported = isOwn ? isCalled : isCreated && !isWithin(target.declaration, declaration);
@@ -781,13 +778,10 @@ const factsOf = (
           const isAllowed = (places: readonly Place[] = [], rest?: number): boolean => objectsAt(node, places, rest).every((object) => object && isChangeable(object));
           const changedList = target.kind === "data" ? listChangedBy(node as Call) : undefined;
           if (changedList && !isChangeable(changedList)) addEffect("sideEffect", callee);
-          if (target.kind === "trusted") {
-            for (const object of objectsAt(node, target.changes ?? [])) {
-              if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
-            }
-          }
           const builtin = target.kind === "function" && !target.isBound ? builtinIn(context, node, target.declaration) : undefined;
           if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && !target.isBound) addTriggers(builtin && !builtin.described ? triggersOfBuiltin(context, builtin, node) : triggersOfAnyCall(builtin), node);
+          // Name what it changes, and not only the function that does.
+          if (builtin?.described) for (const object of objectsAt(node, builtin.mutates ?? [], builtin.rest)) if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
           const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
           addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), isExcepted: target.kind === "function" && builtin !== undefined && builtin.effects !== builtinOf(context, target.declaration)?.effects, isCalled: true, mayChange }, { call: node, as: "callee" });
         }

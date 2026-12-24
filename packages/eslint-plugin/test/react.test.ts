@@ -39,6 +39,8 @@ tester.run("allowed-effects with the config for React", plugin.rules["allowed-ef
        const theme = useContext(Theme);
        return <p className={theme}>{name} {count}</p>;
      };`,
+    `const Theme = createContext("dark"); const Title = memo(() => <b>1</b>);
+     export const App = () => <Theme.Provider value="light"><Theme.Consumer>{(theme) => theme}</Theme.Consumer><Title /></Theme.Provider>;`,
     // Event handlers and effects run later.
     `export const App = () => {
        const [count, setCount] = useState(0);
