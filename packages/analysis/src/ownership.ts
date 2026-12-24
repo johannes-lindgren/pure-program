@@ -7,7 +7,7 @@
  * whoever keeps it for later has a side effect of its own.
  */
 import ts from "typescript";
-import { argumentsGiven, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments } from "./callees.js";
+import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments } from "./callees.js";
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import {
@@ -16,6 +16,7 @@ import {
   bodyOf,
   constantName,
   isFunctionLiteral,
+  isFirst,
   isIndirect,
   isJavaScript,
   isOfModule,
@@ -338,15 +339,13 @@ const ownersOfResult = (question: Question, call: ts.CallExpression): Owners => 
         continue;
       }
       const index = ts.isParameter(parameter) ? declaration.parameters.indexOf(parameter) : -1;
-      if (index >= 0 && isIndirect(call)) return undefined;
       if (index < 0) {
         if (inner !== run) return undefined;
         all.add(parameter);
         continue;
       }
-      const passed = argumentsOf(call).slice(0, index + 1);
-      if (passed.some(ts.isSpreadElement)) return undefined;
-      const own = passed[index] && !isPrimitive(checker, passed[index]) ? owners(question, passed[index]) : CREATED;
+      const passed = passedAt(call, index)?.filter((argument) => !isPrimitive(checker, argument));
+      const own = passed && (passed.length === 0 ? CREATED : allOwners(question, passed));
       if (!own) return undefined;
       for (const other of own) all.add(other);
     }
@@ -461,7 +460,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     if (own) return own;
   }
   const isFunction = ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration);
-  const created = isFunction ? [declaration] : ts.isVariableDeclaration(declaration) ? valuesOf(context, variable, declaration)?.map(unwrap) : undefined;
+  const created = isFunction ? [declaration] : ts.isVariableDeclaration(declaration) ? valuesOf(context, variable, declaration)?.map((value) => justStored(context, value, declaration, at) ?? unwrap(value)) : undefined;
   if (!created || created.length === 0) return undefined;
 
   // What every object has is not in what was put in this one.
@@ -494,10 +493,8 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     if (run === reference.getSourceFile() && isOnlyExported(context, reference)) continue;
     const written = writtenBy(context, reference);
     if (written === "nothing") continue;
-    if (written === "unknown") {
-      if (!isLater(reference, at, run, declaration)) return undefined;
-      continue;
-    }
+    if (isLater(reference, at, run, declaration)) continue;
+    if (written === "unknown") return undefined;
     for (const write of written) {
       if (write.name !== undefined && name !== undefined && write.name !== name) continue;
       if (write.isNewFunction) continue;
@@ -997,6 +994,7 @@ export const writtenBy = (context: Context, reference: ts.Identifier): Write[] |
     const builtin = callee && builtinIn(context, call, callee);
     // A method of a text or list of those, of which TypeScript does not know that it is one.
     const { targets } = calleeOf(context, call);
+    if (targets.length > 1 && targets.every((target) => target.kind === "function" && bodyOf(target.declaration) && !usesThis(target.declaration))) return "nothing";
     if (key !== undefined && targets.length > 0 && targets.every((target) => target.kind === "data" || (target.kind === "parameter" && target.isFromResult))) {
       if (!CHANGES_LIST.test(key)) return "nothing";
       return ts.isExpressionStatement(call.parent) ? (call.arguments.some(ts.isSpreadElement) ? [{}] : call.arguments.map((value) => ({ value }))) : "unknown";
@@ -1099,7 +1097,7 @@ const usesThis = (declaration: ts.SignatureDeclaration): boolean => {
  * function that has the variable matters.
  */
 const isLater = (reference: ts.Node, at: ts.Node, run: Run, declaration: ts.Declaration): boolean => {
-  if (reference.getStart() < at.end) return false;
+  if (reference.getStart() < at.end && !isPassedWith(reference, at)) return false;
   const isOutside = (node: ts.Node): boolean => node === run || (ts.isFunctionLike(node) && isWithin(declaration.parent, node));
   for (let node: ts.Node | undefined = at; node && !isOutside(node); node = node.parent) {
     // The next round comes back here.
@@ -1109,6 +1107,124 @@ const isLater = (reference: ts.Node, at: ts.Node, run: Run, declaration: ts.Decl
   // A function declaration can be called before its place in the file.
   const container = ts.findAncestor(reference, (node) => isOutside(node) || ts.isFunctionDeclaration(node));
   return container !== undefined && isOutside(container);
+};
+
+/** The object in `const entry = cache[id] = { items: [] }`, for the statement after it. Later on, the cache gives it to others. */
+const justStored = (context: Context, value: ts.Expression, declaration: ts.VariableDeclaration, at: ts.Node): ts.Expression | undefined => {
+  const node = unwrap(value);
+  if (!ts.isBinaryExpression(node) || value !== declaration.initializer) return undefined;
+  const object = createdJustBefore(declaration, at);
+  return object && !runsGetterBefore(context, at, declaration) ? object : undefined;
+};
+
+/** The object that a variable gets in the statement before this one, if nothing is called in between. */
+const createdJustBefore = (declaration: ts.VariableDeclaration, at: ts.Node): ts.ObjectLiteralExpression | undefined => {
+  const value = declaration.initializer && unwrap(declaration.initializer);
+  const object = value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken ? unwrap(value.right) : value;
+  if (!object) return undefined;
+  const list = declaration.parent;
+  const statement = list.parent;
+  if (!ts.isObjectLiteralExpression(object) || !ts.isVariableDeclarationList(list) || !ts.isVariableStatement(statement) || !ts.isBlock(statement.parent) || list.declarations.at(-1) !== declaration) return undefined;
+  const next = statement.parent.statements[statement.parent.statements.indexOf(statement) + 1];
+  return next && (ts.isExpressionStatement(next) || ts.isReturnStatement(next)) && isWithin(at, next) && isFirst(at, next) ? object : undefined;
+};
+
+/** Whether something may have a getter that runs before this. Not for `items[id].call(entry, entry.items)`, if `items` is a list that is only read. */
+const runsGetterBefore = (context: Context, at: ts.Node, declaration: ts.Declaration): boolean => {
+  const isRead = (node: ts.Node): boolean => {
+    if (node === at || node.getStart() >= at.getStart() || ts.isFunctionLike(node)) return false;
+    if (!ts.isExpression(node) || !isPropertyOrElement(node)) return ts.forEachChild(node, isRead) ?? false;
+    let object: ts.Expression = node;
+    while (isPropertyOrElement(object)) {
+      if (ts.isElementAccessExpression(object) && isRead(object.argumentExpression)) return true;
+      object = unwrap(object.expression);
+    }
+    if (!ts.isIdentifier(object)) return true;
+    const owner = symbolOf(context.checker, object)?.valueDeclaration;
+    return owner !== declaration && !(owner && isFixedList(context, owner));
+  };
+  const statement = ts.findAncestor(at, ts.isStatement);
+  return !statement || isRead(statement);
+};
+
+/**
+ * Whether this is a list or an object that no other code gets hold of, and that
+ * nothing changes: `items` in `(function (items) { items[id](entry); })([...])`.
+ * Then nothing is in it but what is written there.
+ */
+export const isFixedList = (context: Context, declaration: ts.Declaration): boolean => {
+  const known = fixedLists.get(declaration);
+  if (known !== undefined) return known;
+  const result = isListFixed(context, declaration);
+  fixedLists.set(declaration, result);
+  return result;
+};
+
+const fixedLists = new WeakMap<ts.Declaration, boolean>();
+
+const isListFixed = (context: Context, declaration: ts.Declaration): boolean => {
+  if (!isNeverReplaced(context, declaration)) return false;
+  let value: ts.Expression | undefined;
+  if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)) {
+    // Another file can import it.
+    if (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) return false;
+    value = declaration.initializer;
+  } else if (ts.isParameter(declaration) && ts.isIdentifier(declaration.name) && !declaration.initializer && !declaration.dotDotDotToken) {
+    const { parent } = declaration;
+    const call = callInPlace(parent);
+    const index = parent.parameters.indexOf(declaration);
+    // A function with a name can call itself with something else.
+    if (!call || usesArguments(parent) || (ts.isFunctionExpression(parent) && parent.name) || call.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return false;
+    value = call.arguments[index];
+  }
+  const literal = value && unwrap(value);
+  if (!literal) return false;
+  const contents = ts.isArrayLiteralExpression(literal) ? literal.elements : ts.isObjectLiteralExpression(literal) ? literal.properties.map((property) => (ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) && !isInherited(property.name.text) ? property.initializer : property)) : undefined;
+  if (!contents?.every((content) => ts.isExpression(content) && isFunctionLiteral(unwrap(content)))) return false;
+
+  const isMethod = !contents.some((content) => usesOwnThis(unwrap(content as ts.Expression)));
+  return referencesTo(context, declaration).every((reference) => {
+    const access = reference.parent;
+    if (access === declaration) return true;
+    if (!ts.isElementAccessExpression(access) || access.expression !== reference || !ts.isCallExpression(access.parent) && !ts.isPropertyAccessExpression(access.parent)) return false;
+    // `items[id].call(entry, a)` does not give the list to the function.
+    if (ts.isPropertyAccessExpression(access.parent)) return access.parent.name.text === "call" && ts.isCallExpression(access.parent.parent) && access.parent.parent.expression === access.parent;
+    // `items[id](a)` does, and `id` can be the name of a method such as `push`.
+    const call = access.parent;
+    return isMethod && call.expression === access && call.arguments.every((argument) => isNotFunction(context, argument, call));
+  });
+};
+
+/** Whether a call passes no other function than the one that it is in: only that, or an object that was just created. */
+const isNotFunction = (context: Context, argument: ts.Expression, call: ts.CallExpression): boolean => {
+  const node = unwrap(argument);
+  if (isPrimitive(context.checker, node)) return true;
+  const object = ts.isPropertyAccessExpression(node) ? unwrap(node.expression) : node;
+  if (!ts.isIdentifier(object)) return false;
+  const declaration = symbolOf(context.checker, object)?.valueDeclaration;
+  if (!declaration) return false;
+  if (ts.isFunctionDeclaration(declaration)) return node === object && isWithin(call, declaration) && isNeverReplaced(context, declaration);
+  const created = ts.isVariableDeclaration(declaration) ? createdJustBefore(declaration, argument) : undefined;
+  if (!created || !isNeverReplaced(context, declaration)) return false;
+  // Something with a function in it is still no function.
+  const contents = node === object ? [created] : contentsOf(created, (node as ts.PropertyAccessExpression).name.text);
+  return contents !== undefined && contents.length > 0 && contents.map(unwrap).every((content) => ts.isObjectLiteralExpression(content) || ts.isArrayLiteralExpression(content));
+};
+
+/** Whether a function uses the `this` that it is called with. That of the functions in it is another one. */
+const usesOwnThis = (declaration: ts.Node): boolean => {
+  if (ts.isArrowFunction(declaration)) return false;
+  const visit = (node: ts.Node): boolean => {
+    if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword || (ts.isIdentifier(node) && node.text === "eval")) return true;
+    return !ts.isFunctionDeclaration(node) && !ts.isFunctionExpression(node) && (ts.forEachChild(node, visit) ?? false);
+  };
+  return ts.forEachChild(declaration, visit) ?? false;
+};
+
+/** Whether a call gets both, as in `run(box, box.items)`. It starts when it has all of its arguments. */
+const isPassedWith = (reference: ts.Node, at: ts.Node): boolean => {
+  const { parent } = reference;
+  return ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === reference) && parent.arguments.some((argument) => unwrap(argument) === at);
 };
 
 /** Every value that a variable can have, or undefined if that is not clear. */
