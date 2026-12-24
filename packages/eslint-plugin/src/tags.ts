@@ -8,5 +8,7 @@ const OTHERS = new Set(["pre"]);
 export const similarTag = (name: string): Tag | undefined => {
   if (OTHERS.has(name)) return undefined;
   const simple = name.toLowerCase().replace(/[-_]/g, "");
-  return TAGS.find((tag) => tag === name) ?? TAGS.find((tag) => distance(simple, tag.toLowerCase()) <= Math.floor(tag.length / 3));
+  const distanceTo = (tag: Tag): number => distance(simple, tag.toLowerCase());
+  const [closest] = TAGS.toSorted((a, b) => distanceTo(a) - distanceTo(b));
+  return TAGS.find((tag) => tag === name) ?? (distanceTo(closest!) <= Math.floor(closest!.length / 3) ? closest : undefined);
 };

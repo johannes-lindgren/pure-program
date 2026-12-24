@@ -13,7 +13,10 @@ export {
   parseLibraryEffects,
   withChanges,
   writeLines,
+  type DeclaredEffect,
   type Effects,
+  type Escapes,
+  type Mutates,
   type EntryPoint,
   type FunctionEffects,
   type GlobalEffects,
@@ -27,7 +30,8 @@ export {
 } from "./effects.js";
 export { createNames } from "./names.js";
 export { distance } from "./spelling.js";
-export { taggedIn, tagNamesIn, TAGS, type RequiredTag, type Tag, type Tagged } from "./tags.js";
+export { labelOf, mistakeIn, TAGS, type EffectList, type Requirement, type Tag } from "./effect-list.js";
+export { taggedIn, tagNamesIn, type RequiredTag, type Tagged } from "./tags.js";
 export { DEFAULT_TARGET, targetOf, type Platform, type Target } from "./resolve.js";
 export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";

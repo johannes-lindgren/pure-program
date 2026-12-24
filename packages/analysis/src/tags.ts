@@ -5,18 +5,14 @@
  */
 import ts from "typescript";
 import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
-import { builtinIn, effectsIn, isCallbackAt } from "./builtins.js";
+import { covers, parseList, resolveList, TAGS, type Requirement, type Tag, type WrittenList } from "./effect-list.js";
+import { builtinIn, effectsIn, isCallbackAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive, ownersOf, type Run, type Source } from "./ownership.js";
-import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
-
-export const TAGS = ["pure", "noThrow", "noMutation", "noEffect"] as const;
-
-export type Tag = (typeof TAGS)[number];
+import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isIndirect, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
 
 /** A tag in a comment that starts with two asterisks. */
-export interface Tagged {
-  tag: Tag;
+export interface Tagged extends Requirement {
   /** Where the comment starts. */
   comment: number;
   /** What the comment stands before. */
@@ -26,24 +22,50 @@ export interface Tagged {
 }
 
 /** An argument that must be a function with this tag. */
-export interface RequiredTag {
-  tag: Tag;
+export interface RequiredTag extends Requirement {
   /** After `...list`, it is not clear what the argument is. */
   isClear: boolean;
   argument: ts.Expression;
 }
 
-/** Tags stand at the start of a line, and there can be more on one line: `@noThrow @noMutation`. */
-export const tagNamesIn = (comment: string): string[] =>
-  comment
-    .split("\n")
-    .flatMap((line) => /^[\s*]*((?:@[\w-]+\s+)*@[\w-]+)/.exec(line)?.[1]?.split(/\s+/) ?? [])
-    .map((name) => name.slice(1));
+/**
+ * Tags stand at the start of a line, and there can be more on one line:
+ * `@noThrow @noMutation`. After `@effects`, the rest of the line is its list,
+ * which goes on after a line that ends with a comma.
+ */
+const readTags = (comment: string): { name: string; text?: string }[] => {
+  const found: { name: string; text?: string }[] = [];
+  let isListOpen = false;
+  for (const line of comment.split("\n").map((line) => line.replace(/^[\s*]+/, "").trimEnd())) {
+    if (isListOpen && !line.startsWith("@")) {
+      const list = found.at(-1)!;
+      list.text = `${list.text} ${line}`.trim();
+      isListOpen = line.endsWith(",");
+      continue;
+    }
+    isListOpen = false;
+    let rest = line;
+    for (let tag = /^@([\w-]+)(?:\s+|$)|^@([\w-]+)(?![\w/-])/.exec(rest); tag; tag = /^@([\w-]+)(?:\s+|$)|^@([\w-]+)(?![\w/-])/.exec(rest)) {
+      const name = (tag[1] ?? tag[2])!;
+      rest = rest.slice(tag[0].length);
+      if (name === "effects") {
+        found.push({ name, text: rest });
+        isListOpen = rest.endsWith(",");
+        break;
+      }
+      found.push({ name });
+      if (tag[1] === undefined) break;
+    }
+  }
+  return found;
+};
+
+export const tagNamesIn = (comment: string): string[] => readTags(comment).map(({ name }) => name);
 
 const isTag = (name: string): name is Tag => (TAGS as readonly string[]).includes(name);
 
 /** This reads the text, because the parser of TypeScript can be set to skip these comments. */
-const tagsBefore = (node: ts.Node): { tag: Tag; comment: number }[] => {
+const tagsBefore = (node: ts.Node): WrittenTag[] => {
   const { text } = node.getSourceFile();
   const start = node.getFullStart();
   if (!text.slice(start, node.getStart()).includes("@")) return [];
@@ -52,8 +74,30 @@ const tagsBefore = (node: ts.Node): { tag: Tag; comment: number }[] => {
   const all = new Map([...trailing, ...(ts.getLeadingCommentRanges(text, start) ?? [])].map((range) => [range.pos, range]));
   return [...all.values()].flatMap(({ pos, end }) => {
     const comment = text.slice(pos, end);
-    return comment.startsWith("/**") ? tagNamesIn(comment.slice(3, -2)).filter(isTag).map((tag) => ({ tag, comment: pos })) : [];
+    if (!comment.startsWith("/**")) return [];
+    const tags = readTags(comment.slice(3, -2)).flatMap(({ name, text }): WrittenTag[] => (isTag(name) ? [{ tag: name, comment: pos, ...(text !== undefined && { list: parseList(text) }) }] : []));
+    const lists = tags.filter(({ list }) => list);
+    for (const other of lists.slice(1)) lists[0]!.list = { ...lists[0]!.list!, mistake: lists[0]!.list!.mistake ?? other.list!.mistake ?? "Put all effects after one `@effects`, with commas in between." };
+    return tags.filter((tag) => !tag.list || tag === lists[0]);
   });
+};
+
+interface WrittenTag {
+  tag: Tag;
+  comment: number;
+  list?: WrittenList;
+}
+
+const resolved = ({ tag, comment, list }: WrittenTag, parameters: () => readonly ts.ParameterDeclaration[]): Requirement & { comment: number } => ({
+  tag,
+  comment,
+  ...(list && { list: resolveList(list, parameters().map(({ name }) => (ts.isIdentifier(name) ? name.text : undefined))) }),
+});
+
+/** The parameters of a function or of what a callback gets, for the names in a list. */
+const parametersFor = (checker: ts.TypeChecker, node: ts.Node): readonly ts.ParameterDeclaration[] => {
+  if (ts.isFunctionLike(node)) return node.parameters.filter((parameter) => !isThis(parameter));
+  return [...new Map(parametersOf(checker, checker.getNonNullableType(passedTo(checker, node))).map(([parameter, index]) => [index, parameter])).values()];
 };
 
 /** The function that a tag before this node is about. */
@@ -90,7 +134,7 @@ export const taggedIn = (program: ts.Program, file: ts.SourceFile): Tagged[] => 
     const tags = isCallback || ts.isStatement(node) || ts.isClassElement(node) || ts.isObjectLiteralElement(node) || isFunctionLiteral(node) ? tagsBefore(node).filter(({ comment }) => !seen.has(comment)) : [];
     const checked = tags.length > 0 && !isCallback ? functionAt(checker, node) : undefined;
     if (isCallback || checked) {
-      for (const tag of tags) found.push({ ...tag, before: node, ...(checked && { checked }) });
+      for (const tag of tags) found.push({ ...resolved(tag, () => parametersFor(checker, checked ?? node)), before: node, ...(checked && { checked }) });
       for (const { comment } of tags) seen.add(comment);
     }
     ts.forEachChild(node, visit);
@@ -100,9 +144,14 @@ export const taggedIn = (program: ts.Program, file: ts.SourceFile): Tagged[] => 
 };
 
 const mayTakeFunction = (checker: ts.TypeChecker, parameter: ts.ParameterDeclaration): boolean => {
-  const type = checker.getTypeAtLocation(parameter);
-  const passed = parameter.dotDotDotToken ? (checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type) : type;
+  const passed = passedTo(checker, parameter);
   return (passed.flags & ts.TypeFlags.Any) !== 0 || isFunctionType(checker, checker.getApparentType(passed));
+};
+
+/** The type of a value. For `...fs: Run[]`, it is that of each of them. */
+const passedTo = (checker: ts.TypeChecker, node: ts.Node): ts.Type => {
+  const type = checker.getTypeAtLocation(node);
+  return ts.isParameter(node) && node.dotDotDotToken ? (checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type) : type;
 };
 
 const files = new WeakMap<ts.SourceFile, boolean>();
@@ -128,17 +177,21 @@ const usesTags = (program: ts.Program): boolean => {
   return isFound;
 };
 
-const parameterTags = (parameter: ts.ParameterDeclaration): readonly Tag[] => (hasTags(parameter.getSourceFile()) ? tagsBefore(parameter).map(({ tag }) => tag) : []);
+const parameterTags = (checker: ts.TypeChecker, parameter: ts.ParameterDeclaration): readonly Requirement[] =>
+  hasTags(parameter.getSourceFile()) ? tagsBefore(parameter).map((tag) => withoutComment(resolved(tag, () => parametersFor(checker, parameter)))) : [];
 
-/** Whether each caller has to show this about what it passes. The rule does not look at the calls inside of a package. */
-export const isTagged = (context: Context, parameter: ts.ParameterDeclaration, tag: Tag): boolean => {
+const withoutComment = ({ tag, list }: Requirement): Requirement => ({ tag, ...(list && { list }) });
+
+/** The tags on a parameter, if each caller has to show them about what it passes. The rule does not look at the calls inside of a package. */
+export const tagsOf = (context: Context, parameter: ts.ParameterDeclaration): readonly Requirement[] => {
   const file = parameter.getSourceFile();
+  if (!hasTags(file)) return [];
   const isOwn = context.program.getSourceFile(file.fileName) === file && !file.fileName.includes("/node_modules/");
-  if (!isOwn || isChanged(context, parameter)) return false;
-  const tags = parameterTags(parameter);
-  // The others together are the same as `@pure`.
-  return tags.includes(tag) || tags.includes("pure") || (tag === "pure" && TAGS.every((other) => other === "pure" || tags.includes(other)));
+  return isOwn && !isChanged(context, parameter) ? parameterTags(context.contextOf(file).checker, parameter) : [];
 };
+
+/** Whether what is passed for a parameter does what a tag asks for. With `isCalled`, that is the tag of a function that calls it. */
+export const isTagged = (context: Context, parameter: ts.ParameterDeclaration, required: Requirement, isCalled = false): boolean => covers(tagsOf(context, parameter), required, isCalled);
 
 export const tagsRequiredBy = ({ program, checker }: Context, call: Call): RequiredTag[] => {
   if (!usesTags(program)) return [];
@@ -147,16 +200,16 @@ export const tagsRequiredBy = ({ program, checker }: Context, call: Call): Requi
   const spread = args.findIndex(ts.isSpreadElement);
   const offset = ts.isTaggedTemplateExpression(call) ? 1 : 0;
   return parameters.flatMap((parameter, index) => {
-    const tags = parameterTags(parameter);
+    const tags = parameterTags(checker, parameter);
     if (tags.length === 0) return [];
     const position = index - offset;
     const isAfterSpread = spread >= 0 && spread <= position;
     const passed = isAfterSpread ? [args[spread]!] : parameter.dotDotDotToken ? args.slice(position) : args.slice(position, position + 1);
     return passed.flatMap((argument) =>
-      tags.flatMap((tag): RequiredTag[] => {
+      tags.flatMap((required): RequiredTag[] => {
         const isClear = !ts.isSpreadElement(argument);
         // `undefined` for a callback that can be left out.
-        return isClear && !(checker.getTypeAtLocation(argument).flags & ts.TypeFlags.Any) && !isFunctionType(checker, checker.getTypeAtLocation(argument)) ? [] : [{ tag, argument, isClear }];
+        return isClear && !(checker.getTypeAtLocation(argument).flags & ts.TypeFlags.Any) && !isFunctionType(checker, checker.getTypeAtLocation(argument)) ? [] : [{ ...required, argument, isClear }];
       }),
     );
   });
@@ -164,20 +217,20 @@ export const tagsRequiredBy = ({ program, checker }: Context, call: Call): Requi
 
 const isThis = ({ name }: ts.ParameterDeclaration): boolean => ts.isIdentifier(name) && name.text === "this";
 
-export const tagsLostAt = ({ program, checker }: Context, expression: ts.Expression): Tag[] => {
+export const tagsLostAt = ({ program, checker }: Context, expression: ts.Expression): Requirement[] => {
   if (!usesTags(program) || !isFunctionType(checker, checker.getTypeAtLocation(expression))) return [];
-  const tagged = parametersOf(checker, checker.getTypeAtLocation(expression)).filter(([parameter]) => parameterTags(parameter).length > 0);
+  const tagged = parametersOf(checker, checker.getTypeAtLocation(expression)).filter(([parameter]) => parameterTags(checker, parameter).length > 0);
   if (tagged.length === 0) return [];
   // `f.call(null, x)` does not call the declaration of `f`.
   const { parent } = expression;
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === expression && /^(call|apply|bind)$/.test(parent.name.text)) return tagged.flatMap(([parameter]) => parameterTags(parameter));
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === expression && /^(call|apply|bind)$/.test(parent.name.text)) return tagged.flatMap(([parameter]) => parameterTags(checker, parameter));
   const type = checker.getContextualType(expression);
   const expected = type && parametersOf(checker, checker.getNonNullableType(type));
   if (!expected || !isFunctionType(checker, checker.getNonNullableType(type))) return [];
   return tagged.flatMap(([parameter, index]) => {
-    const others = expected.filter(([, position]) => position === index).map(([other]) => parameterTags(other));
+    const others = expected.filter(([, position]) => position === index).map(([other]) => parameterTags(checker, other));
     // Without that parameter, nothing is passed for it.
-    return others.length === 0 ? [] : parameterTags(parameter).filter((tag) => !others.every((tags) => tags.includes(tag) || tags.includes("pure")));
+    return others.length === 0 ? [] : parameterTags(checker, parameter).filter((required) => !others.every((tags) => covers(tags, required)));
   });
 };
 
@@ -193,18 +246,28 @@ const parametersOf = (checker: ts.TypeChecker, type: ts.Type): [ts.ParameterDecl
  * calls. No caller of this function reports what that does. This is not about
  * `node` if it is `arrayOf(isText)`: outside of `arrayOf`, what was passed is known.
  */
-export const outerCallbackIn = (context: Context, declaration: ts.SignatureDeclaration, tag: Tag, node: ts.Node): ts.ParameterDeclaration | undefined => {
+export const outerCallbackIn = (context: Context, declaration: ts.SignatureDeclaration, required: Requirement, node: ts.Node): ts.ParameterDeclaration | undefined => {
   if (!bodyOf(declaration)) return undefined;
   const own = context.contextOf(declaration.getSourceFile());
   for (let outer = outerOf(declaration); outer; outer = outerOf(outer)) {
     if (!isWithin(node, outer)) continue;
-    const found = outer.parameters.find((parameter) => !isTagged(context, parameter, tag) && calls(own, declaration, keyOf(parameter, false)));
+    const found = outer.parameters.find((parameter) => !isTagged(context, parameter, required, true) && calls(own, declaration, keyOf(parameter, false)));
     if (found) return found;
   }
   return undefined;
 };
 
 const outerOf = (node: ts.Node): ts.SignatureDeclaration | undefined => ts.findAncestor(node.parent, ts.isFunctionLike);
+
+/** A function that is passed to this one, that this one calls, and that may do more according to its own tag. */
+export const callbackBeyond = (context: Context, declaration: ts.SignatureDeclaration, required: Requirement): ts.ParameterDeclaration | undefined => {
+  if (!bodyOf(declaration)) return undefined;
+  const own = context.contextOf(declaration.getSourceFile());
+  return declaration.parameters.find((parameter) => {
+    const tags = tagsOf(context, parameter).filter(({ list }) => list);
+    return tags.length > 0 && !isTagged(context, parameter, required, true) && (calls(own, declaration, keyOf(parameter, false)) || calls(own, declaration, keyOf(parameter, true)));
+  });
+};
 
 /** Whether a function gets anything that can be changed. */
 export const takesObjects = ({ checker }: Context, declaration: ts.SignatureDeclaration): boolean =>
@@ -215,9 +278,10 @@ export const takesObjects = ({ checker }: Context, declaration: ts.SignatureDecl
 /**
  * Finds a place where a function changes an object that was passed to it, itself
  * or through the functions that it calls. If it changes an object of which the
- * origin is not clear, that counts too, but is not certain.
+ * origin is not clear, that counts too, but is not certain. It may change what
+ * is `allowed`, and what is inside of that.
  */
-export const changeOfArgument = (context: Context, declaration: ts.SignatureDeclaration, reached: () => readonly ts.Node[]): { site: ts.Node; isCertain: boolean } | undefined => {
+export const changeOfArgument = (context: Context, declaration: ts.SignatureDeclaration, reached: () => readonly ts.Node[], allowed: readonly ts.ParameterDeclaration[] = [], mayChangeThis = false): { site: ts.Node; isCertain: boolean } | undefined => {
   if (!takesObjects(context, declaration)) return undefined;
   const all = new Set<ts.Node>([declaration, ...reached()]);
   let unclear: ts.Node | undefined;
@@ -228,7 +292,8 @@ export const changeOfArgument = (context: Context, declaration: ts.SignatureDecl
       if (change.kind === "object") {
         const { object, by } = change;
         if (by && !changes(own.contextOf(by.declaration.getSourceFile()), by.declaration, by.source)) continue;
-        const result = originOf(own, declaration, unit, object);
+        if (mayChangeThis && unit === declaration && isInsideThis(own, declaration, object)) continue;
+        const result = originOf(own, declaration, unit, object, allowed);
         if (result === "argument") return { site: object, isCertain: true };
         if (result === "unclear") unclear ??= object;
       } else if (change.kind === "callback") {
@@ -244,47 +309,53 @@ export const changeOfArgument = (context: Context, declaration: ts.SignatureDecl
 };
 
 /** Where an object comes from that `unit` changes while `declaration` runs. */
-const originOf = (context: Context, declaration: ts.SignatureDeclaration, unit: ts.SignatureDeclaration, object: ts.Expression): "argument" | "elsewhere" | "unclear" => {
+const originOf = (context: Context, declaration: ts.SignatureDeclaration, unit: ts.SignatureDeclaration, object: ts.Expression, allowed: readonly ts.ParameterDeclaration[]): "argument" | "elsewhere" | "unclear" => {
   const { checker } = context;
   const owners = ownersOf(context, unit, object);
   if (!owners) {
     if (isPrimitive(checker, object) || isMadeElsewhere(context, object)) return "elsewhere";
-    return isWithin(unit, declaration) && isPartOfParameter(context, declaration, object) ? "argument" : "unclear";
+    const parameter = isWithin(unit, declaration) ? parameterAround(context, declaration, object) : undefined;
+    if (!parameter) return "unclear";
+    // If the function puts something else in an argument, that is not a part of it.
+    return !allowed.includes(parameter) ? "argument" : keepsPart(context, declaration, object) ? "elsewhere" : "unclear";
   }
   let isUnclear = false;
   for (const source of owners) {
     const owner = ts.isParameter(source) ? (source.parent as ts.SignatureDeclaration) : (source as ts.SignatureDeclaration);
     // `this` is not an argument.
-    if (owner === declaration && source !== declaration) return "argument";
+    if (owner === declaration && source !== declaration) {
+      if (allowed.includes(source as ts.ParameterDeclaration)) continue;
+      return "argument";
+    }
     // The callers of `unit` are looked at too. What a function around `declaration` got is not an argument of this call.
     if (owner !== unit && !isWithin(declaration, owner)) isUnclear = true;
   }
   return isUnclear ? "unclear" : "elsewhere";
 };
 
-/** Whether this is something inside an argument: `item.tags`, or `item` in `for (const item of items)`. */
-const isPartOfParameter = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean => {
+/** The parameter that this is something inside of: `item.tags`, or `item` in `for (const item of items)`. */
+export const parameterAround = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): ts.ParameterDeclaration | undefined => {
   const { checker } = context;
   const seen = new Set<ts.Node>();
   let next: ts.Expression | undefined = object;
   while (next) {
     const root: ts.Expression = rootOf(next);
     const variable: ts.Declaration | undefined = ts.isIdentifier(root) ? symbolOf(checker, root)?.valueDeclaration : undefined;
-    if (!variable || seen.has(variable)) return false;
+    if (!variable || seen.has(variable)) return undefined;
     seen.add(variable);
     const definition = ts.findAncestor(variable, (node) => (ts.isParameter(node) || ts.isVariableDeclaration(node) ? true : ts.isBindingElement(node) || ts.isBindingName(node) ? hasDefault(node) && "quit" : "quit"));
-    if (!definition) return false;
+    if (!definition) return undefined;
     if (ts.isParameter(definition)) {
-      if (definition.initializer) return false;
-      if (definition.parent === declaration) return true;
+      if (definition.initializer) return undefined;
+      if (definition.parent === declaration) return definition;
       next = listOfCallback(context, definition);
     } else if (ts.isVariableDeclaration(definition)) {
-      if (!(ts.getCombinedNodeFlags(definition) & ts.NodeFlags.Const)) return false;
+      if (!(ts.getCombinedNodeFlags(definition) & ts.NodeFlags.Const)) return undefined;
       const loop = definition.parent.parent;
       next = ts.isForOfStatement(loop) ? loop.expression : definition.initializer;
     }
   }
-  return false;
+  return undefined;
 };
 
 const hasDefault = (node: ts.Node): boolean => ts.isBindingElement(node) && node.initializer !== undefined;
@@ -297,7 +368,29 @@ const keeping = new WeakMap<ts.SignatureDeclaration, boolean>();
  * `item.tags = shared; item.tags.push("b")`, or replaces an argument.
  */
 const keepsArguments = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  let result = keeping.get(declaration);
+  if (result === undefined) keeping.set(declaration, (result = !mayReplacePart(context, declaration)));
+  return result;
+};
+
+/** The same for one part. `this.items` stays the same list if something is added to it, or if `this.name` is replaced. */
+const keepsPart = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean => {
+  const names = namesOfPart(object);
+  return keepsArguments(context, declaration) || (names !== undefined && !mayReplacePart(context, declaration, names));
+};
+
+/** `["tags", "all"]` for `item.tags.all`, where `item` is a parameter or `this`. */
+const namesOfPart = (object: ts.Expression): string[] | undefined => {
+  const node = unwrap(object);
+  if (ts.isIdentifier(node) || node.kind === ts.SyntaxKind.ThisKeyword) return [];
+  const names = ts.isPropertyAccessExpression(node) ? namesOfPart(node.expression) : undefined;
+  return names && [...names, (node as ts.PropertyAccessExpression).name.text];
+};
+
+const mayReplacePart = (context: Context, declaration: ts.SignatureDeclaration, names?: readonly string[]): boolean => {
   const { checker } = context;
+  /** Such as `item.tags.push(tag)`, which leaves everything alone that has a name. */
+  const isAddedToList = (call: Call, { mutates }: Builtin): boolean => names !== undefined && !isIndirect(call) && mutates!.every((place) => place === "this");
   const isParameter = (name: ts.Identifier): boolean => {
     const variable = symbolOf(checker, name)?.valueDeclaration;
     return variable !== undefined && ts.findAncestor(variable, ts.isParameter) !== undefined;
@@ -310,27 +403,43 @@ const keepsArguments = (context: Context, declaration: ts.SignatureDeclaration):
       const own = context.contextOf(called.getSourceFile());
       if (bodyOf(called)) return [called, ...called.parameters].some((source) => changes(own, called, source));
       const builtin = builtinIn(context, call, called);
-      return builtin?.mutates !== undefined && argumentsOf(call).some((argument) => !isPrimitive(checker, argument) && !isCallbackAt(builtin, call, argument));
+      return builtin?.mutates !== undefined && !isAddedToList(call, builtin) && argumentsOf(call).some((argument) => !isPrimitive(checker, argument) && !isCallbackAt(builtin, call, argument));
     });
   const visit = (node: ts.Node): boolean => {
     const isStored = assignmentTargets(node).some((target) => {
       const place = unwrap(target);
       if (ts.isIdentifier(place)) return isParameter(place);
       if (ts.isDeleteExpression(node)) return false;
+      if (names && ts.isPropertyAccessExpression(place) && !names.includes(place.name.text)) return false;
       return !isPrimitive(checker, place) || (ts.isBinaryExpression(node) && !isPrimitive(checker, node.right));
     });
     if (isStored) return true;
     if ((ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) && mayStore(node)) return true;
     return ts.forEachChild(node, visit) ?? false;
   };
-  let result = keeping.get(declaration);
-  if (result === undefined) keeping.set(declaration, (result = !visit(declaration)));
-  return result;
+  return visit(declaration);
 };
 
 /** Whether an object that a function changes is inside one of its arguments. */
 export const isInsideArgument = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean =>
-  isPartOfParameter(context, declaration, object) && keepsArguments(context, declaration);
+  parameterAround(context, declaration, object) !== undefined && keepsPart(context, declaration, object);
+
+/** The same for `this`: `this.items` in a method, unless the method puts something in there. */
+export const isInsideThis = (context: Context, declaration: ts.SignatureDeclaration, object: ts.Expression): boolean => {
+  const root = rootOf(object);
+  return root.kind === ts.SyntaxKind.ThisKeyword && isThisOf(root, declaration) && !hasGetter(context, object) && keepsPart(context, declaration, object);
+};
+
+/** Whether something on the way is a function that could give any object. */
+const hasGetter = ({ checker }: Context, object: ts.Expression): boolean => {
+  const node = unwrap(object);
+  if (!isPropertyOrElement(node)) return false;
+  const { declarations = [] } = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression) ?? {};
+  return declarations.some(ts.isAccessor) || hasGetter({ checker } as Context, node.expression);
+};
+
+export const isThisOf = (node: ts.Node, declaration: ts.SignatureDeclaration): boolean =>
+  ts.findAncestor(node.parent, (ancestor) => ancestor === declaration || (ts.isFunctionLike(ancestor) && !ts.isArrowFunction(ancestor)) || ts.isClassLike(ancestor)) === declaration;
 
 /** Whether this is a variable that always holds the same object, which was created for it, or which the browser declares. */
 const isMadeElsewhere = (context: Context, object: ts.Expression): boolean => {

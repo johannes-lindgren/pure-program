@@ -1,7 +1,7 @@
 import type { PuritySettings, WrittenEffects } from "@pure-program/analysis";
 
 /** Not every version of React has all of these. */
-const PURE: WrittenEffects = { effects: [], throws: false, mutates: [], optional: true };
+const PURE: WrittenEffects = { effects: [], optional: true };
 
 /** Importing these changes things, but nothing that matters to an app. */
 const IMPORT = { effects: [] } as const;
@@ -13,7 +13,7 @@ const HOOK: WrittenEffects = { ...PURE, effects: ["react:hook"] };
 const LATER: WrittenEffects["params"] = { "*": { runs: "later" } };
 
 /** Rendering what these return runs the component that was passed, and nothing else. */
-const COMPONENT = { effects: [], throws: false, mutates: [], keeps: [0], keepsInside: [] } as const;
+const COMPONENT = { effects: [], keeps: [0], keepsInside: [] } as const;
 
 /** React can call these more than once, or skip them. If they return a function, that is only kept. */
 const PURE_CALLBACK = { runs: "now", allow: [], returns: { runs: "later" } } as const;

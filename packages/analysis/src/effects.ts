@@ -37,17 +37,32 @@ export interface Positions<Item> {
   readonly "*"?: Item;
 }
 
+/**
+ * Something that a function does. Most effects are only a name, which anyone can
+ * make up. Two are about an argument, or about `this`, because the checker has to
+ * follow where objects come from:
+ *
+ * - `mutates`: it changes the object. That is no effect for a caller that created it.
+ * - `escapes`: something keeps a reference to the object after the call, such as
+ *   a cache, another argument or a field of `this`. Who created the object can then
+ *   no longer change it without others noticing.
+ */
+export type DeclaredEffect = Effect | Mutates | Escapes;
+export interface Mutates {
+  mutates: Place;
+}
+export interface Escapes {
+  escapes: Place;
+}
+
 /** What a function does. In an entry that `pure-program generate` made, what is left out does not happen. */
 export interface FunctionEffects {
   /**
-   * What it does besides the things below. It does not include what functions that
-   * are passed to it do. An effect can have a name of its own, such as `react:hook`.
+   * Everything that it does besides returning a value: `["network", "throws", { mutates: 0 }]`.
+   * The list is complete, so what is not in it does not happen. It does not include
+   * what functions that are passed to it do.
    */
-  effects: readonly Effect[];
-  /** Whether it can throw an error, or return a promise that is rejected. */
-  throws?: boolean;
-  /** The arguments that it changes, or `"this"`. */
-  mutates?: readonly Place[];
+  effects: readonly DeclaredEffect[];
   /** What it does with functions that are passed to it, by position. `"*"` stands for all others. One that is not described runs now. */
   params?: Positions<ParameterEffects>;
   /** The arguments that it passes on to a function that is passed to it, which can call them. */
@@ -107,8 +122,6 @@ export interface ObjectEffects extends Partial<Omit<FunctionEffects, "reviewed">
 /** What importing a module does. */
 export interface ImportEffects {
   effects: readonly Effect[];
-  /** The same as for a function. */
-  throws?: boolean;
   /**
    * The names of functions with an effect, such as `toString` or a getter, that
    * JavaScript calls by itself. The import creates objects with these, and does
@@ -163,10 +176,10 @@ export interface MadeEffects extends EntryPoint, Origin {
 
 /**
  * What functions of JavaScript and the platform do, by name: `Math.random`,
- * `new Date`, `Array.prototype.push`. What an entry leaves out stays as it is by
- * default, and so does what its function calls and returns.
+ * `new Date`, `Array.prototype.push`. The list of an entry replaces the default
+ * one as a whole. What its function calls and returns stays as it is.
  */
-export type GlobalEffects = Readonly<Record<string, Pick<WrittenEffects, "effects" | "mutates" | "throws">>>;
+export type GlobalEffects = Readonly<Record<string, Pick<FunctionEffects, "effects">>>;
 
 /** Declarations by import path, without the globals. */
 export type Libraries = Readonly<Record<string, LibraryEffects | false>>;
@@ -187,7 +200,7 @@ export interface Effects {
   readonly globals?: GlobalEffects;
 }
 
-export const FORMAT = 6;
+export const FORMAT = 7;
 
 export const madeWith = (checker: string, { productionOnly, platform }: Target): MadeWith => ({ checker, format: FORMAT, productionOnly, platform });
 
@@ -215,9 +228,13 @@ const isPlaces = optional(listOf(isPlace));
 const isAnyPlaces = optional(listOf((value) => value === "*" || isPlace(value) === true));
 const lettersOf = (name: string): string => name.toLowerCase().replace(/[^a-z]/g, "");
 const isSimilar = (name: string, effect: string): boolean => distance(lettersOf(name), lettersOf(effect)) <= Math.floor(effect.length / 5);
-/** An effect can have any name, but `"unknow"` is a mistake, and throwing has a field of its own. */
+/** The effects that are about an argument. */
+const ABOUT_ARGUMENTS = ["mutates", "escapes"] as const;
+/** An effect can have any name, but `"unknow"` is a mistake, and so is `"mutates"` without telling what. */
+const isName: Check = (value) =>
+  typeof value === "string" && /^[^\s,()]+$/.test(value) && EFFECTS.every((effect) => effect === value || !isSimilar(value, effect)) && !ABOUT_ARGUMENTS.some((effect) => isSimilar(value, effect));
 const isEffect: Check = (value) =>
-  typeof value === "string" && /^\S+$/.test(value) && value !== "throws" && EFFECTS.every((effect) => effect === value || !isSimilar(value, effect));
+  isRecord(value) ? Object.keys(value).length === 1 && ABOUT_ARGUMENTS.some((effect) => Object.hasOwn(value, effect) && isPlace(value[effect]) === true) : isName(value);
 const isEffects = listOf(isEffect);
 
 /** A record of which the keys fit, and all values are right. */
@@ -259,8 +276,6 @@ const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
 
 const FIELDS: Record<keyof WrittenEffects, Check> = {
   effects: optional(isEffects),
-  throws: isFlag,
-  mutates: isPlaces,
   params: optional(positionsOf(isParameter)),
   passesOn: isPlaces,
   passesOnInside: isPlaces,
@@ -283,9 +298,9 @@ const OBJECT_FIELDS: Record<keyof ObjectEffects, Check> = {
 };
 
 /** Those that an entry in `globals` can have. */
-const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: optional(isEffects), throws: isFlag, mutates: isPlaces };
+const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: isEffects };
 
-const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: isEffects, throws: isFlag, hidden: optional(listOf(isText)), reviewed: optional(isText) };
+const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isName), hidden: optional(listOf(isText)), reviewed: optional(isText) };
 
 const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   package: optional(isText),
@@ -300,8 +315,32 @@ const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   functions: optional(isRecord),
 };
 
-/** Everything that an entry says of a function, with throwing as one of the effects. */
-export const effectsOfEntry = ({ effects, throws }: Pick<FunctionEffects, "effects" | "throws">): readonly Effect[] => (throws ? [...effects, "throws"] : effects);
+export const isAboutArgument = (effect: DeclaredEffect): effect is Mutates | Escapes => typeof effect === "object";
+
+/** The arguments that a function changes. */
+export const mutatedBy = ({ effects }: Pick<FunctionEffects, "effects">): readonly Place[] => effects.flatMap((effect) => (isAboutArgument(effect) && "mutates" in effect ? [effect.mutates] : []));
+
+/** The arguments that something keeps after the call. */
+export const escapingIn = ({ effects }: Pick<FunctionEffects, "effects">): readonly Place[] => effects.flatMap((effect) => (isAboutArgument(effect) && "escapes" in effect ? [effect.escapes] : []));
+
+/** Whether an effect says that something outside changes, so that an argument can be kept there. */
+const isOutside = (effect: DeclaredEffect): boolean => !isAboutArgument(effect) && effect !== "throws" && effect !== "readsMutable" && effect !== "readsReactive";
+
+/** Whether an argument that escapes can end up somewhere else than in the arguments that the function changes. */
+export const keepsOutside = (entry: Pick<FunctionEffects, "effects">): boolean => mutatedBy(entry).length === 0 || entry.effects.some(isOutside);
+
+/** The effects of an entry that are only a name. If it does not say where an argument is kept, that is a side effect. */
+export const effectsOfEntry = (entry: Pick<FunctionEffects, "effects">): readonly Effect[] => {
+  const names = entry.effects.filter((effect): effect is Effect => !isAboutArgument(effect));
+  return escapingIn(entry).length > 0 && keepsOutside(entry) && !names.some(isOutside) ? [...names, "sideEffect"] : names;
+};
+
+/** Puts lists of effects together, in a fixed order. */
+export const unite = (...lists: readonly (readonly DeclaredEffect[])[]): readonly DeclaredEffect[] => {
+  const orderOf = (effect: DeclaredEffect): string => (isAboutArgument(effect) ? ("mutates" in effect ? `1 ${effect.mutates}` : `2 ${effect.escapes}`) : `0 ${effect}`);
+  const all = new Map(lists.flat().map((effect) => [orderOf(effect), effect]));
+  return [...all].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, effect]) => effect);
+};
 
 /** Changes all functions that an entry is about, but not the entry itself. */
 export const mapFunctions = <T extends Partial<FunctionEffects>>(entry: T, change: (entry: FunctionValue) => FunctionEffects): T => {
@@ -322,12 +361,12 @@ export const mapFunctions = <T extends Partial<FunctionEffects>>(entry: T, chang
 const mapValues = <Item, T extends object>(all: T, change: (value: Item) => Item): T =>
   Object.fromEntries(Object.entries(all).map(([key, value]) => [key, change(value as Item)])) as T;
 
-/** The other way around, for an entry in which throwing is among the effects. */
+/** Leaves out what does not say anything. */
 export const toEntry = <T extends FunctionEffects | ImportEffects>({ effects, ...all }: T): T => {
   const { params, ...rest } = mapFunctions(all as Partial<FunctionEffects>, toEntry);
   // If a part of a function is unknown, it can call everything, so "none" would only be confusing.
   const isTelling = params && (Object.keys(params).some((key) => key !== "*") || !effects.includes("unknown"));
-  return { effects: effects.filter((effect) => effect !== "throws"), ...(effects.includes("throws") && { throws: true }), ...(isTelling && { params }), ...rest } as unknown as T;
+  return { effects, ...(isTelling && { params }), ...rest } as unknown as T;
 };
 
 /** What is known about calling a value. */
@@ -380,7 +419,7 @@ export const returnedOf = (parameter: ParameterEffects): ParameterEffects | unde
 /** An entry without gaps. */
 export interface Completed {
   entry: FunctionEffects;
-  /** What nothing is known about, such as `throws` or `returns.throws`. Because of that, `"unknown"` is among the effects. */
+  /** What nothing is known about, such as `effects` or `returns.effects`. Because of that, `"unknown"` is among the effects. */
   missing: readonly string[];
 }
 
@@ -407,15 +446,14 @@ const completeFunction = (written: Partial<FunctionEffects>, made: FunctionEffec
   // If a part of it is unknown, what it does not say can happen too.
   const known = made?.effects.includes("unknown") ? undefined : made;
   const all = { ...known, ...withoutGaps(written) };
-  const gaps = known || written.effects?.includes("unknown") ? [] : (["effects", "throws", "mutates"] as const).filter((field) => written[field] === undefined);
-  missing.push(...gaps.map((field) => [...path, field].join(".")));
-  const effects = written.effects ?? made?.effects ?? [];
+  const effects = written.effects ?? made?.effects ?? ["unknown"];
+  if (written.effects === undefined && !known) missing.push([...path, "effects"].join("."));
   const { returns } = written;
   const result = returns === undefined ? made?.returns : completeValue(returns, made?.returns, [...path, "returns"], missing);
   const params = completeAll(written.params, known?.params, (key) => (known && key !== "*" ? parameterAt(known, Number(key)) : known?.params?.["*"]), (parameter, other, key) => completeParameter(parameter, other, [...path, "params", key], missing));
   return {
     ...all,
-    effects: gaps.length > 0 && !effects.includes("unknown") ? [...effects, "unknown"] : effects,
+    effects,
     ...(params && { params }),
     ...(result !== undefined && { returns: result }),
   };
@@ -496,7 +534,7 @@ export const isInsideRun = ({ runs, inside }: ParameterEffects): IsRun =>
 /** The same for functions inside of the argument. */
 export const isInsideRunAt = (entry: FunctionEffects, index: number | undefined): IsRun => isRunIn(entry, index, isInsideRun);
 
-const hintFor = (mistake: string): string => (/(^|\.)effects$/.test(mistake) ? ". It is a list of names, which is empty for a function that only depends on what it gets. For one that can throw, add throws: true" : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
+const hintFor = (mistake: string): string => (/(^|\.)(throws|mutates|escapes)$/.test(mistake) ? '. It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]' : /(^|\.)effects$/.test(mistake) ? '. It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets' : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
 
 /** Checks a declaration, where `where` is what to call it in an error. */
 export const parseLibraryEffects = (value: unknown, where: string): LibraryEffects => {
@@ -532,7 +570,7 @@ export const parseGlobalEffects = (value: unknown, where: string): GlobalEffects
  * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
  * have `reviewed`.
  *
- *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { throws: false } } }) }
+ *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
  */
 export const withChanges = (library: LibraryEffects, { import: imported, functions = {} }: Pick<EntryPoint, "import" | "functions">): LibraryEffects => {
   const { hidden } = library.import ?? {};

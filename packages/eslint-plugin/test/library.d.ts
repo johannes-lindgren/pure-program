@@ -26,3 +26,12 @@ declare module "nested" {
   export function produce(state: Item, recipe: (draft: Item) => void): Item;
   export function each<T>(list: T[], use: (item: T) => void): void;
 }
+/** For arguments that a function keeps. */
+declare module "keeper" {
+  /** Keeps it outside. */
+  export function save(item: object): void;
+  export function saveAll(...items: object[]): void;
+  /** Keeps the second in the first. */
+  export function attach(target: object, item: object): void;
+  export class Store { items: object[]; add(item: object): void; }
+}

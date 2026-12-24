@@ -261,8 +261,9 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       if (path && hidden.length > 0 && !entryIn(library, path)) return `can run ${hidden.map((name) => `\`${name}\``).join(", ")} in \`${specifier}\`, which has an effect or is unknown`;
       const entry = path ? entryIn(library, path) : (library.import ?? UNKNOWN);
       if (!entry) return `is not among the functions of \`${specifier}\` in its effect file`;
-      if (!path && entry.effects.some((effect) => effect !== "unknown" && isAction(effect))) return `has side effects, according to the effect file of \`${specifier}\``;
-      return entry.effects.includes("unknown") ? `is marked as unknown in the effect file of \`${specifier}\`` : undefined;
+      const effects = effectsOfEntry(entry);
+      if (!path && effects.some((effect) => effect !== "unknown" && isAction(effect))) return `has side effects, according to the effect file of \`${specifier}\``;
+      return effects.includes("unknown") ? `is marked as unknown in the effect file of \`${specifier}\`` : undefined;
     },
     isUnusable: (specifier, fromFile) => {
       const found = lookUp(specifier, fromFile);
