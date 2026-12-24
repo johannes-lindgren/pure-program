@@ -5,7 +5,7 @@ export default {
   package: "clsx",
   version: "2.1.1",
   checker: "0.0.0",
-  format: 6,
+  format: 7,
   productionOnly: true,
   platform: "browser",
   dependencies: {},

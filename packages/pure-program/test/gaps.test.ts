@@ -9,16 +9,16 @@ const repo = createRepo({
   "src/own.ts": `const cache = new Map<string, unknown>();
     export const list: number[] = [];
     export const quiet = (text: string): string => { console.log(text); return text; };
-    export const strict = (text: string): string => { console.log(text); if (!text) throw new Error("empty"); return text; };
-    export const extend = (list: string[]): void => { console.log(list); list.push("a"); };
+    export const strict = (text: string): string => { if (!text) throw new Error("empty"); return text; };
+    export const extend = (list: string[]): void => { list.push("a"); };
     export const memo = <T>(key: string, make: () => T): T => { if (!cache.has(key)) cache.set(key, make()); return cache.get(key) as T; };
     export const outer = (text: string): string => inner(text, 1);
     export const inner = (text: string, depth: number): string => (depth > 3 ? text : outer(text));`,
   ...library("gaps", "1.0.0", {
     "index.js": `
       export const log = (text) => { console.log(text); return text; };
-      export const parse = (text) => { console.log(text); if (!text) throw new Error("empty"); return text; };
-      export const fill = (list) => { console.log(list); list[0] = 1; };
+      export const parse = (text) => { if (!text) throw new Error("empty"); return text; };
+      export const fill = (list) => { list[0] = 1; };
       export const run = (f) => { console.log(1); return f(); };
       export const later = (f) => { console.log(1); return () => f(); };
       export const open = (f) => { console.log(1); f(() => { console.log(2); }, () => 1); };
@@ -56,6 +56,7 @@ const lint = async (body: string, functions: Record<string, WrittenEffects>, { k
 
 describe("from what was generated", () => {
   const PURE = { effects: [] } as const;
+  const NOTHING = {} as const;
   test.each<[code: string, functions: Record<string, WrittenEffects>]>([
     [`log(text);`, { log: PURE }],
     [`log(text);`, { "*": PURE }],
@@ -66,15 +67,17 @@ describe("from what was generated", () => {
     // Also deeper inside.
     [`open((first, second) => { first(); second(); });`, { open: { effects: [], params: { 0: { params: { 0: PURE } } } } }],
     [`make()();`, { make: { effects: [], returns: PURE } }],
-    [`parse(text);`, { parse: { effects: [], throws: false } }],
-    [`fill([]);`, { fill: PURE }],
+    [`fill([]);`, { fill: NOTHING }],
+    // A list is complete: what is not in it was left out on purpose.
+    [`parse(text);`, { parse: PURE }],
+    [`fill(own.list);`, { fill: PURE }],
   ])("accepts %s with %j", async (code, functions) => expect(await lint(code, functions)).toEqual([]), 60_000);
 
   test.each<[code: string, functions: Record<string, WrittenEffects>, message: string]>([
     [`log(text);`, {}, "`log`"],
-    [`log(text);`, { log: { throws: false, mutates: [] } }, "log"],
-    [`parse(text);`, { parse: PURE }, "throw"],
-    [`fill(own.list);`, { fill: PURE }, "changes `own.list`"],
+    [`log(text);`, { log: NOTHING }, "log"],
+    [`parse(text);`, { parse: NOTHING }, "throw"],
+    [`fill(own.list);`, { fill: NOTHING }, "changes `own.list`"],
     [`run(() => Math.random());`, { run: PURE }, "Math.random"],
     [`later(() => Math.random())();`, { later: PURE }, "Math.random"],
     [`open((first) => { first(); });`, { open: PURE }, "first"],
@@ -90,41 +93,35 @@ describe("from what was generated", () => {
     const repo = createRepo({ "package.json": { name: "app", dependencies: { gaps: "1.0.0" } }, "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", strict: true, types: [] }, include: ["src"] }, ...library("gaps", "1.0.0", { "index.js": `export const log = () => { console.log(1); };`, "index.d.ts": `export declare const log: () => void;` }) });
     repo.generate("gaps");
     repo.write({ "pure-program.config.ts": generated, "src/main.ts": `import { log } from "gaps"; log();` });
-    const settings = { effects: { gaps: { import: { effects: [] }, functions: { log: { effects: [] } } } } };
-    expect(await repo.lint("src/main.ts", settings)).toEqual([]);
+    const settings = { effects: { gaps: { import: { effects: [] }, functions: { log: {} } } } };
+    expect(await repo.lint("src/main.ts", settings)).toEqual([expect.stringContaining("`log`")]);
     repo.write(library("gaps", "1.1.0", { "index.js": `export const log = () => { throw 1; };`, "index.d.ts": `export declare const log: () => void;` }));
-    expect(await repo.lint("src/main.ts", settings)).toEqual([expect.stringContaining("that does not say `throws`, `mutates`: add that, or run `pure-program generate gaps`")]);
+    expect(await repo.lint("src/main.ts", settings)).toEqual([expect.stringContaining("that does not say `effects`: add that, or run `pure-program generate gaps`")]);
   }, 60_000);
 });
 
 describe("from the code of the project", () => {
   test("what the entry does not say", async () => {
-    expect(await lint(`own.quiet(text);`, { quiet: { effects: [] } }, { key: "src/own.ts" })).toEqual([]);
-    expect(await lint(`own.strict(text);`, { strict: { effects: [] } }, { key: "src/own.ts" })).toEqual([expect.stringContaining("throw")]);
-    expect(await lint(`own.extend(["a"]);`, { extend: { effects: [] } }, { key: "src/own.ts" })).toEqual([]);
+    expect(await lint(`own.quiet(text);`, { quiet: {} }, { key: "src/own.ts" })).toEqual([expect.stringContaining("own.quiet")]);
+    expect(await lint(`own.strict(text);`, { strict: {} }, { key: "src/own.ts" })).toEqual([expect.stringContaining("throw")]);
+    expect(await lint(`own.extend(["a"]);`, { extend: {} }, { key: "src/own.ts" })).toEqual([]);
     expect(await lint(`own.memo(text, () => 1);`, { memo: { effects: [] } }, { key: "src/own.ts" })).toEqual([]);
     expect(await lint(`own.memo(text, () => Math.random());`, { memo: { effects: [] } }, { key: "src/own.ts" })).toEqual([expect.stringContaining("Math.random")]);
   }, 60_000);
 
   test("not for functions that call each other, since what one does is not known before the other", async () => {
-    const lintOuter = (entry: WrittenEffects) => lint(`own.outer(text);`, { outer: { effects: [] }, inner: entry }, { key: "src/own.ts" });
-    expect(await lintOuter({ effects: [] })).toEqual([expect.stringContaining("does not say `throws`, `mutates`")]);
-    expect(await lintOuter({ effects: [], throws: false, mutates: [] })).toEqual([]);
+    const lintOuter = (entry: WrittenEffects) => lint(`own.outer(text);`, { outer: {}, inner: entry }, { key: "src/own.ts" });
+    expect(await lintOuter({})).toEqual([expect.stringContaining("does not say `effects`")]);
+    expect(await lintOuter({ effects: [] })).toEqual([]);
   }, 60_000);
 });
 
 describe("if nothing tells, a function could do anything", () => {
-  const FULL = { effects: [], throws: false, mutates: [] } as const;
+  const FULL = { effects: [] } as const;
   const inDark = (body: string, functions: Record<string, WrittenEffects>) => lint(body, functions, { key: "dark" });
 
-  test.each<[missing: string, entry: WrittenEffects]>([
-    ["`throws`, `mutates`", { effects: [] }],
-    ["`mutates`", { effects: [], throws: false }],
-    ["`throws`", { effects: [], mutates: [] }],
-    ["`effects`", { throws: false, mutates: [] }],
-    ["`effects`, `throws`, `mutates`", {}],
-  ])("without %s", async (missing, act) => {
-    expect(await inDark(`dark.act([]);`, { act })).toEqual([expect.stringContaining(`has an entry in \`effects\` of the config that does not say ${missing}: add that`)]);
+  test.each<[entry: WrittenEffects]>([[{}], [{ returns: "primitive" }], [{ params: { "*": { runs: "later" } } }]])("without a list of effects: %j", async (act) => {
+    expect(await inDark(`dark.act([]);`, { act })).toEqual([expect.stringContaining(`has an entry in \`effects\` of the config that does not say \`effects\`: add that`)]);
     expect(await inDark(`dark.act([]);`, { "*": act })).toHaveLength(1);
   }, 60_000);
 
@@ -143,11 +140,11 @@ describe("if nothing tells, a function could do anything", () => {
     [`dark.run(() => { const again = () => again; return again; });`, { run: FULL }, true],
     // What it passes to a callback.
     [`dark.open((first) => { first(); });`, { open: FULL }, false],
-    [`dark.open((first) => { first(); });`, { open: { ...FULL, params: { 0: { params: { 0: { effects: [] } } } } } }, false],
+    [`dark.open((first) => { first(); });`, { open: { ...FULL, params: { 0: { params: { 0: { params: {} } } } } } }, false],
     [`dark.open((first) => { first(); });`, { open: { ...FULL, params: { 0: { params: { 0: FULL } } } } }, true],
     // What it returns.
     [`dark.make()();`, { make: FULL }, false],
-    [`dark.make()();`, { make: { ...FULL, returns: { effects: [] } } }, false],
+    [`dark.make()();`, { make: { ...FULL, returns: { new: true } } }, false],
     [`dark.make()();`, { make: { ...FULL, returns: { params: {} } } }, false],
     [`dark.make()();`, { make: { ...FULL, returns: FULL } }, true],
     // Without `keeps`, what it returns can call what it got.
@@ -159,31 +156,31 @@ describe("if nothing tells, a function could do anything", () => {
     expect(problems.length === 0, problems.join("\n")).toBe(isAccepted);
   }, 60_000);
 
-  test.each([
-    ["@noThrow", { effects: [], mutates: [] }],
-    ["@noMutation", { effects: [], throws: false }],
-    ["@noEffect", { throws: false, mutates: [] }],
-  ])("for %s", async (tag, act) => {
+  test.each<[tag: string, effect: DeclaredEffect]>([
+    ["@noThrow", "throws"],
+    ["@noMutation", { mutates: 0 }],
+    ["@noEffect", "log"],
+  ])("for %s", async (tag, effect) => {
     const lintTagged = async (code: string, entry: WrittenEffects) => {
       repo.write({ "src/main.ts": `import { act } from "dark"; ${code}` });
       return repo.lint("src/main.ts", { effects: { dark: { import: { effects: [] }, functions: { act: entry } } } }, ".", { "pure-program/require-pure": "error" });
     };
     for (const code of [`/** ${tag} */ export const f = (list: number[]) => { act(list); };`, `const use = (/** ${tag} */ f: (list: number[]) => void) => { f([]); }; use(act);`]) {
-      expect(await lintTagged(code, act)).toHaveLength(1);
+      expect(await lintTagged(code, {})).toHaveLength(1);
       expect(await lintTagged(code, FULL)).toEqual([]);
-      expect(await lintTagged(code, { ...FULL, throws: tag === "@noThrow", mutates: tag === "@noMutation" ? [0] : [], effects: tag === "@noEffect" ? ["log"] : [] })).toHaveLength(1);
+      expect(await lintTagged(code, { effects: [effect] })).toHaveLength(1);
     }
   }, 60_000);
 
   test("in a file that was made", async () => {
     const old = repo.read("effects/gaps.ts");
     const change = (entry: string) => repo.write({ "effects/gaps.ts": old.replace(/^ {4}log: .*$/m, `    log: ${entry},`) });
-    change(`{ effects: [], reviewed: "*" }`);
-    expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("does not say `throws`, `mutates`")]);
+    change(`{ reviewed: "*" }`);
+    expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("does not say `effects`")]);
     // What is found is written next to it.
     repo.run(["generate", "gaps"]);
-    expect(repo.read("effects/gaps.ts")).toMatch(/log: \{ effects: \[\], reviewed: "\*", generated: \{ effects: \["log"\]/);
-    expect(await lint(`log(text);`, {})).toEqual([]);
+    expect(repo.read("effects/gaps.ts")).toMatch(/log: \{ reviewed: "\*", generated: \{ effects: \["log"\]/);
+    expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("`log`")]);
     repo.write({ "effects/gaps.ts": old });
   }, 60_000);
 });

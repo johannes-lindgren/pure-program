@@ -13,7 +13,7 @@ const createBox = () =>
   });
 
 /** A complete description of a function without effects. */
-const NONE = "effects: [], throws: false, mutates: []";
+const NONE = "effects: []";
 
 const repo = createBox();
 
@@ -27,17 +27,17 @@ const box = (functions: string): string => `module "box" ⊨ { import: { effects
 describe("a file", () => {
   test.each<[string, string, string | undefined]>([
     [`load({});`, `load(id) ⊨ { ${NONE} }`, undefined],
-    [`load({});`, `load(id) ⊨ { effects: ["network"], throws: false, mutates: [] }`, "load"],
-    [`load({});`, `load(id) ⊨ { effects: [], throws: false, mutates: [0] }`, undefined],
-    [`load(globalThis);`, `load(id) ⊨ { effects: [], throws: false, mutates: [0] }`, "load"],
+    [`load({});`, `load(id) ⊨ { effects: ["network"] }`, "load"],
+    [`load({});`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, undefined],
+    [`load(globalThis);`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, "load"],
     // What is not described stays unknown.
     [`load({});`, `each() ⊨ { ${NONE} }`, "load"],
-    [`load({});`, `load(id) ⊨ { effects: [] }`, "load"],
+    [`load({});`, `load(id) => new`, "load"],
     [`each(log);`, `each(visit ⊨ { runs: "later" }) ⊨ { ${NONE} }`, undefined],
     [`each(log);`, `each(visit ⊨ { runs: "now" }) ⊨ { ${NONE} }`, "console.log"],
     [`each(log);`, `each(visit) ⊨ { ${NONE} }`, "console.log"],
     [`withLock((release) => release());`, `withLock(run: (release: () ⊨ { ${NONE} }) ⊨ { runs: "now" }) ⊨ { ${NONE} }`, undefined],
-    [`withLock((release) => release());`, `withLock(run: (release: () ⊨ { effects: ["lock"], throws: false, mutates: [] }) ⊨ { runs: "now" }) ⊨ { ${NONE} }`, "lock"],
+    [`withLock((release) => release());`, `withLock(run: (release: () ⊨ { effects: ["lock"] }) ⊨ { runs: "now" }) ⊨ { ${NONE} }`, "lock"],
     [`withLock((release) => release());`, `withLock(run: (release) ⊨ { runs: "now" }) ⊨ { ${NONE} }`, "release"],
   ])("for %s with %s", async (code, functions, expected) => {
     repo.write({ "box.d.pts": box(functions) });
@@ -67,7 +67,7 @@ describe("a file", () => {
 });
 
 test("of a list, the last one counts", async () => {
-  repo.write({ "good.d.pts": box(`load() ⊨ { ${NONE} }`), "bad.d.pts": box(`load() ⊨ { effects: ["network"], throws: false, mutates: [] }`), "none.d.pts": `module "box" ⊨ false` });
+  repo.write({ "good.d.pts": box(`load() ⊨ { ${NONE} }`), "bad.d.pts": box(`load() ⊨ { effects: ["network"] }`), "none.d.pts": `module "box" ⊨ false` });
   expect(await problems(`load({});`, ["bad.d.pts", "good.d.pts"])).toEqual([]);
   expect(await problems(`load({});`, ["good.d.pts", "bad.d.pts"])).not.toEqual([]);
   expect(await problems(`load({});`, ["good.d.pts", "none.d.pts"])).not.toEqual([]);
@@ -88,7 +88,7 @@ test("a library cannot vouch for itself with a file that nobody named", async ()
 
 test("the config names a file from its own folder, and a change to it is noticed", async () => {
   const repo = createBox();
-  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { effects: "./declared/box.d.pts" };`, "declared/box.d.pts": box(`load() ⊨ { effects: ["network"], throws: false, mutates: [] }`) });
+  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { effects: "./declared/box.d.pts" };`, "declared/box.d.pts": box(`load() ⊨ { effects: ["network"] }`) });
   expect(await repo.lint("src/main.ts")).not.toEqual([]);
   repo.write({ "declared/box.d.pts": box(`load() ⊨ { ${NONE} }`) });
   expect(await repo.lint("src/main.ts")).toEqual([]);

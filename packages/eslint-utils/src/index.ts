@@ -10,12 +10,15 @@ import {
   isInSetup,
   isNamed,
   isVueFile,
+  labelOf,
+  mistakeIn,
   namesIn,
   readSettings,
   taggedIn,
   tagNamesIn,
   TAGS,
   type Call,
+  type DeclaredEffect,
   type Effect,
   type Explanation,
   type FunctionList,
@@ -24,13 +27,14 @@ import {
   type NamedEffect,
   type Purity,
   type PuritySettings,
+  type Requirement,
   type Tag,
 } from "@pure-program/analysis";
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 
-export { distance, EFFECTS, isNamed, tagNamesIn, TAGS };
-export type { Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
+export { distance, EFFECTS, isNamed, labelOf, tagNamesIn, TAGS };
+export type { DeclaredEffect, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
 
 /** Answers questions about purity. A node is a function, or refers to one. */
 export interface PurityServices {
@@ -87,14 +91,17 @@ export interface PurityServices {
    * its type, which is `Dispatch`.
    */
   refersTo(node: TSESTree.Node, functions: FunctionList): boolean;
-  /** Why a function is not what a tag such as `@noThrow` says. Undefined if it is. */
-  tagProblem(node: TSESTree.Node, tag: Tag): { reason: string; isCertain: boolean } | undefined;
-  /** The tags in this file that are at a place where they mean something, with where their comment starts. */
-  tags(): { tag: Tag; comment: number; checked?: TSESTree.Node }[];
+  /** Why a function is not what a tag such as `@noThrow` says. Undefined if it is. For `@effects`, that includes its list. */
+  tagProblem(node: TSESTree.Node, required: Requirement): { reason: string; isCertain: boolean } | undefined;
+  /**
+   * The tags in this file that are at a place where they mean something, with
+   * where their comment starts, and what is wrong with the list of `@effects`.
+   */
+  tags(): (Requirement & { comment: number; checked?: TSESTree.Node; mistake?: string })[];
   /** The arguments of a call that must be functions with a tag. */
-  tagsRequiredBy(call: CallNode): { tag: Tag; argument: TSESTree.Node; isClear: boolean }[];
+  tagsRequiredBy(call: CallNode): (Requirement & { argument: TSESTree.Node; isClear: boolean })[];
   /** The tags on parameters of a function that its callers cannot see, because of the type that is expected here. */
-  tagsLostAt(node: TSESTree.Node): Tag[];
+  tagsLostAt(node: TSESTree.Node): Requirement[];
 }
 
 export type CallNode = TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.TaggedTemplateExpression;
@@ -139,6 +146,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
   const services = ESLintUtils.getParserServices(context);
   const settings = readSettings(context.settings, context.cwd);
   const analysis = analyze(services.program, settings);
+  const namedEffects = namesIn(settings);
   const hasRestricted = hasAllow(settings);
   const hasRestrictedInside = hasAllowInside(settings);
 
@@ -188,7 +196,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     effectsOf,
     effectsBesides: (node, allowed) =>
       inOrder(effectsOf(node).filter((effect) => !allowed.includes(effect))).map((effect) => ({ effect, reason: reason(node, effect) ?? NOT_CHECKED })),
-    namedEffects: namesIn(settings),
+    namedEffects,
     reason,
     explain,
     importReason: (statement) => {
@@ -219,23 +227,28 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       const expression = expressionFor(node);
       return expression !== undefined && analysis.refersTo(expression, functions);
     },
-    tagProblem: (node, tag) => {
+    tagProblem: (node, required) => {
       const functionNode = functionNodeFor(node);
-      const explanation = functionNode && analysis.explainTag(functionNode, tag);
+      const explanation = functionNode && analysis.explainTag(functionNode, required);
       return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
     },
     tags: () => {
       const program = services.esTreeNodeToTSNodeMap.get(context.sourceCode.ast);
-      return taggedIn(services.program, program).map(({ tag, comment, before, checked }) => ({
+      return taggedIn(services.program, program).map(({ tag, list, comment, before, checked }) => {
+        const mistake = list && mistakeIn(list, namedEffects);
+        return {
         tag,
+        ...(list && { list }),
+        ...(mistake !== undefined && { mistake }),
         comment: comment + offsetOf(before),
         ...(checked && { checked: services.tsNodeToESTreeNodeMap.get(checked) }),
-      }));
+        };
+      });
     },
     tagsRequiredBy: (call) =>
       analysis
         .tagsRequiredBy(services.esTreeNodeToTSNodeMap.get(call) as Call)
-        .map(({ tag, argument, isClear }) => ({ tag, argument: services.tsNodeToESTreeNodeMap.get(argument), isClear })),
+        .map(({ argument, ...required }) => ({ ...required, argument: services.tsNodeToESTreeNodeMap.get(argument) })),
     tagsLostAt: (node) => {
       const expression = expressionFor(node);
       return expression ? analysis.tagsLostAt(expression) : [];

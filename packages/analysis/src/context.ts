@@ -5,7 +5,7 @@ import ts from "typescript";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./effect-files.js";
 import { createDescriber } from "./describe-library.js";
-import { complete, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
+import { complete, effectsOfEntry, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
 import { targetOf } from "./resolve.js";
 import { valueInCode } from "./callees.js";
@@ -293,7 +293,8 @@ const lookUpEffects = (
 };
 
 /** What is wrong with an entry of a person, in words that go after "which". */
-const problemIn = ({ entry: { effects }, installed, missing = [], toGenerate }: Written<FunctionEffects | ImportEffects>): string | undefined => {
+const problemIn = ({ entry, installed, missing = [], toGenerate }: Written<FunctionEffects | ImportEffects>): string | undefined => {
+  const effects = effectsOfEntry(entry);
   if (installed !== undefined) return `was reviewed for another version than ${installed}: check its entry in \`effects\` of the config`;
   if (missing.length > 0) return `has an entry in \`effects\` of the config that does not say ${missing.map((field) => `\`${field}\``).join(", ")}: add that${toGenerate === undefined ? "" : `, or run \`pure-program generate ${toGenerate}\``}`;
   if (effects.some((effect) => effect !== "unknown" && isAction(effect))) return "has side effects, according to `effects` in the config";

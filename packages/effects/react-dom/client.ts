@@ -5,17 +5,17 @@ export default {
   package: "react-dom",
   version: "19.3.1",
   checker: "0.0.0",
-  format: 6,
+  format: 7,
   productionOnly: true,
   platform: "browser",
   dependencies: {
     react: "19.3.1",
     scheduler: "0.28.0",
   },
-  import: { effects: ["dom", "log", "random", "readsMutable", "sideEffect", "time", "unknown"], throws: true },
+  import: { effects: ["dom", "log", "random", "readsMutable", "sideEffect", "throws", "time", "unknown"] },
   commonJs: true,
   functions: {
-    createRoot: { effects: ["readsMutable", "sideEffect", "unknown"], throws: true, params: { 0: { runs: "now" }, "*": { runs: "later" } }, mutates: [0], passesOn: [0], passesOnInside: [0], returns: "new" },
-    hydrateRoot: { effects: ["readsMutable", "sideEffect", "time", "timer", "unknown"], throws: true, params: { 0: { runs: "now" }, "*": { runs: "later" } }, mutates: [0, 1], passesOn: [0], passesOnInside: [0], returns: "new" },
+    createRoot: { effects: ["readsMutable", "sideEffect", "throws", "unknown", { mutates: 0 }, { escapes: 0 }, { escapes: 1 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
+    hydrateRoot: { effects: ["readsMutable", "sideEffect", "throws", "time", "timer", "unknown", { mutates: 0 }, { mutates: 1 }, { escapes: 0 }, { escapes: 1 }, { escapes: 2 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
   },
 } satisfies LibraryEffects;
