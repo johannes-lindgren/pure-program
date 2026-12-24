@@ -6,10 +6,11 @@
  * written in `arrayOf`, and that function keeps `isText`. So calling `isTexts`
  * can run both.
  */
+import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
-import type { FunctionEffects, ResultEffects } from "./effects.js";
+import { allowedAt, isInsideRunAt, isRunAt, type FunctionEffects, type ResultEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
 import { callInPlace, isDeferred, isExports, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
@@ -53,8 +54,8 @@ export type Target =
       /** What the parameters of the functions around it stand for, as far as known. */
       env?: Environment;
     }
-  /** The settings say that it is pure, or that it only changes what is passed at these places. */
-  | { kind: "trusted"; changes?: readonly Place[] }
+  /** The settings say that it is pure, or that it only changes what is passed at these places. The entry there tells when it calls what it gets. */
+  | { kind: "trusted"; changes?: readonly Place[]; entry?: FunctionEffects }
   /** It gives the global object, and does nothing else. */
   | { kind: "pure" }
   /**
@@ -190,11 +191,12 @@ export const passedBy = (context: Context, call: Call, callee: Value): Passed[] 
     const isAnyCalled = (isInside: boolean): boolean =>
       targets.some((target) => {
         if (target.kind === "trusted" || target.kind === "pure") {
-          return isInside ? isObjectOfFunctions(context.checker, argument) : isAssumedCalled(context, call, target, argument);
+          if (!isInside) return isAssumedCalled(context, call, target, argument);
+          return isObjectOfFunctions(context.checker, argument) && (target.kind === "pure" || !target.entry || isInsideRun(context, call, target.entry, argument));
         }
         const described = target.kind === "function" ? effectsIn(target.declaration) : undefined;
         if (described && isPassedAt(call, described, argument, isInside ? described.passesOnInside : described.passesOn) && isKnownFunction(isInside) && isReceived()) return true;
-        if (target.kind === "function" && isInside && isCalledInside(call, target.declaration, argument)) return true;
+        if (target.kind === "function" && isInside && isCalledInside(context, call, target.declaration, argument)) return true;
         if (target.kind !== "function" || !bodyOf(target.declaration)) return !isInside && isAssumedCalled(context, call, target, argument);
         const { declaration } = target;
         if (isOnlyInArguments(target, call, index) && isKnownFunction(isInside) && isReceived()) return true;
@@ -207,7 +209,7 @@ export const passedBy = (context: Context, call: Call, callee: Value): Passed[] 
     const methods = targets.flatMap((target): PassedMethod[] => {
       if (target.kind !== "function") return [];
       const { declaration } = target;
-      if (!bodyOf(declaration)) return isCalledInside(call, declaration, argument) ? methodsInside(context, argument, "any") : [];
+      if (!bodyOf(declaration)) return isCalledInside(context, call, declaration, argument) ? methodsInside(context, argument, "any") : [];
       const parameters = target.isBound ? [...declaration.parameters] : parametersFor(declaration, call, index);
       const calledContext = context.contextOf(declaration.getSourceFile());
       if (parameters.some((parameter) => passesOn(calledContext, declaration, parameter, true)) && isReceived()) return methodsInside(context, argument, "any");
@@ -321,15 +323,49 @@ const contentsOfType = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Typ
 const callsWhatItGets = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
   if (!bodyOf(declaration)) {
     const described = effectsIn(declaration);
-    return !described || [described.calls, described.callsInside, described.passesOn, described.passesOnInside].some((places) => places?.length);
+    return !described || isRunAt(described, undefined) !== false || isInsideRunAt(described, undefined) !== false || [described.passesOn, described.passesOnInside].some((places) => places?.length);
   }
   return declaration.parameters.some((parameter) => [false, true].some((isInside) => calls(context, declaration, keyOf(parameter, isInside)) || passesOn(context, declaration, parameter, isInside)));
 };
 
 /** Whether an effect file says that a function calls what is inside this argument. */
-const isCalledInside = (call: Call, declaration: ts.SignatureDeclaration, argument: ts.Expression): boolean => {
+const isCalledInside = (context: Context, call: Call, declaration: ts.SignatureDeclaration, argument: ts.Expression): boolean => {
   const described = effectsIn(declaration);
-  return described?.callsInside !== undefined && isPassedAt(call, described, argument, described.callsInside);
+  return described !== undefined && isInsideRun(context, call, described, argument);
+};
+
+/** The position of the parameter that gets an argument. Undefined if that is not clear. */
+const positionOf = (call: Call, argument: ts.Expression): number | undefined => {
+  const args = argumentsOf(call);
+  const index = args.indexOf(argument);
+  if (isIndirect(call) || args.slice(0, index + 1).some(ts.isSpreadElement)) return undefined;
+  // A tag gets the text first.
+  return ts.isTaggedTemplateExpression(call) ? index + 1 : index;
+};
+
+const isRunBy = (context: Context, call: Call, entry: FunctionEffects, argument: ts.Expression): boolean => {
+  const isRun = isRunAt(entry, positionOf(call, argument));
+  return isRun === "maybe" ? mayBeCallback(context.checker, argument) : isRun;
+};
+
+const isInsideRun = (context: Context, call: Call, entry: FunctionEffects, argument: ts.Expression): boolean => {
+  const isRun = isInsideRunAt(entry, positionOf(call, argument));
+  return isRun === "maybe" ? isObjectOfFunctions(context.checker, argument) : isRun;
+};
+
+/** The arguments of a call that may only have some effects, according to the settings. */
+export const restrictedIn = (context: Context, call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[] }[] => {
+  const written = [context.findWritten(call.expression), context.findWrittenByType(call.expression)];
+  const evaluated = calleeOf(context, call).targets.map((target) => (target.kind === "trusted" ? target.entry : target.kind === "function" ? effectsIn(target.declaration) : undefined));
+  const entries = new Set([...written, ...evaluated].filter((entry) => entry !== undefined));
+  return argumentsOf(call).flatMap((argument) => {
+    const index = positionOf(call, argument);
+    if (index === undefined) return [];
+    return [...entries].flatMap((entry) => {
+      const allow = allowedAt(entry, index);
+      return allow ? [{ argument, allow }] : [];
+    });
+  });
 };
 
 /** Whether an argument is passed at one of these places. If that is not clear, it is. */
@@ -342,9 +378,10 @@ const isPassedAt = (call: Call, described: { rest?: number }, argument: ts.Expre
 
 /** For a function that cannot be read. */
 const isAssumedCalled = (context: Context, call: Call, target: Target, argument: ts.Expression): boolean => {
+  if (target.kind === "trusted" && target.entry && !isRunBy(context, call, target.entry, argument)) return false;
   const builtin = target.kind === "function" ? builtinIn(context, call, target.declaration) : undefined;
   // If a part of it is unknown, it can call more than the file says. That matters if the settings say what it does otherwise.
-  if (builtin?.described && !builtin.described.effects.includes("unknown")) return isPassedAt(call, builtin.described, argument, builtin.described.calls);
+  if (builtin?.described && !builtin.described.effects.includes("unknown")) return isRunBy(context, call, builtin.described, argument);
   // `push` keeps a function that it gets, but does not call it.
   if (builtin && !(builtin.effects.length > 0 || isCallbackAt(builtin, call, argument))) return false;
   if (mayBeCallback(context.checker, argument)) return true;
@@ -2217,7 +2254,7 @@ const evaluateResult = (context: Context, call: ts.CallExpression, env?: Environ
   ]);
 
   const results = callee.targets.map((target): Value => {
-    if (target.kind === "trusted" && !target.changes) return { targets: [target], captured: keepsAll };
+    if (target.kind === "trusted" && !target.changes) return { targets: [{ kind: "trusted" }], captured: keepsAll };
     const needs = new Set<ts.ParameterDeclaration>();
     // Data has no other methods than those, except for symbols, so then this is never reached.
     const isOtherMethod = target.kind === "parameter" && target.isInside && target.name !== undefined && !DATA_METHODS.has(target.name) && !/^(constructor|__\w+|prototype)$/.test(target.name);
@@ -2630,7 +2667,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
           if (target.kind === "parameter") for (const key of passedOnKeysFrom(argument, [...values, ...inside])) called.add(key);
           if (isAssumedCalled(context, call, target, argument)) addCalled(values);
           if (target.kind !== "function") continue;
-          if (isCalledInside(call, target.declaration, argument)) addCalled(inside);
+          if (isCalledInside(context, call, target.declaration, argument)) addCalled(inside);
           const described = effectsIn(target.declaration);
           if (!described) continue;
           // The callers of this function cannot see what else is passed here.
@@ -2868,20 +2905,15 @@ const writtenValue = (context: Context, expression: ts.Expression): Value | unde
   const file = expression.getSourceFile();
   if (ts.isPropertyAccessExpression(node) && isRewritten(context, file, node.name.text)) return UNRESOLVED;
 
-  const { mutates, calls, callsInside, passesOn, passesOnInside } = entry;
-  // Without these, it is not known what the function calls, so everything that is passed to it has to be pure.
-  const isCallKnown = [calls, callsInside, passesOn, passesOnInside].some((places) => places !== undefined);
-  const values: Value[] = [
-    ...(isCallKnown ? [] : [{ targets: [{ kind: "trusted" as const, ...(mutates?.length && { changes: mutates }) }], captured: [] }]),
-    ...(isTrustedEntry(entry) ? [] : [valueOf(declarationFor(entry, file))]),
-  ];
+  const { mutates } = entry;
+  const value: Value = isTrustedEntry(entry) ? { targets: [{ kind: "trusted", entry, ...(mutates?.length && { changes: mutates }) }], captured: [] } : valueOf(declarationFor(entry, file));
   const method = ts.isPropertyAccessExpression(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
   const overrides = method && ts.isMethodDeclaration(method) ? overridesFrom(context, method, classDeclarationOf(context, (node as ts.PropertyAccessExpression).expression)) : [];
-  return merge(...values, ...overrides.map(valueOf));
+  return merge(value, ...overrides.map(valueOf));
 };
 
-/** Whether an entry says no more than that a function is pure, or what it changes. */
-export const isTrustedEntry = ({ effects, mutates: _, reviewed: __, ...others }: FunctionEffects): boolean => effects.length === 0 && Object.values(others).every((value) => value === undefined);
+/** Whether an entry says no more than that a function is pure, what it changes, and when it calls what it gets. */
+export const isTrustedEntry = ({ effects, throws, mutates: _, callbacks: __, reviewed: ___, ...others }: FunctionEffects): boolean => effects.length === 0 && !throws && Object.values(others).every((value) => value === undefined);
 
 /** Replaces a declaration without source by the JavaScript of the package. */
 const fromLibrary = (context: Context, expression: ts.Expression): Value => {

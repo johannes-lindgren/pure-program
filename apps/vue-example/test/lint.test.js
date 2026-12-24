@@ -29,7 +29,7 @@ test("reports each mistake, and nothing else", async () => {
 });
 
 test("accepts styles in components with a setting", async () => {
-  const problems = await lint({ settings: { "pure-program": { effects: { "*.css": "pure" } } } });
+  const problems = await lint({ settings: { "pure-program": { effects: { "*.css": { import: { effects: [] } } } } } });
   assert.deepEqual(problems.filter((problem) => problem.includes(importing)), [
     ...page,
     `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,

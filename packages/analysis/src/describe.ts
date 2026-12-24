@@ -1,8 +1,9 @@
 import { relative } from "node:path";
-import type { Effect } from "@pure-program/core";
+import { isKnown, isNamed, type Effect, type KnownEffect } from "@pure-program/core";
+import { DEFAULT_NAMES } from "./builtins.js";
 import type { Explanation } from "./typescript-host.js";
 
-const ACTIONS: Record<Effect, (code: string) => string> = {
+const ACTIONS: Record<KnownEffect, (code: string) => string> = {
   sideEffect: (code) => `assigns to \`${code}\``,
   unknown: (code) => `uses a function that cannot be traced: \`${code}\``,
   readsReactive: (code) => `reads \`${code}\`, a reactive value`,
@@ -11,7 +12,7 @@ const ACTIONS: Record<Effect, (code: string) => string> = {
 };
 
 /** For the last function that is called, if its code is not known. */
-const CAN: Partial<Record<Effect, string>> = {
+const CAN: Partial<Record<KnownEffect, string>> = {
   throws: "can throw",
   readsReactive: "reads a reactive value",
   readsMutable: "reads something that can change",
@@ -20,6 +21,15 @@ const CAN: Partial<Record<Effect, string>> = {
 const IMPORTS: Partial<typeof ACTIONS> = {
   sideEffect: (code) => `imports the styles in \`${code}\``,
   unknown: (code) => `imports \`${code}\`, which cannot be traced`,
+};
+
+const isDefault = (effect: Effect): boolean => Object.values<string>(DEFAULT_NAMES).includes(effect);
+
+const abilityOf = (effect: Effect): string | undefined => (isKnown(effect) ? CAN[effect] : `has the effect \`${effect}\``);
+
+const actionOf = (effect: Effect, code: string, isImport = false): string => {
+  if (!isKnown(effect)) return `${isImport ? "imports" : "calls"} \`${code}\`, which ${abilityOf(effect)}`;
+  return (isImport ? IMPORTS : ACTIONS)[effect]?.(code) ?? "";
 };
 
 const listed = (steps: readonly string[]): string => steps.map((step) => `\`${step}\``).join(" → ");
@@ -34,9 +44,10 @@ export const describe = ({ effect, imports = [], calls, cause, problem, location
     parts.push(problem);
   } else if (cause?.isOutOfTime) parts.push("takes longer to check than the time limit allows");
   else if (cause?.isChange && cause.effect === "sideEffect") parts.push(`changes \`${cause.code}\``);
-  else if (cause) parts.push((cause.isImport ? IMPORTS : ACTIONS)[cause.effect]?.(cause.code) ?? "");
+  else if (cause) parts.push(actionOf(cause.effect, cause.code, cause.isImport));
   // What a standard function does is only clear from its name if it is a side effect.
-  else if (parts.length > 0 && CAN[effect]) parts.push(CAN[effect]);
+  // The same goes for one with a name, unless that is from the settings.
+  else if ((parts.length > 0 && !isDefault(effect)) || (parts.length === 0 && isNamed(effect))) parts.push(...[abilityOf(effect)].filter((part) => part !== undefined));
   // The required function is itself one from the lists in the core.
   if (parts.length === 0) return "is not known to be free of side effects";
 

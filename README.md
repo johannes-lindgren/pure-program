@@ -49,20 +49,87 @@ The rule `require-pure` checks the tags. It also reports a tag that is misspelle
 
 ### Functions of others
 
-For functions that you cannot give a tag, the rule `pure-arguments` takes a list of functions, by package, with the positions of the arguments that must be pure. The first argument is 0. This is the configuration for React:
+A function of a library cannot get a tag, so the config says what it does with the functions that are passed to it. This is what the config for React has for `useMemo` and `useCallback`:
 
-```js
-"pure-program/pure-arguments": ["error", {
+```ts
+effects: {
   react: {
-    useMemo: [0],
-    useReducer: [0, 2],
-    useState: [0],
-    Dispatch: [0], // State setters: `setCount((count) => count + 1)`
+    functions: {
+      useMemo: { effects: ["react:hook"], callbacks: { 0: { runs: "now", allow: [] } } },
+      useCallback: { effects: ["react:hook"], callbacks: { "*": { runs: "later" } }, result: { effects: [], keeps: [0] } },
+    },
   },
-}],
+},
 ```
 
-A state setter is not exported by React, so it is listed by the name of its type. Arguments that are not functions are ignored.
+`callbacks` goes by the position of the argument. The first one is 0, and `"*"` stands for all others.
+
+| Field | Meaning |
+| --- | --- |
+| `runs: "now"` | The function can run during the call, so the call does what it does. This is also so for a callback that is not described |
+| `runs: "later"` | It can only run after the call, if at all. So `useEffect(() => { document.title = "a"; })` has no side effect by itself |
+| `inside` | The same for functions inside an object or list that is passed, if that is different |
+| `allow` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything |
+
+The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions are ignored.
+
+A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only `allow` counts: what the function does stays unknown, because any function could be given that type.
+
+### Allowing some effects
+
+The rule `allowed-effects` also takes functions of your own, with the effects that those may have:
+
+```js
+"pure-program/allowed-effects": ["error",
+  { selector: "FunctionDeclaration[id.name=/^load/]", allow: ["network", "throws"] },
+  { selector: "Property[key.name='reducer'] > :function", allow: [], message: "Reducers run more than once." },
+],
+```
+
+- `selector` is a [selector of ESLint](https://eslint.org/docs/latest/extend/selectors), which has to pick functions. One that picks nothing is not noticed.
+- `allow` has everything that these functions may do, also through other functions. All else is an error, and so is a name that no function has. [These are the names](#effects).
+- `message` is what the error says after the reason. Without it, it lists what is allowed.
+
+### Effects
+
+| Effect | The function, or anything it calls |
+| --- | --- |
+| `sideEffect` | changes something outside, or does something else without a name of its own |
+| `unknown` | does something that cannot be traced |
+| `readsReactive` | reads a [reactive value](#rules-about-effects) |
+| `readsMutable` | reads another value from outside that [changes](#values-that-change) |
+| `throws` | can [throw an error](#errors), or give a promise that is rejected |
+
+These have a name of their own by default:
+
+| Effect | Functions |
+| --- | --- |
+| `random` | `Math.random` |
+| `time` | `Date.now`, `new Date()`, `performance.now` |
+| `log` | `console.log` and the other methods of `console` |
+| `network` | `fetch` |
+| `storage` | `getItem`, `setItem`, `removeItem` and `clear` of `localStorage` and `sessionStorage` |
+| `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and what clears them |
+| `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
+
+This is only about calling these functions. `document.title = "a"` is a `sideEffect`, and `window.innerWidth` is `readsMutable`. Functions of the browser that the checker does not know are `unknown`.
+
+You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. An entry there replaces the default for that one function, and the others stay as they are:
+
+```ts
+effects: {
+  ...effects,
+  globals: {
+    "Math.random": { effects: ["math:random"] },
+    "console.debug": { effects: [] }, // This is allowed everywhere
+    fetch: { effects: ["api"], throws: true },
+  },
+},
+```
+
+If a function changes its arguments or can throw by default, its entry has to say so again. To ignore that on purpose, write `mutates: []` or `throws: false`.
+
+An effect belongs to where a function is declared, not to its name. If you write your own `fetch` or `useState`, the checker looks at what yours does. For `@pure` and for `pure-modules`, every named effect is an error, so giving something a name never makes it pass.
 
 ### React
 
@@ -77,7 +144,7 @@ export default [
 ];
 ```
 
-This turns on `pure-arguments` as above. A pure function cannot change what it did not create, so this also finds changes to state in those functions:
+This turns on `allowed-effects`, for two things. The first is what is passed to `useMemo`, `useReducer`, `useState` and state setters, which has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
 
 ```ts
 useMemo(() => todos.sort(), [todos]); // Error: changes `todos`
@@ -87,16 +154,31 @@ setTodos((old) => { old.push(todo); return old; }); // Error: changes `old`
 
 Event handlers and effects may be impure, so `todos.push(todo)` is not reported there.
 
-There is one more rule, which is optional: with `"pure-program/pure-components": "error"`, rendering a component may use hooks, but it may not have side effects, throw an error, or read a ref or another value that can change. A component is a function with a capital letter that contains JSX or calls a hook. Functions that cannot be traced are reported too, unless you set the option `{ reportUnknown: false }`.
+The second is what components and hooks do while they render. They may use other hooks, but they may not have other effects, throw an error, or read a ref or another value that can change. Functions that cannot be traced are reported too.
 
-What this rule knows about React is in [`packages/presets`](packages/presets/src/react.ts), as ordinary settings. The checker itself makes no exception for any library, so without `configs.react`, React is checked like every other package. Add your own for other libraries:
+Components and hooks go by their name, as in React's own plugin: a function whose name starts with a capital letter, or with `use` and then a capital letter. What it returns does not matter. So other functions with such a name are checked too. For example, turn the rule off for the files with route handlers of Next.js, which have to be called `GET` and `POST`:
+
+```js
+{ files: ["src/app/**/route.ts"], rules: { "pure-program/allowed-effects": "off" } },
+```
+
+To allow more, change the options that `configs.react` has:
+
+```js
+const [level, components] = purity.configs.react.rules["pure-program/allowed-effects"];
+
+{ rules: { "pure-program/allowed-effects": [level, { ...components, allow: [...components.allow, "log"] }] } },
+```
+
+What the rule knows about React is in [`packages/presets`](packages/presets/src/react.ts), as ordinary settings. The checker itself makes no exception for any library, so without `configs.react`, React is checked like every other package. Add your own for other libraries:
 
 ```js
 {
   settings: {
     "pure-program": {
-      // Functions that call their callbacks later, so not during the render.
-      later: { "my-library": ["onIdle"] },
+      effects: {
+        "my-library": { functions: { onIdle: { effects: ["react:hook"], callbacks: { 0: { runs: "later" } } } } },
+      },
       // Types of objects that can change at any time, such as refs.
       mutable: { "my-library": ["Box"] },
     },
@@ -147,7 +229,7 @@ What an import leads to:
 Add what you want to accept anyway to [`effects`](#what-you-take-on-trust), as written in the import. `*` stands for any text:
 
 ```ts
-effects: { "*.css": "pure", "some-library": { import: "pure" } },
+effects: { "*.css": { import: { effects: [] } }, "some-library": { import: { effects: [] } } },
 ```
 
 `configs.react` and `configs.vue` have React and Vue this way. Without type information, code outside `<script setup>` in an imported `.vue` file is only accepted if it is a plain definition, such as `export default { ... }`.
@@ -282,7 +364,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `pure-arguments`, `pure-components` and `pure-modules` |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `allowed-effects` and `pure-modules` |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
@@ -296,7 +378,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 ## How it works
 
 1. A rule asks whether a function is pure.
-2. If the map has no answer, the analyzer asks its *host* for facts about the function: which functions it calls and [what else it does](#rules-about-effects).
+2. If the map has no answer, the analyzer asks its *host* for facts about the function: which functions it calls and [what else it does](#effects).
 3. It does the same for each function that is called, then combines the answers and stores the result.
 
 The analyzer never sees code or types, only numbers for functions and plain data about them. This is the `Host` and `Analyzer` interface in [`packages/core/src/index.ts`](packages/core/src/index.ts), and it allows both sides to be replaced:
@@ -306,47 +388,31 @@ The analyzer never sees code or types, only numbers for functions and plain data
 
 ## Performance
 
-The app `apps/stress-test` generates React apps and lints them with and without pure-program. The times below are the median of three runs, on 4 cores of an Intel Xeon at 2.30 GHz with 16 GB, with Node.js 22. Runs of the same setup differed by up to 25%, so read them as rough figures.
+The app `apps/stress-test` generates React apps and lints them with and without pure-program. The times below are from one run each, on 4 cores of an Intel Xeon at 2.80 GHz with 16 GB, with Node.js 22. Runs of the same setup differ by up to 25%, so read them as rough figures.
 
 "Untyped" and "typed" are the configs `recommended` and `recommendedTypeChecked` of typescript-eslint:
 
-| Files | Lines | Untyped | Typed | Typed + `configs.react` | Typed + `configs.react`, `pure-components` and `pure-modules` |
+| Files | Lines | Untyped | Typed | Typed + `configs.react` | Typed + `configs.react` and `pure-modules` |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 250 | 22,152 | 2.4 s | 10.0 s | 11.7 s | 12.7 s |
-| 1,000 | 88,512 | 7.0 s | 33.4 s | 39.0 s | 48.0 s |
-| 2,000 | 176,992 | | 71.0 s | 83.7 s | |
+| 250 | 22,152 | 3.4 s | 11.5 s | 19.4 s | 21.3 s |
+| 1,000 | 88,512 | 9.0 s | 42.9 s | 72.8 s | 66.3 s |
+| 2,000 | 176,992 | | 88.1 s | 137.0 s | |
 
-These times are from an older version. In the current one, on 1,000 files, a whole lint takes about 35 to 39 s with "typed", and about 58 to 67 s with all rules in the last column. Memory use is about 2.0 and 2.2 to 2.6 GB.
+For 1,000 files, memory use is about 2.0 GB with "typed", and 2.2 GB with pure-program.
 
-TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the same app, when the types that typescript-eslint asks for are already loaded:
+TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It is the median of three runs:
 
 | Rules | Seconds |
 | --- | ---: |
-| All of `recommendedTypeChecked` | 7.6 |
-| All of pure-program | 18.6 |
-| `pure-program/pure-arguments` | 1.6 |
-| `pure-program/require-pure` | 0.4 |
-| `pure-program/pure-components` | 15.4 |
-| `pure-program/pure-modules` | 1.2 |
+| All of `recommendedTypeChecked` | 9.3 |
+| All of pure-program | 24.6 |
+| `pure-program/allowed-effects` | 21.8 |
+| `pure-program/pure-modules` | 1.9 |
+| `pure-program/require-pure` | 0.9 |
 
 The app has no tags. How long `require-pure` takes with many of them was not measured.
 
-So loading types is not what makes pure-program slower than typescript-eslint. In a profile from before the last speedup, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
-
-The time per rule, in seconds, for the app with 1,000 files:
-
-| Rule | Alone | Together with `recommendedTypeChecked` |
-| --- | ---: | ---: |
-| `pure-program/pure-arguments` | 17.1 | 1.9–3.2 |
-| `pure-program/require-pure` | 16.0 | 4.7–5.1 |
-| `pure-program/pure-components` | 20.1 | 12.8–13.3 |
-| `pure-program/pure-modules` | 1.0 | 0.9 |
-| `@typescript-eslint/no-misused-promises` | 17.6 | 7.0–8.7 |
-| `@typescript-eslint/no-unsafe-assignment` | 13.7 | 4.0–4.3 |
-| `@typescript-eslint/no-unsafe-argument` | 11.9 | 0.4–0.5 |
-| `@typescript-eslint/no-floating-promises` | 1.8 | 0.4 |
-
-These are from the older version too. A rule that runs alone pays for finding the types, and rules that run together share that. The second column has two values where it mattered whether the rules of pure-program ran last or first.
+So loading types is not what makes pure-program slower than typescript-eslint. In a profile of an older version, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
 
 Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
 
@@ -423,7 +489,7 @@ import { defineConfig, react } from "pure-program";
 
 export default defineConfig({
   extends: [react],
-  effects: { ...effects, "chroma-js": "pure" },
+  effects: { ...effects, "*.css": { import: { effects: [] } } },
 });
 ```
 
@@ -460,31 +526,44 @@ For those, write in `effects` what you know, in the same format as the files. Th
 ```ts
 effects: {
   ...effects,
-  // Importing it, and everything in it.
-  "chroma-js": "pure",
   // Only importing it.
-  "some-library": { import: "pure" },
+  "some-library": { import: { effects: [] } },
+  // Importing it, and everything in it.
+  "chroma-js": { import: { effects: [] }, functions: { "*": { effects: [] } } },
   // Functions by name. A method has the name of its class, and a class stands for its constructor.
-  dayjs: { import: "pure", functions: { default: "pure", "Dayjs.add": "pure" } },
+  dayjs: { import: { effects: [] }, functions: { default: { effects: [] }, "Dayjs.add": { effects: [] } } },
 },
 ```
 
+An entry is always an object with `effects`, a list of [names](#effects) that is empty for a pure function. It can have more:
+
+| Field | Meaning |
+| --- | --- |
+| `throws: true` | It can throw an error. This is not one of the names in `effects` |
+| `mutates: [0]` | It changes the argument at this position, or `"this"` for the object that a method is called on |
+| `callbacks` | [What it does with functions](#functions-of-others) that are passed to it |
+| `result` | For a function that returns a function, the entry for that one. With `keeps: [0]`, that one can call what was passed at position 0 |
+| `reviewed` | The version that you looked at |
+
+These also mean something in `effects`:
+
 | Notation | Meaning |
 | --- | --- |
-| `"pure"` for a library | The import and all functions are pure |
-| `"pure"` for `import` or a function | Short for `{ effects: [] }` |
-| `functions: "pure"`, or `"*": "pure"` | All functions, or all others |
+| `"*"` instead of the name of a function | All others |
 | `"*.css"`, `"react-dom/*"` | Every import that fits |
 | `false` for a library | Takes back what came before, such as from `extends` |
+| `globals` | [Functions of JavaScript and the browser](#effects), and not a library |
 
-An import path is exactly what you import, so `react/jsx-runtime` is another one than `react`. A function with the same name somewhere else is not accepted. What you write is taken at its word, but functions that are passed are still checked: `sortBy(items, log)` is impure if `log` is. An entry can also have `reviewed`, with the version that you looked at.
+A field that is misspelled is an error, so it cannot make a function pure by accident.
+
+An import path is exactly what you import, so `react/jsx-runtime` is another one than `react`. A function with the same name somewhere else is not accepted. What you write is taken at its word, but functions that are passed are still checked: `sortBy(items, log)` is impure if `log` is.
 
 This replaces the whole entry of a library. To change some functions and keep the others, use `withChanges`:
 
 ```ts
 import { defineConfig, withChanges } from "pure-program";
 
-effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: "pure" } }) },
+effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
 ```
 
 Some functions change what is passed to them, and do nothing else. Give the positions of the arguments that they change, or `"this"` for the object that a method is called on:
@@ -498,7 +577,7 @@ Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`
 For a function of your own, use the path of its file, from the folder of the config. It is an error if that file does not exist. One use is a function that remembers results, which is impure to the checker because it writes to its cache:
 
 ```ts
-"src/memo.ts": { functions: { memo: "pure" } },
+"src/memo.ts": { functions: { memo: { effects: [] } } },
 ```
 
 This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure.
@@ -525,7 +604,7 @@ This is for [production](#development-and-production). With `productionOnly: fal
 
 **Hidden functions.** A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required. With `maxDependencyDepth`, there is no effect file to list it in, so the import itself is an error.
 
-If you accept what a package does, give it `import: "pure"` in [`effects`](#what-you-take-on-trust).
+If you accept what a package does, give it `import: { effects: [] }` in [`effects`](#what-you-take-on-trust).
 
 ### Time limit
 
@@ -537,7 +616,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": "pure" }` |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects) |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
 | `maxDependencyDepth` | `0` | How deep ESLint analyzes [packages without an effect file](#pure-programconfigts). At 0, they are unknown |
@@ -545,7 +624,6 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `reactive.types` | `{}` | [Types of reactive values](#rules-about-effects), such as refs: `{ vue: ["Ref"] }` |
 | `reactive.functions` | `{}` | Functions that read a reactive value and do nothing else |
 | `mutable` | `{}` | [Types of objects that can change at any time](#react): `{ react: ["RefObject"] }` |
-| `later` | `{}` | [Functions that call their callbacks later](#react), so that those do not count: `{ react: ["useEffect"] }` |
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
 
@@ -556,8 +634,7 @@ The rules have options of their own, in the config of ESLint:
 | Rule | Option | Default | What it does |
 | --- | --- | --- | --- |
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
-| `pure-arguments` | A list by package and function | `{}` | [Which arguments must be pure](#functions-of-others): `{ react: { useMemo: [0] } }` |
-| `pure-components` | `reportUnknown` | `true` | Whether to report [components](#react) that call something that cannot be traced |
+| `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `allow`](#functions-of-others) |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
 
 The command `pure-program generate` needs to know what to describe:
@@ -596,28 +673,22 @@ This is an ordinary ESLint rule with one more argument, which has:
 | --- | --- |
 | `purityOf(node)` | `"pure"`, `"impure"` or `"unknown"`, for a function or a reference to one |
 | `purityOfCall(node)` | The same for a call, including the functions that are passed to it |
-| `effectsOf(node)` | Everything that a function does, see [below](#rules-about-effects) |
+| `effectsOf(node)` | Everything that a function does, see [Effects](#effects) |
+| `effectsBesides(node, allowed)` | The effects that are not in this list, each with its reason |
+| `namedEffects` | The names that effects have by default or in the settings, such as `react:hook` |
+| `restrictedIn(call)` | The functions that a call passes to where only some effects are [allowed](#functions-of-others) |
 | `reason(node, effect?)` | Why a function is not pure, or has this effect, as text for a message. Undefined if it is pure, or does not have it |
 | `explain(node, effect?)` | The same as data |
 | `importReason(statement)` | Why a statement at the top level of a module is not pure, as text for a message |
 | `isFunction(node)` | Whether an expression is a function |
-| `refersTo(node, functions)` | Whether an expression is one of these functions, listed as under `later` in the settings |
-| `reactName(node)` | The name of a function, if it is a React component or hook |
+| `refersTo(node, functions)` | Whether an expression is one of these functions, by package: `{ react: ["useMemo"] }` |
 | `tagProblem(node, tag)` | Why a function is not what a [tag](#tags) says. Undefined if it is |
 
 In an existing rule, `getPurityServices(context)` returns the same object. See [`packages/example-rules`](packages/example-rules/src) for four complete rules.
 
 ### Rules about effects
 
-A rule can also allow some effects and forbid others. These are the effects:
-
-| Effect | The function, or anything it calls |
-| --- | --- |
-| `sideEffect` | changes something outside, or does something else that is listed as an effect |
-| `unknown` | does something that cannot be traced |
-| `readsReactive` | reads a reactive value |
-| `readsMutable` | reads another value from outside that [changes](#values-that-change) |
-| `throws` | can throw an error, or give a promise that is rejected |
+If `allowed-effects` is not enough, a rule of your own can allow some [effects](#effects) and report the others with `effectsBesides`. That is better than a list of effects to forbid, because the settings can add new names.
 
 The example rule [`pure-computed`](packages/example-rules/src/pure-computed.ts) uses this for Vue. A computed property may read reactive values, but nothing else that changes, because Vue would not update it:
 

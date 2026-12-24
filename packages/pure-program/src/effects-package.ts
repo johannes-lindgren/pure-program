@@ -1,7 +1,7 @@
 /** Reads and writes the package that has a file for each library, and an index with all of them. */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { entryOf, isMade, loadConfig, parseLibraryEffects, writeLines, type MadeEffects } from "@pure-program/analysis";
+import { isMade, loadConfig, parseLibraryEffects, writeLines, type MadeEffects } from "@pure-program/analysis";
 import ts from "typescript";
 import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, setImports, VERSION, type Print } from "./workspace.js";
 
@@ -39,16 +39,13 @@ export const readFile = (out: string, specifier: string): MadeEffects | undefine
 
 export const writeFile = (out: string, specifier: string, library: MadeEffects): void => {
   const fileName = fileOf(out, specifier);
-  const functions = Object.fromEntries(Object.entries(library.functions).map(([name, entry]) => [name, isPlainlyPure(entryOf(entry)) ? "pure" : entry]));
-  const code = writeLines({ ...library, ...(isPlainlyPure(entryOf(library.import)) && { import: "pure" }), functions }, { keyOf, end: "," });
+  const code = writeLines(library, { keyOf, end: "," });
   mkdirSync(dirname(fileName), { recursive: true });
   writeFileSync(fileName, `${MARK}. An entry that you change needs \`reviewed\`, or it is written over.\nimport type { LibraryEffects } from "pure-program";\n\nexport default ${code} satisfies LibraryEffects;\n`);
 };
 
-const isPlainlyPure = (entry: object): boolean => Object.entries(entry).every(([key, value]) => value === undefined || (key === "effects" && (value as unknown[]).length === 0));
-
 const isName = (key: string): boolean => /^[a-z_$][\w$]*$/i.test(key);
-const keyOf = (key: string): string => (isName(key) && key !== "__proto__" ? key : JSON.stringify(key));
+const keyOf = (key: string): string => ((isName(key) && key !== "__proto__") || /^(?:0|[1-9]\d*)$/.test(key) ? key : JSON.stringify(key));
 
 const writeIndex = (out: string): void => {
   const specifiers = describedIn(out);

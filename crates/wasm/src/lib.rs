@@ -47,7 +47,7 @@ impl WasmAnalyzer {
 
     pub fn explain(&mut self, function: u32, effect: JsValue) -> Result<Vec<u32>, JsValue> {
         let effect = serde_wasm_bindgen::from_value(effect)?;
-        let path = self.0.explain(FunctionId(function), effect)?;
+        let path = self.0.explain(FunctionId(function), &effect)?;
         Ok(path.into_iter().map(|FunctionId(id)| id).collect())
     }
 

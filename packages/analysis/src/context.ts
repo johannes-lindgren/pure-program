@@ -1,6 +1,6 @@
 /** Finds things in a TypeScript program, and in the JavaScript of the packages it uses. */
 import { dirname } from "node:path";
-import type { Effect } from "@pure-program/core";
+import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./effect-files.js";
@@ -27,6 +27,8 @@ export interface Context {
    * class. It counts even if the code is there, unless the version is another one.
    */
   findWritten(expression: ts.Expression): FunctionEffects | undefined;
+  /** The same by the name of the type of a function, for one that is not exported, such as `Dispatch` for the state setters of React. */
+  findWrittenByType(expression: ts.Expression): FunctionEffects | undefined;
   /** The same for a function that is imported under this name. */
   findWrittenFor(specifier: string, name: string, fromFile: string): FunctionEffects | undefined;
   /** What the effect file of a package says about a function, or the constructor of a class. */
@@ -132,7 +134,7 @@ const lookUpEffects = (
   libraries: LibrarySources,
   effectFiles: EffectFiles,
   settings: Settings,
-): Pick<Context, "findEffects" | "findWritten" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
+): Pick<Context, "findEffects" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
   const checker = checkerOf(program);
 
   const isFromLibrary = (specifier: ts.StringLiteral): boolean => {
@@ -215,6 +217,15 @@ const lookUpEffects = (
 
   return {
     findWritten: (expression) => writtenFor(expression)?.entry,
+    findWrittenByType: (expression) => {
+      const { aliasSymbol } = checker.getTypeAtLocation(expression);
+      const place = aliasSymbol && placeOf(checker, aliasSymbol);
+      if (!place) return undefined;
+      const { fileName } = expression.getSourceFile();
+      // `React.Dispatch` can be listed as `Dispatch`.
+      const names = new Set(place.names.flatMap((name) => [name, name.split(".").at(-1)!]));
+      return effectFiles.writtenAt(place, [...names], fileName, (specifier) => exportsOf(specifier, fileName).some((exported) => withoutAlias(exported) === aliasSymbol))?.entry;
+    },
     findWrittenFor: (specifier, name, fromFile) => effectFiles.writtenFor({ specifier, fromFile, path: [name] }, [name])?.entry,
     findWrittenImport: (specifier, module) => effectFiles.writtenForImport(specifier.text, specifier.getSourceFile().fileName, module?.fileName)?.entry,
     findEffects: (expression) => {
@@ -247,7 +258,7 @@ const lookUpEffects = (
 /** What is wrong with an entry of a person, in words that go after "which". */
 const problemIn = ({ entry: { effects }, installed }: Written<FunctionEffects | ImportEffects>): string | undefined => {
   if (installed !== undefined) return `was reviewed for another version than ${installed}: check its entry in \`effects\` of the config`;
-  if (effects.includes("sideEffect")) return "has side effects, according to `effects` in the config";
+  if (effects.some((effect) => effect !== "unknown" && isAction(effect))) return "has side effects, according to `effects` in the config";
   return effects.includes("unknown") ? "is marked as unknown in `effects` of the config" : undefined;
 };
 

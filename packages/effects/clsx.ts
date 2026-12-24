@@ -5,13 +5,13 @@ export default {
   package: "clsx",
   version: "2.1.1",
   checker: "0.0.0",
-  format: 4,
+  format: 5,
   productionOnly: true,
   platform: "browser",
   dependencies: {},
-  import: "pure",
+  import: { effects: [] },
   functions: {
-    clsx: { effects: [], returns: "primitive" },
-    default: { effects: [], returns: "primitive" },
+    clsx: { effects: [], callbacks: { "*": { runs: "later" } }, returns: "primitive" },
+    default: { effects: [], callbacks: { "*": { runs: "later" } }, returns: "primitive" },
   },
 } satisfies LibraryEffects;

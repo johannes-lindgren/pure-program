@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { isAction } from "@pure-program/analysis";
 
 const TIME_LIMIT = 300_000;
 
@@ -38,7 +39,7 @@ export const check = async (names, onResult = () => {}, from = fileURLToPath(imp
 };
 
 /** An error, or reading something that can change, does not matter for an import. */
-export const isPure = (effects) => !effects.includes("sideEffect") && !effects.includes("unknown");
+export const isPure = (effects) => !effects.some(isAction);
 
 if (!isMainThread) {
   const { describeImport, findLibrary, libraryOptions } = await import("@pure-program/analysis");

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll } from "vitest";
-import { describeImport } from "../src/index.js";
+import { describeImport, isAction } from "../src/index.js";
 import type { Module } from "./modules.js";
 
 const directory = mkdtempSync(join(tmpdir(), "modules-"));
@@ -20,5 +20,5 @@ export const effectsOf = (module: Module): string[] => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
-  return describeImport(join(root, "index.js"), 60_000).effects.filter((effect) => effect === "sideEffect" || effect === "unknown");
+  return describeImport(join(root, "index.js"), 60_000).effects.filter(isAction);
 };

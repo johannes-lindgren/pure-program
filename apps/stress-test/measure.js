@@ -23,12 +23,12 @@ const apps = CASES.map(([files, share, setups]) => ({ files, share, setups, ...g
 const runs = new Map();
 
 for (let repetition = 0; repetition < repetitions; repetition++) {
-  for (const { root, setups, mistakes } of apps) {
+  for (const { root, setups, problems } of apps) {
     // Every other round goes backwards, so that no setup is always first.
     for (const setup of repetition % 2 === 0 ? setups : setups.toReversed()) {
       const run = JSON.parse(execFileSync(process.execPath, [`${import.meta.dirname}/lint.js`, root, setup], { encoding: "utf8" }));
-      const found = run.problems["pure-program/pure-arguments"] ?? 0;
-      if (found !== (setup.includes("pure-program") ? mistakes : 0)) throw new Error(`${setup} found ${found} of ${mistakes} mistakes`);
+      const found = run.problems["pure-program/allowed-effects"] ?? 0;
+      if (found !== (setup.includes("pure-program") ? problems : 0)) throw new Error(`${setup} found ${found} of ${problems} problems`);
       const key = `${root} ${setup}`;
       runs.set(key, [...(runs.get(key) ?? []), run]);
       console.error(`${key}: ${run.seconds.toFixed(1)} s`);

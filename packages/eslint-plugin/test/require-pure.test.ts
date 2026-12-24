@@ -135,7 +135,7 @@ tester.run("require-pure explanations", requirePure, {
       "unknown",
       `uses a function that cannot be traced: \`x.y\` (${file}:6)`,
     ),
-    explained("listed function itself", `computed(Math.random);`, "impure", "is not known to be free of side effects"),
+    explained("listed function itself", `computed(Math.random);`, "impure", "has the effect `random`"),
   ],
 });
 
