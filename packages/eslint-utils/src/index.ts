@@ -8,6 +8,9 @@ import {
   isVueFile,
   nameNodeOf,
   readSettings,
+  taggedIn,
+  tagNamesIn,
+  TAGS,
   type Call,
   type Effect,
   type Explanation,
@@ -15,11 +18,13 @@ import {
   type FunctionNode,
   type Purity,
   type PuritySettings,
+  type Tag,
 } from "@pure-program/analysis";
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 
-export type { Effect, Explanation, FunctionList, Purity, PuritySettings };
+export { tagNamesIn, TAGS };
+export type { Tag, Effect, Explanation, FunctionList, Purity, PuritySettings };
 
 /** Answers questions about purity. A node is a function, or refers to one. */
 export interface PurityServices {
@@ -69,6 +74,14 @@ export interface PurityServices {
   reactName(node: TSESTree.Node): { kind: "component" | "hook"; name: string; node: TSESTree.Node } | undefined;
   /** Whether the code around a function expects a `Pure<F>`. */
   requiresPure(node: TSESTree.Node): boolean;
+  /** Why a function is not what a tag such as `@nothrow` says. Undefined if it is. */
+  tagProblem(node: TSESTree.Node, tag: Tag): { reason: string; isCertain: boolean } | undefined;
+  /** The tags in this file that are at a place where they mean something, with where their comment starts. */
+  tags(): { tag: Tag; comment: number; checked?: TSESTree.Node }[];
+  /** The arguments of a call that must be functions with a tag. */
+  tagsRequiredBy(call: CallNode): { tag: Tag; argument: TSESTree.Node; isClear: boolean }[];
+  /** The tags on parameters of a function that its callers cannot see, because of the type that is expected here. */
+  tagsLostAt(node: TSESTree.Node): Tag[];
 }
 
 export type CallNode = TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.TaggedTemplateExpression;
@@ -127,6 +140,15 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     return undefined;
   };
 
+  /** What TypeScript reads of a `.vue` file does not start where the file does. */
+  const offsetOf = (node: ts.Node): number => {
+    const find = (part: ts.Node): number | undefined => {
+      const found = ts.isIdentifier(part) ? services.tsNodeToESTreeNodeMap.get(part) : undefined;
+      return found ? found.range[0] - part.getStart() : ts.forEachChild(part, find);
+    };
+    return find(node) ?? 0;
+  };
+
   return {
     purityOf: (node) => {
       const functionNode = functionNodeFor(node);
@@ -175,6 +197,27 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     requiresPure: (node) => {
       const functionNode = functionNodeFor(node);
       return functionNode !== undefined && analysis.requiresPure(functionNode);
+    },
+    tagProblem: (node, tag) => {
+      const functionNode = functionNodeFor(node);
+      const explanation = functionNode && analysis.explainTag(functionNode, tag);
+      return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
+    },
+    tags: () => {
+      const program = services.esTreeNodeToTSNodeMap.get(context.sourceCode.ast);
+      return taggedIn(services.program, program).map(({ tag, comment, before, checked }) => ({
+        tag,
+        comment: comment + offsetOf(before),
+        ...(checked && { checked: services.tsNodeToESTreeNodeMap.get(checked) }),
+      }));
+    },
+    tagsRequiredBy: (call) =>
+      analysis
+        .tagsRequiredBy(services.esTreeNodeToTSNodeMap.get(call) as Call)
+        .map(({ tag, argument, isClear }) => ({ tag, argument: services.tsNodeToESTreeNodeMap.get(argument), isClear })),
+    tagsLostAt: (node) => {
+      const expression = expressionFor(node);
+      return expression ? analysis.tagsLostAt(expression) : [];
     },
   };
 };

@@ -20,6 +20,41 @@ To TypeScript, `Pure<F>` is `F`. Nothing is added to the compiled code.
 
 The point is that the return type of a pure function tells everything: it has no side effects, it does not depend on something that changes, and it does not throw. See [What counts as pure](#what-counts-as-pure), and [Options](#options) for all settings.
 
+### Tags in comments
+
+Instead of a type, a tag in a comment can ask for the check. That needs no import, and also works in JavaScript:
+
+```ts
+/** @pure */
+const total = (items: Item[]) => items.reduce((sum, item) => sum + item.price, 0);
+
+/** @nothrow @nomutate */
+const report = (items: Item[]) => console.log(items); // Fine: it has a side effect, but not one of these
+```
+
+| Tag | The function, with everything it calls |
+| --- | --- |
+| `@pure` | Is [pure](#what-counts-as-pure), so it is `@nothrow` and `@nomutate` as well |
+| `@nothrow` | Does not [throw an error](#errors), or return a promise that is rejected |
+| `@nomutate` | Does not change its arguments, or anything inside them. It may change `this`, and other things outside |
+
+`@nothrow` and `@nomutate` ask for less than `@pure`, which helps to move code towards it step by step.
+
+A tag only asks for a check. It never makes the checker believe something, and what cannot be followed is an error. For `@nomutate`, that includes changing an object that may have come from an argument, such as an item of a list that was passed.
+
+In front of a parameter, a tag is about the function that is passed for it. Everyone who calls this has to pass a pure function:
+
+```ts
+const computed = <T>(/** @pure */ getter: () => T) => { /* ... */ };
+
+computed(() => total(items)); // Fine
+computed(() => Date.now()); // Error
+```
+
+TypeScript keeps these comments in `.d.ts` files, so this also works between packages, unless `removeComments` is on. It is an error to give `computed` to something of which the type does not have the tag, such as `[log].map(computed)`, because the function that it gets would not be checked. The same goes for `computed.call`. It is not noticed if `computed` is inside an object that gets another type.
+
+The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it.
+
 ### Without `Pure<F>`
 
 For functions that you cannot give a type, the rule `pure-arguments` takes a list of functions, by package, with the positions of the arguments that must be pure. The first argument is 0. This is the configuration for React:
@@ -256,7 +291,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, `pure-arguments`, `pure-components` and `pure-modules` |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags-in-comments), `pure-arguments`, `pure-components` and `pure-modules` |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
@@ -527,7 +562,7 @@ The rules have options of their own, in the config of ESLint:
 
 | Rule | Option | Default | What it does |
 | --- | --- | --- | --- |
-| `require-pure` | none | | Checks functions where [`Pure<F>`](#usage) is expected |
+| `require-pure` | none | | Checks functions where [`Pure<F>`](#usage) is expected, and functions with a [tag](#tags-in-comments) |
 | `pure-arguments` | A list by package and function | `{}` | [Which arguments must be pure](#without-puref): `{ react: { useMemo: [0] } }` |
 | `pure-components` | `reportUnknown` | `true` | Whether to report [components](#react) that call something that cannot be traced |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |

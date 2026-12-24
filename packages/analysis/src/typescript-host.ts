@@ -55,6 +55,7 @@ import {
   unwrap,
   type Call,
 } from "./syntax.js";
+import { changeOfArgument, isTagged, outerCallbackIn, tagsLostAt, tagsRequiredBy, takesObjects, type RequiredTag, type Tag } from "./tags.js";
 import { isListed, type FunctionList, type Settings } from "./trust.js";
 import { isPlainDefinition, isSetupCode, isUntyped, isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
@@ -68,6 +69,12 @@ export interface ProgramAnalysis {
    * functions that are passed to it.
    */
   purityOfCall(call: Call): Purity;
+  /** Why a function does not do what a tag such as `@nothrow` says, or undefined if it does. */
+  explainTag(node: FunctionNode, tag: Tag): Explanation | undefined;
+  /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
+  tagsRequiredBy(call: Call): RequiredTag[];
+  /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
+  tagsLostAt(expression: ts.Expression): Tag[];
   /** Everything that function does besides returning a value. */
   effectsOf(node: FunctionNode): Effect[];
   /** Whether the expression is a function. */
@@ -135,7 +142,7 @@ export const analyze = (program: ts.Program, settings: Settings): ProgramAnalysi
 
 const createAnalysis = (context: Context): ProgramAnalysis => {
   const { checker } = context;
-  const { host, idOf, sitesOf } = createHost(context);
+  const { host, idOf, sitesOf, reachedFrom } = createHost(context);
   const analyzer = createAnalyzer(host);
 
   const targetsOf = (node: FunctionNode): readonly Target[] =>
@@ -144,6 +151,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
   const effectsOf = (target: Target): Effect[] => {
     if (target.kind === "function") return analyzer.effectsOf(idOf(target.declaration, target));
     if (target.kind === "trusted" && target.changes?.length) return ["sideEffect"];
+    if (target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, "pure")) return [];
     return target.kind === "unresolved" || target.kind === "parameter" ? ["unknown"] : [];
   };
 
@@ -175,6 +183,60 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       ...(cause && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...(isPassed(cause) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
       ...(site && { location: locationOf(site) }),
     };
+  };
+
+  const explainFunction = (node: FunctionNode, effect: Effect): Explanation | undefined => {
+    const targets = targetsOf(node);
+    const target = targets.find((target) => effectsOf(target).includes(effect));
+    const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
+    if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
+      return { effect, calls: [codeOf(node)], problem, location: locationOf(node) };
+    }
+    if (target?.kind !== "function") return target && { effect, calls: [], cause: { effect, code: codeOf(node), ...(isOutOfTime() && { isOutOfTime: true }) } };
+    const explanation = explain(idOf(target.declaration, target), effect);
+    // For `arrayOf(isText)`, tell which of the two it is about.
+    const isKept = !ts.isFunctionLike(node) && targets[0] !== target;
+    const name = isKept ? nameNodeOf(target.declaration)?.getText() : undefined;
+    return explanation && name !== undefined ? { ...explanation, calls: [name, ...explanation.calls] } : explanation;
+  };
+
+  const explainTag = (node: FunctionNode, tag: Tag): Explanation | undefined => {
+    // A function that was passed in was checked where it was passed, if its parameter has the tag too.
+    const targets = targetsOf(node).filter((target) => !(target.kind === "parameter" && !target.isInside && isTagged(context, target.declaration, tag)));
+    if (targets.length === 0) return undefined;
+    const unclear = (site: ts.Node, problem: string): Explanation => {
+      const effect = "unknown";
+      return { effect, calls: [], problem, location: locationOf(site) };
+    };
+    for (const target of targets) {
+      const outer = target.kind === "function" ? outerCallbackIn(context, target.declaration, tag) : undefined;
+      if (outer) return unclear(outer, `calls \`${outer.name.getText()}\`, a parameter without \`@${tag}\``);
+    }
+    if (tag === "nomutate") {
+      for (const target of targets) {
+        if (target.kind !== "function") continue;
+        if (!bodyOf(target.declaration) && builtinOf(context, target.declaration)?.mutates?.length) return unclear(node, `may change an argument with \`${codeOf(node)}\``);
+        const effects = effectsOf(target);
+        const isHarmless = !effects.includes("sideEffect") && !effects.includes("unknown");
+        const change = isHarmless ? undefined : changeOfArgument(context, target.declaration, () => reachedFrom(idOf(target.declaration, target)));
+        if (!change) continue;
+        const { site, isCertain } = change;
+        const code = codeOf(site);
+        if (!isCertain) return unclear(site, `may change an argument with \`${code}\``);
+        const effect = "sideEffect";
+        return { effect, calls: [], cause: { effect, code, isChange: true }, location: locationOf(site) };
+      }
+      const trusted = targets.find((target) => target.kind === "trusted" && target.changes?.length);
+      if (trusted) return explainFunction(node, "sideEffect");
+    }
+    const relevant: Effect[] = tag === "pure" ? ["sideEffect", "throws", "readsMutable", "readsReactive", "unknown"] : tag === "nothrow" ? ["throws", "unknown"] : ["unknown"];
+    for (const effect of relevant) {
+      // Without objects, there is nothing to change.
+      if (tag === "nomutate" && targets.every((target) => target.kind === "function" && !takesObjects(context, target.declaration))) continue;
+      const explanation = explainFunction(node, effect);
+      if (explanation) return explanation;
+    }
+    return undefined;
   };
 
   const limited = <T extends ts.Node, Rest extends unknown[], R>(answer: (node: T, ...rest: Rest) => R) =>
@@ -213,20 +275,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       );
     },
     effectsOf: limited((node: FunctionNode) => [...new Set(targetsOf(node).flatMap(effectsOf))]),
-    explain: limited((node: FunctionNode, effect: Effect) => {
-      const targets = targetsOf(node);
-      const target = targets.find((target) => effectsOf(target).includes(effect));
-      const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
-      if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
-        return { effect, calls: [codeOf(node)], problem, location: locationOf(node) };
-      }
-      if (target?.kind !== "function") return target && { effect, calls: [], cause: { effect, code: codeOf(node), ...(isOutOfTime() && { isOutOfTime: true }) } };
-      const explanation = explain(idOf(target.declaration, target), effect);
-      // For `arrayOf(isText)`, tell which of the two it is about.
-      const isKept = !ts.isFunctionLike(node) && targets[0] !== target;
-      const name = isKept ? nameNodeOf(target.declaration)?.getText() : undefined;
-      return explanation && name !== undefined ? { ...explanation, calls: [name, ...explanation.calls] } : explanation;
-    }),
+    explain: limited(explainFunction),
+    explainTag: limited(explainTag),
+    tagsRequiredBy: (call) => tagsRequiredBy(context, call),
+    tagsLostAt: (expression) => tagsLostAt(context, expression),
     explainImport: limited((node: ts.Node, effect: Effect) => {
       const statement = topLevelStatement(node);
       return statement && !isInert(statement) ? explain(idOf(statement), effect) : undefined;
@@ -364,7 +416,17 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   };
   /** Only for functions that the host has given facts about. */
   const sitesOf = (id: number): Sites => sites.get(id)!;
-  return { host, idOf, sitesOf };
+  /** Everything that can run when this runs, which includes itself. */
+  const reachedFrom = (id: number): ts.Node[] => {
+    const reached = new Set([id]);
+    // A set also goes through what is added on the way.
+    for (const next of reached) {
+      const { callees, caught = [] } = host.facts(next);
+      for (const callee of [...callees, ...caught]) reached.add(callee);
+    }
+    return [...new Set([...reached].map((id) => functions[id]!.declaration))];
+  };
+  return { host, idOf, sitesOf, reachedFrom };
 };
 
 /**
