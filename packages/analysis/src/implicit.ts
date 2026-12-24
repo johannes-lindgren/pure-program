@@ -259,7 +259,7 @@ const descriptorsIn = (context: Context, node: ts.Node): HiddenFunction[] => {
     if (index === 2) {
       const key = node.arguments[1]!;
       const isExec = replacesExec(context, node.arguments[0]!, key);
-      return [...describedBy(context, description, hiddenNameOf(checker, key)), ...(isExec || (hiddenNameOf(checker, key) === undefined && isHiddenName(context, key)) ? valueIn(context, description, isExec ? "exec" : ANY) : [])];
+      return [...(hasOnlyData(checker, description) ? [] : describedBy(context, description, hiddenNameOf(checker, key))), ...(isExec || (hiddenNameOf(checker, key) === undefined && isHiddenName(context, key)) ? valueIn(context, description, isExec ? "exec" : ANY) : [])];
     }
     const object = unwrap(description);
     // `Object.defineProperties(box, { size: { get } })`
@@ -271,6 +271,12 @@ const descriptorsIn = (context: Context, node: ts.Node): HiddenFunction[] => {
       return [...describedBy(context, initializer, hiddenNameOf(checker, name)), ...(isHiddenName(context, key) ? valueIn(context, initializer, hiddenNameOf(checker, name) ?? ANY) : [])];
     });
   });
+};
+
+/** Whether this describes one property that has a value, as in `{ value: { ... }, enumerable: false }`. */
+const hasOnlyData = (checker: ts.TypeChecker, description: ts.Expression): boolean => {
+  const object = unwrap(description);
+  return ts.isObjectLiteralExpression(object) && object.properties.every((property) => !ts.isAccessor(property) && !ts.isSpreadAssignment(property) && /^(value|writable|enumerable|configurable)$/.test(hiddenNameOf(checker, property.name) ?? ""));
 };
 
 /** The method in `{ value: f }`. */
