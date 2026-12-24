@@ -1,0 +1,27 @@
+{
+  "name": "pure-program-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": "^22.13.0 || >=24"
+  },
+  "scripts": {
+    "build": "pnpm --filter \"./packages/*\" build",
+    "test": "cargo test && pnpm -r test",
+    "playground:lint": "pnpm --filter playground lint",
+    "react-example:lint": "pnpm --filter react-example lint",
+    "react-example:dev": "pnpm --filter react-example dev",
+    "vue-example:lint": "pnpm --filter vue-example lint",
+    "vue-example:dev": "pnpm --filter vue-example dev",
+    "stress-test": "pnpm --filter stress-test measure",
+    "playground:dev": "pnpm --filter playground dev",
+    "e2e": "node e2e/run.mjs",
+    "generate": "pure-program generate clsx pure-parse react react-dom/client vue"
+  },
+  "devDependencies": {
+    "@repo/effects": "workspace:*",
+    "pure-program": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

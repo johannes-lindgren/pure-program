@@ -1,0 +1,26 @@
+{
+  "name": "playground",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "lint": "eslint . --concurrency 2",
+    "lint:oxlint": "oxlint",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "workspace:*",
+    "@pure-program/example-rules": "workspace:*",
+    "@pure-program/oxlint-plugin": "workspace:*",
+    "@pure-program/types": "workspace:*",
+    "@typescript-eslint/parser": "catalog:",
+    "eslint": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "^8.4.5"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1"
+  }
+}

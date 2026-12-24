@@ -1,0 +1,157 @@
+/**
+ * Installs the packages as a user would, in a repository of its own, and runs
+ * the command, the type check and ESLint there. Nothing is linked to this
+ * repository, so this also tests what each package exports and contains.
+ *
+ *     pnpm e2e               With pnpm, npm, and yarn with and without Plug'n'Play
+ *     pnpm e2e npm --keep    With one of them, and leave the folder there
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const HERE = import.meta.dirname;
+const PACKAGES = join(HERE, "../packages");
+const managers = process.argv.slice(2).filter((name) => !name.startsWith("-"));
+const isKept = process.argv.includes("--keep");
+
+const run = (folder, command, args, { canFail = false } = {}) => {
+  try {
+    return execFileSync(command, args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", COREPACK_NPM_REGISTRY: "https://registry.npmjs.org" } });
+  } catch (error) {
+    if (canFail) return error.stdout;
+    throw new Error(`${command} ${args.join(" ")} failed in ${folder}\n${error.stdout}\n${error.stderr}`);
+  }
+};
+
+const read = (...path) => JSON.parse(readFileSync(join(...path), "utf8"));
+const write = (content, ...path) => writeFileSync(join(...path), typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
+
+/** Packs what is published, and returns the file for each package. */
+const pack = (folder) =>
+  Object.fromEntries(
+    readdirSync(PACKAGES)
+      .filter((name) => !read(PACKAGES, name, "package.json").private)
+      .map((name) => {
+        const { filename } = JSON.parse(run(join(PACKAGES, name), "pnpm", ["pack", "--json", "--pack-destination", folder]));
+        return [read(PACKAGES, name, "package.json").name, `file:${filename}`];
+      }),
+  );
+
+/** How each package manager is told to use files instead of what is on npm, where these packages are not. */
+const setUp = {
+  pnpm: (root, files) => {
+    const { workspaces, ...content } = read(root, "package.json");
+    write({ ...content, packageManager: "pnpm@10.28.0", pnpm: { overrides: files } }, root, "package.json");
+    write(`packages:\n${workspaces.map((name) => `  - ${name}\n`).join("")}`, root, "pnpm-workspace.yaml");
+    return { install: ["pnpm", ["install", "--no-frozen-lockfile"]], exec: (name, ...args) => ["pnpm", ["exec", name, ...args]] };
+  },
+  npm: (root, files) => {
+    const content = read(root, "package.json");
+    // npm wants the same thing in both places.
+    write({ ...content, packageManager: "npm@10.9.9", devDependencies: { ...content.devDependencies, ...files }, overrides: files }, root, "package.json");
+    return { install: ["npm", ["install", "--no-audit", "--no-fund"]], exec: (name, ...args) => ["npx", ["--no-install", name, ...args]] };
+  },
+  yarn: (root, files, linker = "node-modules") => {
+    write({ ...read(root, "package.json"), packageManager: "yarn@4.6.0", resolutions: files }, root, "package.json");
+    // Yarn does not read these from the environment itself.
+    const { HTTPS_PROXY: proxy, NODE_EXTRA_CA_CERTS: certificates } = process.env;
+    const lines = [`nodeLinker: ${linker}`, "enableImmutableInstalls: false", ...(proxy ? [`httpsProxy: "${proxy}"`] : []), ...(certificates ? [`httpsCaFilePath: "${certificates}"`] : [])];
+    write(`${lines.join("\n")}\n`, root, ".yarnrc.yml");
+    return { install: ["corepack", ["yarn", "install"]], exec: (name, ...args) => ["corepack", ["yarn", "run", "-T", name, ...args]] };
+  },
+  // Without a folder `node_modules`: packages stay in zip files.
+  "yarn-pnp": (root, files) => setUp.yarn(root, files, "pnp"),
+};
+
+const test = (manager, folder, files) => {
+  const root = join(folder, manager);
+  cpSync(join(HERE, "repo"), root, { recursive: true });
+  const { install, exec } = setUp[manager](root, files);
+  // npm has no other way to say that a package is in the repository.
+  const local = manager === "npm" ? "*" : "workspace:*";
+  const web = read(root, "apps/web/package.json");
+  write({ ...web, dependencies: { ...web.dependencies, "@shop/dates": local } }, root, "apps/web/package.json");
+  const reinstall = () => run(root, ...install);
+  const generate = (path, ...args) => run(join(root, path), ...exec("pure-program", "generate", ...args));
+  const lint = (path) =>
+    JSON.parse(run(join(root, path), ...exec("eslint", ".", "--format", "json"), { canFail: true }))
+      .flatMap(({ filePath, messages }) => messages.map(({ line, message }) => `${filePath.slice(join(root, path).length + 1).replaceAll("\\", "/")}:${line} ${message}`))
+      .sort();
+  const check = (name, actual, expected) => {
+    assert.deepEqual(actual, expected, `${manager}: ${name}`);
+    console.log(`  ✓ ${name}`);
+  };
+  console.log(`${manager}, Node.js ${process.versions.node}`);
+  const step = (name, action) => {
+    const start = performance.now();
+    const result = action();
+    console.log(`  ✓ ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)`);
+    return result;
+  };
+  const without = (text) => (problem) => !problem.includes(text);
+
+  step("installs", reinstall);
+  assert.equal(existsSync(join(root, "node_modules/eslint")), manager !== "yarn-pnp");
+
+  // Before there is anything, the errors name the command.
+  const first = lint("apps/web");
+  assert(first.some((problem) => problem.includes("imports `@floating-ui/core`, which is not in `effects` of the config: run `pure-program generate @floating-ui/core`")), first.join("\n"));
+
+  const output = step("generates", () => generate(".", "--all", "--out", "packages/effects"));
+  assert.match(output, /so that your packages can import @repo\/effects/);
+  assert.match(output, /clsx: the file is for version 2\.1\.1\. apps\/old has 2\.0\.0/);
+  assert.deepEqual(read(root, "packages/effects/package.json").exports, "./index.ts");
+
+  // What the output says to do, in each package.
+  for (const app of ["web", "old"]) {
+    const content = read(root, "apps", app, "package.json");
+    content.devDependencies["@repo/effects"] = local;
+    write(content, root, "apps", app, "package.json");
+    cpSync(join(HERE, "configs", `${app}.ts`), join(root, "apps", app, "pure-program.config.ts"));
+  }
+  step("installs again", reinstall);
+  step("describes an internal package", () => run(join(root, "packages/dates"), ...exec("tsc")) + generate("packages/dates", "."));
+  for (const path of ["packages/effects", "apps/web", "apps/old"]) step(`type checks ${path}`, () => run(join(root, path), ...exec("tsc", "--noEmit")));
+
+  const expected = read(HERE, "expected.json");
+  check("lints an app with its own config", lint("apps/web"), expected.web);
+  check("does not use a file for another version", lint("apps/old"), expected.old);
+  check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");
+
+  // The app can have files of its own.
+  generate("apps/old", "--all", "--out", "effects");
+  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace("@repo/effects", "./effects/index.js"), root, "apps/old/pure-program.config.ts");
+  check("lints an app with other versions", lint("apps/old"), expected.old.filter(without("`clsx`")));
+  step("type checks them", () => run(join(root, "apps/old"), ...exec("tsc", "--noEmit")));
+
+  // One config for the whole repository.
+  cpSync(join(HERE, "configs/web.ts"), join(root, "pure-program.config.ts"));
+  rmSync(join(root, "apps/web/pure-program.config.ts"));
+  const { devDependencies, ...content } = read(root, "package.json");
+  assert(Object.hasOwn(devDependencies, "@repo/effects"));
+  check("lints with one config in the root", lint("apps/web"), expected.web);
+
+  // The settings of ESLint can have the same map. Node.js itself can only load it since 22.18.
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major > 22 || minor >= 18) {
+    rmSync(join(root, "pure-program.config.ts"));
+    const file = join(root, "apps/web/eslint.config.js");
+    const settings = '{ ...react, effects: { ...effects, ...react.effects, "*.css": "pure", mitt: "pure", "fp-ts/function": "pure" } }';
+    write(`import effects from "@repo/effects";\nimport { react } from "pure-program";\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
+    check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
+  }
+};
+
+const folder = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-e2e-")));
+try {
+  const tarballs = join(folder, "packed");
+  mkdirSync(tarballs);
+  const files = pack(tarballs);
+  for (const manager of managers.length > 0 ? managers : Object.keys(setUp)) test(manager, folder, files);
+} finally {
+  if (isKept) console.log(folder);
+  else rmSync(folder, { recursive: true, force: true });
+}

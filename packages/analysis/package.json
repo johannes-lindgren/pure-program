@@ -1,0 +1,24 @@
+{
+  "name": "@pure-program/analysis",
+  "version": "0.0.0",
+  "description": "Finds out what the functions in a TypeScript program do. Does not need ESLint",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./effects": { "types": "./dist/effects.d.ts", "default": "./dist/effects.js" }
+  },
+  "files": ["dist"],
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": {
+    "@pure-program/builtins": "workspace:*",
+    "@pure-program/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.9.0 <6.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

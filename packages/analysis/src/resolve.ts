@@ -1,0 +1,143 @@
+/**
+ * Finds the JavaScript that an import leads to, as a bundler for browsers or as
+ * Node.js does. TypeScript's own resolver knows `exports` and `main`. It does not
+ * know the older fields of `package.json` that bundlers read before `main`.
+ */
+import { dirname } from "node:path";
+import ts from "typescript";
+import { isRecord } from "./effects.js";
+
+/** What the code runs on, and in which mode. */
+export interface Target {
+  /** The setting with this name. */
+  productionOnly: boolean;
+  /** The same. */
+  platform: Platform;
+}
+
+export type Platform = "browser" | "node";
+
+export const DEFAULT_TARGET: Target = { productionOnly: true, platform: "browser" };
+
+export const targetOf = ({ productionOnly, platform }: Partial<Target>): Target => ({
+  productionOnly: productionOnly ?? DEFAULT_TARGET.productionOnly,
+  platform: platform ?? DEFAULT_TARGET.platform,
+});
+
+/** The conditions in `exports` that count, next to `import` or `require`, and `default`. */
+export const conditionsOf = ({ productionOnly, platform }: Target): string[] => [productionOnly ? "production" : "development", ...(platform === "browser" ? ["module", "browser"] : ["node"])];
+
+/** The name of a file that stands for a module that is left out for browsers. */
+const EMPTY = "/__empty__.js";
+export const isEmptyModule = (fileName: string): boolean => fileName.endsWith(EMPTY);
+
+/** The `package.json` files that were read, which stay the same while a program is checked. */
+const packages = new WeakMap<ts.CompilerOptions, Map<string, Record<string, unknown> | undefined>>();
+
+const readPackage = (folder: string, options: ts.CompilerOptions, host: ts.ModuleResolutionHost): Record<string, unknown> | undefined => {
+  const known = packages.get(options) ?? new Map<string, Record<string, unknown> | undefined>();
+  packages.set(options, known);
+  if (!known.has(folder)) {
+    const fileName = `${folder}/package.json`;
+    const text = host.fileExists(fileName) ? host.readFile(fileName) : undefined;
+    const { config } = text === undefined ? {} : ts.parseConfigFileTextToJson(fileName, text);
+    known.set(folder, isRecord(config) ? config : undefined);
+  }
+  return known.get(folder);
+};
+
+/** The folder of the package that a file is in. */
+const rootFolderOf = (fileName: string): string | undefined => /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/s.exec(fileName)?.[0];
+
+const scriptHosts = new WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionHost>();
+
+/** TypeScript would apply `typesVersions` to the JavaScript too, and then not find it. */
+const forScripts = (host: ts.ModuleResolutionHost): ts.ModuleResolutionHost => {
+  let own = scriptHosts.get(host);
+  if (!own) {
+    own = {
+      ...host,
+      readFile: (fileName) => {
+        const text = host.readFile(fileName);
+        return fileName.endsWith("package.json") ? text?.replace(/"typesVersions"(?=\s*:)/, '"-"') : text;
+      },
+    };
+    scriptHosts.set(host, own);
+  }
+  return own;
+};
+
+export const resolveScript = (specifier: string, fromFile: string, options: ts.CompilerOptions, anyHost: ts.ModuleResolutionHost = ts.sys, mode?: ts.ResolutionMode): ts.ResolvedModuleFull | undefined => {
+  const host = forScripts(anyHost);
+  const resolve = (specifier: string, fromFile: string): ts.ResolvedModuleFull | undefined => ts.resolveModuleName(specifier, fromFile, options, host, undefined, undefined, mode).resolvedModule;
+  if (!options.customConditions?.includes("browser")) return resolve(specifier, fromFile);
+
+  const isRelative = /^\.{1,2}(?:\/|$)/.test(specifier);
+  const from = rootFolderOf(fromFile.replaceAll("\\", "/"));
+  const own = from === undefined ? undefined : readPackage(from, options, host);
+  // A package can replace what it imports: `"browser": { "fs": false, "./node.js": "./browser.js" }`.
+  const replaced = !isRelative && isRecord(own?.browser) ? own.browser[specifier] : undefined;
+  if (replaced === false) return emptyIn(from!);
+  const wanted = typeof replaced === "string" ? resolve(replaced, replaced.startsWith(".") ? `${from}/package.json` : fromFile) : undefined;
+
+  const found = wanted ?? (isRelative ? resolveModuleFile(specifier, fromFile, host) : undefined) ?? resolve(specifier, fromFile);
+  if (!found) return resolveByField(specifier, fromFile, options, host, resolve);
+  const { resolvedFileName } = found;
+  const folder = rootFolderOf(resolvedFileName);
+  if (folder === undefined) return found;
+  const entry = isRelative || wanted ? found : withField(found, specifier, options, host, resolve);
+  return replaceFile(entry, folder, options, host, resolve);
+};
+
+const emptyIn = (folder: string): ts.ResolvedModuleFull => ({ resolvedFileName: folder + EMPTY, extension: ts.Extension.Js, isExternalLibraryImport: true });
+
+/** Without an extension, `.mjs` goes first. */
+const resolveModuleFile = (specifier: string, fromFile: string, host: ts.ModuleResolutionHost): ts.ResolvedModuleFull | undefined => {
+  if (/\.(?:[cm]?[jt]sx?|json)$|(?:^|\/)\.{0,2}$/.test(specifier) || rootFolderOf(fromFile) === undefined) return undefined;
+  const fileName = `${ts.sys.resolvePath(`${dirname(fromFile)}/${specifier}`).replaceAll("\\", "/")}.mjs`;
+  return host.fileExists(fileName) ? { resolvedFileName: fileName, extension: ts.Extension.Mjs, isExternalLibraryImport: true } : undefined;
+};
+
+/** What bundlers read before `main`, after `browser`. */
+const FIELDS = ["module", "jsnext:main", "jsnext"];
+
+type Resolve = (specifier: string, fromFile: string) => ts.ResolvedModuleFull | undefined;
+
+/** For a folder with a `package.json` without `exports`, other fields go before `main`. */
+const withField = (found: ts.ResolvedModuleFull, specifier: string, options: ts.CompilerOptions, host: ts.ModuleResolutionHost, resolve: Resolve): ts.ResolvedModuleFull => {
+  const root = rootFolderOf(found.resolvedFileName)!;
+  if (readPackage(root, options, host)?.exports !== undefined) return found;
+  const path = specifier.split("/").slice(specifier.startsWith("@") ? 2 : 1);
+  return entryOf([root, ...path].join("/"), options, host, resolve) ?? found;
+};
+
+/** A package can have only `module`, and no `main`. */
+const resolveByField = (specifier: string, fromFile: string, options: ts.CompilerOptions, host: ts.ModuleResolutionHost, resolve: Resolve): ts.ResolvedModuleFull | undefined => {
+  if (/^[./]/.test(specifier)) return undefined;
+  const { resolvedModule } = ts.resolveModuleName(`${/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0]}/package.json`, fromFile, { ...options, resolveJsonModule: true }, host);
+  const root = resolvedModule && rootFolderOf(resolvedModule.resolvedFileName);
+  if (root === undefined || readPackage(root, options, host)?.exports !== undefined) return undefined;
+  const path = specifier.split("/").slice(specifier.startsWith("@") ? 2 : 1);
+  const entry = entryOf([root, ...path].join("/"), options, host, resolve);
+  return entry && replaceFile(entry, root, options, host, resolve);
+};
+
+const entryOf = (folder: string, options: ts.CompilerOptions, host: ts.ModuleResolutionHost, resolve: Resolve): ts.ResolvedModuleFull | undefined => {
+  const content = readPackage(folder, options, host);
+  if (!content) return undefined;
+  const fileFor = (field: unknown): ts.ResolvedModuleFull | undefined => (typeof field === "string" ? resolve(field.startsWith(".") ? field : `./${field}`, `${folder}/package.json`) : undefined);
+  const { browser } = content;
+  return fileFor([isRecord(browser) ? browser["."] : browser, ...FIELDS.map((name) => content[name])].find((field) => typeof field === "string"));
+};
+
+/** Applies `"browser": { "./node.js": "./browser.js" }`. */
+const replaceFile = (found: ts.ResolvedModuleFull, folder: string, options: ts.CompilerOptions, host: ts.ModuleResolutionHost, resolve: Resolve): ts.ResolvedModuleFull => {
+  const { browser } = readPackage(folder, options, host) ?? {};
+  if (!isRecord(browser)) return found;
+  const path = `.${found.resolvedFileName.slice(folder.length)}`;
+  const names = [path, path.slice(2), path.replace(/\.[cm]?js$/, ""), path.replace(/\/index\.[cm]?js$/, "")];
+  const key = names.find((name) => Object.hasOwn(browser, name));
+  const other = key === undefined ? undefined : browser[key];
+  if (other === false) return emptyIn(folder);
+  return (typeof other === "string" && resolve(other.startsWith(".") ? other : `./${other}`, `${folder}/package.json`)) || found;
+};

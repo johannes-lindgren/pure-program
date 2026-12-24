@@ -1,0 +1,170 @@
+/** Reads `pure-program.config.ts`, which the command and the ESLint plugin share. */
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { compileFunction } from "node:vm";
+import ts from "typescript";
+import { isRecord } from "./effects.js";
+import { DEFAULT_TARGET, targetOf, type Target } from "./resolve.js";
+import { combine, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
+
+export interface PureConfig extends PuritySettings {
+  /** Settings to start from, such as those for React. The ones in the file itself are added to these. */
+  extends?: readonly PuritySettings[];
+}
+
+const NAMES = ["pure-program.config.ts", "pure-program.config.js", "pure-program.config.mjs"];
+
+/** Looks in a folder and those around it. */
+export const findConfig = (folder: string): string | undefined => {
+  for (const name of NAMES) {
+    const found = ts.findConfigFile(folder, ts.sys.fileExists, name);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+interface Config {
+  /** What it exports. */
+  value: unknown;
+  /** The files that it is made of, without those of installed packages. */
+  files: readonly string[];
+}
+
+const NO_SETTINGS: ParsedSettings = {};
+const configs = new Map<string, { config: Config; changed: string; checked: number; settings: ParsedSettings }>();
+
+/** Each rule asks for the settings of each file that is linted. */
+const CHECK_EVERY = 100;
+
+/** The settings in the file. An editor keeps the plugin running, so this notices when a file changes. */
+export const readConfigFile = (folder: string): ParsedSettings => {
+  const fileName = findConfig(folder);
+  if (!fileName) return NO_SETTINGS;
+  const known = configs.get(fileName);
+  const now = Date.now();
+  if (known) {
+    if (now - known.checked < CHECK_EVERY) return known.settings;
+    known.checked = now;
+    if (known.changed === changesOf(known.config.files)) return known.settings;
+  }
+  const config = loadConfig(fileName);
+  const settings = parseConfig(config.value, fileName);
+  configs.set(fileName, { config, changed: changesOf(config.files), checked: now, settings });
+  return settings;
+};
+
+const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
+
+const parseConfig = (value: unknown, fileName: string): ParsedSettings => {
+  if (!isRecord(value)) throw new Error(`${fileName} must have a default export: export default defineConfig({ ... })`);
+  const { extends: bases = [], ...own } = value;
+  if (!Array.isArray(bases)) throw new Error(`${fileName}: extends must be a list of settings`);
+  const parts = [...bases, own].map((part, index) => parseSettings(part, `${fileName}: ${index < bases.length ? `extends[${index}]` : "the config"}`, dirname(fileName)));
+  return parts.reduce(combine, NO_SETTINGS);
+};
+
+/** What the command has to know, also if the config imports something that is not there yet or has a mistake. */
+export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; target: Target } => {
+  const fileName = findConfig(folder);
+  if (!fileName) return { files: [], target: DEFAULT_TARGET };
+  const { value, files } = loadConfig(fileName, true);
+  const { extends: bases, ...own } = isRecord(value) ? value : {};
+  const parts = [...(Array.isArray(bases) ? bases : []), own].filter(isRecord) as PuritySettings[];
+  const { productionOnly, platform } = Object.assign({}, ...parts) as PuritySettings;
+  return { fileName, files, target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), ...(platform && { platform }) }) };
+};
+
+/**
+ * Runs the file. ESLint does not wait for its rules, so this cannot use `import()`.
+ * Not every version of Node.js can load TypeScript, and none do for a package that
+ * is copied to `node_modules`. So this compiles the files itself, except the
+ * JavaScript of installed packages. With `isPartial`, an import that fails is empty.
+ */
+export const loadConfig = (fileName: string, isPartial = false): Config => {
+  const modules = new Map<string, { exports: Record<string, unknown> }>();
+  const files: string[] = [];
+
+  const load = (fileName: string): unknown => {
+    const known = modules.get(fileName);
+    if (known) return known.exports;
+    const isInstalled = /[\\/]node_modules[\\/]/.test(fileName);
+    const isScript = /\.[cm]?js$/.test(fileName);
+    if (isInstalled && isScript) return createRequire(fileName)(fileName);
+    if (!isInstalled) files.push(fileName);
+
+    const module: { exports: Record<string, unknown> } = { exports: {} };
+    // Files can import each other in a circle.
+    modules.set(fileName, module);
+    const text = readFileSync(fileName, "utf8");
+    // This does not exist in CommonJS.
+    if (isScript && /\bimport\.meta\b/.test(text)) return createRequire(fileName)(fileName);
+    if (fileName.endsWith(".json")) {
+      module.exports = JSON.parse(text);
+      return module.exports;
+    }
+    const { outputText } = ts.transpileModule(text, {
+      fileName,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, esModuleInterop: true, allowJs: true },
+    });
+    const run = compileFunction(outputText, ["exports", "require", "module", "__filename", "__dirname"], { filename: fileName });
+    run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName));
+    return module.exports;
+  };
+
+  const tryImport = (specifier: string, fromFile: string): unknown => {
+    try {
+      return loadImport(specifier, fromFile);
+    } catch (error) {
+      if (isPartial) return {};
+      throw error;
+    }
+  };
+
+  const loadImport = (specifier: string, fromFile: string): unknown => {
+    if (/^(pure-program$|@pure-program\/)/.test(specifier)) return createRequire(fromFile)(specifier);
+    const found = find(specifier, fromFile);
+    return /^(?:\/|[a-z]:)/i.test(found) ? load(found) : createRequire(fromFile)(found);
+  };
+
+  const { default: value } = load(realpathSync(fileName)) as { default?: unknown };
+  return { value, files };
+};
+
+/** The path of a module, or the name of one that comes with Node.js. */
+const find = (specifier: string, fromFile: string): string => {
+  try {
+    return createRequire(fromFile).resolve(specifier);
+  } catch (error) {
+    // TypeScript also finds `./effects` and `./effects.js` if that is `effects.ts`.
+    const options: ts.CompilerOptions = { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true, allowJs: true };
+    const found = ts.resolveModuleName(specifier, fromFile, options, ts.sys).resolvedModule?.resolvedFileName;
+    if (found === undefined || /\.d\.[cm]?ts$/.test(found)) throw error;
+    return resolve(found);
+  }
+};
+
+const roots = new Map<string, string>();
+
+/** The folder of the whole repository: that of the workspace, or else of the config file or the package. */
+export const rootOf = (folder: string): string => {
+  let root = roots.get(folder);
+  if (root === undefined) {
+    const file =
+      ts.findConfigFile(folder, ts.sys.fileExists, "pnpm-workspace.yaml") ??
+      findWorkspace(folder) ??
+      findConfig(folder) ??
+      ts.findConfigFile(folder, ts.sys.fileExists, "package.json");
+    root = (file === undefined ? folder : dirname(file)).replaceAll("\\", "/");
+    roots.set(folder, root);
+  }
+  return root;
+};
+
+/** The `package.json` that lists the packages of a workspace. */
+const findWorkspace = (folder: string): string | undefined => {
+  const found = ts.findConfigFile(folder, ts.sys.fileExists, "package.json");
+  if (!found) return undefined;
+  const { config } = ts.readConfigFile(found, ts.sys.readFile);
+  return config?.workspaces ? found : findWorkspace(resolve(dirname(found), ".."));
+};

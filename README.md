@@ -1,0 +1,628 @@
+# pure-program
+
+The name says what it helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
+
+Finds out which TypeScript functions are pure, and reports an error where a pure function is required but an impure one is used. The code stays ordinary TypeScript.
+
+> **Status: early.** The first rules work, see [What counts as pure](#what-counts-as-pure). Nothing is published to npm yet.
+
+## Usage
+
+```ts
+import type { Pure } from "@pure-program/types";
+
+declare function computed<T>(getter: Pure<() => T>): T;
+
+computed(() => total(prices)); // The plugin checks this function, and everything it calls.
+```
+
+To TypeScript, `Pure<F>` is `F`. Nothing is added to the compiled code.
+
+The point is that the return type of a pure function tells everything: it has no side effects, it does not depend on something that changes, and it does not throw. See [What counts as pure](#what-counts-as-pure), and [Options](#options) for all settings.
+
+### Without `Pure<F>`
+
+For functions that you cannot give a type, the rule `pure-arguments` takes a list of functions, by package, with the positions of the arguments that must be pure. The first argument is 0. This is the configuration for React:
+
+```js
+"pure-program/pure-arguments": ["error", {
+  react: {
+    useMemo: [0],
+    useReducer: [0, 2],
+    useState: [0],
+    Dispatch: [0], // State setters: `setCount((count) => count + 1)`
+  },
+}],
+```
+
+A state setter is not exported by React, so it is listed by the name of its type. Arguments that are not functions are ignored.
+
+### React
+
+```js
+export default [
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    // Typed linting has to be set up here too.
+    plugins: { "pure-program": purity },
+    ...purity.configs.react,
+  },
+];
+```
+
+This turns on `pure-arguments` as above. A pure function cannot change what it did not create, so this also finds changes to state in those functions:
+
+```ts
+useMemo(() => todos.sort(), [todos]); // Error: changes `todos`
+useMemo(() => todos.toSorted(), [todos]); // Fine
+setTodos((old) => { old.push(todo); return old; }); // Error: changes `old`
+```
+
+Event handlers and effects may be impure, so `todos.push(todo)` is not reported there.
+
+There is one more rule, which is optional: with `"pure-program/pure-components": "error"`, rendering a component may use hooks, but it may not have side effects, throw an error, or read a ref or another value that can change. A component is a function with a capital letter that contains JSX or calls a hook. Functions that cannot be traced are reported too, unless you set the option `{ reportUnknown: false }`.
+
+What this rule knows about React is in [`packages/presets`](packages/presets/src/react.ts), as ordinary settings. The checker itself makes no exception for any library, so without `configs.react`, React is checked like every other package. Add your own for other libraries:
+
+```js
+{
+  settings: {
+    "pure-program": {
+      // Functions that call their callbacks later, so not during the render.
+      later: { "my-library": ["onIdle"] },
+      // Types of objects that can change at any time, such as refs.
+      mutable: { "my-library": ["Box"] },
+    },
+  },
+},
+```
+
+React has its own plugin, `eslint-plugin-react-hooks`. Version 7.1.1 has rules for some of the same mistakes, such as `purity`, `globals` and `refs`. In our tests, those mostly found what happens directly in one component, while the rules here also follow calls to other functions and files. React's plugin has rules that are missing here, such as `rules-of-hooks`, `exhaustive-deps` and `set-state-in-render`, so use both.
+
+### Pure modules
+
+The code at the top level of a module runs when it is imported. The rule `pure-modules` treats that code as one more function that must be pure:
+
+```ts
+export const TAX = 0.25; // Fine
+export const routes = buildRoutes(pages); // Fine if `buildRoutes` is pure
+export const log = () => console.log("Hi"); // Fine: this only defines a function
+
+const start = Date.now(); // Error
+window.addEventListener("resize", onResize); // Error
+import { user } from "./session"; // Error if importing `./session` has side effects
+```
+
+If this holds, the order of imports does not matter, tests can import any file, and it is true that a package has `"sideEffects": false`, which bundlers do not check.
+
+Every module that is linted with this rule must be pure. Turn it off for the files that are there to do something:
+
+```js
+export default [
+  { files: ["src/**/*.{ts,tsx}"], rules: { "pure-program/pure-modules": "error" } },
+  { files: ["src/main.ts"], rules: { "pure-program/pure-modules": "off" } },
+];
+```
+
+That only hides the errors in that file. Another module that imports it still gets one, because its side effects are still there.
+
+What an import leads to:
+
+| Import | Result |
+| --- | --- |
+| Only types | Ignored, since nothing is left of it in the JavaScript |
+| A package | What its [effect file](#effect-files) says. Without one, it is an error |
+| A module of Node.js, JSON, or an image, font or other asset | Pure |
+| `import styles from "./button.module.css"` | Pure, because it is used as a value |
+| A `.vue` file | Its scripts are analyzed, but only the imports of `<script setup>`, because the rest runs for each component. Its `<style>` blocks are ignored |
+| `import "./global.css"` | An error, because its only purpose is to change the page |
+
+Add what you want to accept anyway to [`effects`](#what-you-take-on-trust), as written in the import. `*` stands for any text:
+
+```ts
+effects: { "*.css": "pure", "some-library": { import: "pure" } },
+```
+
+`configs.react` and `configs.vue` have React and Vue this way. Without type information, code outside `<script setup>` in an imported `.vue` file is only accepted if it is a plain definition, such as `export default { ... }`.
+
+This rule is about what importing a module changes. So unlike in other pure functions, reading a value that can change, such as `window.innerWidth`, is not an error here, and neither is code that can throw. For example, es-toolkit looks for `window` when it is imported, and still passes.
+
+## What counts as pure
+
+A function is **impure** if it, or anything it calls:
+
+- calls a function that is listed as impure, such as `console.log`, `Math.random` or `fetch`,
+- assigns to a variable outside the function,
+- changes an object, array, `Map` or the like that it did not create itself,
+- [throws an error](#errors), or returns a promise that is rejected,
+- [reads something from outside that can change](#values-that-change).
+
+The error shows the calls that lead to the side effect:
+
+```
+This function must be pure, but it calls `discountedTotal` → `discountFactor` → `console.log` (src/pricing.ts:17)
+```
+
+It is **unknown** if it calls something that cannot be traced, or a library function of which nothing is known. You can [say what it does](#what-you-take-on-trust). This is an error too where purity is required. Otherwise it is **pure**. What the functions of JavaScript itself do is in [a catalog](packages/builtins/README.md) of all of them: their effects, and what they change, keep, return and call.
+
+### Changing objects
+
+There is one rule for functions, blocks and the top level of modules: **code may change what was created during the same run, and nothing else.** A run is one call of the function, with everything it calls, or one import of the module.
+
+```ts
+const total = (items: Item[]) => {
+  const names: string[] = [];
+  for (const item of items) names.push(item.name); // Fine: `names` was created in this call
+  items.sort(); // Error: `items` was not
+};
+```
+
+If it cannot be shown where an object comes from, changing it is an error. For example, `groups[key].push(item)` is one for a plain object, because `groups["__proto__"]` is an object that everything shares. With `new Map()` or `Object.create(null)`, it is fine.
+
+For each function, the checker also works out which of its arguments it changes, and whether it changes `this`. That is passed on through calls: with `const add = (list: Item[]) => { list.push(item); }`, `add([])` is fine, and `add(items)` is an error for whoever does not own `items`.
+
+Methods of a regular expression with the flag `g` or `y`, such as `test`, change the position where it goes on. So a function may use them on a regular expression that it created, but not on one it shares.
+
+### Errors
+
+A type does not tell that a function can throw. So an error that can leave the function makes it impure, also if another function throws it, or a promise is rejected with it. An error that is caught inside does not count:
+
+```ts
+const parse = (text: string) => JSON.parse(text); // Impure: throws if `text` is not JSON
+
+const parse = (text: string) => { // Pure: the return type has all results
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return { error: "This is not JSON" };
+  }
+};
+```
+
+An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`.
+
+Throwing is allowed where TypeScript has proven that the code never runs, because a value there has the type `never`:
+
+```ts
+const assertNever = (value: never): never => { throw new Error(`Not expected: ${value}`); };
+
+switch (shape.kind) {
+  case "circle": return shape.radius;
+  case "square": return shape.side;
+  default: return assertNever(shape); // Fine. An error as soon as there is another kind
+}
+```
+
+A cast to `never` does not count as proof.
+
+Many functions of JavaScript itself only throw for some values. Whether such a call counts depends on what the arguments show:
+
+| Call | Counts as throwing |
+| --- | --- |
+| `JSON.parse(text)`, `new RegExp(text)`, `decodeURIComponent(text)` | Yes, unless the text is in the code, and is valid |
+| `encodeURIComponent(text)` | The same. It throws for half of an emoji |
+| `JSON.stringify(value)` | Only if the type allows a `bigint`, `any`, or an object that can contain itself |
+| `price.toFixed(digits)`, `text.repeat(count)` | Unless the number is in the code, and in range |
+| `new Array(length)` | The same, but `list.length` is fine too |
+| `new Intl.NumberFormat(locale)`, `date.toLocaleString(locale)` | Unless there is no locale, or it is in the code and valid |
+| `list.reduce(f)` | Yes, without a first value: the list can be empty |
+| `date.toISOString()` | Yes, for an invalid date |
+| `a / b`, `a % b` | Only for a `bigint`, unless `b` is in the code and not zero |
+| `fetch(url)` | Yes, besides its side effect |
+
+These do not count: arguments of the wrong type, writing to a frozen object, reading a property of `null`, and running out of memory. TypeScript finds the first and the third.
+
+### Values that change
+
+What a function reads from outside is not in its type either. That is fine for something that stays the same. It is an error for a variable that some code assigns to later, for an object, list or class that some code changes, in any file of the project, and for values of the browser such as `window.innerWidth`. Pass the value as an argument instead.
+
+Reactive values, such as refs in Vue, are errors for `Pure<F>` too. Only rules made for it, such as [`pure-computed`](#rules-about-effects), allow reading them.
+
+These are missed:
+
+- an object that is only changed through another variable,
+- a variable that is only changed in the template of a Vue component,
+- `process.env`, which counts as something that does not change.
+
+### Functions that return functions
+
+In `const isTexts = arrayOf(isText)`, the function in `isTexts` is the one that was written in `arrayOf`, and it keeps `isText`. So calling `isTexts` is pure if both are. A callback only counts where it can be called: `memo(isText)` does not call `isText`, but calling its result can.
+
+## What it cannot promise
+
+The checker is made to fail safely: code that it cannot follow is an error, not a pass. It still reads types, and types can lie. These get through:
+
+- **Values that come from outside with hidden code.** Getters, setters, and methods such as `toString` that JavaScript calls by itself, are checked where an object is created and where its type shows them. An object that a pure function gets from elsewhere, under a type that hides them, is not.
+- **Proxies** that come from elsewhere, for the same reason, and getters in packages, because type declarations do not show them. For a proxy that your code creates, the functions in its handler count there.
+- **Wrong types**: a cast such as `log as unknown as Pure<() => void>`, or a package with wrong declarations.
+- **Changes to JavaScript itself**, such as another `Array.prototype.map`, made by code that is not checked.
+- **What you take on trust** in `effects`.
+- **Data of the type `any` or `unknown`** that has functions in it, if a list of it is given to a function that calls them.
+
+Some standard functions depend on the machine, such as `toLocaleString` on its language. The catalog lists which, but no rule reports it.
+
+Anyone who can write code can also write `// eslint-disable`. If the checker has to hold for code that you do not trust, run ESLint with `--no-inline-config`, and keep the config out of reach of that code. Trust can only be given in the config, never in the code itself. For hostile code, use this next to a sandbox, not instead of one.
+
+## Packages
+
+| Path | What it is |
+| --- | --- |
+| `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
+| `crates/wasm` | Makes `crates/core` callable from JavaScript |
+| `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
+| `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
+| `packages/types` | `@pure-program/types`: `Pure<F>` |
+| `packages/pure-program` | `pure-program`: the command that makes [effect files](#effect-files), and `defineConfig` |
+| `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
+| `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
+| `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, `pure-arguments`, `pure-components` and `pure-modules` |
+| `packages/example-rules` | Four example rules, used by the playground and the Vue example |
+| `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
+| `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
+| `apps/libraries` | [120 popular packages](#popular-packages), and what importing them does |
+| `apps/playground` | A small Vite app to try the plugins on |
+| `apps/react-example` | A React app with working components, and mistakes for each of the rules |
+| `apps/stress-test` | Generates a large React app, and [measures](#performance) what linting it takes |
+| `apps/vue-example` | A Vue app where computed properties may only read reactive values |
+| `e2e` | A small monorepo that installs what would be published, and uses it as you would |
+
+## How it works
+
+1. A rule asks whether a function is pure.
+2. If the map has no answer, the analyzer asks its *host* for facts about the function: which functions it calls and [what else it does](#rules-about-effects).
+3. It does the same for each function that is called, then combines the answers and stores the result.
+
+The analyzer never sees code or types, only numbers for functions and plain data about them. This is the `Host` and `Analyzer` interface in [`packages/core/src/index.ts`](packages/core/src/index.ts), and it allows both sides to be replaced:
+
+- **The core in another language**, such as Go or Haskell: implement `createAnalyzer`, and pass the cases in [`packages/core/test/cases.json`](packages/core/test/cases.json).
+- **TypeScript 7**: rewrite the files in [`packages/analysis/src`](packages/analysis/src) that use the compiler API, mainly `typescript-host.ts`. typescript-eslint requires TypeScript below 6.1 today.
+
+## Performance
+
+The app `apps/stress-test` generates React apps and lints them with and without pure-program. The times below are the median of three runs, on 4 cores of an Intel Xeon at 2.30 GHz with 16 GB, with Node.js 22. Runs of the same setup differed by up to 25%, so read them as rough figures.
+
+"Untyped" and "typed" are the configs `recommended` and `recommendedTypeChecked` of typescript-eslint:
+
+| Files | Lines | Untyped | Typed | Typed + `configs.react` | Typed + `configs.react`, `pure-components` and `pure-modules` |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 250 | 22,152 | 2.4 s | 10.0 s | 11.7 s | 12.7 s |
+| 1,000 | 88,512 | 7.0 s | 33.4 s | 39.0 s | 48.0 s |
+| 2,000 | 176,992 | | 71.0 s | 83.7 s | |
+
+These times are from before the checks for ownership and hidden calls were added, which made linting slower, and before effect files, which made it faster. In two runs of the current version on 1,000 files, typed linting took 44 and 45 s, and 68 and 69 s with all rules of pure-program. That is about 53% more.
+
+Most of the cost is type information. Memory use was about the same.
+
+The time per rule, in seconds, for the app with 1,000 files:
+
+| Rule | Alone | Together with `recommendedTypeChecked` |
+| --- | ---: | ---: |
+| `pure-program/pure-arguments` | 17.1 | 1.9–3.2 |
+| `pure-program/require-pure` | 16.0 | 4.7–5.1 |
+| `pure-program/pure-components` | 20.1 | 12.8–13.3 |
+| `pure-program/pure-modules` | 1.0 | 0.9 |
+| `@typescript-eslint/no-misused-promises` | 17.6 | 7.0–8.7 |
+| `@typescript-eslint/no-unsafe-assignment` | 13.7 | 4.0–4.3 |
+| `@typescript-eslint/no-unsafe-argument` | 11.9 | 0.4–0.5 |
+| `@typescript-eslint/no-floating-promises` | 1.8 | 0.4 |
+
+TypeScript finds types when a rule first asks for them, and remembers them. So a rule that runs alone pays for that, and rules that run together share it. The second column has two values where it mattered whether the rules of pure-program ran last or first.
+
+Measure it again with `pnpm stress-test`, and per rule with `pnpm --filter stress-test measure-rules`.
+
+## Effect files
+
+An effect file says what the functions of a package do, as a `.d.ts` file does for types. ESLint reads it instead of the code of the package, which would take too long each time.
+
+### Libraries from npm
+
+When a file imports a library without an effect file, the error names the command to run. The first time, say where the files go:
+
+```sh
+pnpm pure-program generate dayjs --out packages/effects
+```
+
+```
+packages/effects/dayjs.ts        What the functions of dayjs do
+packages/effects/index.ts        All libraries, by import path
+packages/effects/package.json    An ordinary package, `@repo/effects`
+```
+
+You can give the package another name. Import it in [`pure-program.config.ts`](#pure-programconfigts), in the root or in each package that needs it, as you would share a config of ESLint:
+
+```ts
+import effects from "@repo/effects";
+import { defineConfig } from "pure-program";
+
+export default defineConfig({ effects });
+```
+
+In a repository with one package, use `--out effects`, and import `./effects/index.js`. The command then finds the folder through the config, so it does not need `--out` again:
+
+```sh
+pnpm pure-program generate dayjs        # One library, or an import path such as react-dom/client
+pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no file or an old one
+```
+
+Commit the files. Nothing depends on how they are made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library. It can also come from JSON, or from npm. A mistake in it is an error.
+
+**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It does not count for a package that has another version installed, and the error says so. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
+
+**Corrections.** If the file has a function as unknown and you know better, say so [in the config](#what-you-take-on-trust). You can also change the entry itself, and add the version that you looked at:
+
+```ts
+format: { effects: [], reviewed: "1.11.13" },
+```
+
+The command keeps those entries. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
+
+### Packages in your repository
+
+A package that exports its source needs nothing: ESLint reads that. A package with a build step names its effect files in `exports`, before `default`:
+
+```json
+"exports": {
+  ".": {
+    "types": "./dist/index.d.ts",
+    "effects": "./dist/index.effects.json",
+    "default": "./dist/index.js"
+  }
+},
+"scripts": { "build": "tsc && pure-program generate ." }
+```
+
+A path instead of the name of a library stands for a package of your own. The command writes the files that its `exports` name, from `src/index.ts` in this example. If the source is somewhere else, add `"source": "./lib/main.ts"`. They are output of the build, so do not commit them.
+
+### `pure-program.config.ts`
+
+This file is optional. The command and ESLint both read it. Which rules are on stays in the config of ESLint, where you can also add settings under `settings["pure-program"]`.
+
+```ts
+import effects from "@repo/effects";
+import { defineConfig, react } from "pure-program";
+
+export default defineConfig({
+  extends: [react],
+  effects: { ...effects, "chroma-js": "pure" },
+});
+```
+
+All settings are listed under [Options](#options).
+
+The file can import other files and packages, in TypeScript, JavaScript or JSON. The nearest one counts, from the folder where ESLint runs, so there can be one in the root or one in each package.
+
+By default, ESLint never analyzes libraries. With `maxDependencyDepth: 1`, it analyzes those without an effect file, and with 2 also the libraries that those use, and so on. That takes no setup, but time in each run.
+
+ESLint looks in this order: what a person wrote in `effects`, what `pure-program generate` made, the code if `maxDependencyDepth` allows that, and otherwise the function is unknown.
+
+### Development and production
+
+Many libraries have extra checks and warnings for development. Bundlers leave those out of a production build, by looking at `process.env.NODE_ENV`. pure-program does the same with the code of npm packages: a branch that cannot run if `NODE_ENV` is `"production"` is skipped, and of the conditions in `exports`, `production` counts and `development` does not. It is the same for every package.
+
+Set `productionOnly: false` to look at the development build. Then code for both counts, and `development` is the condition that is followed. Run `pure-program generate` after changing this, since the old effect files stop counting.
+
+In your own code, both branches always count.
+
+### Turborepo
+
+- Add `pure-program.config.ts` to `globalDependencies` in `turbo.json`, or a change to it does not run lint again.
+- Let packages that import the effects package list it in `devDependencies`, so that a change to it runs lint again.
+- Let `lint` depend on `^build`, so that the effect files of internal packages are there. For packages without a build step, use a `transit` task, which the documentation of Turborepo describes for type checks.
+
+## What you take on trust
+
+Finding out what a library does works well for small functions in plain JavaScript, such as `clsx`. It often fails for code that relies on `any` values, that creates its functions with other functions, or that is wrapped for old module systems. Such functions are unknown. A function can also be called impure for changing an object that it did create, but in a way that could not be followed.
+
+For those, write in `effects` what you know, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
+
+```ts
+effects: {
+  ...effects,
+  // Importing it, and everything in it.
+  "chroma-js": "pure",
+  // Only importing it.
+  "some-library": { import: "pure" },
+  // Functions by name. A method has the name of its class, and a class stands for its constructor.
+  dayjs: { import: "pure", functions: { default: "pure", "Dayjs.add": "pure" } },
+},
+```
+
+| Notation | Meaning |
+| --- | --- |
+| `"pure"` for a library | The import and all functions are pure |
+| `"pure"` for `import` or a function | Short for `{ effects: [] }` |
+| `functions: "pure"`, or `"*": "pure"` | All functions, or all others |
+| `"*.css"`, `"react-dom/*"` | Every import that fits |
+| `false` for a library | Takes back what came before, such as from `extends` |
+
+An import path is exactly what you import, so `react/jsx-runtime` is another one than `react`. A function with the same name somewhere else is not accepted. What you write is taken at its word, but functions that are passed are still checked: `sortBy(items, log)` is impure if `log` is. An entry can also have `reviewed`, with the version that you looked at.
+
+This replaces the whole entry of a library. To change some functions and keep the others, use `withChanges`:
+
+```ts
+import { defineConfig, withChanges } from "pure-program";
+
+effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: "pure" } }) },
+```
+
+Some functions change what is passed to them, and do nothing else. Give the positions of the arguments that they change, or `"this"` for the object that a method is called on:
+
+```ts
+"gl-matrix": { functions: { "vec3.add": { effects: [], mutates: [0] } } },
+```
+
+Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`, and an error otherwise. All fields are explained in [`effects.ts`](packages/analysis/src/effects.ts).
+
+For a function of your own, use the path of its file, from the folder of the config. It is an error if that file does not exist. One use is a function that remembers results, which is impure to the checker because it writes to its cache:
+
+```ts
+"src/memo.ts": { functions: { memo: "pure" } },
+```
+
+This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure.
+
+You can have the same map in the config of ESLint, under `settings["pure-program"].effects`. If you import an effects package there, Node.js has to load TypeScript itself, which it does since 22.18.
+
+### Popular packages
+
+`apps/libraries` has 120 popular packages with fixed versions, and `results.json` there says what importing each of them does, with nothing trusted. A test compares that with what the checker finds, so a package that stops passing is noticed, and so is one that starts to.
+
+| Result | Packages |
+| --- | --- |
+| Pure (78) | @babel/runtime/helpers/extends, @floating-ui/core, @floating-ui/dom, @mobily/ts-belt, @preact/signals-core, @standard-schema/spec, @tanstack/query-core, @tanstack/react-query, ansi-regex, big.js, clone, clsx, color-name, colord, cookie, css-what, d3-array, d3-color, date-fns, dayjs, deepmerge, dequal, entities, es-toolkit, escape-string-regexp, eventemitter3, fast-deep-equal, fast-json-stable-stringify, hoist-non-react-statics, hono, immer, inherits, internmap, invariant, is-plain-object, jotai, json-stringify-safe, kleur, lodash.debounce, lru-cache, mitt, ms, nanoid, neverthrow, object-assign, optics-ts, p-limit, path-to-regexp, picocolors, picomatch, preact, prop-types, proxy-compare, pure-parse, purify-ts, radash, rambda, react, react-is, remeda, reselect, robust-predicates, rxjs, safe-buffer, strip-ansi, superstruct, tiny-invariant, tiny-warning, true-myth, ts-pattern, tslib, use-sync-external-store/shim, uuid, valibot, xstate, yallist, yup, zustand |
+| A real effect (28) | @reduxjs/toolkit: redux calls Math.random; redux: calls Math.random to name its first action; minimatch: calls Math.random; axios: calls Math.random; three: calls Math.random; lodash: reads the clock; lodash.merge: reads the clock; lodash-es: reads the clock; d3-scale: d3-time reads the clock with `new Date`; luxon: formats the current time to find out whether a time zone exists; scheduler: reads the clock, and opens a message channel; express: depd changes Error.prepareStackTrace; vue: sets global variables; pinia: imports vue, which sets global variables; vue-router: imports vue, which sets global variables; zod: keeps its registry in a global variable; arktype: keeps its registry in a global variable; nanostores: sets a global variable; lit: sets global variables; regenerator-runtime: sets a global variable; react-router: sets window.__reactRouterVersion; react-dom: calls the React DevTools if they are there; semver: calls console.error, depending on the environment variable NODE_DEBUG; color-convert: sets a property on functions of another module; culori: fills a list in another module; solid-js: sets variables of other modules; debug: reads which names to log from the browser's storage or the environment; lodash.isequal: calls process.binding |
+| Not proven (14) | fp-ts: functions that behave differently for each number of arguments, with functions inside of what they get; ramda: calls methods that it looks up by name, on arguments without a type; effect: runs its own schemas and layers on import, through functions that are looked up by name; io-ts: what TypeScript writes for `export *` could read a getter; d3-interpolate: turns an argument into a number, which could be a color with a `toString`; decimal.js: creates numbers through a constructor that it makes with a function; @noble/hashes/sha2.js: writes to lists that it shares between calls; hash-wasm: looks up TextEncoder on an object that can be one of several globals; supports-color: calls a method on navigator.userAgentData, of which there is no type; marked: builds regular expressions with an object that returns itself; mutative: its iterators call functions that it looks up by name; qs: get-intrinsic looks up functions of JavaScript by name, and can create one from text; ky: creates a request to see what the browser supports; graphql: runs functions that it looks up by name in a list |
+
+We also really imported each package that passes in Node.js, and watched the clock, `Math.random`, the console, timers, `globalThis` and the built-in objects. Only tslib did something, because Node.js loads another file than the one that is checked, see below.
+
+Run it again with `pnpm --filter libraries check`, or add the names of some packages.
+
+**Which file is checked.** A package can have separate files for browsers and for Node.js. The checker takes the file that Vite would put in a browser bundle: it follows the conditions `browser`, `module` and `import` in `exports`, and otherwise the fields `browser`, `module` and `main`. tslib is an example: bundlers get `tslib.es6.mjs`, which is pure, and Node.js gets `tslib.js`, which sets global variables. If your code runs in Node.js without a bundler for browsers, set `platform: "node"`. Then the condition is `node` instead of `browser`, and the field `browser` is ignored. Run `pure-program generate` after changing this.
+
+This is for [production](#development-and-production). With `productionOnly: false`, fewer pass. React fails then, because its development build calls the React extension, and so do packages that import it.
+
+**Hidden functions.** A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required. With `maxDependencyDepth`, there is no effect file to list it in, so the import itself is an error.
+
+If you accept what a package does, give it `import: "pure"` in [`effects`](#what-you-take-on-trust).
+
+### Time limit
+
+The analysis may take 10 seconds for each file that is linted. What is not known by then is an error, which says so. Set `timeLimit` to another number of milliseconds if you need to. `pure-program generate` has 2 minutes for each library.
+
+## Options
+
+These go in `pure-program.config.ts`, or in the config of ESLint under `settings["pure-program"]`. All of them are optional. If both have settings, they are added together, and those of ESLint win. In `effects`, what a person wrote wins over what was made, wherever it is. A mistake in a name or value is an error.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": "pure" }` |
+| `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
+| `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
+| `maxDependencyDepth` | `0` | How deep ESLint analyzes [packages without an effect file](#pure-programconfigts). At 0, they are unknown |
+| `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown |
+| `reactive.types` | `{}` | [Types of reactive values](#rules-about-effects), such as refs: `{ vue: ["Ref"] }` |
+| `reactive.functions` | `{}` | Functions that read a reactive value and do nothing else |
+| `mutable` | `{}` | [Types of objects that can change at any time](#react): `{ react: ["RefObject"] }` |
+| `later` | `{}` | [Functions that call their callbacks later](#react), so that those do not count: `{ react: ["useEffect"] }` |
+| `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
+| `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
+
+`configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`.
+
+The rules have options of their own, in the config of ESLint:
+
+| Rule | Option | Default | What it does |
+| --- | --- | --- | --- |
+| `require-pure` | none | | Checks functions where [`Pure<F>`](#usage) is expected |
+| `pure-arguments` | A list by package and function | `{}` | [Which arguments must be pure](#without-puref): `{ react: { useMemo: [0] } }` |
+| `pure-components` | `reportUnknown` | `true` | Whether to report [components](#react) that call something that cannot be traced |
+| `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
+
+The command `pure-program generate` needs to know what to describe:
+
+| Argument | What it does |
+| --- | --- |
+| A path, such as `.` | Writes the files that the [`exports` of that package](#packages-in-your-repository) name |
+| Names, such as `dayjs react-dom/client` | Writes a file for each of these [libraries](#libraries-from-npm) |
+| `--all` | Writes one for each library that your code uses, and renews what is out of date |
+| `--out <folder>` | Where the files for libraries go, if the config does not import them yet |
+| `--help` | Explains this |
+
+## Writing your own rules
+
+```ts
+import { createPurityRule } from "@pure-program/eslint-utils";
+
+export const pureReducers = createPurityRule({
+  meta: {
+    type: "problem",
+    messages: { notPure: "A reducer must be pure, but this {{reason}}." },
+    schema: [],
+  },
+  create: (context, purity) => ({
+    "CallExpression[callee.name='createReducer'] > :function": (node) => {
+      const reason = purity.reason(node);
+      if (reason) context.report({ node, messageId: "notPure", data: { reason } });
+    },
+  }),
+});
+```
+
+This is an ordinary ESLint rule with one more argument, which has:
+
+| Method | Answer |
+| --- | --- |
+| `purityOf(node)` | `"pure"`, `"impure"` or `"unknown"`, for a function or a reference to one |
+| `purityOfCall(node)` | The same for a call, including the functions that are passed to it |
+| `effectsOf(node)` | Everything that a function does, see [below](#rules-about-effects) |
+| `reason(node, effect?)` | Why a function is not pure, or has this effect, as text for a message. Undefined if it is pure, or does not have it |
+| `explain(node, effect?)` | The same as data |
+| `importReason(statement)` | Why a statement at the top level of a module is not pure, as text for a message |
+| `isFunction(node)` | Whether an expression is a function |
+| `refersTo(node, functions)` | Whether an expression is one of these functions, listed as under `later` in the settings |
+| `reactName(node)` | The name of a function, if it is a React component or hook |
+| `requiresPure(node)` | Whether the code around a function expects `Pure<F>` |
+
+In an existing rule, `getPurityServices(context)` returns the same object. See [`packages/example-rules`](packages/example-rules/src) for four complete rules.
+
+### Rules about effects
+
+A rule can also allow some effects and forbid others. These are the effects:
+
+| Effect | The function, or anything it calls |
+| --- | --- |
+| `sideEffect` | changes something outside, or does something else that is listed as an effect |
+| `unknown` | does something that cannot be traced |
+| `readsReactive` | reads a reactive value |
+| `readsMutable` | reads another value from outside that [changes](#values-that-change) |
+| `throws` | can throw an error, or give a promise that is rejected |
+
+The example rule [`pure-computed`](packages/example-rules/src/pure-computed.ts) uses this for Vue. A computed property may read reactive values, but nothing else that changes, because Vue would not update it:
+
+```ts
+const total = computed(() => items.value.length); // Fine
+const label = computed(() => `${clicks} clicks`); // Reads `clicks`, which can change
+```
+
+**Reactive values** are recognized by their type: refs, computed properties, props, and the results of `reactive` and the like. This also works in a function with a parameter of type `Ref<number>`. Vue's types are in `configs.vue`. For another library, list its types, and any functions that only read such a value:
+
+```js
+settings: {
+  "pure-program": {
+    reactive: {
+      types: { "@preact/signals-core": ["Signal", "ReadonlySignal"] },
+    },
+  },
+},
+```
+
+## Development
+
+Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
+
+```sh
+pnpm install
+pnpm build            # Rust to WebAssembly, then the TypeScript packages
+pnpm test             # after a build
+pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
+pnpm generate         # the effect files for the example apps
+pnpm playground:lint  # reports the deliberate mistakes
+pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
+```
+
+## Requirements
+
+- Purity is inferred. A function that only uses pure functions is pure.
+- Errors appear only where purity is required, with `Pure<F>`.
+- Existing TypeScript projects can adopt it without new syntax or a new compiler.
+- The core is written in Rust, and can be replaced by one in another language.
+- The ESLint and Oxlint plugins share the core.
+- Other ESLint plugins can use the purity map.
+
+## Left to design
+
+- **React class components** are not checked, and neither are functions that a component calls during its render, but gets as a prop.
+- **Refs that are filled when first needed**, as in `if (ref.current === null) ref.current = create()`, are reported. React allows them.
+- **Fields of own objects**: in a class, `this.list.push(item)` is only accepted for a private field, `#list`, that always holds a list of its own.
+- **Oxlint.** Its plugins get no type information yet, so calls cannot be followed there.

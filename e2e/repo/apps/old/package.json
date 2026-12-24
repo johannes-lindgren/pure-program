@@ -1,0 +1,12 @@
+{
+  "name": "old",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "clsx": "2.0.0",
+    "mitt": "3.0.1"
+  },
+  "devDependencies": {
+    "pure-program": "0.0.0"
+  }
+}

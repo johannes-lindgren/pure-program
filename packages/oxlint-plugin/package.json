@@ -1,0 +1,18 @@
+{
+  "name": "@pure-program/oxlint-plugin",
+  "version": "0.0.0",
+  "description": "Reports functions that must be pure but are not, in Oxlint",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": { "@pure-program/core": "workspace:*" },
+  "peerDependencies": { "oxlint": "^1.99.0" },
+  "devDependencies": {
+    "@oxlint/plugins": "^1.99.0",
+    "@types/node": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

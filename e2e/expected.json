@@ -1,0 +1,15 @@
+{
+  "web": [
+    "src/wrong.ts:11 This function must be pure, but it calls `Math.random` (src/wrong.ts:11).",
+    "src/wrong.ts:12 This function must be pure, but it calls `today` (src/wrong.ts:12).",
+    "src/wrong.ts:13 This function must be pure, but it calls `console.log` (src/wrong.ts:13).",
+    "src/wrong.ts:5 Importing this module must not have side effects, but this imports `redux`, which has side effects, according to the effect file of `redux` (src/wrong.ts:5).",
+    "src/wrong.ts:7 Importing this module must not have side effects, but this calls `today` (src/wrong.ts:7).",
+    "src/wrong.ts:8 Importing this module must not have side effects, but this calls `createStore`, which is marked as unknown in the effect file of `redux` (src/wrong.ts:8)."
+  ],
+  "old": [
+    "src/main.ts:1 Importing this module must not have side effects, but this imports `clsx`, which was described for `clsx` 2.1.1 instead of 2.0.0: run `pure-program generate clsx` (src/main.ts:1).",
+    "src/main.ts:4 Importing this module must not have side effects, but this calls `clsx`, which was described for `clsx` 2.1.1 instead of 2.0.0: run `pure-program generate clsx` (src/main.ts:4).",
+    "src/main.ts:6 Importing this module must not have side effects, but this calls `Date.now` (src/main.ts:6)."
+  ]
+}

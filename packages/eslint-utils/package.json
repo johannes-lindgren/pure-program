@@ -1,0 +1,35 @@
+{
+  "name": "@pure-program/eslint-utils",
+  "version": "0.0.0",
+  "description": "Lets ESLint rules ask whether a function is pure",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pure-program/analysis": "workspace:*",
+    "@typescript-eslint/utils": "^8.77.0"
+  },
+  "peerDependencies": {
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^9.0.0 || ^10.0.0",
+    "typescript": ">=5.9.0 <6.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

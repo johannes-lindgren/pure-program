@@ -1,0 +1,13 @@
+{
+  "name": "shop",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "0.0.0",
+    "@typescript-eslint/parser": "8.77.0",
+    "eslint": "10.17.0",
+    "pure-program": "0.0.0",
+    "typescript": "6.0.3"
+  }
+}

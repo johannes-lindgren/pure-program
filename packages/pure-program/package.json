@@ -1,0 +1,26 @@
+{
+  "name": "pure-program",
+  "version": "0.0.0",
+  "description": "Generates effect files, which say what the functions of a package do besides returning a value",
+  "type": "module",
+  "bin": { "pure-program": "./bin/pure-program.js" },
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["bin", "dist"],
+  "scripts": { "build": "tsc", "test": "vitest run" },
+  "dependencies": {
+    "@pure-program/analysis": "workspace:*",
+    "@pure-program/presets": "workspace:*",
+    "yaml": "^2.8.0"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.9.0 <6.1.0"
+  },
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

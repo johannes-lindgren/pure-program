@@ -1,0 +1,13 @@
+{
+  "name": "@shop/dates",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "effects": "./dist/index.effects.json",
+      "default": "./dist/index.js"
+    }
+  }
+}

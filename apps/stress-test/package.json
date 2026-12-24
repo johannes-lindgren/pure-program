@@ -1,0 +1,22 @@
+{
+  "name": "stress-test",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.js",
+    "measure": "node measure.js",
+    "measure-rules": "node measure-rules.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "react": "^19.3.1"
+  },
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "workspace:*",
+    "@types/react": "^19.3.4",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "^8.77.0"
+  }
+}

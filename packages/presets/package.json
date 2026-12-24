@@ -1,0 +1,16 @@
+{
+  "name": "@pure-program/presets",
+  "version": "0.0.0",
+  "description": "Settings for React and Vue. They only apply to those who choose them",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "scripts": { "build": "tsc" },
+  "dependencies": {
+    "@pure-program/analysis": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,184 @@
+/** Looks up what the functions of standard JavaScript and of browsers do. */
+import catalog from "@pure-program/builtins/catalog.json" with { type: "json" };
+import type { Effect } from "@pure-program/core";
+import ts from "typescript";
+import { initialValue, nameOf } from "./callees.js";
+import type { Context } from "./context.js";
+import type { FunctionEffects } from "./effects.js";
+import { isPrimitive } from "./ownership.js";
+import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
+
+/** The position of an argument, or the object that a method is called on. */
+export type Place = number | "this";
+
+/** An entry of the catalog. Its README explains the fields. */
+export interface Builtin {
+  name: string;
+  /** This is from an effect file, which has more fields but does not have all of these. */
+  described?: FunctionEffects;
+  effects: readonly Effect[];
+  mutates?: readonly Place[];
+  stores?: readonly Place[];
+  shares?: readonly Place[];
+  returns?: Place | "new" | "inside" | "callback" | "primitive";
+  calls?: readonly Place[];
+  later?: readonly Place[];
+  implicit?: Partial<Record<"convert" | "getters" | "iterate" | "then" | "toJSON" | "traps", readonly Place[]>>;
+  /** Position of the parameter that takes all further arguments. */
+  rest?: number;
+  /** When it throws, for arguments of the right type. */
+  throws?: string;
+  /** What rules that out. */
+  throwsUnless?: string;
+  unless?: readonly ({ when: string } & Partial<Omit<Builtin, "name" | "unless">>)[];
+}
+
+const standard = new Map(Object.entries(catalog.functions as unknown as Record<string, Omit<Builtin, "name">>));
+
+/** What browsers and Node.js add to JavaScript. Both declare some of these. */
+const PLATFORM: Record<string, Omit<Builtin, "name">> = {
+  ...Object.fromEntries(
+    [
+      ...["Performance.now", "Storage.clear", "Storage.getItem", "Storage.removeItem", "Storage.setItem"],
+      ...["alert", "clearInterval", "clearTimeout", "confirm", "prompt", "queueMicrotask", "requestAnimationFrame", "setInterval", "setTimeout"],
+    ].map((name) => [name, { effects: ["sideEffect"] }]),
+  ),
+  ...Object.fromEntries(["AbortController", "Headers", "TextDecoder", "TextEncoder", "URL", "URLSearchParams"].map((name) => [`new ${name}`, { effects: [], returns: "new", throws: "when what it gets is not valid" }])),
+  fetch: { effects: ["sideEffect"], throws: "when there is no connection, as a promise that is rejected" },
+  structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
+};
+
+/** `Window` and every kind of element have these. */
+const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
+
+const known = new WeakMap<ts.Declaration, Builtin | "none">();
+
+/** Makes a declaration for a function in an effect file, so that it is treated as one of the built-ins. */
+export const declarationFor = (described: FunctionEffects, file: ts.SourceFile): ts.SignatureDeclaration => {
+  const byFile = declarations.get(described) ?? new WeakMap<ts.SourceFile, ts.SignatureDeclaration>();
+  declarations.set(described, byFile);
+  let declaration = byFile.get(file);
+  if (!declaration) {
+    declaration = ts.factory.createFunctionDeclaration(undefined, undefined, undefined, undefined, [], undefined, undefined);
+    Object.assign(declaration, { parent: file });
+    const { effects, mutates, calls, rest, returns } = described;
+    known.set(declaration, {
+      name: "a function in an effect file",
+      described,
+      effects,
+      ...(mutates?.length && { mutates }),
+      ...(calls && { calls }),
+      ...(rest !== undefined && { rest }),
+      ...(returns !== undefined && { returns }),
+    });
+    byFile.set(file, declaration);
+  }
+  return declaration;
+};
+
+const declarations = new WeakMap<FunctionEffects, WeakMap<ts.SourceFile, ts.SignatureDeclaration>>();
+
+export const effectsIn = (declaration: ts.SignatureDeclaration): FunctionEffects | undefined => {
+  const builtin = known.get(declaration);
+  return builtin === "none" ? undefined : builtin?.described;
+};
+
+/** Undefined for a function that is not listed, so that nothing is known about it. */
+export const builtinOf = ({ program, checker }: Context, declaration: ts.SignatureDeclaration): Builtin | undefined => {
+  let found = known.get(declaration);
+  if (!found) {
+    const name = nameOf(checker, declaration);
+    const isStandard = isStandardLibrary(program, declaration);
+    // Another library can have, say, its own `Array.map`.
+    const isPlatform = isStandard || declaration.getSourceFile().fileName.includes("/node_modules/@types/node/");
+    const entry =
+      (isStandard ? standard.get(name) : undefined) ??
+      (isPlatform && Object.hasOwn(PLATFORM, name) ? PLATFORM[name] : undefined) ??
+      (IMPURE.test(name) ? { effects: ["sideEffect" as const] } : undefined);
+    found = entry ? { ...entry, name } : "none";
+    known.set(declaration, found);
+  }
+  return found === "none" ? undefined : found;
+};
+
+/** When a purer answer holds. Regular expressions and texts are handled where it is checked what may be changed. */
+const CONDITIONS: Record<string, (context: Context, call: Call) => boolean> = {
+  "it has arguments": (_, call) => argumentsOf(call).length > 0 && !ts.isSpreadElement(argumentsOf(call)[0]!),
+  "there is no argument 1": (_, call) => argumentsOf(call).length < 2 && !argumentsOf(call).some(ts.isSpreadElement),
+  "argument 0 is not an object": ({ checker }, call) => isMissingOr(call, (argument) => isPrimitive(checker, argument)),
+  "argument 0 is not an ArrayBuffer or SharedArrayBuffer": ({ checker }, call) =>
+    isMissingOr(call, (argument) => {
+      const type = checker.getTypeAtLocation(argument);
+      return isPrimitive(checker, argument) || checker.isArrayType(type) || checker.isTupleType(type) || /Array$/.test(type.symbol?.name ?? "");
+    }),
+};
+
+const isMissingOr = (call: Call, isMeant: (argument: ts.Expression) => boolean): boolean => {
+  const [first] = argumentsOf(call);
+  return !first || (!ts.isSpreadElement(first) && isMeant(first));
+};
+
+/** The same for one call. */
+export const builtinIn = (context: Context, call: Call, declaration: ts.SignatureDeclaration): Builtin | undefined => {
+  const builtin = builtinOf(context, declaration);
+  if (!builtin?.unless || isIndirect(call)) return builtin;
+  return builtin.unless.reduce<Builtin>(
+    (all, { when, ...purer }) => (CONDITIONS[when]?.(context, call) ? { ...all, ...purer } : all),
+    builtin,
+  );
+};
+
+/** Whether an argument is at one of these positions. */
+export const isAt = ({ rest }: Pick<Builtin, "rest">, index: number, places: readonly Place[] = []): boolean =>
+  places.includes(index) || (rest !== undefined && index > rest && places.includes(rest));
+
+/** Whether an argument can be a callback. If that is not clear, it is. */
+export const isCallbackAt = (builtin: Builtin, call: Call, argument: ts.Expression): boolean => {
+  const args = argumentsOf(call);
+  const index = args.indexOf(argument);
+  if (isIndirect(call) || args.slice(0, index + 1).some(ts.isSpreadElement)) return true;
+  return isAt(builtin, index, [...(builtin.calls ?? []), ...(builtin.later ?? [])]);
+};
+
+/** What a call passes at these places. It is undefined if that is not clear. */
+export const objectsAt = (call: Call, places: readonly Place[], rest?: number): (ts.Expression | undefined)[] => {
+  const args = argumentsOf(call);
+  if (rest !== undefined && places.includes(rest) && !isIndirect(call)) {
+    return objectsAt(call, [...places, ...args.keys()].filter((place, index, all) => (typeof place !== "number" || places.includes(place) || place > rest) && all.indexOf(place) === index));
+  }
+  const method = unwrap(ts.isTaggedTemplateExpression(call) ? call.tag : call.expression);
+  const receiver = !ts.isNewExpression(call) && isPropertyOrElement(method) ? method.expression : undefined;
+  return places.flatMap((place) => {
+    // `push.call(list, 1)` changes `list`.
+    if (isIndirect(call)) {
+      const isCall = ts.isPropertyAccessExpression(method) && method.name.text === "call";
+      const index = place === "this" ? 0 : place + 1;
+      if ((place !== "this" && !isCall) || args.slice(0, index + 1).some(ts.isSpreadElement)) return [undefined];
+      return args[index] ? [args[index]] : place === "this" ? [undefined] : [];
+    }
+    if (place === "this") return [receiver];
+    // A tag gets the text first.
+    const index = ts.isTaggedTemplateExpression(call) ? place - 1 : place;
+    if (args.slice(0, index + 1).some(ts.isSpreadElement)) return [undefined];
+    // Without an argument, there is nothing to change.
+    return args[index] ? [args[index]] : [];
+  });
+};
+
+/**
+ * Whether an expression is a regular expression without the flags `g` and `y`.
+ * With those, methods such as `test` change the position where they go on.
+ */
+export const isStatelessRegExp = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (ts.isRegularExpressionLiteral(node)) return !/[gy]/.test(node.text.slice(node.text.lastIndexOf("/")));
+  if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+    const [pattern, flags] = argumentsOf(node);
+    if (!ts.isIdentifier(node.expression) || node.expression.text !== "RegExp" || !pattern || !isPrimitive(checker, pattern)) return false;
+    return !flags || (ts.isStringLiteralLike(flags) && !/[gy]/.test(flags.text));
+  }
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = symbolOf(checker, node)?.valueDeclaration;
+  const value = declaration && ts.isVariableDeclaration(declaration) ? initialValue(checker, declaration) : undefined;
+  return value !== undefined && isStatelessRegExp(checker, value);
+};

@@ -1,0 +1,39 @@
+{
+  "name": "@pure-program/example-rules",
+  "version": "0.0.0",
+  "description": "Example rules, written with the API of @pure-program/eslint-utils",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pure-program/eslint-utils": "workspace:*",
+    "@typescript-eslint/utils": "^8.77.0"
+  },
+  "peerDependencies": {
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^9.0.0 || ^10.0.0",
+    "typescript": ">=5.9.0 <6.1.0"
+  },
+  "devDependencies": {
+    "@pure-program/presets": "workspace:*",
+    "@types/node": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "@typescript-eslint/rule-tester": "^8.77.0",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "vue": "catalog:"
+  },
+  "private": true
+}

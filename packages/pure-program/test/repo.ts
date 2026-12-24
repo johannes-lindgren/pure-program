@@ -1,0 +1,88 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import plugin from "@pure-program/eslint-plugin";
+import * as parser from "@typescript-eslint/parser";
+import { ESLint, type Linter } from "eslint";
+import { afterAll, expect } from "vitest";
+import { main } from "../src/cli.js";
+
+const folders: string[] = [];
+afterAll(() => {
+  for (const folder of folders) rmSync(folder, { recursive: true });
+});
+
+export type Files = Record<string, string | object>;
+
+/** A repository in a temporary folder. */
+export const createRepo = (files: Files) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-")));
+  folders.push(root);
+
+  const write = (files: Files): void => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), typeof content === "string" ? content : JSON.stringify(content, null, 2));
+    }
+  };
+  write({ "tsconfig.json": tsconfig, ...files });
+  const run = (args: string[], folder = "."): { code: number; output: string } => {
+    const lines: string[] = [];
+    const code = main(args, join(root, folder), (line) => lines.push(line));
+    return { code, output: lines.join("\n") };
+  };
+
+  return {
+    root,
+    write,
+    read: (path: string): string => readFileSync(join(root, path), "utf8"),
+    json: (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")),
+    /** Does what `install` does for a package of the workspace. */
+    link: (name: string, folder: string, from = "."): void => {
+      const link = join(root, from, "node_modules", name);
+      if (existsSync(link)) return;
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(join(root, folder), link, "junction");
+    },
+    /** Runs `pure-program` with these arguments. */
+    run,
+    /** Runs `pure-program generate`, and does what it says is left to do. */
+    generate: (...names: string[]): string => {
+      const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.ts")) ? [] : ["--out", "effects"])]);
+      expect(result, result.output).toMatchObject({ code: 0 });
+      if (!existsSync(join(root, "pure-program.config.ts"))) write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { effects };` });
+      return result.output;
+    },
+    /** Lints a file whose top-level code must be pure, and returns what is reported. */
+    lint: async (path: string, settings: object = {}, folder = "."): Promise<string[]> => {
+      // An editor does this when it sees that files changed.
+      parser.clearCaches();
+      // The plugin does not look for changes in the config all the time.
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      const eslint = new ESLint({
+        cwd: join(root, folder),
+        overrideConfigFile: true,
+        overrideConfig: {
+          files: ["**/*.ts"],
+          languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: join(root, folder) } },
+          plugins: { "pure-program": plugin },
+          rules: { "pure-program/pure-modules": "error" },
+          settings: { "pure-program": settings },
+        } as unknown as Linter.Config,
+      });
+      const [result] = await eslint.lintFiles(path);
+      return result!.messages.map(({ line, message }) => `${line}: ${message.replace("Importing this module must not have side effects, but this ", "")}`);
+    },
+  };
+};
+
+const tsconfig = {
+  compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], strict: true, types: [], outDir: "dist", rootDir: "src" },
+  include: ["src"],
+};
+
+/** The files of a package in `node_modules`. */
+export const library = (name: string, version: string, files: Files, extra: object = {}, at = "node_modules"): Files => ({
+  [`${at}/${name}/package.json`]: { name, version, type: "module", main: "index.js", types: "index.d.ts", ...extra },
+  ...Object.fromEntries(Object.entries(files).map(([path, content]) => [`${at}/${name}/${path}`, content])),
+});

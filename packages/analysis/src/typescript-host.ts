@@ -1,0 +1,806 @@
+/**
+ * Everything that knows about the TypeScript compiler API. Supporting
+ * TypeScript 7 means writing another version of this file.
+ */
+import { createAnalyzer, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
+import { isBuiltin } from "node:module";
+import ts from "typescript";
+import {
+  calleeOf,
+  callsInside,
+  changes,
+  classOf,
+  environmentOf,
+  type Environment,
+  functionsInside,
+  functionsOf,
+  hiddenValue,
+  isCallable,
+  isGlobalGetter,
+  isPureType,
+  isRunInPlace,
+  keepsArguments,
+  laterValue,
+  nameOf,
+  givenToCallbacks,
+  passedBy,
+  type Target,
+  isTrustedEntry,
+} from "./callees.js";
+import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
+import { createContext, type Context } from "./context.js";
+import { isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, type Run } from "./ownership.js";
+import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
+import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
+import { cannotRun, isErrorCaught, isErrorOfCallbackCaught, isErrorOfCalleeCaught } from "./errors.js";
+import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
+import { canDivisionThrow, canThrow } from "./throws.js";
+import { ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
+import { isOutOfTime, withTimeLimit } from "./time-limit.js";
+import { isHookName, nameNodeOf } from "./react.js";
+import {
+  argumentsOf,
+  assignmentTargets,
+  bodyOf,
+  isFunctionLiteral,
+  isIndirect,
+  isJavaScript,
+  isPropertyOrElement,
+  isStandardLibrary,
+  isWithin,
+  symbolOf,
+  unwrap,
+  type Call,
+} from "./syntax.js";
+import { isListed, type FunctionList, type Settings } from "./trust.js";
+import { isPlainDefinition, isSetupCode, isUntyped, isVueFile, readVueFile, resolveVueFile } from "./vue.js";
+
+export interface ProgramAnalysis {
+  /** Whether `Pure<F>` is the type expected where this function stands. */
+  requiresPure(node: FunctionNode): boolean;
+  /** Purity of the function that the node defines or refers to. */
+  purityOf(node: FunctionNode): Purity;
+  /**
+   * Purity of making a call: of the function that is called, and of the
+   * functions that are passed to it.
+   */
+  purityOfCall(call: Call): Purity;
+  /** Everything that function does besides returning a value. */
+  effectsOf(node: FunctionNode): Effect[];
+  /** Whether the expression is a function. */
+  isFunction(expression: ts.Expression): boolean;
+  /** Whether the expression, or the name of its type, refers to one of these. */
+  refersTo(expression: ts.Expression, functions: FunctionList): boolean;
+  /** Why that function has an effect, or undefined if it does not. */
+  explain(node: FunctionNode, effect: Effect): Explanation | undefined;
+  /** The same for the top-level statement around a node, which runs when its file is imported. */
+  explainImport(node: ts.Node, effect: Effect): Explanation | undefined;
+}
+
+export interface Explanation {
+  effect: Effect;
+  /** For code that runs on import, the imports that come before the calls. */
+  imports?: string[];
+  /** The calls that lead to the cause, as written in the code. */
+  calls: string[];
+  /** What the last function does, if it is not the last call itself. */
+  cause?: {
+    effect: Effect;
+    code: string;
+    isImport?: boolean;
+    /** Whether a function changes the object, instead of the code itself. */
+    isChange?: boolean;
+    /** Whether it was not analyzed because of the time limit. */
+    isOutOfTime?: boolean;
+  };
+  /** Why it is not known what a package does, as text to go after "which". */
+  problem?: string;
+  /** Where the last call or the cause is. */
+  location?: { fileName: string; line: number; column: number };
+}
+
+/** An expression, or the definition of a function that is not an expression. */
+export type FunctionNode = ts.Expression | FunctionDefinition;
+
+type FunctionDefinition =
+  | ts.FunctionDeclaration
+  | ts.MethodDeclaration
+  | ts.AccessorDeclaration
+  | ts.ConstructorDeclaration;
+
+export const isFunctionDefinition = (node: ts.Node): node is FunctionDefinition =>
+  ts.isFunctionDeclaration(node) ||
+  ts.isMethodDeclaration(node) ||
+  ts.isAccessor(node) ||
+  ts.isConstructorDeclaration(node);
+
+const analyses = new WeakMap<ts.Program, Map<string, ProgramAnalysis>>();
+
+/**
+ * Rules run once per file; the analysis is shared by all files of a program
+ * that have the same settings.
+ */
+export const analyze = (program: ts.Program, settings: Settings): ProgramAnalysis => {
+  const bySettings = analyses.get(program) ?? new Map<string, ProgramAnalysis>();
+  analyses.set(program, bySettings);
+
+  const key = JSON.stringify(settings);
+  const analysis = bySettings.get(key) ?? createAnalysis(createContext(program, settings));
+  bySettings.set(key, analysis);
+  return analysis;
+};
+
+const createAnalysis = (context: Context): ProgramAnalysis => {
+  const { checker } = context;
+  const { host, idOf, sitesOf } = createHost(context);
+  const analyzer = createAnalyzer(host);
+
+  const targetsOf = (node: FunctionNode): readonly Target[] =>
+    isFunctionDefinition(node) ? [{ kind: "function", declaration: node, isCreated: false }] : functionsOf(context, node);
+
+  const effectsOf = (target: Target): Effect[] => {
+    if (target.kind === "function") return analyzer.effectsOf(idOf(target.declaration, target));
+    if (target.kind === "trusted" && target.changes?.length) return ["sideEffect"];
+    return target.kind === "unresolved" || target.kind === "parameter" ? ["unknown"] : [];
+  };
+
+  const purityOfAll = (targets: readonly Target[]): Purity => purityOf(targets.flatMap(effectsOf));
+
+  const purityOf = (found: readonly Effect[]): Purity => {
+    if (found.length === 0) return "pure";
+    return found.every((effect) => effect === "unknown") ? "unknown" : "impure";
+  };
+
+  const explain = (id: number, effect: Effect): Explanation | undefined => {
+    const path = Array.from(analyzer.explain(id, effect));
+    if (path.length === 0) return undefined;
+    const sites = path.slice(1).flatMap((callee, index) => {
+      const site = sitesOf(path[index]!).calls.get(callee)!;
+      // From a module to one of its statements is not a step in the code.
+      return ts.isStatement(site) ? [] : [site];
+    });
+    const imports = sites.filter(isImported).map(codeOf);
+    const { effects, isOutOfTime: isLate } = sitesOf(path.at(-1)!);
+    const cause = effects.get(effect);
+    const site = cause ?? sites.at(-1);
+    const problem = (effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined;
+    return {
+      effect,
+      ...(problem !== undefined && { problem }),
+      ...(imports.length > 0 && { imports }),
+      calls: sites.filter((site) => !isImported(site)).map(codeOf),
+      ...(cause && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...(isPassed(cause) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
+      ...(site && { location: locationOf(site) }),
+    };
+  };
+
+  const limited = <T extends ts.Node, Rest extends unknown[], R>(answer: (node: T, ...rest: Rest) => R) =>
+    (node: T, ...rest: Rest): R => withTimeLimit(node.getSourceFile(), context.settings.timeLimit, () => answer(node, ...rest));
+
+  return {
+    requiresPure: (node) => {
+      const type = expectedType(checker, node);
+      return type !== undefined && isPureType(type);
+    },
+    purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
+    purityOfCall: limited((call: Call) => {
+      const callee = calleeOf(context, call);
+      const passed = passedBy(context, call, callee).flatMap(({ argument, isCalled, isInsideCalled }) => [
+        ...(isCalled ? functionsOf(context, argument) : []),
+        ...(isInsideCalled ? functionsInside(context, argument) : []),
+      ]);
+      const given = givenToCallbacks(context, call, callee).flatMap(({ targets, by }) => (by === "callback" ? targets : []));
+      return purityOf([
+        ...callee.targets.flatMap((target) =>
+          target.kind === "function"
+            ? analyzer.effectsOf(idOf(target.declaration, { isCreated: true, isCalled: true, cannotThrow: !canThrow(context, builtinIn(context, call, target.declaration), call) }))
+            : effectsOf(target),
+        ),
+        ...[...callee.captured, ...passed, ...given].flatMap(effectsOf),
+      ]);
+    }),
+    isFunction: (expression) => isCallable(checker, expression),
+    refersTo: (expression, functions) => {
+      const { aliasSymbol } = checker.getTypeAtLocation(expression);
+      return (
+        context.refersTo(expression, functions) || (aliasSymbol !== undefined && isListed(checker, aliasSymbol, functions))
+      );
+    },
+    effectsOf: limited((node: FunctionNode) => [...new Set(targetsOf(node).flatMap(effectsOf))]),
+    explain: limited((node: FunctionNode, effect: Effect) => {
+      const targets = targetsOf(node);
+      const target = targets.find((target) => effectsOf(target).includes(effect));
+      const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
+      if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
+        return { effect, calls: [codeOf(node)], problem, location: locationOf(node) };
+      }
+      if (target?.kind !== "function") return target && { effect, calls: [], cause: { effect, code: codeOf(node), ...(isOutOfTime() && { isOutOfTime: true }) } };
+      const explanation = explain(idOf(target.declaration, target), effect);
+      // For `arrayOf(isText)`, tell which of the two it is about.
+      const isKept = !ts.isFunctionLike(node) && targets[0] !== target;
+      const name = isKept ? nameNodeOf(target.declaration)?.getText() : undefined;
+      return explanation && name !== undefined ? { ...explanation, calls: [name, ...explanation.calls] } : explanation;
+    }),
+    explainImport: limited((node: ts.Node, effect: Effect) => {
+      const statement = topLevelStatement(node);
+      return statement && !isInert(statement) ? explain(idOf(statement), effect) : undefined;
+    }),
+  };
+};
+
+/** Whether this is the text in `import "text"`. */
+const isImported = (node: ts.Node): boolean =>
+  ts.isStringLiteral(node) &&
+  (ts.isImportDeclaration(node.parent) ||
+    ts.isExportDeclaration(node.parent) ||
+    ts.isExternalModuleReference(node.parent) ||
+    requiredBy(node.parent) === node);
+
+const isPassed = (node: ts.Node): boolean =>
+  ts.isCallExpression(node.parent) && !ts.isFunctionLike(node) && (node.parent.arguments.some((argument) => argument === node) || node.parent.expression === node);
+
+const codeOf = (node: ts.Node): string => {
+  if (isImported(node)) return (node as ts.StringLiteral).text;
+  if (ts.isFunctionLike(node)) return "callback";
+  const code = node.getText().replace(/\s+/g, " ");
+  return code.length > 40 ? `${code.slice(0, 39)}…` : code;
+};
+
+const locationOf = (node: ts.Node): NonNullable<Explanation["location"]> => {
+  const file = node.getSourceFile();
+  const { line, character } = file.getLineAndCharacterOfPosition(node.getStart());
+  return { fileName: file.fileName, line: line + 1, column: character + 1 };
+};
+
+const expectedType = (checker: ts.TypeChecker, node: FunctionNode): ts.Type | undefined => {
+  if (!isFunctionDefinition(node)) return checker.getContextualType(node);
+  if (!ts.isMethodDeclaration(node) || !ts.isObjectLiteralExpression(node.parent)) return undefined;
+
+  const objectType = checker.getContextualType(node.parent);
+  const name = checker.getSymbolAtLocation(node.name)?.name;
+  if (!objectType || name === undefined) return undefined;
+  const property = checker.getPropertyOfType(checker.getNonNullableType(objectType), name);
+  return property
+    ? checker.getTypeOfSymbolAtLocation(property, node)
+    : checker.getIndexTypeOfType(objectType, ts.IndexKind.String);
+};
+
+interface HostOptions {
+  /** Tells apart from the other facts what hidden functions such as `toString` do, to find out whether anything runs them. */
+  isHiddenApart?: boolean;
+}
+
+export const createHost = (context: Context, { isHiddenApart = false }: HostOptions = {}) => {
+  const ids = new Map<Unit, Map<string, number>>();
+  const functions: Variant[] = [];
+  const sites = new Map<number, Sites>();
+
+  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, hasArguments = false, isCreated = false, isCalled = false, mayChange = false, run, env } = {}) => {
+    // These only matter to some functions. The others are analyzed once.
+    const isFunction = ts.isFunctionLike(declaration) && hasBody(declaration);
+    const isVariable = isFunction && callsInside(context.contextOf(declaration.getSourceFile()), declaration);
+    const variant: Variant = {
+      declaration,
+      isOnOwnObject: isOnOwnObject && !hasBody(declaration),
+      cannotThrow: cannotThrow && !hasBody(declaration),
+      hasArguments: hasArguments && !hasBody(declaration),
+      isCreated: isCreated && isVariable,
+      isCalled: isCalled && isVariable,
+      mayChange: mayChange && isFunction,
+      ...(run && isFunction && { run }),
+      ...(env && isFunction && { env }),
+    };
+    const { isOnOwnObject: isOwn, hasArguments: d, isCreated: a, isCalled: b, mayChange: c } = variant;
+    const key = [isOwn, a, b, c, d, variant.cannotThrow, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
+    const known = ids.get(declaration) ?? new Map<string, number>();
+    ids.set(declaration, known);
+    let id = known.get(key);
+    if (id === undefined) {
+      id = functions.push(variant) - 1;
+      known.set(key, id);
+    }
+    return id;
+  };
+
+  const answers = new Map<number, FunctionFacts>();
+  const active = new Set<number>();
+  const environments = new Map<Environment, number>();
+  const numberOf = (env: Environment): number => {
+    const number = environments.get(env) ?? environments.size;
+    environments.set(env, number);
+    return number;
+  };
+  /** While the facts are being looked for, nothing is known. */
+  const isUnclear: IsUnclear = (id) => {
+    const isOwn = (id: number): boolean => !active.has(id) && host.facts(id).effects.some((effect) => effect === "sideEffect" || effect === "unknown");
+    return isOwn(id) || (!active.has(id) && host.facts(id).callees.some(isOwn));
+  };
+
+  const host: Host = {
+    facts: (id) => {
+      const known = answers.get(id);
+      if (known) return known;
+      const called = functions[id];
+      if (!called) throw new Error(`No function has the id ${id}`);
+      active.add(id);
+      try {
+        const { facts, ...found } = factsOrUnknown(context.contextOf(called.declaration.getSourceFile()), idOf, isUnclear, called, isHiddenApart);
+        sites.set(id, found);
+        answers.set(id, facts);
+        return facts;
+      } finally {
+        active.delete(id);
+      }
+    },
+  };
+  /** Only for functions that the host has given facts about. */
+  const sitesOf = (id: number): Sites => sites.get(id)!;
+  return { host, idOf, sitesOf };
+};
+
+/**
+ * Something that runs as a whole. For the core, these are all functions: a
+ * module is a function that calls each of its statements.
+ */
+type Unit = ts.SignatureDeclaration | ts.SourceFile | ts.Statement;
+
+const hasBody = (unit: Unit): boolean => !ts.isFunctionLike(unit) || bodyOf(unit) !== undefined;
+
+interface Circumstances {
+  /**
+   * For functions without source: `push` on an own array is another function to
+   * the core than `push` on any other.
+   */
+  isOnOwnObject?: boolean;
+  /** For functions without source: `JSON.parse` can throw, but not for every argument. */
+  cannotThrow?: boolean;
+  /** For functions without source: `new Date()` reads the clock, and `new Date(0)` does not. */
+  hasArguments?: boolean;
+  /** Whether the functions inside objects that were passed to the functions around it are reported by their callers. */
+  isCreated?: boolean;
+  /** The same for what is passed to this function itself. */
+  isCalled?: boolean;
+  /** Whether this function may change the objects that are passed to it, because the caller created those. */
+  mayChange?: boolean;
+  /** What its parameters are in this call. */
+  env?: Environment;
+  /** What this call is a part of, if the function is defined in there and so can use its variables. */
+  run?: Run;
+}
+
+interface Variant extends Required<Omit<Circumstances, "run" | "env">> {
+  declaration: Unit;
+  env?: Environment;
+  run?: Run;
+}
+
+/** Whether a function, or one that it calls itself, does something that is unknown or a side effect. */
+type IsUnclear = (id: number) => boolean;
+
+type IdOf = (declaration: Unit, circumstances?: Circumstances) => number;
+
+/** What makes a function run: it is called, or something that is called runs it. */
+interface Use {
+  call: Call;
+  as: "callee" | "callback";
+}
+
+/** Where in a function the facts about it were found, to explain them. */
+interface Sites {
+  /** The first place where each callee is called or passed along. */
+  calls: Map<number, ts.Node>;
+  /** The first cause of each effect of the function itself. */
+  effects: Map<Effect, ts.Node>;
+  /** Whether it was left out because of the time limit. */
+  isOutOfTime?: boolean;
+  /** With `isHiddenApart`, the hidden functions of what it creates. */
+  hidden?: readonly HiddenEffects[];
+  /** With `isHiddenApart`, the names of the hidden functions that it can run, with the first place that can. */
+  triggers?: ReadonlyMap<string, ts.Node>;
+}
+
+export interface HiddenEffects {
+  /** Undefined if it counts in any case. */
+  name: string | undefined;
+  callees: readonly number[];
+  effects: readonly Effect[];
+}
+
+/** TypeScript can fail on the JavaScript of a package. That should not stop linting, nor make a function pure. */
+const factsOrUnknown = (context: Context, idOf: IdOf, isUnclear: IsUnclear, variant: Variant, isHiddenApart: boolean): { facts: FunctionFacts } & Sites => {
+  try {
+    // Reading an effect file takes no time.
+    const isDescribed = ts.isFunctionLike(variant.declaration) && effectsIn(variant.declaration) !== undefined;
+    const found = isOutOfTime() && !isDescribed ? undefined : factsOf(context, idOf, isUnclear, variant, isHiddenApart);
+    if (found && (isDescribed || !isOutOfTime())) return found;
+  } catch {
+    // Handled below.
+  }
+  const facts: FunctionFacts = { callees: [], effects: ["unknown"] };
+  return { facts, calls: new Map(), effects: new Map([["unknown", variant.declaration]]), isOutOfTime: isOutOfTime() };
+};
+
+const factsOf = (
+  context: Context,
+  idOf: IdOf,
+  isUnclear: IsUnclear,
+  { declaration: unit, isOnOwnObject, cannotThrow, hasArguments, isCreated, isCalled, mayChange, run: outerRun, env }: Variant,
+  isHiddenApart: boolean,
+): { facts: FunctionFacts } & Sites => {
+  const { program, checker } = context;
+  if (ts.isSourceFile(unit)) {
+    const isTrustedName = (specifier: string, name: string): boolean => {
+      const written = context.findWrittenFor(specifier, name, unit.fileName);
+      return written !== undefined && isTrustedEntry(written) && !written.mutates?.length;
+    };
+    const isRun = (statement: ts.Statement): boolean =>
+      !isInert(statement) && !(isUntyped(unit) && isPlainDefinition(statement, isTrustedName)) && !isSetupCode(statement);
+    const calls = new Map(unit.statements.filter(isRun).map((statement) => [idOf(statement), statement]));
+    return { facts: { callees: [...calls.keys()], effects: [] }, calls, effects: new Map() };
+  }
+  /** Where the variables are that belong to what runs. */
+  const declaration = ts.isFunctionLike(unit) ? unit : unit.getSourceFile();
+  if (ts.isFunctionLike(declaration) && !bodyOf(declaration)) {
+    const builtin = builtinOf(context, declaration);
+    const own = (hasArguments ? builtin?.unless?.find(({ when }) => when === "it has arguments")?.effects : undefined) ?? builtin?.effects ?? ["unknown"];
+    const facts: FunctionFacts = { callees: [], effects: [...own, ...(builtin?.mutates && !isOnOwnObject ? ["sideEffect" as const] : []), ...(canThrow(context, builtin) && !cannotThrow ? ["throws" as const] : [])] };
+    return { facts, calls: new Map(), effects: new Map() };
+  }
+
+  let calls = new Map<number, ts.Node>();
+  /** The callees of which all errors are caught. */
+  let caught = new Set<number>();
+  let effects = new Map<Effect, ts.Node>();
+  const hidden: HiddenEffects[] = [];
+  const triggers = new Map<string, ts.Node>();
+  const addTriggers = (names: readonly string[], site: ts.Node): void => {
+    for (const name of names) if (!triggers.has(name)) triggers.set(name, site);
+  };
+  /** Runs `add`, and keeps apart what it finds. */
+  const addApart = (name: string | undefined, add: () => void): void => {
+    if (!isHiddenApart || name === undefined || !isFollowed(name)) return add();
+    const outer = { calls, caught, effects };
+    [calls, caught, effects] = [new Map(), new Set(), new Map()];
+    try {
+      add();
+      hidden.push({ name, callees: [...calls.keys()], effects: [...effects.keys()] });
+    } finally {
+      ({ calls, caught, effects } = outer);
+    }
+  };
+  /** What this is a part of. Everything that was created since that began may be changed. */
+  let run: Run = outerRun ?? declaration;
+  const isOwn = (expression: ts.Expression): boolean => {
+    const owners = ownersOf(context, run, expression, env);
+    return owners !== undefined && [...owners].every((source) => mayChange && (source === declaration || source.parent === declaration));
+  };
+  /** Whether changing an object is fine. For some, there is nothing that can be changed. */
+  const isChangeable = (object: ts.Expression): boolean => isOwn(object) || isPrimitive(checker, object) || isStatelessRegExp(checker, object);
+  /** Whether a function only changes objects that this run created, of those that a call passes. */
+  const passesOwn = (call: Call, called: ts.SignatureDeclaration, isBound = false): boolean => {
+    const calledContext = context.contextOf(called.getSourceFile());
+    if (isBound) return [called, ...called.parameters].every((source) => !changes(calledContext, called, source));
+    // `new Box()` creates what is `this` in `function Box() { ... }`.
+    const receiver = objectOfCall(call);
+    if (changes(calledContext, called, called) && !ts.isNewExpression(call) && !(receiver && isOwn(receiver))) return false;
+    if (isIndirect(call)) return called.parameters.every((source) => !changes(calledContext, called, source));
+    const args = argumentsOf(call);
+    const offset = ts.isTaggedTemplateExpression(call) ? 1 : 0;
+    return called.parameters.every((parameter, index) => {
+      if (parameter.dotDotDotToken || !changes(calledContext, called, parameter)) return true;
+      const passed = args.slice(0, index - offset + 1);
+      if (passed.some(ts.isSpreadElement)) return false;
+      const argument = passed[index - offset];
+      return !argument || isChangeable(argument);
+    });
+  };
+
+  const addEffect = (effect: Effect, site: ts.Node): void => {
+    if (!effects.has(effect)) effects.set(effect, site);
+  };
+
+  /** Whether nothing notices when a function throws that is used in this way. */
+  const isCaught = (called: ts.SignatureDeclaration, site: ts.Node, use: Use | undefined): boolean => {
+    if (!use) return isErrorCaught(context, site, unit);
+    if (!ts.isTaggedTemplateExpression(use.call) && cannotRun(context, use.call)) return true;
+    return (use.as === "callee" ? isErrorOfCalleeCaught : isErrorOfCallbackCaught)(context, use.call, called, unit);
+  };
+
+  /**
+   * A function that calls what it gets can do something that is not known. Then
+   * it is looked at again for this call, with the functions that are passed here.
+   */
+  const specificId = (called: ts.SignatureDeclaration, circumstances: Circumstances, use: Use | undefined): number | undefined => {
+    // Within such a call, others are not looked at in this way, since functions that call each other could go on forever.
+    if (env || use?.as !== "callee" || !circumstances.isCalled || !bodyOf(called)) return undefined;
+    const specific = isUnclear(idOf(called, circumstances)) ? environmentOf(context, use.call, called) : undefined;
+    const id = specific && idOf(called, { ...circumstances, env: specific });
+    return id !== undefined && !isUnclear(id) ? id : undefined;
+  };
+
+  /** Assumes that what was passed to this function is pure, if the function that passes it reports it. */
+  const addTarget = (target: Target, site: ts.Node, circumstances: Circumstances, use?: Use): void => {
+    if (target.kind === "unresolved") addEffect("unknown", site);
+    // Unless it is called right here, there is no telling what it gets.
+    if (isHiddenApart && target.kind === "trusted") addTriggers([ANY], site);
+    if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && (!circumstances.isCalled || target.isBound)) addTriggers(triggersOfAnyCall(builtinOf(context, target.declaration)), site);
+    // Its caller cannot see what this changes. Calls are handled below.
+    if (target.kind === "trusted" && target.changes?.length && !circumstances.isCalled) addEffect("sideEffect", site);
+    if (target.kind === "parameter" && target.isInside && !target.isElement) {
+      const isOwn = target.declaration.parent === declaration;
+      const isReported = isOwn ? isCalled : isCreated && !isWithin(target.declaration, declaration);
+      if (!isReported) addEffect("unknown", site);
+    }
+    if (target.kind !== "function") return;
+    // As a part of this function, it can change this function's variables.
+    if (isRunInPlace(target.declaration) && isWithin(target.declaration, declaration)) {
+      visitFunction(target.declaration);
+      return;
+    }
+    // A function that is defined in this one gets what this one gets.
+    const isShared = isCreated && isCalled;
+    const isPart = isWithin(target.declaration, run) && !isDeferred(target.declaration);
+    const all: Circumstances = { ...circumstances, isCreated: target.isCreated || isShared, ...(isPart && run !== target.declaration && { run }) };
+    const id = specificId(target.declaration, all, use) ?? idOf(target.declaration, all);
+    if (calls.has(id) && !caught.has(id)) return;
+    if (isCaught(target.declaration, site, use)) caught.add(id);
+    else if (caught.delete(id)) calls.set(id, site);
+    if (!calls.has(id)) calls.set(id, site);
+  };
+
+  /** Adds everything that can run when this expression is called. */
+  const addCallees = (targets: readonly Target[], site: ts.Expression, circumstances: Circumstances = {}, use?: Use): void => {
+    const { reactive, react } = context.settings;
+    const isTracked = reactive?.functions && context.refersTo(site, reactive.functions);
+    if (isTracked || (react && isForeignHook(site, targets))) addEffect("readsReactive", site);
+    else for (const target of targets) addTarget(target, site, circumstances, use);
+  };
+
+  const addImport = (specifier: ts.StringLiteral, hasNames: boolean): void => {
+    const module = context.findModule(specifier);
+    const written = context.findWrittenImport(specifier, module);
+    if (written) {
+      for (const effect of written.effects) addEffect(effect, specifier);
+      return;
+    }
+    const described = context.findImportEffects(specifier);
+    const later = isHiddenApart ? context.hiddenInImport(specifier) : [];
+    for (const name of later) hidden.push({ name, callees: [], effects: ["unknown"] });
+    if (described) {
+      for (const effect of described) addEffect(effect, specifier);
+      return;
+    }
+    if (module) {
+      if (!module.fileName.endsWith(".json")) calls.set(idOf(module), specifier);
+      return;
+    }
+    // Modules that come with Node.js only do something when they are used.
+    if (isBuiltin(specifier.text)) return;
+    const effect = assetEffect(specifier.text, hasNames);
+    if (effect !== "none") addEffect(effect, specifier);
+  };
+
+  const addImplicitCalls = (node: ts.Node): void => {
+    for (const found of hiddenFunctionsIn(context, node)) {
+      const { targets, captured } = hiddenValue(context, found);
+      addApart(found.name, () => {
+        for (const target of [...targets, ...captured]) {
+          // The object is new, but what a setter gets may not be.
+          const mayChange =
+            target.kind === "function" &&
+            target.declaration.parameters.every((parameter) => !changes(context.contextOf(target.declaration.getSourceFile()), target.declaration, parameter));
+          addTarget(target, found.site, { mayChange });
+        }
+      });
+    }
+    for (const { declaration: called, object } of implicitCallsIn(context, node)) {
+      const site = object ?? node;
+      if (!called || keepsArguments(context, node, called)) {
+        addTarget({ kind: "unresolved" }, site, {});
+        continue;
+      }
+      const target: Target = { kind: "function", declaration: called, isCreated: false };
+      const mayChange = !changes(context.contextOf(called.getSourceFile()), called, called) || (object !== undefined && isOwn(object));
+      addTarget(target, isPropertyOrElement(node) ? node : site, { mayChange });
+    }
+  };
+
+  const visited = new Set<ts.Node>();
+  const visitFunction = (node: ts.SignatureDeclaration): void => {
+    if (visited.has(node)) return;
+    visited.add(node);
+    const current = run;
+    // The import of a module does not wait for these.
+    if (ts.isSourceFile(run) && ts.isFunctionLike(node) && isDeferred(node)) run = node;
+    for (const parameter of node.parameters) visit(parameter);
+    const body = bodyOf(node);
+    if (body) visit(body);
+    if (isHiddenApart) addTriggers(triggersOfFunction(node), node);
+    run = current;
+  };
+
+  const visitOnce = (node: ts.Node): void => {
+    if (visited.has(node)) return;
+    visited.add(node);
+    visit(node);
+  };
+
+  const visit = (node: ts.Node): void => {
+    // Defining a function does not run it. It gets its own facts when called.
+    if (ts.isFunctionLike(node)) {
+      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      return;
+    }
+    // The same goes for a class, except for its static parts.
+    if (isInitializedField(node)) {
+      visit(node.name);
+      return;
+    }
+    if (ts.isDecorator(node)) addCallees(functionsOf(context, node.expression), node.expression);
+    const required = requiredBy(node);
+    if (required) {
+      addImport(required, true);
+      return;
+    }
+    if ((ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) && !(ts.isExpression(node) && isGlobalGetter(node))) {
+      const callee = ts.isTaggedTemplateExpression(node) ? node.tag : node.expression;
+      const literal = unwrap(callee);
+      const value = calleeOf(context, node, env);
+      const created = ts.isNewExpression(node) ? node.expression : node.kind === ts.SyntaxKind.CallExpression && callee.kind === ts.SyntaxKind.SuperKeyword ? extendedBy(ts.findAncestor(node, ts.isClassLike)) : undefined;
+      const fields = created && fieldsWithoutConstructor(checker, created);
+      if (isFunctionLiteral(literal)) visitFunction(literal);
+      else if (fields) for (const { initializer } of fields) visitOnce(initializer);
+      else {
+        for (const target of value.targets) {
+          const mayChange =
+            target.kind === "function" && bodyOf(target.declaration) !== undefined && passesOwn(node, target.declaration, target.isBound);
+          const isAllowed = (places: readonly Place[] = [], rest?: number): boolean => objectsAt(node, places, rest).every((object) => object && isChangeable(object));
+          if (target.kind === "trusted") {
+            for (const object of objectsAt(node, target.changes ?? [])) {
+              if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
+            }
+          }
+          const builtin = target.kind === "function" && !target.isBound ? builtinIn(context, node, target.declaration) : undefined;
+          if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && !target.isBound) addTriggers(builtin && !builtin.described ? triggersOfBuiltin(context, builtin, node) : triggersOfAnyCall(builtin), node);
+          const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
+          addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), hasArguments: argumentsOf(node).length > 0 && !argumentsOf(node).some(ts.isSpreadElement) && !isIndirect(node), isCalled: true, mayChange }, { call: node, as: "callee" });
+        }
+        addCallees(value.captured, callee, {}, { call: node, as: "callee" });
+      }
+
+      const { later = {}, react, reactive } = context.settings;
+      const isLater =
+        context.refersTo(callee, later) ||
+        // Of the hooks in the settings, such as `useMemo`, it is known which ones do.
+        (react && isForeignHook(callee, value.targets) && !context.refersTo(callee, reactive?.functions ?? {}));
+      const asCallback: Use = { call: node, as: "callback" };
+      if (!isLater) {
+        for (const { data, targets, by } of givenToCallbacks(context, node, value)) if (by === "callback") for (const target of targets) addTarget(target, data, {}, asCallback);
+      }
+      for (const { argument, isCalled, isInsideCalled } of isLater ? [] : passedBy(context, node, value)) {
+        if (isInsideCalled) for (const target of functionsInside(context, argument)) addTarget(target, argument, {}, asCallback);
+        if (!isCalled) continue;
+        const literal = unwrap(argument);
+        if (isFunctionLiteral(literal)) visitFunction(literal);
+        else addCallees(functionsOf(context, argument), argument, {}, asCallback);
+      }
+    }
+    if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node.expression);
+    if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node);
+    addImplicitCalls(node);
+    if (isHiddenApart) addTriggers(triggersIn(context, node), node);
+    for (const target of assignmentTargets(node)) {
+      const node = unwrap(target);
+      const isExport = ts.isSourceFile(declaration) && isJavaScript(declaration) && isModuleExports(node);
+      const isInside =
+        isExport || (isPropertyOrElement(node) ? isOwn(node.expression) : isLocalVariable(checker, node, run) || isOwnReplacement(context, node));
+      if (!isInside) addEffect("sideEffect", target);
+    }
+    if (isHiddenLeftIn(context, node)) addEffect("unknown", node);
+    if (isPropertyOrElement(node) && isReactive(context, node.expression)) addEffect("readsReactive", node);
+    if (ts.isIdentifier(node) && readsMutable(context, node, run)) addEffect("readsMutable", isBrowserVariable(context, node) ? accessOf(node) : node);
+    if (ts.isPropertyAccessExpression(node) && readsMutableObject(context, node)) addEffect("readsMutable", node);
+    ts.forEachChild(node, visit);
+  };
+  if (ts.isFunctionLike(unit)) {
+    visitFunction(unit);
+    if (ts.isConstructorDeclaration(unit)) {
+      // These run too, but are not part of the constructor's body.
+      for (const member of unit.parent.members) if (isInitializedField(member)) visit(member.initializer);
+    }
+  } else {
+    const isTyped = !isUntyped(unit.getSourceFile());
+    const imported = importOf({ ...(isTyped && { checker }), options: program.getCompilerOptions() }, unit);
+    if (imported) addImport(imported.specifier, imported.hasNames);
+    else if (!isTyped) addEffect("unknown", unit);
+    else if (!ts.isImportDeclaration(unit) && !ts.isExportDeclaration(unit)) visit(unit);
+  }
+
+  const facts: FunctionFacts = {
+    callees: [...calls.keys()].filter((id) => !caught.has(id)),
+    caught: [...caught],
+    effects: [...effects.keys()],
+  };
+  return { facts, calls, effects, ...(isHiddenApart && { hidden, triggers }) };
+};
+
+/**
+ * What `new C()` runs if neither `C` nor the classes that it extends have a
+ * constructor. Undefined if there is one, or if a class is not found.
+ */
+const fieldsWithoutConstructor = (checker: ts.TypeChecker, expression: ts.Expression): (ts.PropertyDeclaration & { initializer: ts.Expression })[] | undefined => {
+  const node = unwrap(expression);
+  const declaration = classOf(checker, expression);
+  if (!declaration || declaration.getSourceFile().isDeclarationFile) return undefined;
+  if (declaration.members.some(ts.isConstructorDeclaration)) return undefined;
+  const own = declaration.members.filter(isInitializedField);
+  const base = extendedBy(declaration);
+  if (!base) return own;
+  const inherited = fieldsWithoutConstructor(checker, base);
+  return inherited && [...inherited, ...own];
+};
+
+const extendedBy = (declaration: ts.ClassLikeDeclaration | undefined): ts.Expression | undefined =>
+  declaration?.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+
+/**
+ * Whether this is an object of a library that can have a `toString` or getter
+ * with an effect. A function of a library has an entry of its own.
+ */
+const isHiddenLeftIn = (context: Context, node: ts.Node): boolean => {
+  if ((!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) || ts.isPartOfTypeNode(node)) return false;
+  const { parent } = node;
+  // Only the whole of `library.colors.red` counts.
+  if (ts.isPropertyAccessExpression(parent)) return false;
+  if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === node) return false;
+  return isLeftIn(context, node);
+};
+
+const isLeftIn = (context: Context, node: ts.Expression): boolean => {
+  if (context.hiddenIn(node).length > 0) return true;
+  // `const { red } = colors`
+  const variable = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+  const definition = variable && ts.findAncestor(variable, (part) => (ts.isVariableDeclaration(part) ? true : ts.isBindingElement(part) || ts.isObjectBindingPattern(part) || ts.isArrayBindingPattern(part) ? false : "quit"));
+  const value = definition && ts.isVariableDeclaration(definition) && definition.initializer && !isWithin(node, definition) ? unwrap(definition.initializer) : undefined;
+  return value !== undefined && (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value)) && isLeftIn(context, value);
+};
+
+/** The module in `require("module")`, in JavaScript. */
+const requiredBy = (node: ts.Node): ts.StringLiteral | undefined => {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== "require") return undefined;
+  const [specifier] = node.arguments;
+  return specifier && ts.isStringLiteral(specifier) && isJavaScript(node.getSourceFile()) ? specifier : undefined;
+};
+
+/** Whether this is a hook that is not part of the project, so that others have to make sure that it is pure. */
+const isForeignHook = (expression: ts.Expression, [target]: readonly Target[]): boolean => {
+  const node = unwrap(expression);
+  const name = ts.isPropertyAccessExpression(node) ? node.name : node;
+  if (!ts.isIdentifier(name) || !isHookName(name.text)) return false;
+  if (target?.kind !== "function" || effectsIn(target.declaration)) return true;
+  const file = target.declaration.getSourceFile();
+  return file.isDeclarationFile || file.fileName.includes("/node_modules/");
+};
+
+const isLocalVariable = (
+  checker: ts.TypeChecker,
+  target: ts.Expression,
+  declaration: Run,
+): boolean => {
+  const node = unwrap(target);
+  if (!ts.isIdentifier(node)) return false;
+  // What is assigned is the variable, also if it held a module: `let React = require("react")`.
+  const symbol = checker.getSymbolAtLocation(node);
+  const variable = symbol?.declarations?.find(ts.isVariableDeclaration);
+  return ts.findAncestor(variable ?? symbolOf(checker, node)?.valueDeclaration, (ancestor) => ancestor === declaration) !== undefined;
+};
+
+/** Whether a function replaces itself here by one that does the same. */
+const isOwnReplacement = (context: Context, target: ts.Expression): boolean => {
+  const declaration = ts.isIdentifier(target) ? symbolOf(context.checker, target)?.valueDeclaration : undefined;
+  return declaration !== undefined && ts.isVariableDeclaration(declaration) && laterValue(context, declaration) !== undefined;
+};
+
+const isInitializedField = (member: ts.Node): member is ts.PropertyDeclaration & { initializer: ts.Expression } =>
+  ts.isPropertyDeclaration(member) && member.initializer !== undefined && !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+

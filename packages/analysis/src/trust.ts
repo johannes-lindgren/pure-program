@@ -1,0 +1,250 @@
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import ts from "typescript";
+import { readConfigFile, rootOf } from "./config.js";
+import { isMade, isRecord, parseLibraryEffects, type Effects } from "./effects.js";
+import type { Platform } from "./resolve.js";
+import { bodyOf } from "./syntax.js";
+
+/**
+ * Functions of packages, by package name. `"*"` stands for everything in the
+ * package. A method can be written as `Class.method` or `method`, and a class
+ * stands for its constructor.
+ *
+ * For a function in the project itself, use the path of its file instead:
+ * `{ "src/memo.ts": ["memo"] }`. That is from the folder of `pure-program.config.ts`,
+ * or in the settings of ESLint, from the folder that it runs in.
+ */
+export type FunctionList = Readonly<Record<string, "*" | readonly string[]>>;
+
+/** In `pure-program.config.ts`, or under the key `"pure-program"` in the `settings` of an ESLint config. */
+export interface PuritySettings {
+  /**
+   * What libraries do, by import path. Most of it comes from an effects package,
+   * which `pure-program generate` writes, and the rest is what you take on trust:
+   * `{ ...effects, "*.css": "pure", dayjs: { functions: { "Dayjs.add": "pure" } } }`.
+   */
+  effects?: Effects;
+  /** How to recognize values of which changes are tracked. */
+  reactive?: {
+    /** Types of such values. */
+    types?: FunctionList;
+    /** Functions that read such a value and do nothing else. */
+    functions?: FunctionList;
+  };
+  /** Types of objects that can change at any time, such as refs in React. */
+  mutable?: FunctionList;
+  /** Functions that call their callbacks later, such as `useEffect`. */
+  later?: FunctionList;
+  /**
+   * Trust that hooks of other packages follow the rules of React: rendering a
+   * component that uses them has no side effects, and they call their callbacks later.
+   */
+  react?: boolean;
+  /**
+   * How many milliseconds the analysis may take for each file that is linted,
+   * 10,000 if not set. After that, what is not known yet is reported as such.
+   */
+  timeLimit?: number;
+  /**
+   * Whether to analyze the JavaScript of npm packages that have no effect file.
+   * At 1, that is done for the packages that your code imports, at 2 also for the
+   * ones that those import, and so on. It is 0 if not set: they are unknown.
+   */
+  maxDependencyDepth?: number;
+  /**
+   * Whether to look at npm packages as they are in production. That is so if not
+   * set: code that only runs if `process.env.NODE_ENV` is not `"production"` is
+   * left out, as bundlers do. With `false`, it counts too.
+   */
+  productionOnly?: boolean;
+  /**
+   * What your code runs on, `"browser"` if not set. A package can have other files
+   * for Node.js. With `"browser"`, the ones that bundlers such as Vite take count.
+   */
+  platform?: Platform;
+}
+
+/** Settings from every source together, with full paths. */
+export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
+  /** Those of each source, with the ones that count most last. */
+  effects?: readonly Effects[];
+}
+
+export interface Settings extends ParsedSettings {
+  /** The folder of the repository. */
+  root: string;
+}
+
+const known = new WeakMap<object, { cwd: string; file: unknown; settings: Settings }>();
+
+/**
+ * Adds the settings of ESLint to those in the config file. Each rule asks for
+ * the settings of each file, and those are mostly the same object.
+ */
+export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string): Settings => {
+  const file = readConfigFile(cwd);
+  const last = known.get(all);
+  if (last?.cwd === cwd && last.file === file) return last.settings;
+  const own = parseSettings(all["pure-program"], `settings["pure-program"]`, cwd);
+  const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
+  known.set(all, { cwd, file, settings });
+  return settings;
+};
+
+/** Adds settings to others. What a person wrote about a library goes before what was made, wherever it comes from, so `effects` stay apart. */
+export const combine = ({ effects: first = [], ...others }: ParsedSettings, { effects: second = [], ...own }: ParsedSettings): ParsedSettings => ({
+  ...(merge(others, own) as ParsedSettings),
+  effects: [...first, ...second],
+});
+
+/** Combines settings as ESLint does: a list replaces another one, but objects are added together. */
+const merge = (first: unknown, second: unknown): unknown => {
+  if (second === undefined) return first;
+  if (!isRecord(first) || !isRecord(second)) return second;
+  const keys = new Set([...Object.keys(first), ...Object.keys(second)]);
+  return Object.fromEntries([...keys].map((key) => [key, merge(first[key], second[key])]));
+};
+
+/** Checks settings, where `source` is what to call them in an error, and `folder` is where paths start. */
+export const parseSettings = (value: unknown = {}, source: string, folder: string): ParsedSettings => {
+  const fail = (message: string): never => {
+    throw new Error(`${source}${message}`);
+  };
+  const rejectOthers = (others: Record<string, unknown>, path: string): void => {
+    const [unknown] = Object.keys(others);
+    if (unknown !== undefined) fail(`${path} has no option "${unknown}"`);
+  };
+  const readList = (value: unknown, path: string): FunctionList => {
+    if (!isRecord(value) || !Object.values(value).every((names) => names === "*" || isStringArray(names))) {
+      return fail(`.${path} must give "*" or a list of names for each package`);
+    }
+    return withFullPaths(value as FunctionList, path);
+  };
+  const withFullPaths = <T>(all: Readonly<Record<string, T>>, path: string): Readonly<Record<string, T>> =>
+    Object.fromEntries(
+      Object.entries(all).map(([key, item]) => {
+        if (key.includes("*") || !isFile(key, folder)) return [key, item];
+        const fileName = resolve(folder, key);
+        // Otherwise, the function would be trusted again if someone adds a file with that name.
+        if (!existsSync(fileName)) fail(`.${path} lists the file "${key}", which does not exist`);
+        return [fileName.replaceAll("\\", "/"), item];
+      }),
+    );
+  const readEffects = (value: unknown): Effects => {
+    if (!isRecord(value)) return fail(".effects must give a declaration for each import path");
+    const entries = Object.entries(value).map(([key, library]) => [key, library === "pure" || library === false ? library : parseLibraryEffects(library, `${source}.effects["${key}"]`)] as const);
+    const isOfPerson = ([, library]: (typeof entries)[number]): boolean => !library || library === "pure" || !isMade(library);
+    // What was made is about a library, also if its path looks like a file.
+    return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects") };
+  };
+
+  if (!isRecord(value)) return fail(" must be an object");
+  const { effects, reactive, mutable, later, react, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
+  rejectOthers(others, "");
+  if (reactive !== undefined && !isRecord(reactive)) fail(".reactive must be an object");
+  const { types, functions, ...otherReactive } = (reactive ?? {}) as Record<string, unknown>;
+  rejectOthers(otherReactive, ".reactive");
+  if (react !== undefined && typeof react !== "boolean") fail(".react must be true or false");
+  if (productionOnly !== undefined && typeof productionOnly !== "boolean") fail(".productionOnly must be true or false");
+  if (platform !== undefined && platform !== "browser" && platform !== "node") fail('.platform must be "browser" or "node"');
+  if (timeLimit !== undefined && !(typeof timeLimit === "number" && timeLimit >= 0)) fail(".timeLimit must be a number of milliseconds");
+  if (maxDependencyDepth !== undefined && !(Number.isInteger(maxDependencyDepth) && (maxDependencyDepth as number) >= 0)) {
+    fail(".maxDependencyDepth must be a whole number");
+  }
+  const parsed: Record<keyof ParsedSettings, unknown> = {
+    effects: effects === undefined ? undefined : [readEffects(effects)],
+    reactive: reactive && {
+      ...(types !== undefined && { types: readList(types, "reactive.types") }),
+      ...(functions !== undefined && { functions: readList(functions, "reactive.functions") }),
+    },
+    mutable: mutable && readList(mutable, "mutable"),
+    later: later && readList(later, "later"),
+    react,
+    timeLimit,
+    maxDependencyDepth,
+    productionOnly,
+    platform,
+  };
+  return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
+};
+
+/**
+ * Whether a key is a file of the project. An import path can end in `.js` too, as
+ * in `dayjs/plugin/utc.js`, but then the project does not have such a folder.
+ */
+const isFile = (key: string, folder: string): boolean => {
+  if (!key.includes("/") || !/\.[cm]?[jt]sx?$/.test(key) || /^@[^/]+\/[^/]+$/.test(key)) return false;
+  return key.startsWith(".") || /\.[cm]?tsx?$/.test(key) || existsSync(resolve(folder, key.split("/")[0]!));
+};
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/** Where a function or type is declared, and what it can be called there. */
+export interface Place {
+  fileName: string;
+  /** For `declare module "fs"`, that is `fs`. */
+  packageName?: string;
+  names: readonly string[];
+}
+
+export const placeOf = (checker: ts.TypeChecker, symbol: ts.Symbol, isWanted: (fileName: string, packageName: string | undefined) => boolean = () => true): Place | undefined => {
+  const [declaration] = symbol.declarations ?? [];
+  if (!declaration) return undefined;
+  const { fileName } = declaration.getSourceFile();
+  // Something else can have the same name inside a function.
+  if (ts.findAncestor(declaration.parent, (node) => ts.isFunctionLike(node) && bodyOf(node) !== undefined)) return undefined;
+  const isInModule = ts.findAncestor(declaration, isNamedModule) !== undefined;
+  const packageOfFile = packageOf(fileName);
+  // Most symbols are from another package. This saves finding their full name.
+  if (!isInModule && !isWanted(fileName, packageOfFile)) return undefined;
+
+  // `"/path/to/file".Class.method`, or `"fs".readFileSync` for `declare module "fs"`.
+  const [, module, name = ""] = /^(?:"(.*)"\.)?(.*)$/s.exec(checker.getFullyQualifiedName(symbol)) ?? [];
+  // A relative name is a library that adds to its own module, as lodash does.
+  const isAmbientModule = isInModule && module !== undefined && !module.startsWith(".");
+  const packageName = isAmbientModule ? module.replace(/^node:/, "") : packageOfFile;
+  // A default export is called `default`, but can have a name of its own.
+  const ownName = ts.getNameOfDeclaration(declaration)?.getText();
+  return { fileName, ...(packageName !== undefined && { packageName }), names: [name, ownName ?? name] };
+};
+
+export const isListed = (checker: ts.TypeChecker, symbol: ts.Symbol, functions: FunctionList): boolean => {
+  const place = placeOf(checker, symbol, (...names) => names.some((name) => name !== undefined && Object.hasOwn(functions, name)));
+  return place !== undefined && [place.fileName, place.packageName].some((name) => name !== undefined && listHas(functions, name, place.names));
+};
+
+/** The same for an import such as `import { computed } from "vue"`. */
+export const isImportListed = (specifier: string, path: readonly string[], functions: FunctionList): boolean => {
+  const [packageName] = /^(?:@[^/]+\/)?[^/]+/.exec(specifier) ?? [];
+  return packageName !== undefined && listHas(functions, packageName, [path.join(".")]);
+};
+
+const listHas = (functions: FunctionList, packageName: string, names: readonly string[]): boolean => {
+  if (!Object.hasOwn(functions, packageName)) return false;
+  const listed = functions[packageName]!;
+  return listed === "*" || listed.some((entry) => names.some((name) => name === entry || name.endsWith(`.${entry}`)));
+};
+
+const isNamedModule = (node: ts.Node): boolean => ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name);
+
+const packages = new Map<string, string | undefined>();
+
+/** Name of the package that a file belongs to. For `@types/x`, that is `x`. */
+export const packageOf = (fileName: string): string | undefined => {
+  const directory = dirname(fileName);
+  if (!packages.has(directory)) {
+    const installed = /^.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//s.exec(fileName)?.[1];
+    packages.set(directory, installed?.replace(/^@types\/(?:(.+)__)?/, (_, scope) => (scope ? `@${scope}/` : "")) ?? workspacePackageOf(directory));
+  }
+  return packages.get(directory);
+};
+
+/** Packages in a monorepo are linked, so their path does not tell the name. */
+const workspacePackageOf = (directory: string): string | undefined => {
+  const path = ts.findConfigFile(directory, ts.sys.fileExists, "package.json");
+  if (!path) return undefined;
+  const { config } = ts.readConfigFile(path, ts.sys.readFile);
+  return config?.name;
+};

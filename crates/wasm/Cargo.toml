@@ -1,0 +1,18 @@
+[package]
+name = "pure-wasm"
+description = "WebAssembly bindings for pure-core"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pure-core = { path = "../core" }
+serde = "1"
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2"
+
+# Saves a large download; the module is small and runs once per function.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

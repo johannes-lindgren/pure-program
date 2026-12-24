@@ -1,0 +1,197 @@
+/** Helpers to read a TypeScript syntax tree. */
+import ts from "typescript";
+
+export type Call = ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression;
+
+export const isPropertyOrElement = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
+const MUTATORS = new Set(
+  "add assign clear copyWithin delete fill pop push reverse set shift sort splice unshift".split(" "),
+);
+
+export const isMutatorName = (call: ts.CallExpression): boolean => {
+  const callee = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(callee) && MUTATORS.has(callee.name.text);
+};
+
+/** The variable in `variable.a[0].b`. */
+export const rootOf = (expression: ts.Expression): ts.Expression => {
+  const node = unwrap(expression);
+  return isPropertyOrElement(node) ? rootOf(node.expression) : node;
+};
+
+/** The object that a call changes, if the function that is called changes one. */
+export const changedObject = (checker: ts.TypeChecker, call: Call): ts.Expression | undefined => {
+  if (!ts.isCallExpression(call)) return undefined;
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return undefined;
+  // `Object.assign(target, source)` changes its argument.
+  const isObjectConstructor = checker.getTypeAtLocation(callee.expression).symbol?.name === "ObjectConstructor";
+  return isObjectConstructor ? call.arguments[0] : callee.expression;
+};
+
+/** What a node assigns to, if it is an assignment. */
+export const assignmentTargets = (node: ts.Node): ts.Expression[] => {
+  if (ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) return targetsIn(node.left);
+  if (ts.isDeleteExpression(node)) return [node.expression];
+  if (
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+  ) {
+    return [node.operand];
+  }
+  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
+    return targetsIn(node.initializer);
+  }
+  return [];
+};
+
+const isAssignmentOperator = (kind: ts.SyntaxKind): boolean =>
+  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+
+/** Takes apart destructuring, such as `[a, b.c] = pair`. */
+const targetsIn = (target: ts.Expression): ts.Expression[] => {
+  const node = unwrap(target);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap(targetsIn);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.flatMap((property) => {
+      if (ts.isPropertyAssignment(property)) return targetsIn(property.initializer);
+      if (ts.isShorthandPropertyAssignment(property)) return [property.name];
+      return ts.isSpreadAssignment(property) ? targetsIn(property.expression) : [];
+    });
+  }
+  if (ts.isSpreadElement(node)) return targetsIn(node.expression);
+  // A default value: `[a = 1] = list`.
+  if (ts.isBinaryExpression(node)) return targetsIn(node.left);
+  return ts.isOmittedExpression(node) ? [] : [node];
+};
+
+/** Whether a variable always holds the value from its declaration. */
+export const keepsInitialValue = (checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean => {
+  if (isConst(declaration)) return true;
+  // `var` can declare the same variable again, with another value.
+  const { declarations = [] } = checker.getSymbolAtLocation(declaration.name) ?? {};
+  if (declarations.filter(ts.isVariableDeclaration).length > 1) return false;
+  const file = declaration.getSourceFile();
+  // Other scripts can assign to a global variable.
+  const isGlobal =
+    !ts.isExternalModule(file) && !isJavaScript(file) && !ts.findAncestor(declaration, ts.isFunctionLike);
+  return !isGlobal && !assignedVariables(checker, file).has(declaration);
+};
+
+const assignedVariablesOf = new WeakMap<ts.SourceFile, Set<ts.Node>>();
+
+const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile): Set<ts.Node> => {
+  let assigned = assignedVariablesOf.get(file);
+  if (!assigned) {
+    assigned = new Set();
+    const visit = (node: ts.Node): void => {
+      for (const target of assignmentTargets(node)) {
+        const name = unwrap(target);
+        const declaration = ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined;
+        if (declaration) assigned!.add(declaration);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    assignedVariablesOf.set(file, assigned);
+  }
+  return assigned;
+};
+
+export const isFunctionLiteral = (node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression =>
+  ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+/** Removes syntax that does not change the value: `(f)`, `f!`, `f as T`. */
+export const unwrap = (expression: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(expression) ||
+  ts.isNonNullExpression(expression) ||
+  ts.isAssertionExpression(expression) ||
+  ts.isSatisfiesExpression(expression)
+    ? unwrap(expression.expression)
+    : expression;
+
+/** The variable, function or property that is referred to, also if it is imported. */
+export const symbolOf = (checker: ts.TypeChecker, node: ts.Identifier | ts.PropertyAccessExpression): ts.Symbol | undefined => {
+  // In `{ f }`, the name stands for both the new property and the variable.
+  const symbol = ts.isShorthandPropertyAssignment(node.parent)
+    ? checker.getShorthandAssignmentValueSymbol(node.parent)
+    : checker.getSymbolAtLocation(node);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+};
+
+/**
+ * The name of a property that is written as a literal, or kept in a variable that
+ * never changes, as in `Object[PROTOTYPE]`. Undefined if it is not clear.
+ */
+export const constantName = (checker: ts.TypeChecker, expression: ts.Expression, seen: readonly ts.Node[] = []): string | undefined => {
+  const node = unwrap(expression);
+  if (ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
+  const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer || seen.includes(declaration)) return undefined;
+  return keepsInitialValue(checker, declaration) ? constantName(checker, declaration.initializer, [...seen, declaration]) : undefined;
+};
+
+/** The same for `object.name` and `object[name]`. */
+export const accessedName = (checker: ts.TypeChecker, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined =>
+  ts.isPropertyAccessExpression(node) ? (ts.isIdentifier(node.name) ? node.name.text : undefined) : constantName(checker, node.argumentExpression);
+
+export const isJavaScript = (file: ts.SourceFile): boolean => /\.[cm]?jsx?$/.test(file.fileName);
+
+const isConst = (declaration: ts.VariableDeclaration): boolean =>
+  (ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) !== 0;
+
+export const bodyOf = (declaration: ts.SignatureDeclaration): ts.Node | undefined =>
+  "body" in declaration ? declaration.body : undefined;
+
+/** Whether something is declared in the types of the browser. */
+export const isFromBrowser = (program: ts.Program, declaration: ts.Declaration): boolean => {
+  const file = declaration.getSourceFile();
+  return program.isSourceFileDefaultLibrary(file) && /lib\.dom\.[^/]*$/.test(file.fileName);
+};
+
+export const isStandardLibrary = (program: ts.Program, declaration: ts.Declaration): boolean =>
+  program.isSourceFileDefaultLibrary(declaration.getSourceFile());
+
+/** Whether this is `null` or `undefined`, as it is written. */
+export const isEmpty = (expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === "undefined");
+};
+
+/** Whether a node is a part of another one, or the same. */
+export const isWithin = (node: ts.Node, container: ts.Node): boolean =>
+  ts.findAncestor(node, (ancestor) => ancestor === container) !== undefined;
+
+export const argumentsOf = (call: Call): readonly ts.Expression[] => {
+  if (!ts.isTaggedTemplateExpression(call)) return call.arguments ?? [];
+  return ts.isTemplateExpression(call.template) ? call.template.templateSpans.map((span) => span.expression) : [];
+};
+
+const returned = new WeakMap<ts.SignatureDeclaration, ts.Expression[]>();
+
+/** What a function returns. */
+export const returnedBy = (declaration: ts.SignatureDeclaration): readonly ts.Expression[] => {
+  const body = bodyOf(declaration);
+  if (!body) return [];
+  if (!ts.isBlock(body)) return [body as ts.Expression];
+  const known = returned.get(declaration);
+  if (known) return known;
+  const found: ts.Expression[] = [];
+  returned.set(declaration, found);
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) && node.expression) found.push(node.expression);
+    ts.forEachChild(node, visit);
+  };
+  visit(body);
+  return found;
+};
+
+/** Whether this is `f.call(...)` or `f.apply(...)`, so that the arguments are in other places. */
+export const isIndirect = (call: Call): boolean => {
+  if (!ts.isCallExpression(call)) return false;
+  const method = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(method) && /^(call|apply)$/.test(method.name.text);
+};

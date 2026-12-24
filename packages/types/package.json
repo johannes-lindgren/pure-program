@@ -1,0 +1,8 @@
+{
+  "name": "@pure-program/types",
+  "version": "0.0.0",
+  "description": "The Pure<F> marker type. Contains no runtime code.",
+  "type": "module",
+  "exports": { ".": { "types": "./index.d.ts" } },
+  "files": ["index.d.ts"]
+}

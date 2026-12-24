@@ -1,0 +1,26 @@
+{
+  "name": "react-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "lint": "eslint .",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "pure-parse": "1.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@pure-program/eslint-plugin": "workspace:*",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/parser": "catalog:",
+    "@vitejs/plugin-react": "^6.4.0",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "^8.4.5"
+  }
+}

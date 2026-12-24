@@ -1,0 +1,19 @@
+{
+  "name": "@pure-program/core",
+  "version": "0.0.0",
+  "description": "Purity inference engine, compiled from Rust to WebAssembly",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "wasm"],
+  "scripts": {
+    "build": "pnpm build:wasm && tsc",
+    "build:wasm": "wasm-pack build ../../crates/wasm --target nodejs --out-dir ../../packages/core/wasm --out-name core && node scripts/clean-wasm.js",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wasm-pack": "^0.15.2"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@pure-program/builtins",
+  "version": "0.0.0",
+  "description": "What every function of standard JavaScript does besides returning a value",
+  "type": "module",
+  "exports": { "./catalog.json": "./catalog.json" },
+  "files": ["catalog.json"],
+  "scripts": {
+    "test": "node --test test/names.test.js",
+    "test:behaviour": "node --test test/behaviour.test.js"
+  },
+  "devDependencies": { "typescript": "catalog:" }
+}

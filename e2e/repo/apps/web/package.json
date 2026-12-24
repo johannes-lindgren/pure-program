@@ -1,0 +1,19 @@
+{
+  "name": "web",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@floating-ui/core": "1.8.1",
+    "clsx": "2.1.1",
+    "@shop/dates": "*",
+    "fp-ts": "2.16.11",
+    "mitt": "3.0.1",
+    "react": "19.3.1",
+    "redux": "5.0.1"
+  },
+  "devDependencies": {
+    "@pure-program/types": "0.0.0",
+    "@types/react": "^19.0.0",
+    "pure-program": "0.0.0"
+  }
+}

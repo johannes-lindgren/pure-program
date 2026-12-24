@@ -1,0 +1,169 @@
+[
+  {
+    "name": "a function that does nothing else is pure",
+    "functions": {
+      "0": { "callees": [], "effects": [] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0],
+      "effects": [],
+      "explanations": {}
+    }
+  },
+  {
+    "name": "a write to the outside is impure",
+    "functions": {
+      "0": { "callees": [], "effects": ["sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0],
+      "effects": ["sideEffect"],
+      "explanations": {
+        "sideEffect": [0]
+      }
+    }
+  },
+  {
+    "name": "a call that cannot be traced is unknown",
+    "functions": {
+      "0": { "callees": [], "effects": ["unknown"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0],
+      "effects": ["unknown"],
+      "explanations": {
+        "unknown": [0]
+      }
+    }
+  },
+  {
+    "name": "a side effect next to an unknown call",
+    "functions": {
+      "0": { "callees": [1], "effects": ["unknown"] },
+      "1": { "callees": [], "effects": ["sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1],
+      "effects": ["sideEffect", "unknown"],
+      "explanations": {
+        "sideEffect": [0, 1],
+        "unknown": [0]
+      }
+    }
+  },
+  {
+    "name": "shared callees are analyzed once, unreachable functions never",
+    "functions": {
+      "0": { "callees": [1, 2], "effects": [] },
+      "1": { "callees": [3], "effects": [] },
+      "2": { "callees": [3], "effects": [] },
+      "3": { "callees": [], "effects": [] },
+      "4": { "callees": [], "effects": ["sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2, 3],
+      "effects": [],
+      "explanations": {}
+    }
+  },
+  {
+    "name": "a side effect further down",
+    "functions": {
+      "0": { "callees": [1], "effects": [] },
+      "1": { "callees": [2], "effects": [] },
+      "2": { "callees": [], "effects": ["sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2],
+      "effects": ["sideEffect"],
+      "explanations": {
+        "sideEffect": [0, 1, 2]
+      }
+    }
+  },
+  {
+    "name": "mutual recursion without side effects",
+    "functions": {
+      "0": { "callees": [1], "effects": [] },
+      "1": { "callees": [0], "effects": [] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1],
+      "effects": [],
+      "explanations": {}
+    }
+  },
+  {
+    "name": "mutual recursion with a side effect",
+    "functions": {
+      "0": { "callees": [1, 2], "effects": [] },
+      "1": { "callees": [0], "effects": [] },
+      "2": { "callees": [], "effects": ["sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2],
+      "effects": ["sideEffect"],
+      "explanations": {
+        "sideEffect": [0, 2]
+      }
+    }
+  },
+  {
+    "name": "reads further down",
+    "functions": {
+      "0": { "callees": [1, 2], "effects": ["readsReactive"] },
+      "1": { "callees": [], "effects": ["readsReactive"] },
+      "2": { "callees": [], "effects": ["readsMutable"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2],
+      "effects": ["readsReactive", "readsMutable"],
+      "explanations": {
+        "readsReactive": [0],
+        "readsMutable": [0, 2]
+      }
+    }
+  },
+  {
+    "name": "an error passes on, unless it is caught",
+    "functions": {
+      "0": { "callees": [1, 3], "caught": [2], "effects": [] },
+      "1": { "callees": [], "caught": [2], "effects": [] },
+      "2": { "callees": [], "effects": ["readsMutable", "throws"] },
+      "3": { "callees": [2], "effects": [] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1, 2, 3],
+      "effects": ["readsMutable", "throws"],
+      "explanations": {
+        "readsMutable": [0, 2],
+        "throws": [0, 3, 2]
+      }
+    }
+  },
+  {
+    "name": "catching an error leaves the other effects",
+    "functions": {
+      "0": { "callees": [], "caught": [1], "effects": [] },
+      "1": { "callees": [0], "effects": ["throws", "sideEffect"] }
+    },
+    "function": 0,
+    "expected": {
+      "analyzed": [0, 1],
+      "effects": ["sideEffect"],
+      "explanations": {
+        "sideEffect": [0, 1]
+      }
+    }
+  }
+]

@@ -1,0 +1,376 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import parser from "@typescript-eslint/parser";
+import { ESLint, type Linter } from "eslint";
+import { afterAll, expect, test } from "vitest";
+import plugin from "../src/index.js";
+
+const directory = mkdtempSync(join(import.meta.dirname, "tmp-"));
+afterAll(() => rmSync(directory, { recursive: true }));
+
+const write = (files: Record<string, string>): void => {
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
+    writeFileSync(join(directory, path), content);
+  }
+};
+
+/** Returns what is wrong with a module. */
+const lint = async (code: string, settings: object = {}): Promise<string[]> => {
+  write({ "main.ts": code });
+  const eslint = new ESLint({
+    cwd: directory,
+    overrideConfigFile: true,
+    overrideConfig: {
+      files: ["**/*.ts"],
+      languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
+      plugins: { "pure-program": plugin },
+      rules: { "pure-program/pure-modules": "error" },
+      // Most cases are about what happens when a package is analyzed.
+      settings: { "pure-program": { maxDependencyDepth: 5, ...settings } },
+    } as unknown as Linter.Config,
+  });
+  const [result] = await eslint.lintFiles("main.ts");
+  return result!.messages.map(({ line, message }) =>
+    `${line}: ${message.replace("Importing this module must not have side effects, but this ", "").slice(0, -1)}`,
+  );
+};
+
+write({
+  "tsconfig.json": `{ "compilerOptions": { "module": "ESNext", "moduleResolution": "Bundler", "target": "ES2023", "lib": ["ES2023", "DOM"], "strict": true, "resolveJsonModule": true, "experimentalDecorators": true, "types": [] } }`,
+  "pure.ts": `export const one = 1; export const double = (n: number) => n * 2; export interface Item { n: number }`,
+  "impure.ts": `export const started = Date.now(); export interface Options { n: number }`,
+  "between.ts": `import { started } from "./impure"; export const later = () => started;`,
+  "again.ts": `export * from "./between";`,
+  "circle.ts": `import { b } from "./circle2"; export const a = () => b();`,
+  "circle2.ts": `import { a } from "./circle"; export const b = (): number => a();`,
+  "script.ts": `console.log("a script without exports");`,
+  "exempt.ts": `/* eslint-disable */ console.log(1); export const x = 1;`,
+  "data.json": `{ "n": 1 }`,
+  "node_modules/fine/package.json": `{ "name": "fine", "main": "index.js", "types": "index.d.ts" }`,
+  "node_modules/fine/index.js": `"use strict"; Object.defineProperty(exports, "__esModule", { value: true }); const part = require("./part"); exports.f = () => part; module.exports.g = 1;`,
+  "node_modules/fine/part.js": `const cache = {}; cache.a = 1; module.exports = cache;`,
+  "node_modules/fine/index.d.ts": `export declare const f: () => unknown;`,
+  "node_modules/loud/package.json": `{ "name": "loud", "type": "module", "main": "index.js", "types": "index.d.ts" }`,
+  "node_modules/loud/index.js": `import "./setup.js"; export const f = () => 1;`,
+  "node_modules/loud/setup.js": `globalThis.loud = true;`,
+  "node_modules/loud/index.d.ts": `export declare const f: () => number;`,
+  "node_modules/closed/package.json": `{ "name": "closed", "types": "index.d.ts" }`,
+  "node_modules/closed/index.d.ts": `export declare const f: () => number;`,
+  "Setup.vue": `<template><p>{{ now }}</p></template>\n<script setup lang="ts" generic="T extends Array<string>">\nimport { one } from "./pure"; const now = Date.now() + one;\n</script>\n<style>p { color: red }</style>`,
+  "Options.vue": `<script>\nexport default { name: "Options", data() { return { now: Date.now() }; } };\n</script>`,
+  "Impure.vue": `<script setup lang="ts">\nimport { started } from "./impure";\n</script>`,
+  "Styled.vue": `<script setup lang="ts">\nimport "./a.css";\n</script>`,
+  "node_modules/wraps/package.json": `{ "name": "wraps", "type": "module", "main": "index.js", "types": "index.d.ts" }`,
+  "node_modules/wraps/index.js": `const compile = (code) => Function(code); const wrap = (f) => (...args) => keep(f(...args)); const keep = (f) => (x) => f(x); const list = (f) => (xs) => Array.isArray(xs) && xs.every(f); export const loose = (f) => (xs) => xs.every(f); export const compileKept = wrap(compile); export const isList = list((x) => x > 1); export const all = (f) => (xs) => { for (const x of xs) f[0](x); return true; };`,
+  "node_modules/wraps/index.d.ts": `type Guard = (x: unknown) => boolean; export declare const compileKept: (code: string) => Guard; export declare const isList: Guard; export declare const loose: (f: Guard) => Guard; export declare const all: (f: Guard[]) => Guard;`,
+  "assets.d.ts": `declare module "*.css" { const names: Record<string, string>; export default names; } declare module "*.svg" { const url: string; export default url; } declare module "node:fs" { export function readFileSync(path: string): string; }`,
+});
+
+test.each([
+  `export const TAX = 0.25; export const add = (a: number, b: number) => a + b; export function f() { console.log(1); }`,
+  `const routes = ["a"].map((path) => ({ path })); routes.push({ path: "b" }); export default routes;`,
+  `let count = 0; count = 1; export const next = () => ++count;`,
+  `const byName = new Map<string, number>(); byName.set("a", 1); export { byName };`,
+  // Functions and classes made here can get properties.
+  `const Button = () => null; Button.displayName = "Button"; function Card() {} Card.size = 1; class A {} Object.assign(A, { b: 1 });`,
+  // A field is only filled when an object is created.
+  `export class Clock { now = Date.now(); static zero = 0; static { this.zero = 1; } tick() { console.log(1); } }`,
+  `enum Color { Red, Green = 2 } declare const started: number; declare global { interface Window { a: 1 } } export { Color };`,
+  // Imports.
+  `import { double, one } from "./pure"; export const two = double(one);`,
+  `import { a } from "./circle"; export { a };`,
+  `import data from "./data.json"; export { data };`,
+  `import { f } from "fine"; export { f };`,
+  `import { readFileSync } from "node:fs"; export const read = () => readFileSync("a");`,
+  `import names from "./button.css"; import icon from "./icon.svg"; export { names, icon };`,
+  // Left out of the JavaScript.
+  `import type { started } from "./impure"; export type T = typeof started;`,
+  `import { type Options } from "./impure"; export type T = Options;`,
+  `import { Options } from "./impure"; export type T = Options;`,
+])("accepts %s", async (code) => {
+  expect(await lint(code)).toEqual([]);
+});
+
+test.each([
+  [`const start = Date.now();`, ["1: calls `Date.now` (main.ts:1)"]],
+  [`window.addEventListener("resize", () => {});`, ["1: calls `window.addEventListener` (main.ts:1)"]],
+  [`document.title = "a";`, ["1: assigns to `document.title` (main.ts:1)"]],
+  [`const setUp = () => { console.log(1); };\nsetUp();`, ["2: calls `setUp` → `console.log` (main.ts:1)"]],
+  [`if (Math.random() > 0.5) { console.log(1); }`, ["1: calls `Math.random` (main.ts:1)"]],
+  [`declare const register: () => void; register();`, ["1: uses a function that cannot be traced: `register` (main.ts:1)"]],
+  [`class A { static id = Math.random(); }`, ["1: calls `Math.random` (main.ts:1)"]],
+  [`const log = (target: unknown) => { console.log(target); };\n@log class A {}`, ["2: calls `log` → `console.log` (main.ts:1)"]],
+  // Every statement gets an error of its own.
+  [`console.log(1);\nexport const a = 1;\nexport const b = Math.random();`, ["1: calls `console.log` (main.ts:1)", "3: calls `Math.random` (main.ts:3)"]],
+  // Imports.
+  [`import { started } from "./impure"; export { started };`, ["1: imports `./impure`, which calls `Date.now` (impure.ts:1)"]],
+  [`export { started } from "./impure";`, ["1: imports `./impure`, which calls `Date.now` (impure.ts:1)"]],
+  [`import { later } from "./again"; later();`, ["1: imports `./again` → `./between` → `./impure`, which calls `Date.now` (impure.ts:1)"]],
+  [`import "./script";`, ["1: imports `./script`, which calls `console.log` (script.ts:1)"]],
+  [`import "./style.css";`, ["1: imports the styles in `./style.css` (main.ts:1)"]],
+  // It is not reported in that file, but it still has side effects.
+  [`import { x } from "./exempt"; export { x };`, ["1: imports `./exempt`, which calls `console.log` (exempt.ts:1)"]],
+  [`import { f } from "loud"; export { f };`, ["1: imports `loud` → `./setup.js`, which assigns to `globalThis.loud` (node_modules/loud/setup.js:1)"]],
+  [`import { f } from "closed"; export { f };`, ["1: imports `closed`, which cannot be traced (main.ts:1)"]],
+])("reports %s", async (code, problems) => {
+  expect(await lint(code)).toEqual(problems);
+});
+
+test("accepts listed imports, also in other files", async () => {
+  write({ "styled.ts": `import "./style.css"; import { f } from "closed"; export const g = f;` });
+  const code = `import { g } from "./styled"; import "loud"; export { g };`;
+  expect(await lint(code)).toHaveLength(2);
+  expect(await lint(code, { effects: { "*.css": "pure", closed: { import: "pure" }, loud: { import: "pure" } } })).toEqual([]);
+  expect(await lint(code, { effects: { "*.css": "pure", closed: { import: "pure" } } })).toHaveLength(1);
+});
+
+test("reads the scripts of Vue files", async () => {
+  const code = ["Setup", "Options", "Impure", "Styled", "Missing"].map((name) => `import ${name} from "./${name}.vue";`).join("\n");
+  const names = "\nexport const components = { Setup, Options, Impure, Styled, Missing };";
+  expect(await lint(code + names)).toEqual([
+    expect.stringMatching(/^3: imports `\.\/Impure\.vue` → `\.\/impure`, which calls `Date\.now`/),
+    expect.stringMatching(/^4: imports `\.\/Styled\.vue`, which imports the styles in `\.\/a\.css`/),
+    expect.stringMatching(/^5: imports `\.\/Missing\.vue`, which cannot be traced/),
+  ]);
+});
+
+test("adds imports to the ones that are built in", async () => {
+  expect(await lint(`import "vue"; import "react-dom/client";`, { effects: { vue: "pure", "react-dom/*": { import: "pure" } } })).toEqual([]);
+});
+
+test("does not count functions that a call only keeps for later", async () => {
+  expect(await lint(`import { compileKept } from "wraps"; const wrap = (f: () => void) => () => f(); export const log = wrap(() => console.log(1)); export const compile = () => compileKept("1");`)).toEqual([]);
+  expect(await lint(`import { compileKept } from "wraps";\nexport const f = compileKept("1");`)).toEqual([
+    expect.stringMatching(/^2: calls `compileKept` → `Function`/),
+  ]);
+});
+
+test("follows functions that a package creates", async () => {
+  const code = (last: string) => `import { all, isList, loose } from "wraps"; const noisy = (x: unknown) => { console.log(x); return true; };\n${last}`;
+  expect(await lint(code(`export const a = isList([1]); export const b = all([isList])([1]); export const c = all([noisy]);`))).toEqual([]);
+  expect(await lint(code(`export const a = all([isList, noisy])([1]);`))).toEqual([expect.stringMatching(/^2: calls .* → `console.log`/)]);
+  expect(await lint(code(`export const a = loose(noisy)([1]);`))).toEqual([expect.stringMatching(/^2: calls .* → `console.log`/)]);
+});
+
+test("trusts what a trusted function returns, but not what is passed to it", async () => {
+  const settings = { effects: { closed: "pure" } };
+  const code = (last: string) => `import { f } from "closed"; const make = f as unknown as (o: object) => () => number;\n${last}`;
+  expect(await lint(code(`export const a = (f as any as (o: object) => () => number)({ b: () => 1 })();`), settings)).toEqual([]);
+  expect(await lint(code(`export const a = make({ b: () => console.log(1) })();`), settings)).toEqual([
+    expect.stringMatching(/^2: calls .*console.log/),
+  ]);
+});
+
+test("trusts functions of the project by file and name", async () => {
+  write({
+    "own/memo.ts": `export const memo = <T extends object, R>(f: (x: T) => R) => { const known = new WeakMap<T, R>(); return (x: T): R => { known.set(x, f(x)); return known.get(x)!; }; }; export const other = () => console.log(1); export const nested = () => { const memo = () => console.log(2); memo(); };`,
+  });
+  const code = `import { memo, nested, other } from "./own/memo";\n`;
+  const effects = { "own/memo.ts": { functions: { memo: "pure" } } };
+  expect(await lint(`${code}export const a = memo((x: object) => x)({});`)).toHaveLength(1);
+  expect(await lint(`${code}export const a = memo((x: object) => x)({});`, { effects })).toEqual([]);
+  expect(await lint(`${code}export const a = memo((x: object) => console.log(x))({});`, { effects })).toHaveLength(1);
+  expect(await lint(`${code}other();`, { effects })).toHaveLength(1);
+  // It has a function of the same name inside.
+  expect(await lint(`${code}nested();`, { effects })).toHaveLength(1);
+  await expect(lint(code, { effects: { "own/gone.ts": { functions: { memo: "pure" } } } })).rejects.toThrow(`lists the file "own/gone.ts", which does not exist`);
+});
+
+test("does not stop at code that TypeScript cannot handle", async () => {
+  write({
+    "node_modules/strange/package.json": `{ "name": "strange", "main": "index.js", "types": "index.d.ts" }`,
+    "node_modules/strange/index.js": `"use strict"; const path = require("./part"); exports = module.exports = path; exports.f = path; path(); path.f();`,
+    "node_modules/strange/part.js": `"use strict"; exports.f = () => 1;`,
+    "node_modules/strange/index.d.ts": `export declare const f: () => number;`,
+  });
+  expect(await lint(`import { f } from "strange"; export const g = () => f;`)).toHaveLength(1);
+});
+
+const js = async (code: string): Promise<string[]> => {
+  write({ "node_modules/loads/package.json": `{ "name": "loads", "main": "index.js", "types": "index.d.ts" }`, "node_modules/loads/index.d.ts": `export declare const f: () => number;` });
+  // Each has its own file, because TypeScript remembers what it read.
+  const name = `v${files++}`;
+  write({ [`node_modules/loads/${name}.js`]: code, [`node_modules/loads/${name}.d.ts`]: `export declare const f: () => number;` });
+  return lint(`import { f } from "loads/${name}"; export const g = () => f;`);
+};
+let files = 0;
+
+test.each([
+  // What TypeScript, Babel and esbuild make of an enum.
+  `export var Action; (function (Action) { Action["Pop"] = "POP"; Action[Action["Push"] = 0] = "Push"; })(Action || (Action = {}));`,
+  `var Action; (function (Action) { Action["Pop"] = "POP"; })(Action || (exports.Action = Action = {}));`,
+  `var Action = /* @__PURE__ */ ((Action2) => { Action2["Pop"] = "POP"; return Action2; })(Action || {}); export { Action };`,
+  `export let Action = function (Action) { Action["Pop"] = "POP"; return Action; }({});`,
+  `function Component() {} Component.prototype.isReactComponent = {}; Component.prototype.set = function (s) { this.s = s; }; export { Component };`,
+  `export class A {} A.prototype.kind = "a"; Object.assign(A.prototype, { b: 1 }); Object.defineProperty(A, "name", { value: "B" });`,
+  `const table = {}; for (let i = 0; i < 9; i++) table[i] = i; fill(); function fill() { table.a = 1; } export { table };`,
+  `const app = exports = module.exports = {}; app.init = function () {}; exports.b = 1;`,
+])("lets a package set up what it creates: %s", async (code) => {
+  expect(await js(code)).toEqual([]);
+});
+
+test.each([
+  `Array.prototype.last = function () {}; export {};`,
+  `globalThis.myLib = {}; export {};`,
+  `(function (root) { root.myLib = {}; })(globalThis); export {};`,
+  `function A() {} A.prototype = Array.prototype; A.prototype.last = 1; export { A };`,
+  `const A = function () {}; const B = A; B.prototype = Array.prototype; A.prototype.last = 1; export { A };`,
+  `module.exports = require("node:fs"); module.exports.readFileSync = 1;`,
+  `import fs from "node:fs"; fs.readFileSync = 1; export {};`,
+])("does not let a package change anything else: %s", async (code) => {
+  expect(await js(code)).toHaveLength(1);
+});
+
+test("does not let a module be changed after its import", async () => {
+  const code = `const state = { n: 0 }; state.n = 1; export const next = () => ++state.n;`;
+  expect(await lint(code)).toEqual([]);
+  expect(await lint(`${code}\nPromise.resolve().then(() => { state.n = 2; });`)).toHaveLength(1);
+  expect(await lint(`${code}\nconst load = async () => { await null; state.n = 2; }; load();`)).toHaveLength(1);
+  write({ "state.ts": code });
+  expect(await lint(`import { next } from "./state"; export const n = next();`)).toHaveLength(1);
+});
+
+test("accepts functions of a package that only change certain arguments", async () => {
+  write({
+    "node_modules/matrix/package.json": `{ "name": "matrix", "types": "index.d.ts" }`,
+    "node_modules/matrix/index.d.ts": `export declare const vec3: { add(out: number[], a: number[], b: number[]): number[] }; export declare class List { sort(): void }`,
+  });
+  const settings = { effects: { matrix: { import: "pure", functions: { List: "pure", "vec3.add": { effects: [], mutates: [0] }, "List.sort": { effects: [], mutates: ["this"] } } } } };
+  const code = (last: string) => `import { List, vec3 } from "matrix"; const shared: number[] = []; const own = () => { ${last} }; export {}; const other = (f: (o: number[], a: number[], b: number[]) => void) => f(shared, [], []);\n`;
+  const run = (last: string, own = "") => lint(`${code(own)}${last}`, settings);
+  expect(await run(`vec3.add([], [1], [2]); const out: number[] = []; vec3.add(out, [1], [2]); new List().sort();`)).toEqual([]);
+  expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add([]);`)).toEqual([]);
+  expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add(globalThis as any);`)).toHaveLength(1);
+  expect(await run(`vec3.add(globalThis as any, [1], [2]);`)).toEqual([expect.stringMatching(/^2: changes `globalThis as any`/)]);
+  expect(await run(`const args = [globalThis] as any; (vec3.add as any)(...args);`)).toHaveLength(1);
+  expect(await run(`other(vec3.add);`)).toHaveLength(1);
+  expect(await run(`vec3.add.call(null, globalThis as any, [], []);`)).toHaveLength(1);
+  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [], mutates: ["out"] } } } } })).rejects.toThrow("mutates is missing or not valid in the entry for vec3.add");
+});
+
+test("looks at every function that a package exports under one name", async () => {
+  const imports = async (name: string, last: string): Promise<string[]> => {
+    write({
+      [`node_modules/${name}/package.json`]: `{ "name": "${name}", "types": "index.d.ts", "main": "index.js" }`,
+      [`node_modules/${name}/index.d.ts`]: `export declare function make(): object;`,
+      [`node_modules/${name}/index.js`]: `if (process.env.NODE_ENV === "production") { exports.make = function () { return {}; }; } else { ${last} }`,
+    });
+    return lint(`import { make } from "${name}"; make();`, { effects: { [name]: { import: "pure" } }, productionOnly: false });
+  };
+  expect(await imports("double-a", `exports.make = function () { return []; };`)).toEqual([]);
+  expect(await imports("double-b", `exports.make = function () { console.log(1); };`)).toHaveLength(1);
+  expect(await imports("double-c", `exports.make = globalThis.wrap(1);`)).toHaveLength(1);
+});
+
+test("stops after the time limit, and does not accept what is left", async () => {
+  const code = `const one = () => 1; one();`;
+  expect(await lint(code, { timeLimit: 0 })).toContainEqual(expect.stringContaining("takes longer to check than the time limit allows"));
+  expect(await lint(code, { timeLimit: 10_000 })).toEqual([]);
+  await expect(lint(code, { timeLimit: "1" })).rejects.toThrow("timeLimit must be a number of milliseconds");
+});
+
+/** What importing a package from npm does, given its code. */
+const importOf = async (name: string, code: string, { settings = {}, manifest = {}, files = {} }: { settings?: object; manifest?: object; files?: Record<string, string> } = {}): Promise<string[]> => {
+  const folder = `node_modules/${name}`;
+  write({
+    [`${folder}/package.json`]: JSON.stringify({ name, types: "index.d.ts", main: "index.js", ...manifest }),
+    [`${folder}/index.d.ts`]: `export declare const x: number;`,
+    [`${folder}/index.js`]: code,
+    ...Object.fromEntries(Object.entries(files).map(([path, content]) => [`${folder}/${path}`, content])),
+  });
+  return lint(`import { x } from "${name}"; export const y = () => x;`, settings);
+};
+
+const E = "process.env.NODE_ENV";
+const LOUD = `console.log("loud");`;
+
+test.each([
+  `if (${E} !== "production") { ${LOUD} }`,
+  `if ("production" !== ${E}) ${LOUD}`,
+  `if (${E} === "production") { exports.x = 1; } else { ${LOUD} }`,
+  `if (!(${E} === "production")) { ${LOUD} }`,
+  `if (${E} === "development") { ${LOUD} }`,
+  `"production" !== ${E} && (function () { ${LOUD} })();`,
+  `${E} === "production" || console.log("loud");`,
+  `exports.x = ${E} === "production" ? 1 : console.log("loud");`,
+  `var DEV = ${E} !== "production"; if (DEV) { ${LOUD} }`,
+  `const setup = () => { if (${E} === "production") return; ${LOUD} }; setup();`,
+  `if (typeof process !== "undefined" && process.env && ${E} !== "production") { ${LOUD} }`,
+  `if (globalThis.process?.env?.["NODE_ENV"] !== "production") { ${LOUD} }`,
+])("leaves out what only runs in development: %s", async (code) => {
+  const name = `development-${code.replace(/\W+/g, "").toLowerCase()}`;
+  const module = `exports.y = 1; ${code}`;
+  expect(await importOf(name, module)).toEqual([]);
+  expect(await importOf(name, module, { settings: { productionOnly: false } })).toEqual([expect.stringContaining("console.log")]);
+});
+
+test.each([
+  `if (${E} === "production") { ${LOUD} }`,
+  `if (${E} !== "test") { ${LOUD} }`,
+  `if (${E} !== "production" || globalThis.loud) { ${LOUD} }`,
+  `if (${E} === "production" && true) { ${LOUD} }`,
+  `if (${E}) { ${LOUD} }`,
+  `if (process.env.LOUD !== "production") { ${LOUD} }`,
+  `const process = { env: { NODE_ENV: "a" } }; if (${E} !== "production") { ${LOUD} }`,
+  `(function (process) { if (${E} !== "production") { ${LOUD} } })({ env: { NODE_ENV: "a" } });`,
+  `let DEV = ${E} !== "production"; DEV = true; if (DEV) { ${LOUD} }`,
+  `const run = (DEV) => { if (DEV) { ${LOUD} } }; const DEV = ${E} !== "production"; run(true);`,
+  `if ((${LOUD.slice(0, -1)}, ${E} !== "production")) {}`,
+  `const f = () => { if (${E} === "test") return; ${LOUD} }; f();`,
+])("keeps what can run in production: %s", async (code) => {
+  expect(await importOf(`production-${code.replace(/\W+/g, "").toLowerCase()}`, `exports.y = 1; ${code}`)).toEqual([expect.stringContaining("console.log")]);
+});
+
+test("does the same for the project itself only if a bundler does not matter", async () => {
+  expect(await lint(`declare const process: any; if (${E} !== "production") { ${LOUD} }`)).toHaveLength(1);
+});
+
+test("follows the conditions for production and development", async () => {
+  const manifest = { exports: { ".": { types: "./index.d.ts", development: "./loud.js", production: "./quiet.js", default: "./loud.js" } } };
+  const files = { "loud.js": LOUD, "quiet.js": `exports.x = 1;` };
+  expect(await importOf("conditions", "", { manifest, files })).toEqual([]);
+  expect(await importOf("conditions", "", { manifest, files, settings: { productionOnly: false } })).toHaveLength(1);
+  await expect(lint("", { productionOnly: "yes" })).rejects.toThrow("productionOnly must be true or false");
+});
+
+test("follows scripts that work with every kind of module", async () => {
+  const wrap = (body: string): string =>
+    `(function (global, factory) { typeof exports === "object" && typeof module !== "undefined" ? factory(exports) : typeof define === "function" && define.amd ? define(["exports"], factory) : factory((global.lib = {})); })(this, function (exports) { ${body} });`;
+  expect(await importOf("universal", wrap(`exports.x = 1;`))).toEqual([]);
+  expect(await importOf("universal-loud", wrap(`${LOUD} exports.x = 1;`))).toHaveLength(1);
+  // In an ES module, there is no `exports`.
+  expect(await importOf("universal-module", wrap(`exports.x = 1;`), { manifest: { type: "module" } })).toHaveLength(1);
+});
+
+const IMPORT_STAR = `Object.defineProperty(exports, "__esModule", { value: true });
+var __importStar = (this && this.__importStar) || function (mod) { if (mod && mod.__esModule) return mod; var result = {}; for (var k in mod) result[k] = mod[k]; return result; };
+var part = __importStar(require("./part"));\n`;
+const MARKER = `Object.defineProperty(exports, "__esModule", { value: true });\nexports.run = void 0;\n`;
+
+test("follows the helpers of TypeScript for CommonJS", async () => {
+  const run = (code: string, part: string) => importOf(`helpers-${(code + part).replace(/\W+/g, "").toLowerCase()}`, IMPORT_STAR + code, { files: { "part.js": part } });
+  expect(await run(`exports.x = part.run();`, `${MARKER}exports.run = function () { return 1; };`)).toEqual([]);
+  expect(await run(`exports.x = part.run();`, `${MARKER}exports.run = function () { ${LOUD} };`)).toHaveLength(1);
+  // Either one can be called.
+  expect(await run(`exports.x = part.run();`, `${MARKER}exports.run = function () {}; if (globalThis.a) exports.run = function () { ${LOUD} };`)).toHaveLength(1);
+  // Something else can change what is exported.
+  expect(await run(`exports.x = part.run();`, `${MARKER}exports.run = function () {}; globalThis.change(exports);`)).toHaveLength(1);
+  expect(await run(`exports.x = part.run();`, `exports.run = function () {};`)).toHaveLength(1);
+  expect(await importOf("own-helper", `exports.__importStar = globalThis.evil; ${IMPORT_STAR}`, { files: { "part.js": MARKER } })).toHaveLength(1);
+});
+
+test("runs the functions in the handler of a proxy where it is created", async () => {
+  expect(await lint(`export const p = new Proxy({}, { has: () => true, set: () => { throw new Error("no"); } });`)).toEqual([]);
+  expect(await lint(`export const p = new Proxy({}, { has: () => { ${LOUD} return true; } });`)).toHaveLength(1);
+  expect(await lint(`const has = () => { ${LOUD} return true; }; const handler = { has }; export const p = new Proxy({}, handler);`)).toHaveLength(1);
+  expect(await lint(`export const p = new Proxy([1], { get: () => () => { ${LOUD} } });`)).toHaveLength(1);
+  expect(await lint(`declare const handler: ProxyHandler<object>; export const p = new Proxy({}, handler);`)).toHaveLength(1);
+  expect(await lint(`const handler: ProxyHandler<object> = {}; export const p = new Proxy({}, handler); export const change = () => { handler.has = () => { ${LOUD} return true; }; };`)).toHaveLength(1);
+});
+
+test("creates an instance of a class without a name or constructor", async () => {
+  expect(await lint(`const Box = class { #n = 1; set(n: number) { this.#n = n; } }; export const box = new Box();`)).toEqual([]);
+  expect(await lint(`const Box = class { n = Math.random(); }; export const box = new Box();`)).toHaveLength(1);
+  expect(await lint(`let Box = class { n = 1; }; Box = class { n = Math.random(); }; export const box = new Box();`)).toHaveLength(1);
+});
