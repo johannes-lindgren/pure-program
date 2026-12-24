@@ -2194,9 +2194,9 @@ const isCopiedData = (context: Context, value: ts.Expression): boolean => {
   const key = ts.isIdentifier(node.argumentExpression) ? symbolOf(checker, node.argumentExpression)?.valueDeclaration : undefined;
   const isOwnKey = key !== undefined && ts.isVariableDeclaration(key) && ts.isForInStatement(key.parent.parent) && !isAssignedVariable(checker, key);
   const variable = symbolOf(checker, unwrap(node.expression) as ts.Identifier)?.valueDeclaration;
-  if (!isOwnKey || !variable || !ts.isVariableDeclaration(variable) || !variable.initializer || !keepsInitialValue(checker, variable) || getsFunctions(context, variable)) return false;
+  if (!isOwnKey || !variable || !ts.isVariableDeclaration(variable) || !variable.initializer || !keepsInitialValue(checker, variable)) return false;
   const object = unwrap(variable.initializer);
-  return ts.isObjectLiteralExpression(object) && object.properties.every((property) => ts.isPropertyAssignment(property) && isData(context, property.initializer));
+  return ts.isObjectLiteralExpression(object) && !getsFunctions(context, variable) && object.properties.every((property) => ts.isPropertyAssignment(property) && !mayBeFunction(checker, property.initializer));
 };
 
 /** Whether a computed name such as `key` in `box[key]` can be this one. */
@@ -2354,7 +2354,7 @@ const findStandIns = (context: Context, type: ts.Type, name: string): readonly t
     const node = unwrap(object);
     return !ts.isObjectLiteralExpression(node) && isAccepted(checker.getTypeAtLocation(node));
   };
-  const isPut = ({ target, value }: ReplacingWrite): boolean => target !== undefined && (!value || (mayBeFunction(checker, value) && !isBoundToItself(value, name) && !isData(context, value) && !isCopiedData(context, value))) && isIt(target.expression);
+  const isPut = ({ target, value }: ReplacingWrite): boolean => target !== undefined && (!value || (mayBeFunction(checker, value) && !isBoundToItself(value, name))) && isIt(target.expression) && !(value && isCopiedData(context, value));
   if (byName.get(name)?.some(isPut)) return "unclear";
   const isSame = ({ target }: ReplacingWrite): boolean => name.startsWith("[") && target !== undefined && ts.isElementAccessExpression(target) && `[${target.argumentExpression.getText()}]` === name;
   if (unnamed.some((write) => isSame(write) && isPut(write))) return "unclear";
@@ -2366,7 +2366,10 @@ const findStandIns = (context: Context, type: ts.Type, name: string): readonly t
   const members = (membersIn(context, name) ?? []).filter(({ owner }) => isAccepted(typeOfOwner(checker, owner)));
   /** `Math.floor` in `{ floor: Math.floor }` */
   const isStandard = ({ value }: Member): boolean => {
-    if (value === "unclear" || !ts.isPropertyAccessExpression(value)) return false;
+    if (value === "unclear" || ts.isFunctionLike(value)) return false;
+    // `{ appear: Boolean }`
+    if (ts.isIdentifier(value)) return isShared(context, value);
+    if (!ts.isPropertyAccessExpression(value)) return false;
     const holder = checkedSymbol(context, value.expression);
     return holder !== undefined && isOfLibrary(context, holder) && !isReplacedByOthers(context, value, true);
   };
@@ -2381,7 +2384,7 @@ const findStandIns = (context: Context, type: ts.Type, name: string): readonly t
 const putsFunctionAt = (context: Context, place: ts.Expression, name: string, isFirst: boolean, seen: Set<ts.Node>): boolean => {
   const { checker } = context;
   const mayBeName = (key: ts.Expression): boolean => mayBeKey(checker, key, name);
-  const mayPut = (value: ts.Expression): boolean => mayBeFunction(checker, value) && !isBoundToItself(value, name) && !isData(context, value) && !isCopiedData(context, value);
+  const mayPut = (value: ts.Expression): boolean => mayBeFunction(checker, value) && !isBoundToItself(value, name) && !isCopiedData(context, value);
   const mayHave = (source: ts.Expression): boolean => mayBringFunction(checker, source, name);
   const mayDescribe = (descriptions: ts.Expression | undefined): boolean => {
     const node = descriptions && unwrap(descriptions);
