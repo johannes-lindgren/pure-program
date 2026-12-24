@@ -13,7 +13,6 @@
     "@pure-program/eslint-plugin": "workspace:*",
     "@pure-program/example-rules": "workspace:*",
     "@pure-program/oxlint-plugin": "workspace:*",
-    "@pure-program/types": "workspace:*",
     "@typescript-eslint/parser": "catalog:",
     "eslint": "catalog:",
     "oxlint": "catalog:",

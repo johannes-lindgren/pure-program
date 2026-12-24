@@ -5,8 +5,7 @@ import { Linter } from "eslint";
 import plugin from "../src/index.js";
 
 const setup = `
-import type { Pure } from "@pure-program/types";
-declare function need<T>(f: Pure<() => T>): void;
+declare function need<T>(/** @pure */ f: () => T): void;
 `;
 
 /** Why a function is not pure. */

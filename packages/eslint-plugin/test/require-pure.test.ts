@@ -14,8 +14,7 @@ const tester = new RuleTester({
 });
 
 const setup = `
-import type { Pure } from "@pure-program/types";
-declare function computed<T>(getter: Pure<() => T>): T;
+declare function computed<T>(/** @pure */ getter: () => T): T;
 const log = () => console.log("hi");
 const apply = <T>(f: () => T): T => f();
 let count = 0;
@@ -37,10 +36,9 @@ tester.run("require-pure", requirePure, {
     valid("local variable", `computed(() => { let sum = 0; for (const n of [1, 2]) sum += n; return sum; });`),
     valid("pure callback", `computed(() => apply(() => 1));`),
     valid("recursion", `const f = (n: number): number => n < 1 ? 0 : f(n - 1); computed(() => f(3));`),
-    valid("passing on a Pure parameter", `const g = (f: Pure<() => number>) => computed(f);`),
-    valid("calling a part that is Pure", `const g = ({ f }: { f: Pure<() => number> }) => computed(() => f());`),
+    valid("passing on a parameter with the tag", `const g = (/** @pure */ f: () => number) => computed(f);`),
+    valid("calling a parameter with the tag", `const g = (/** @pure */ f: () => number) => computed(() => f());`),
     valid("using data of a parameter", `const g = (n: number, list: number[]) => computed(() => list.map((item) => item + n).length);`),
-    valid("calling a Pure parameter", `const g = (f: Pure<() => number>) => computed(() => f());`),
     valid("Map and Set", `const m = new Map([[1, 2]]); const s = new Set([1]); computed(() => m.get(1) ?? [...s.values()].length + (s.has(1) ? 1 : 0));`),
     valid("JSON", `computed(() => JSON.stringify({ a: [1] }) + String(JSON.parse("1")));`),
     valid("dates with a given time", `computed(() => new Date(0).getTime() + new Date(2020, 1).getFullYear() + Date.UTC(2020));`),
@@ -65,7 +63,8 @@ tester.run("require-pure", requirePure, {
     invalid("argument by name", `computed(log);`),
     invalid("standard library function", `computed(Math.random);`),
     invalid("argument by property", `const o = { log() { console.log(1); } }; computed(o.log);`),
-    invalid("annotated constant", `const f: Pure<() => void> = () => console.log(1);`),
+    invalid("annotated constant", `/** @pure */ const f: () => void = () => console.log(1);`),
+    invalid("optional parameter", `declare function g(/** @pure */ f?: () => void): void; g(log);`),
     invalid("closure that calls a parameter", `const g = (f: () => number) => computed(() => f()); g(log);`, "unknown"),
     invalid("closure that calls a parameter further out", `const g = (f: () => number) => () => computed(() => f());`, "unknown"),
     invalid("closure that calls a parameter in another closure", `const g = (f: () => number) => computed(() => [1].map(() => f()));`, "unknown"),
@@ -73,12 +72,6 @@ tester.run("require-pure", requirePure, {
     invalid("closure that passes on a parameter", `const g = (f: () => number) => computed(() => [1].map(f));`, "unknown"),
     invalid("closure that calls a part of a parameter", `const g = ({ f }: { f: () => number }) => computed(() => f());`, "unknown"),
     invalid("closure that calls a method of a parameter", `const g = (o: { f(): number }) => computed(() => o.f());`, "unknown"),
-    invalid("satisfies", `log satisfies Pure<typeof log>;`),
-    invalid("property", `const o: { f: Pure<() => void> } = { f: () => console.log(1) };`),
-    invalid("shorthand property", `const o: { log: Pure<() => void> } = { log };`),
-    invalid("method", `const o: { f: Pure<() => void>; g(): void } = { f() { log(); }, g() { log(); } };`),
-    invalid("method in a record", `const o: Record<string, Pure<() => void>> = { f() { log(); } };`),
-    invalid("optional parameter", `declare function g(f?: Pure<() => void>): void; g(log);`),
 
     // What is impure
     invalid("reading a variable that changes", `const bump = () => { count++; }; computed(() => count);`),
@@ -115,32 +108,32 @@ const file = relative(parse(import.meta.dirname).root, join(import.meta.dirname,
 const explained = (name: string, code: string, messageId: "impure" | "unknown", reason: string) => ({
   name,
   code: setup + code,
-  errors: [{ messageId, data: { reason } }],
+  errors: [{ messageId, data: { tag: "pure", reason } }],
 });
 
 tester.run("require-pure explanations", requirePure, {
   valid: [],
   invalid: [
-    explained("direct call", `computed(() => Math.random());`, "impure", `calls \`Math.random\` (${file}:7)`),
+    explained("direct call", `computed(() => Math.random());`, "impure", `calls \`Math.random\` (${file}:6)`),
     explained(
       "call further down",
       `const a = () => log(); computed(() => a());`,
       "impure",
-      `calls \`a\` → \`log\` → \`console.log\` (${file}:4)`,
+      `calls \`a\` → \`log\` → \`console.log\` (${file}:3)`,
     ),
-    explained("callback in place", `computed(() => [1].map(() => Math.random()));`, "impure", `calls \`Math.random\` (${file}:7)`),
-    explained("assignment", `computed(() => count++);`, "impure", `assigns to \`count\` (${file}:7)`),
+    explained("callback in place", `computed(() => [1].map(() => Math.random()));`, "impure", `calls \`Math.random\` (${file}:6)`),
+    explained("assignment", `computed(() => count++);`, "impure", `assigns to \`count\` (${file}:6)`),
     explained(
       "assignment further down",
       `const a = () => { count = 1; }; computed(() => a());`,
       "impure",
-      `calls \`a\`, which assigns to \`count\` (${file}:7)`,
+      `calls \`a\`, which assigns to \`count\` (${file}:6)`,
     ),
     explained(
       "untraceable",
       `declare const x: any; computed(() => x.y());`,
       "unknown",
-      `uses a function that cannot be traced: \`x.y\` (${file}:7)`,
+      `uses a function that cannot be traced: \`x.y\` (${file}:6)`,
     ),
     explained("listed function itself", `computed(Math.random);`, "impure", "is not known to be free of side effects"),
   ],
@@ -185,8 +178,8 @@ tester.run("functions that return functions", requirePure, {
       `const optional = (item: Guard) => anyOf((x) => x === undefined, item); computed(() => optional(isText)(y));`,
       `const entity = (guards: Record<string, Guard>) => objectOf({ id: isText, ...guards }); computed(() => entity({ a: isText })(y));`,
       `const pick = (strict: boolean) => strict ? isText : arrayOf(isText); computed(() => pick(true)(y));`,
-      `const isTexts = arrayOf(isText); const f: Pure<Guard> = isTexts;`,
-      `const f: Pure<Guard> = arrayOf(isText);`,
+      `const isTexts = arrayOf(isText); /** @pure */ const f: Guard = isTexts;`,
+      `/** @pure */ const f: Guard = arrayOf(isText);`,
       `computed(() => [[1], [2]].map(arrayOf(isText)));`,
       `computed(() => isText.bind(null)(y)); computed(() => isText.call(null, y));`,
       // Building a function does not call what it keeps.
@@ -223,8 +216,8 @@ tester.run("functions that return functions", requirePure, {
       `const optional = (item: Guard) => anyOf((x) => x === undefined, item); computed(() => optional(noisy)(y));`,
       `const entity = (guards: Record<string, Guard>) => objectOf({ id: isText, ...guards }); computed(() => entity({ a: noisy })(y));`,
       `const pick = (strict: boolean) => strict ? isText : noisy; computed(() => pick(true)(y));`,
-      `const f: Pure<Guard> = arrayOf(noisy);`,
-      `const f: Pure<Guard> = objectOf({ id: noisy });`,
+      `/** @pure */ const f: Guard = arrayOf(noisy);`,
+      `/** @pure */ const f: Guard = objectOf({ id: noisy });`,
       `computed(() => noisy.bind(null)(y));`,
       `const g = (guards: Guard[]) => guards.every((guard) => guard(1)); computed(() => g([noisy]));`,
       `const g = (options: { check: Guard }) => options.check(1); computed(() => g({ check: noisy }));`,
@@ -251,7 +244,7 @@ tester.run("functions that return functions", requirePure, {
       `const guards = [isText]; guards.push(noisy); computed(() => allOf(guards)(y));`,
       `let isTexts = arrayOf(isText); isTexts = noisy; computed(() => isTexts(y));`,
       `const loop = (): Guard => loop(); computed(() => loop()(y));`,
-      `const f: Pure<(options: { check: Guard }) => boolean> = (options) => options.check(1);`,
+      `/** @pure */ const f: (options: { check: Guard }) => boolean = (options) => options.check(1);`,
       `class Box { constructor(private f: Guard) {} run() { return this.f(1); } } computed(() => new Box(noisy).run());`,
       `const later = (f: Guard) => ({ f }); computed(() => later(noisy).f(1));`,
       `const run = (f: Guard) => { f = noisy; return () => f(1); }; computed(() => run(isText)());`,
@@ -308,8 +301,8 @@ tester.run("changing objects", requirePure, {
       `computed(() => { const same = (item: Item) => item; const item = same(shared); item.name = "c"; });`,
       `computed(() => { let item = make(); item = shared; item.name = "c"; });`,
       `computed(() => { const item = count ? make() : shared; item.name = "c"; });`,
-      `const f: Pure<(list: number[]) => void> = (list) => { list.push(1); };`,
-      `const f: Pure<(item: Item) => Item> = rename;`,
+      `/** @pure */ const f: (list: number[]) => void = (list) => { list.push(1); };`,
+      `/** @pure */ const f: (item: Item) => Item = rename;`,
       `computed(() => items.map(rename));`,
       `computed(() => items.forEach((item) => { item.name = "b"; }));`,
       `computed(() => { for (const item of items) item.name = "b"; });`,
