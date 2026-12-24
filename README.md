@@ -614,7 +614,7 @@ pnpm playground:dev   # the other apps have the same commands, such as vue-examp
 
 ### Releases
 
-Pull requests are checked when they are ready for review, not while they are drafts. The heavy tests only run before a release.
+Pull requests are checked when they are ready for review, not while they are drafts. Nothing runs while the repository is private, so run the tests yourself then. The heavy tests only run before a release.
 
 Each merge to `main` is published to npm by [release.yml](.github/workflows/release.yml) as the next beta, such as `0.1.0-beta.3`, under the tag `next`. The version before `-beta` is the one in the `package.json` of this folder. If a release fails, start it again with "Run workflow" on the Actions tab.
 

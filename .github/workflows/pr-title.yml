@@ -15,7 +15,8 @@ concurrency:
 jobs:
   title-check:
     name: Conventional title
-    if: ${{ !github.event.pull_request.draft }}
+    # Not while the repository is private: minutes cost money then, and nothing can be published.
+    if: ${{ !github.event.repository.private && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
