@@ -943,7 +943,7 @@ const isOnlyCalledBy = (context: Context, closure: Target): ((kept: Target) => b
 
 const isOwnReplacement = (context: Context, target: ts.Expression): boolean => {
   const declaration = ts.isIdentifier(target) ? symbolOf(context.checker, target)?.valueDeclaration : undefined;
-  return declaration !== undefined && ts.isVariableDeclaration(declaration) && laterValue(context, declaration) !== undefined;
+  return declaration !== undefined && (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && laterValue(context, declaration) !== undefined;
 };
 
 const isInitializedField = (member: ts.Node): member is ts.PropertyDeclaration & { initializer: ts.Expression } =>
