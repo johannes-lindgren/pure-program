@@ -128,7 +128,15 @@ export const namesIn = ({ effects = [], globals = {} }: ParsedSettings): Readonl
   return names;
 };
 
-const parametersIn = ({ effects = [] }: ParsedSettings): readonly ParameterEffects[] =>
+const parametersIn = (settings: ParsedSettings): readonly ParameterEffects[] => {
+  const known = parametersOfSettings.get(settings) ?? findParameters(settings);
+  parametersOfSettings.set(settings, known);
+  return known;
+};
+
+const parametersOfSettings = new WeakMap<ParsedSettings, readonly ParameterEffects[]>();
+
+const findParameters = ({ effects = [] }: ParsedSettings): readonly ParameterEffects[] =>
   effects
     .flatMap((libraries) => Object.values(libraries))
     .flatMap((library) => (library ? Object.values(library.functions ?? {}) : []))

@@ -536,8 +536,9 @@ export const givenFor = (context: Context, expression: ts.Expression, env?: Envi
   }
   if (isPropertyOrElement(node)) {
     const name = accessedName(checker, node);
-    const found = name === undefined || isRewritten(context, node.getSourceFile(), name) ? undefined : next(node.expression);
-    return found && givenInside(found, name!, depth);
+    const whole = name === undefined ? undefined : next(node.expression);
+    const found = whole && givenInside(whole, name!, depth);
+    return found && !isRewritten(context, node.getSourceFile(), name!) ? found : undefined;
   }
   if (!ts.isIdentifier(node)) return undefined;
   const declaration = symbolOf(checker, node)?.valueDeclaration;
@@ -560,16 +561,17 @@ const givenForBinding = (context: Context, element: ts.BindingElement, env: Envi
       : ts.isIdentifier(key) || ts.isStringLiteralLike(key) || ts.isNumericLiteral(key)
         ? key.text
         : undefined;
-  if (name === undefined || isRewritten(context, element.getSourceFile(), name)) return undefined;
+  if (name === undefined) return undefined;
   const { parent: whole } = pattern;
   // The default can be used instead.
   if (whole.initializer && !ts.isVariableDeclaration(whole)) return undefined;
-  const found = ts.isBindingElement(whole)
+  const all = ts.isBindingElement(whole)
     ? givenForBinding(context, whole, env, depth + 1)
     : ts.isParameter(whole)
       ? givenForParameter(context, whole, env)
       : whole.initializer && givenFor(context, whole.initializer, env, depth + 1);
-  return found && givenInside(found, name, depth);
+  const found = all && givenInside(all, name, depth);
+  return found && !isRewritten(context, element.getSourceFile(), name) ? found : undefined;
 };
 
 const givenInside = (all: readonly Given[], name: string, depth: number): readonly Given[] | undefined => {
@@ -1670,11 +1672,18 @@ const hasUnclearOverride = (context: Context, { name, parent }: ts.SignatureDecl
 };
 
 /** The files of the project, without those of packages. If there are only packages, their files. */
-export const ownFiles = (program: ts.Program): ts.SourceFile[] => {
-  const files = program.getSourceFiles().filter((file) => !file.isDeclarationFile);
-  const own = files.filter((file) => installedAt(file.fileName) === undefined);
-  return own.length > 0 ? own : files;
+export const ownFiles = (program: ts.Program): readonly ts.SourceFile[] => {
+  let found = ownFilesOf.get(program);
+  if (!found) {
+    const files = program.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    const own = files.filter((file) => installedAt(file.fileName) === undefined);
+    found = own.length > 0 ? own : files;
+    ownFilesOf.set(program, found);
+  }
+  return found;
 };
+
+const ownFilesOf = new WeakMap<ts.Program, readonly ts.SourceFile[]>();
 
 interface PropertyWrites {
   /** The values that are assigned to a property of any object, by its name. Undefined if the value is not simply written there. */

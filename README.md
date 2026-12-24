@@ -432,15 +432,15 @@ The app `apps/stress-test` generates React apps and lints them with and without 
 
 For 1,000 files, memory use is about 2.0 GB with "typed", and 2.2 GB with pure-program.
 
-TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It is the median of three runs:
+TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It was measured once:
 
 | Rules | Seconds |
 | --- | ---: |
-| All of `recommendedTypeChecked` | 9.3 |
-| All of pure-program | 24.6 |
-| `pure-program/allowed-effects` | 21.8 |
-| `pure-program/pure-modules` | 1.9 |
-| `pure-program/require-pure` | 0.9 |
+| All of `recommendedTypeChecked` | 9.7 |
+| All of pure-program | 32.0 |
+| `pure-program/allowed-effects` | 28.5 |
+| `pure-program/pure-modules` | 2.3 |
+| `pure-program/require-pure` | 1.2 |
 
 The app has no tags. How long `require-pure` takes with many of them was not measured.
 
