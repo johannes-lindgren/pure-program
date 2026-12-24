@@ -2,6 +2,12 @@
   "name": "@pure-program/analysis",
   "version": "0.0.0",
   "description": "Finds out what the functions in a TypeScript program do. Does not need ESLint",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/analysis"
+  },
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },

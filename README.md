@@ -605,11 +605,20 @@ Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
 pnpm install
 pnpm build            # Rust to WebAssembly, then the TypeScript packages
 pnpm test             # after a build
+pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
 ```
+
+### Releases
+
+Pull requests are checked when they are ready for review, not while they are drafts. Nothing runs while the repository is private, so run the tests yourself then. The heavy tests only run before a release.
+
+Each merge to `main` is published to npm by [release.yml](.github/workflows/release.yml) as the next beta, such as `0.1.0-beta.3`, under the tag `next`. The version before `-beta` is the one in the `package.json` of this folder. If a release fails, start it again with "Run workflow" on the Actions tab.
+
+It only publishes when the repository is public and the repository variable `NPM_PUBLISH` is `true`. There is no npm token: npm trusts the workflow. `node scripts/set-up-npm.mjs` sets that up, and is needed again when a package is added.
 
 ## Requirements
 

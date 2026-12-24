@@ -2,6 +2,12 @@
   "name": "@pure-program/presets",
   "version": "0.0.0",
   "description": "Settings for React and Vue. They only apply to those who choose them",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/presets"
+  },
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],

@@ -2,6 +2,12 @@
   "name": "pure-program",
   "version": "0.0.0",
   "description": "Generates effect files, which say what the functions of a package do besides returning a value",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/pure-program"
+  },
   "type": "module",
   "bin": { "pure-program": "./bin/pure-program.js" },
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },

@@ -1,6 +1,8 @@
 {
   "name": "pure-program-monorepo",
+  "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -8,7 +10,8 @@
   },
   "scripts": {
     "build": "pnpm --filter \"./packages/*\" build",
-    "test": "cargo test && pnpm -r test",
+    "test": "cargo test && pnpm -r --filter \"!libraries\" --filter \"!stress-test\" test && node --test scripts/*.test.mjs",
+    "test:heavy": "pnpm --filter libraries --filter stress-test test && pnpm e2e",
     "playground:lint": "pnpm --filter playground lint",
     "react-example:lint": "pnpm --filter react-example lint",
     "react-example:dev": "pnpm --filter react-example dev",

@@ -2,6 +2,12 @@
   "name": "@pure-program/eslint-utils",
   "version": "0.0.0",
   "description": "Lets ESLint rules ask whether a function is pure",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/eslint-utils"
+  },
   "type": "module",
   "exports": {
     ".": {

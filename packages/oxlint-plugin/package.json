@@ -2,6 +2,12 @@
   "name": "@pure-program/oxlint-plugin",
   "version": "0.0.0",
   "description": "Reports functions that must be pure but are not, in Oxlint",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/oxlint-plugin"
+  },
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],

@@ -1,0 +1,22 @@
+name: Continuous Integration
+
+on:
+  pull_request:
+    # ready_for_review is not in the default list. Without it, a draft would never be checked.
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# A new push makes the run for the previous one pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    # Not while the repository is private: minutes cost money then, and nothing can be published.
+    if: ${{ !github.event.repository.private && !github.event.pull_request.draft }}
+    uses: $/.github/workflows/code-integration-checks.yml
+    with:
+      heavy: false

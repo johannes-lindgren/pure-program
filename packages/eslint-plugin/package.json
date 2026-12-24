@@ -2,6 +2,12 @@
   "name": "@pure-program/eslint-plugin",
   "version": "0.0.0",
   "description": "Reports functions that must be pure but are not",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/eslint-plugin"
+  },
   "type": "module",
   "exports": {
     ".": {
