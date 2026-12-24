@@ -1,10 +1,12 @@
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { convert } from "./convert.js";
 import { generateLibraries } from "./libraries.js";
 import { generateOwn } from "./own-package.js";
 
 const HELP = `Usage: pure-program generate <folder or library...> [--out <folder>]
        pure-program generate --all [--out <folder>]
+       pure-program convert <file...> [--out <file>]
 
 Writes effect files, which say what the functions of a package do besides
 returning a value. ESLint then reads those instead of the code.
@@ -17,7 +19,11 @@ returning a value. ESLint then reads those instead of the code.
                                  that have a file already, if it is out of date.
 
   --out <folder>  Where the files for libraries go, such as packages/effects.
-                  Not needed once pure-program.config.ts imports them from there.`;
+                  Not needed once pure-program.config.ts imports them from there.
+
+  pure-program convert effects/index.ts   Writes effects/index.d.pts, with the
+                                 same declarations as signatures.
+  pure-program convert react.d.pts        The other way around: writes react.json.`;
 
 /** What starts like a path is a folder, as in `npm install`. */
 const isFolder = (name: string): boolean => /^(?:\.|\/|[a-z]:[\\/])/i.test(name);
@@ -31,6 +37,11 @@ export const main = (args: readonly string[], folder: string, print: (line: stri
       options: { all: { type: "boolean" }, help: { type: "boolean", short: "h" }, out: { type: "string" } },
     });
     const [command, ...names] = positionals;
+    if (command === "convert" && names.length > 0 && !values.help && !values.all) {
+      if (names.length > 1 && values.out !== undefined) throw new Error("--out is for one file");
+      for (const name of names) convert(folder, name, values.out, print);
+      return 0;
+    }
     // Without a name, it is not clear what to do.
     if (values.help || command !== "generate" || (names.length === 0 && !values.all)) {
       print(HELP);
