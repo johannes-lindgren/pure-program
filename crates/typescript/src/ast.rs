@@ -1,0 +1,712 @@
+//! Syntax trees, as TypeScript sends them: a flat list of nodes, in which each one
+//! knows its parent and the next one on the same level.
+
+use std::cell::OnceCell;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ops::Range;
+
+use crate::generated::{PROTOCOL_VERSION, Part, SyntaxKind, modifier_flags, node_flags};
+use crate::text::Text;
+
+/// Bytes at the start, before anything else.
+const HEADER_SIZE: usize = 64;
+const NODE_SIZE: usize = 28;
+/// The kind that stands for a list of nodes.
+const LIST: u32 = u32::MAX;
+/// The first one stands for no node.
+const ROOT: u32 = 1;
+
+struct RawNode {
+    /// `None` for a list.
+    kind: Option<SyntaxKind>,
+    /// In UTF-16 code units, as in JavaScript.
+    pos: u32,
+    end: u32,
+    next: u32,
+    /// The node around it, never a list.
+    parent: u32,
+    data: u32,
+    flags: u32,
+    /// Whether the next node in the list is inside of this one.
+    has_children: bool,
+}
+
+/// A file of the program.
+pub struct File {
+    /// What TypeScript calls it in requests.
+    pub(crate) id: u64,
+    pub file_name: String,
+    pub text: Text,
+    nodes: Vec<RawNode>,
+    data: Vec<u8>,
+    strings: Sections,
+    is_module: bool,
+    is_common_js: bool,
+    imports: Vec<u32>,
+    line_starts: OnceCell<Vec<u32>>,
+}
+
+/// Where the parts of the data start.
+struct Sections {
+    string_offsets: usize,
+    strings: usize,
+    extended: usize,
+}
+
+impl Sections {
+    fn string<'a>(&self, data: &'a [u8], index: u32) -> &'a [u8] {
+        let at = |index: u32| read(data, self.string_offsets + index as usize * 4) as usize;
+        &data[self.strings + at(index)..self.strings + at(index + 1)]
+    }
+}
+
+fn read(data: &[u8], offset: usize) -> u32 {
+    let bytes = data[offset..offset + 4].try_into();
+    u32::from_le_bytes(bytes.expect("four bytes"))
+}
+
+impl File {
+    pub(crate) fn new(data: Vec<u8>) -> Result<Self, String> {
+        if data.len() < HEADER_SIZE || data[3] != PROTOCOL_VERSION {
+            return Err("This version of TypeScript sends syntax trees in another format".into());
+        }
+        let id = u64::from(read(&data, 44)) | u64::from(read(&data, 48)) << 32;
+        let first = read(&data, 40) as usize;
+        let count = (data.len() - first) / NODE_SIZE;
+        let field = |index: usize, offset: usize| read(&data, first + index * NODE_SIZE + offset);
+        let mut nodes: Vec<RawNode> = Vec::with_capacity(count);
+        for index in 0..count {
+            let kind = field(index, 0);
+            let mut parent = field(index, 16);
+            // In a list, the parent is the node around the list.
+            let list = nodes
+                .get(parent as usize)
+                .filter(|outer| index > 1 && parent != 0 && outer.kind.is_none());
+            if let Some(list) = list {
+                parent = list.parent;
+            }
+            nodes.push(RawNode {
+                kind: if kind == LIST {
+                    None
+                } else {
+                    let known = SyntaxKind::ALL.get(kind as usize);
+                    Some(*known.ok_or_else(|| format!("Unknown kind of syntax: {kind}"))?)
+                },
+                pos: field(index, 4),
+                end: field(index, 8),
+                next: field(index, 12),
+                parent,
+                data: field(index, 20),
+                flags: field(index, 24),
+                has_children: index + 1 < count && field(index + 1, 16) as usize == index,
+            });
+        }
+
+        let strings = Sections {
+            string_offsets: read(&data, 24) as usize,
+            strings: read(&data, 28) as usize,
+            extended: read(&data, 32) as usize,
+        };
+        let extended = strings.extended + (nodes[ROOT as usize].data & 0x00ff_ffff) as usize;
+        let text = Text::new(strings.string(&data, read(&data, extended)));
+        let name = strings.string(&data, read(&data, extended + 4));
+        let file_name = String::from_utf8_lossy(name).into_owned();
+        let imports = match read(&data, extended + 32) {
+            u32::MAX => Vec::new(),
+            offset => numbers(&data[read(&data, 36) as usize + offset as usize..]),
+        };
+        Ok(Self {
+            id,
+            file_name,
+            text,
+            is_module: read(&data, extended + 44) != 0,
+            is_common_js: read(&data, extended + 48) != 0,
+            imports,
+            nodes,
+            strings,
+            data,
+            line_starts: OnceCell::new(),
+        })
+    }
+
+    pub fn root(&self) -> Node<'_> {
+        self.node(ROOT)
+    }
+
+    pub(crate) fn node(&self, index: u32) -> Node<'_> {
+        Node { file: self, index }
+    }
+
+    pub(crate) fn node_of_kind(&self, index: u32, kind: u32) -> Option<Node<'_>> {
+        let found = self.nodes.get(index as usize)?.kind?;
+        (found as u32 == kind).then(|| self.node(index))
+    }
+
+    pub fn is_declaration_file(&self) -> bool {
+        self.root().flags() & node_flags::AMBIENT != 0
+    }
+
+    /// Whether it has an import or export.
+    pub fn is_external_module(&self) -> bool {
+        self.is_module
+    }
+
+    /// Whether it uses `module` or `exports`, as in Node.js.
+    pub fn is_common_js(&self) -> bool {
+        self.is_common_js
+    }
+
+    /// What it imports, in any way.
+    pub fn imports(&self) -> impl Iterator<Item = Node<'_>> {
+        self.imports.iter().map(|&index| self.node(index))
+    }
+
+    /// The line and column of a position, both from 1.
+    pub fn line_and_column(&self, position: u32) -> (usize, usize) {
+        let starts = self.line_starts.get_or_init(|| self.text.line_starts());
+        let line = starts.partition_point(|&start| start <= position);
+        (line, (position - starts[line - 1]) as usize + 1)
+    }
+}
+
+/// Reads a list of numbers in MessagePack.
+fn numbers(data: &[u8]) -> Vec<u32> {
+    let mut bytes = data.iter().copied();
+    let mut next =
+        |count: usize| (0..count).fold(0, |sum, _| sum << 8 | u32::from(bytes.next().unwrap_or(0)));
+    let count = match next(1) {
+        marker @ 0x90..=0x9f => marker & 0xf,
+        0xdc => next(2),
+        0xdd => next(4),
+        _ => 0,
+    };
+    (0..count)
+        .map(|_| match next(1) {
+            0xcc => next(1),
+            0xcd => next(2),
+            0xce => next(4),
+            small => small,
+        })
+        .collect()
+}
+
+/// A place in the code. It is cheap to copy, and equal to another one if it is the same place.
+#[derive(Clone, Copy)]
+pub struct Node<'a> {
+    pub file: &'a File,
+    index: u32,
+}
+
+impl PartialEq for Node<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && std::ptr::eq(self.file, other.file)
+    }
+}
+
+impl Eq for Node<'_> {}
+
+impl Hash for Node<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.file.id << 32 ^ u64::from(self.index));
+    }
+}
+
+impl fmt::Debug for Node<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (line, column) = self.file.line_and_column(self.start());
+        write!(
+            formatter,
+            "{:?} at {}:{line}:{column}",
+            self.kind(),
+            self.file.file_name
+        )
+    }
+}
+
+/// Parts that a node can be without.
+macro_rules! optional_parts {
+    ($($name:ident: $part:ident,)*) => {
+        impl<'a> Node<'a> {
+            $(pub fn $name(self) -> Option<Node<'a>> {
+                self.part(Part::$part)
+            })*
+        }
+    };
+}
+
+/// Parts that every node of the kinds that have them has. Asking another kind is a mistake in the program.
+macro_rules! parts {
+    ($($name:ident: $part:ident,)*) => {
+        impl<'a> Node<'a> {
+            $(#[track_caller]
+            pub fn $name(self) -> Node<'a> {
+                self.part(Part::$part).unwrap_or_else(|| panic!("{self:?} has no {:?}", Part::$part))
+            })*
+        }
+    };
+}
+
+/// Lists, which are empty if the node has none.
+macro_rules! lists {
+    ($($name:ident: $part:ident,)*) => {
+        impl<'a> Node<'a> {
+            $(pub fn $name(self) -> List<'a> {
+                self.list(Part::$part)
+            })*
+        }
+    };
+}
+
+optional_parts! {
+    asterisk_token: AsteriskToken,
+    await_modifier: AwaitModifier,
+    catch_clause: CatchClause,
+    dot_dot_dot_token: DotDotDotToken,
+    else_statement: ElseStatement,
+    export_clause: ExportClause,
+    finally_block: FinallyBlock,
+    import_clause: ImportClause,
+    initializer: Initializer,
+    module_specifier: ModuleSpecifier,
+    name: Name,
+    named_bindings: NamedBindings,
+    object_assignment_initializer: ObjectAssignmentInitializer,
+    property_name: PropertyName,
+    question_dot_token: QuestionDotToken,
+    try_expression: Expression,
+    type_expression: TypeExpression,
+    type_node: Type,
+    variable_declaration: VariableDeclaration,
+}
+
+parts! {
+    argument_expression: ArgumentExpression,
+    attributes: Attributes,
+    block: Block,
+    case_block: CaseBlock,
+    condition: Condition,
+    declaration_list: DeclarationList,
+    expression: Expression,
+    left: Left,
+    module_reference: ModuleReference,
+    opening_element: OpeningElement,
+    operand: Operand,
+    operator_token: OperatorToken,
+    right: Right,
+    statement: Statement,
+    tag: Tag,
+    tag_name: TagName,
+    template: Template,
+    then_statement: ThenStatement,
+    try_block: TryBlock,
+    type_name: TypeName,
+    when_false: WhenFalse,
+    when_true: WhenTrue,
+}
+
+lists! {
+    arguments: Arguments,
+    clauses: Clauses,
+    declarations: Declarations,
+    elements: Elements,
+    heritage_clauses: HeritageClauses,
+    jsx_children: Children,
+    members: Members,
+    modifiers: Modifiers,
+    parameters: Parameters,
+    properties: Properties,
+    statements: Statements,
+    template_spans: TemplateSpans,
+    type_arguments: TypeArguments,
+    type_parameters: TypeParameters,
+    types: Types,
+}
+
+impl<'a> Node<'a> {
+    fn raw(self) -> &'a RawNode {
+        &self.file.nodes[self.index as usize]
+    }
+
+    pub(crate) fn index(self) -> u32 {
+        self.index
+    }
+
+    pub fn kind(self) -> SyntaxKind {
+        self.raw().kind.expect("lists are never given as nodes")
+    }
+
+    pub fn is(self, kind: SyntaxKind) -> bool {
+        self.kind() == kind
+    }
+
+    pub fn flags(self) -> u32 {
+        self.raw().flags
+    }
+
+    pub fn has_flags(self, flags: u32) -> bool {
+        self.flags() & flags != 0
+    }
+
+    /// Where it starts, with the space and comments before it.
+    pub fn pos(self) -> u32 {
+        self.raw().pos
+    }
+
+    pub fn end(self) -> u32 {
+        self.raw().end
+    }
+
+    /// Where its code starts.
+    pub fn start(self) -> u32 {
+        let RawNode { pos, end, .. } = *self.raw();
+        let is_missing = pos == end && self.kind() != SyntaxKind::EndOfFile;
+        if is_missing {
+            pos
+        } else {
+            self.file
+                .text
+                .skip_trivia(pos, self.is(SyntaxKind::JsxText))
+        }
+    }
+
+    /// The code of the node.
+    pub fn code(self) -> &'a str {
+        self.file.text.slice(self.start(), self.end())
+    }
+
+    pub fn range(self) -> Range<u32> {
+        self.start()..self.end()
+    }
+
+    /// The node around it. Only a file has none.
+    pub fn parent(self) -> Option<Node<'a>> {
+        (self.index != ROOT).then(|| self.file.node(self.raw().parent))
+    }
+
+    /// The node around one that is not a file.
+    #[track_caller]
+    pub fn outer(self) -> Node<'a> {
+        self.parent().expect("a file is not inside of anything")
+    }
+
+    /// The node itself, and everything around it, starting with the innermost.
+    pub fn ancestors(self) -> impl Iterator<Item = Node<'a>> {
+        std::iter::successors(Some(self), |node| node.parent())
+    }
+
+    /// The text of a name or a literal, without quotes.
+    pub fn text(self) -> &'a str {
+        let File { strings, data, .. } = self.file;
+        let RawNode { data: value, .. } = *self.raw();
+        let index = match self.kind() {
+            SyntaxKind::Identifier
+            | SyntaxKind::PrivateIdentifier
+            | SyntaxKind::JsxText
+            | SyntaxKind::JSDocText => value & 0x00ff_ffff,
+            SyntaxKind::StringLiteral
+            | SyntaxKind::NumericLiteral
+            | SyntaxKind::BigIntLiteral
+            | SyntaxKind::RegularExpressionLiteral
+            | SyntaxKind::NoSubstitutionTemplateLiteral
+            | SyntaxKind::TemplateHead
+            | SyntaxKind::TemplateMiddle
+            | SyntaxKind::TemplateTail => {
+                read(data, strings.extended + (value & 0x00ff_ffff) as usize)
+            }
+            kind => panic!("{kind:?} has no text"),
+        };
+        // Half of a character outside of the basic plane is not valid. No name that matters has that.
+        std::str::from_utf8(strings.string(data, index)).unwrap_or("\u{fffd}")
+    }
+
+    /// The operator of `-a` and `a++`.
+    pub fn operator(self) -> SyntaxKind {
+        let value = self.raw().data >> 24;
+        match self.kind() {
+            SyntaxKind::PrefixUnaryExpression => match value & 7 {
+                1 => SyntaxKind::MinusToken,
+                2 => SyntaxKind::TildeToken,
+                3 => SyntaxKind::ExclamationToken,
+                4 => SyntaxKind::PlusPlusToken,
+                5 => SyntaxKind::MinusMinusToken,
+                _ => SyntaxKind::PlusToken,
+            },
+            SyntaxKind::PostfixUnaryExpression if value & 1 == 1 => SyntaxKind::MinusMinusToken,
+            SyntaxKind::PostfixUnaryExpression => SyntaxKind::PlusPlusToken,
+            kind => panic!("{kind:?} has no operator"),
+        }
+    }
+
+    /// Whether an import or export is only about types.
+    pub fn is_type_only(self) -> bool {
+        let value = self.raw().data >> 24;
+        match self.kind() {
+            // The others are `defer` and `source`.
+            SyntaxKind::ImportClause => value & 3 == 1,
+            _ => value & 1 == 1,
+        }
+    }
+
+    /// Whether this is `export = value` instead of `export default value`.
+    pub fn is_export_equals(self) -> bool {
+        self.raw().data & 1 << 24 != 0
+    }
+
+    /// `extends` or `implements`.
+    pub fn is_implements(self) -> bool {
+        self.is(SyntaxKind::HeritageClause) && self.raw().data & 1 << 24 != 0
+    }
+
+    /// What is directly inside of it, with lists taken apart.
+    fn slots(self) -> impl Iterator<Item = Slot<'a>> {
+        let first = self.raw().has_children.then_some(self.index + 1);
+        let next = move |&index: &u32| {
+            Some(self.file.nodes[index as usize].next).filter(|&next| next != 0)
+        };
+        std::iter::successors(first, next).map(move |index| {
+            match self.file.nodes[index as usize].kind {
+                Some(_) => Slot::Node(self.file.node(index)),
+                None => Slot::List(List {
+                    file: self.file,
+                    index,
+                }),
+            }
+        })
+    }
+
+    /// The nodes directly inside of it, without comments, and without types that TypeScript took from comments.
+    pub fn children(self) -> impl Iterator<Item = Node<'a>> {
+        self.slots()
+            .flat_map(|slot| {
+                let (one, all) = match slot {
+                    Slot::Node(node) => (Some(node), None),
+                    Slot::List(list) => (None, Some(list)),
+                };
+                one.into_iter().chain(all.into_iter().flat_map(List::iter))
+            })
+            .filter(|node| !node.is(SyntaxKind::JSDoc) && !node.has_flags(node_flags::REPARSED))
+    }
+
+    /// The node itself and everything inside of it, in the order of the code. `enter` tells whether to look inside of a node.
+    pub fn walk(
+        self,
+        enter: impl FnMut(Node<'a>) -> bool,
+    ) -> Walk<'a, impl FnMut(Node<'a>) -> bool> {
+        Walk {
+            left: vec![self],
+            enter,
+        }
+    }
+
+    /// The comments for documentation in front of it.
+    pub fn js_docs(self) -> impl Iterator<Item = Node<'a>> {
+        self.slots().filter_map(|slot| match slot {
+            Slot::Node(node) if node.is(SyntaxKind::JSDoc) => Some(node),
+            _ => None,
+        })
+    }
+
+    fn slot(self, part: Part) -> Option<Slot<'a>> {
+        let RawNode {
+            data,
+            has_children,
+            kind,
+            ..
+        } = *self.raw();
+        let order = kind?.parts().iter().position(|&each| each == part)?;
+        // The bits say which parts are there.
+        if !has_children || data >> 30 != 0 || data & 1 << order == 0 {
+            return None;
+        }
+        let before = (data & ((1 << order) - 1)).count_ones();
+        self.slots().nth(before as usize)
+    }
+
+    fn part(self, part: Part) -> Option<Node<'a>> {
+        match self.slot(part)? {
+            Slot::Node(node) => Some(node),
+            Slot::List(_) => None,
+        }
+    }
+
+    fn list(self, part: Part) -> List<'a> {
+        match self.slot(part) {
+            Some(Slot::List(list)) => list,
+            _ => List {
+                file: self.file,
+                index: 0,
+            },
+        }
+    }
+
+    /// The code that a function runs.
+    pub fn body(self) -> Option<Node<'a>> {
+        let found = self.part(Part::Body)?;
+        // If the type of a function is in a comment, TypeScript 7.1 gives that type or the arrow instead.
+        let is_wrong = |node: Node<'a>| {
+            node.is(SyntaxKind::FunctionType) && node.has_flags(node_flags::REPARSED)
+        };
+        let may_be_wrong = matches!(
+            self.kind(),
+            SyntaxKind::FunctionDeclaration
+                | SyntaxKind::FunctionExpression
+                | SyntaxKind::ArrowFunction
+        );
+        if !may_be_wrong || !(is_wrong(found) || found.is(SyntaxKind::EqualsGreaterThanToken)) {
+            return Some(found);
+        }
+        // The body is always the last. An overload has none.
+        let last = self
+            .slots()
+            .filter_map(|slot| {
+                if let Slot::Node(node) = slot {
+                    Some(node)
+                } else {
+                    None
+                }
+            })
+            .last()?;
+        (!is_wrong(last)).then_some(last)
+    }
+
+    /// The `?` of an optional parameter or property.
+    pub fn question_token(self) -> Option<Node<'a>> {
+        self.part(Part::QuestionToken).or_else(|| {
+            self.part(Part::PostfixToken)
+                .filter(|token| token.is(SyntaxKind::QuestionToken))
+        })
+    }
+
+    /// Without those that TypeScript took from comments.
+    pub fn modifier_flags(self) -> u32 {
+        self.modifiers().iter().fold(0, |flags, modifier| {
+            flags
+                | match modifier.kind() {
+                    SyntaxKind::PublicKeyword => modifier_flags::PUBLIC,
+                    SyntaxKind::PrivateKeyword => modifier_flags::PRIVATE,
+                    SyntaxKind::ProtectedKeyword => modifier_flags::PROTECTED,
+                    SyntaxKind::ReadonlyKeyword => modifier_flags::READONLY,
+                    SyntaxKind::OverrideKeyword => modifier_flags::OVERRIDE,
+                    SyntaxKind::ExportKeyword => modifier_flags::EXPORT,
+                    SyntaxKind::AbstractKeyword => modifier_flags::ABSTRACT,
+                    SyntaxKind::DeclareKeyword => modifier_flags::AMBIENT,
+                    SyntaxKind::StaticKeyword => modifier_flags::STATIC,
+                    SyntaxKind::AccessorKeyword => modifier_flags::ACCESSOR,
+                    SyntaxKind::AsyncKeyword => modifier_flags::ASYNC,
+                    SyntaxKind::DefaultKeyword => modifier_flags::DEFAULT,
+                    SyntaxKind::ConstKeyword => modifier_flags::CONST,
+                    SyntaxKind::InKeyword => modifier_flags::IN,
+                    SyntaxKind::OutKeyword => modifier_flags::OUT,
+                    SyntaxKind::Decorator => modifier_flags::DECORATOR,
+                    _ => 0,
+                }
+        })
+    }
+
+    /// With those of the statement around a variable.
+    pub fn combined_modifier_flags(self) -> u32 {
+        self.combined(Self::modifier_flags)
+    }
+
+    /// With those of the list and the statement around a variable, so that it tells `const` from `let`.
+    pub fn combined_flags(self) -> u32 {
+        self.combined(Self::flags)
+    }
+
+    fn combined(self, flags: impl Fn(Self) -> u32) -> u32 {
+        let mut node = self;
+        while node.is(SyntaxKind::BindingElement) {
+            node = node.outer().outer();
+        }
+        let mut all = flags(node);
+        for kind in [
+            SyntaxKind::VariableDeclaration,
+            SyntaxKind::VariableDeclarationList,
+        ] {
+            if node.is(kind) {
+                let Some(parent) = node.parent() else { break };
+                node = parent;
+                if matches!(
+                    node.kind(),
+                    SyntaxKind::VariableDeclarationList | SyntaxKind::VariableStatement
+                ) {
+                    all |= flags(node);
+                }
+            }
+        }
+        all
+    }
+}
+
+enum Slot<'a> {
+    Node(Node<'a>),
+    List(List<'a>),
+}
+
+/// The nodes in a list, such as the arguments of a call.
+#[derive(Clone, Copy)]
+pub struct List<'a> {
+    file: &'a File,
+    /// 0 if there is no list.
+    index: u32,
+}
+
+impl<'a> List<'a> {
+    /// Whether it was written, though it can be empty.
+    pub fn exists(self) -> bool {
+        self.index != 0
+    }
+
+    pub fn len(self) -> usize {
+        if self.exists() {
+            self.file.nodes[self.index as usize].data as usize
+        } else {
+            0
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Node<'a>> {
+        let first = (!self.is_empty()).then_some(self.index + 1);
+        let next = move |&index: &u32| {
+            Some(self.file.nodes[index as usize].next).filter(|&next| next != 0)
+        };
+        std::iter::successors(first, next).map(move |index| self.file.node(index))
+    }
+
+    pub fn get(self, position: usize) -> Option<Node<'a>> {
+        self.iter().nth(position)
+    }
+
+    pub fn first(self) -> Option<Node<'a>> {
+        self.iter().next()
+    }
+
+    pub fn position(self, node: Node<'a>) -> Option<usize> {
+        self.iter().position(|each| each == node)
+    }
+}
+
+/// See [`Node::walk`].
+pub struct Walk<'a, Enter> {
+    left: Vec<Node<'a>>,
+    enter: Enter,
+}
+
+impl<'a, Enter: FnMut(Node<'a>) -> bool> Iterator for Walk<'a, Enter> {
+    type Item = Node<'a>;
+
+    fn next(&mut self) -> Option<Node<'a>> {
+        let node = self.left.pop()?;
+        if (self.enter)(node) {
+            let first = self.left.len();
+            self.left.extend(node.children());
+            self.left[first..].reverse();
+        }
+        Some(node)
+    }
+}

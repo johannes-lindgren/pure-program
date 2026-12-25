@@ -1,0 +1,12 @@
+[package]
+name = "pure-typescript"
+description = "Asks TypeScript 7 about the types and the syntax of a program"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+indexmap = "2"
+rustc-hash = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+typed-arena = "2"
