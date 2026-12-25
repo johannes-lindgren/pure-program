@@ -58,6 +58,7 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-enum-assignment",
     "no-unsafe-enum-comparison",
     "no-unsafe-function-type",
+    "no-unsafe-type-guard",
     "no-unsafe-type-parameter",
     "no-unsafe-unary-minus",
     "no-unused-expressions",
