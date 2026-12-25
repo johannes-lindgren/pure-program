@@ -9,6 +9,7 @@ import { covers, effectsAllowedBy, type EffectList, type Requirement, type Tag }
 import { hasEscapedBefore, keptBy } from "./escapes.js";
 import { checkShapes } from "./shape.js";
 import {
+  callsWhatItGets,
   calleeOf,
   callsInside,
   changes,
@@ -771,6 +772,9 @@ const factsOf = (
     if (effect !== "none") addEffect(effect, specifier);
   };
 
+  /** `set run(f) { f(); }`: nothing passes the function on in a call, so nothing else reports what it does. */
+  const callsGiven = (called: ts.SignatureDeclaration): boolean => bodyOf(called) !== undefined && called.parameters.length > 0 && callsWhatItGets(context.contextOf(called.getSourceFile()), called);
+
   const addImplicitCalls = (node: ts.Node): void => {
     for (const found of hiddenFunctionsIn(context, node)) {
       const { targets, captured } = hiddenValue(context, found);
@@ -780,13 +784,14 @@ const factsOf = (
           const mayChange =
             target.kind === "function" &&
             target.declaration.parameters.every((parameter) => !changes(context.contextOf(target.declaration.getSourceFile()), target.declaration, parameter));
-          addTarget(target, found.site, { mayChange });
+          // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
+          addTarget(target.kind === "function" && found.name !== "then" && callsGiven(target.declaration) ? { kind: "unresolved" } : target, found.site, { mayChange });
         }
       });
     }
     for (const { declaration: called, object } of implicitCallsIn(context, node)) {
       const site = object ?? node;
-      if (!called || keepsArguments(context, node, called)) {
+      if (!called || keepsArguments(context, node, called) || (!ts.isAwaitExpression(node) && callsGiven(called))) {
         addTarget({ kind: "unresolved" }, site, {});
         continue;
       }

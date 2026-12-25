@@ -7,7 +7,7 @@
  * whoever keeps it for later has a side effect of its own.
  */
 import ts from "typescript";
-import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments } from "./callees.js";
+import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder } from "./callees.js";
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import {
@@ -124,7 +124,7 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
     const assigned = (exportsAssigned.get(run) ?? []).filter(({ parent }) => !isNamed(node, "exports") || !isModuleExports(unwrap((parent as ts.BinaryExpression).left)));
     return assigned.length > 0 ? allOwners(question, assigned) : CREATED;
   }
-  if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return ownersOfThis(node, run);
+  if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return ownersOfThis(context, node, run);
   if (ts.isConditionalExpression(node)) return allOwners(question, [node.whenTrue, node.whenFalse]);
   if (ts.isBinaryExpression(node)) {
     switch (node.operatorToken.kind) {
@@ -388,7 +388,7 @@ const ownersOfProperty = (question: Question, node: ts.PropertyAccessExpression 
   if (given) return given;
   if (ts.isPropertyAccessExpression(node)) {
     if (ts.isPrivateIdentifier(node.name)) return holdsOwnObject(question.context, node.name) ? owners(question, node.expression) : undefined;
-    return ownersInside(question, node.expression, node, node.name.text);
+    return ownersInside(question, node.expression, node, node.name.text) ?? (alwaysHoldsOwnObject(question.context, node) ? owners(question, node.expression) : undefined);
   }
   const key = node.argumentExpression;
   if (ts.isStringLiteralLike(key)) return ownersInside(question, node.expression, node, key.text);
@@ -418,6 +418,27 @@ const holdsOwnObject = (context: Context, name: ts.PrivateIdentifier): boolean =
     return ts.forEachChild(node, visit) ?? false;
   };
   return !visit(field.parent);
+};
+
+/**
+ * The same for a property that everything can use, such as `items` in
+ * `class Registry { items = []; add(item) { this.items.push(item); } }`. For
+ * that, every object with an `items` has to get a new one, in the whole program.
+ */
+const alwaysHoldsOwnObject = (context: Context, node: ts.PropertyAccessExpression): boolean => {
+  const property = context.checker.getSymbolAtLocation(node.name);
+  const isKnown = property?.declarations?.length && property.declarations.every((declaration) => !declaration.getSourceFile().isDeclarationFile && (ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration) || ts.isPropertyAccessExpression(declaration) || ts.isBinaryExpression(declaration)));
+  if (!isKnown || isInherited(node.name.text)) return false;
+  const known = ownObjects.get(property) ?? findOwnObject(context, node.name.text);
+  ownObjects.set(property, known);
+  return known;
+};
+
+const ownObjects = new WeakMap<ts.Symbol, boolean>();
+
+const findOwnObject = (context: Context, name: string): boolean => {
+  const values = valuesUnder(context, name);
+  return values !== undefined && values.length > 0 && values.every((value) => isPrimitive(context.checker, value) || (!isShared(value) && ownersOf(context.contextOf(value.getSourceFile()), ts.findAncestor(value.parent, ts.isFunctionLike) ?? value.getSourceFile(), value)?.size === 0));
 };
 
 /** Whether a value has a name, by which more than one instance could get it. */
@@ -454,6 +475,10 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   // The prototype of a function that is passed belongs to it, and so to whoever has the function.
   if (key === "prototype" && declaration && ts.isParameter(declaration) && isWithin(declaration, run) && givesNewPrototypes(context, true) && (declaration.parent === run || getsOwnFunctions(context, declaration))) return owners(question, variable);
   if (!declaration || !isWithin(declaration, run)) return undefined;
+  if (ts.isParameter(declaration) && typeof key === "string" && ts.isExpression(at)) {
+    const set = setBefore(context, at, declaration, key);
+    if (set) return owners(question, set);
+  }
   if (ts.isParameter(declaration) && typeof key === "object" && isIndex(checker, key) && getsNewObjects(context, declaration)) return CREATED;
 
   const name = typeof key === "string" ? key : undefined;
@@ -506,6 +531,40 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   }
   if (values.length === 0) return isPrototype || isNewRecord ? CREATED : undefined;
   return allOwners(question, values);
+};
+
+/**
+ * What was put there by a statement that goes before, with nothing in between that
+ * could put something else there: `module.exports = Box; module.exports.Box = Box;`.
+ */
+const setBefore = (context: Context, place: ts.Expression, declaration: ts.Declaration, key: string): ts.Expression | undefined => {
+  const { checker } = context;
+  const isPlace = (expression: ts.Expression): boolean => {
+    const node = unwrap(expression);
+    return isPropertyOrElement(node) && accessedName(checker, node) === key && ts.isIdentifier(unwrap(node.expression)) && symbolOf(checker, unwrap(node.expression) as ts.Identifier)?.valueDeclaration === declaration;
+  };
+  const isHarmless = (value: ts.Expression): boolean => {
+    const node = unwrap(value);
+    return ts.isIdentifier(node) || isPrimitive(checker, node) && ts.isLiteralExpression(node) || isFunctionLiteral(node) || (ts.isObjectLiteralExpression(node) && node.properties.length === 0);
+  };
+  const assignmentIn = (statement: ts.Statement): ts.BinaryExpression | undefined => {
+    const node = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : undefined;
+    return node && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && isHarmless(node.right) ? node : undefined;
+  };
+  // `module.exports.Box = Box`
+  const isPart = (assignment: ts.BinaryExpression): boolean => ts.isPropertyAccessExpression(assignment.left) && isPlace(assignment.left.expression);
+  const statement = ts.findAncestor(place, ts.isStatement);
+  const block = statement?.parent;
+  const own = statement && assignmentIn(statement);
+  if (!block || !(ts.isBlock(block) || ts.isSourceFile(block)) || !own || !isPart(own) || unwrap((own.left as ts.PropertyAccessExpression).expression) !== unwrap(place) || !isPlainProperty(context, key)) return undefined;
+  for (let index = block.statements.indexOf(statement) - 1; index >= 0; index--) {
+    const before = block.statements[index]!;
+    if (ts.isFunctionDeclaration(before)) continue;
+    const assignment = assignmentIn(before);
+    if (assignment && isPlace(assignment.left)) return assignment.right;
+    if (!assignment || !isPart(assignment)) return undefined;
+  }
+  return undefined;
 };
 
 /** `["to", "rgb"]` with `colors` for `colors.to.rgb`. */
@@ -1276,6 +1335,7 @@ const isListFixed = (context: Context, declaration: ts.Declaration): boolean => 
   return referencesTo(context, declaration).every((reference) => {
     const access = reference.parent;
     if (access === declaration) return true;
+    if (isKeptUnread(context, declaration, reference, contents.map((content) => unwrap(content as ts.Expression) as ts.FunctionExpression))) return true;
     if (!ts.isElementAccessExpression(access) || access.expression !== reference || !ts.isCallExpression(access.parent) && !ts.isPropertyAccessExpression(access.parent)) return false;
     // `items[id].call(entry, a)` does not give the list to the function.
     if (ts.isPropertyAccessExpression(access.parent)) return access.parent.name.text === "call" && ts.isCallExpression(access.parent.parent) && access.parent.parent.expression === access.parent;
@@ -1283,6 +1343,66 @@ const isListFixed = (context: Context, declaration: ts.Declaration): boolean => 
     const call = access.parent;
     return isMethod && call.expression === access && call.arguments.every((argument) => isNotFunction(context, argument, call));
   });
+};
+
+/**
+ * Whether a list is only kept in a property that nothing reads. Bundlers write
+ * `load.m = items` in `(function (items) { function load(id) { items[id](load); } load.m = items; })([...])`.
+ * For that, all uses of `load` have to be clear, also in the functions of the list.
+ */
+const isKeptUnread = (context: Context, list: ts.Declaration, reference: ts.Identifier, functions: readonly (ts.ArrowFunction | ts.FunctionExpression)[]): boolean => {
+  const { checker } = context;
+  const { parent: assignment } = reference;
+  if (!ts.isBinaryExpression(assignment) || assignment.right !== reference || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isExpressionStatement(assignment.parent)) return false;
+  const place = unwrap(assignment.left);
+  const holder = ts.isPropertyAccessExpression(place) && ts.isIdentifier(place.expression) ? symbolOf(checker, place.expression)?.valueDeclaration : undefined;
+  if (!holder || !ts.isFunctionDeclaration(holder) || !isNeverReplaced(context, holder) || usesArguments(holder)) return false;
+  const kept = (place as ts.PropertyAccessExpression).name.text;
+
+  /** What is put in the properties of the function, and which of them are called. */
+  const values = new Map<string, ts.Expression[]>();
+  const called = new Set<string>();
+  const seen = new Set<ts.Declaration>([holder]);
+  const isClear = (use: ts.Identifier): boolean => {
+    const { parent } = use;
+    if ((parent === holder || ts.isParameter(parent)) && (parent as ts.NamedDeclaration).name === use) return true;
+    if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === use) return true;
+    if (ts.isCallExpression(parent)) return isGivenToList(parent, parent.arguments.indexOf(use));
+    if (!isPropertyOrElement(parent) || parent.expression !== use) return false;
+    const name = ts.isPropertyAccessExpression(parent) ? parent.name.text : ts.isStringLiteralLike(parent.argumentExpression) ? parent.argumentExpression.text : undefined;
+    if (name === undefined) return false;
+    const { parent: user } = parent;
+    if (ts.isBinaryExpression(user) && user.left === parent && user.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      values.set(name, [...(values.get(name) ?? []), user.right]);
+      return true;
+    }
+    if (name === kept || assignmentTargets(user).some((target) => unwrap(target) === parent)) return false;
+    // These give the function itself, or something that has it.
+    if (name in Object.prototype) return false;
+    if (ts.isCallExpression(user) && user.expression === parent && !/^(apply|bind|call)$/.test(name)) called.add(name);
+    return true;
+  };
+  /** `items[id](load)` and `items[id].call(entry, load)` */
+  const isGivenToList = (call: ts.CallExpression, index: number): boolean => {
+    const callee = unwrap(call.expression);
+    const isCall = ts.isPropertyAccessExpression(callee) && callee.name.text === "call";
+    const item = isCall ? unwrap(callee.expression) : callee;
+    if (!ts.isElementAccessExpression(item) || !ts.isIdentifier(item.expression) || symbolOf(checker, item.expression)?.valueDeclaration !== list) return false;
+    const position = isCall ? index - 1 : index;
+    if (position < 0 || call.arguments.some(ts.isSpreadElement)) return false;
+    return functions.every((each) => {
+      const parameter = each.parameters[position];
+      if (usesArguments(each) || each.parameters.some(({ dotDotDotToken }) => dotDotDotToken)) return false;
+      return !parameter || (ts.isIdentifier(parameter.name) && !parameter.initializer && areUsesClear(parameter));
+    });
+  };
+  const areUsesClear = (declaration: ts.Declaration): boolean => {
+    if (seen.has(declaration) && declaration !== holder) return true;
+    seen.add(declaration);
+    return referencesTo(context, declaration).every(isClear);
+  };
+  // `load.run()` gives `load` to that function as `this`.
+  return areUsesClear(holder) && [...called].every((name) => (values.get(name) ?? []).length > 0 && values.get(name)!.every((value) => isFunctionLiteral(unwrap(value)) && !usesOwnThis(unwrap(value))));
 };
 
 /** Whether a call passes no other function than the one that it is in: only that, or an object that was just created. */
@@ -1411,11 +1531,16 @@ export const importedIn = ({ checker }: Context, file: ts.SourceFile): Map<ts.De
   return found;
 };
 
-const ownersOfThis = (node: ts.Node, run: Run): Owners => {
+const ownersOfThis = (context: Context, node: ts.Node, run: Run): Owners => {
   const container = ts.findAncestor(
     node,
-    (ancestor) => (ts.isFunctionLike(ancestor) && !ts.isArrowFunction(ancestor)) || ts.isClassStaticBlockDeclaration(ancestor),
+    (ancestor) => (ts.isFunctionLike(ancestor) && !ts.isArrowFunction(ancestor)) || ts.isClassStaticBlockDeclaration(ancestor) || ts.isPropertyDeclaration(ancestor),
   );
+  // `reset = () => { this.items = []; }` changes the object that it is called on, if no other object can get it.
+  if (container && ts.isPropertyDeclaration(container)) {
+    const value = container.initializer && unwrap(container.initializer);
+    return value && ts.isArrowFunction(value) && isWithin(value, run) && isOnlyInItsObject(context, container) ? new Set([value]) : undefined;
+  }
   if (!container || !isWithin(container, run)) return undefined;
   // In a static block, `this` is the class that is being created.
   if (ts.isClassStaticBlockDeclaration(container) || ts.isConstructorDeclaration(container)) return CREATED;

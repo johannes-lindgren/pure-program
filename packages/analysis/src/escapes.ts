@@ -437,13 +437,25 @@ const linksIn = (context: Context, declaration: ts.SignatureDeclaration): (() =>
   };
 };
 
-const connected = (links: readonly ts.Node[][], from: readonly ts.Node[]): ReadonlySet<ts.Node> => {
-  const all = new Set(from);
-  for (let size = -1; size !== all.size; ) {
-    size = all.size;
-    for (const link of links) if (link.some((variable) => all.has(variable))) for (const variable of link) all.add(variable);
+const groups = new WeakMap<readonly ts.Node[][], ReadonlyMap<ts.Node, ReadonlySet<ts.Node>>>();
+
+/** For each variable, all that are linked to it, also through others. */
+const groupsOf = (links: readonly ts.Node[][]): ReadonlyMap<ts.Node, ReadonlySet<ts.Node>> => {
+  const known = groups.get(links);
+  if (known) return known;
+  const found = new Map<ts.Node, Set<ts.Node>>();
+  for (const link of links) {
+    const [largest, ...others] = [...new Set(link.map((variable) => found.get(variable) ?? new Set([variable])))].sort((one, other) => other.size - one.size);
+    for (const variable of [...link, ...others.flatMap((group) => [...group])]) found.set(variable, largest!.add(variable));
   }
-  return all;
+  groups.set(links, found);
+  return found;
+};
+
+const connected = (links: readonly ts.Node[][], from: readonly ts.Node[]): ReadonlySet<ts.Node> => {
+  const all = groupsOf(links);
+  const [first, ...others] = new Set(from.map((variable) => all.get(variable) ?? new Set([variable])));
+  return others.length === 0 ? (first ?? new Set()) : new Set([...first!, ...others.flatMap((group) => [...group])]);
 };
 
 /** Whether code only runs before other code does. */
@@ -459,8 +471,7 @@ const isBefore = (node: ts.Node, other: ts.Node, declaration: ts.SignatureDeclar
 };
 
 /** Not if this is in a function that is only returned, such as `next` in `const next = () => { ... }; next.count = 0; return next;`. */
-const isMaybeRun = (context: Context, declaration: ts.SignatureDeclaration, node: ts.Node): boolean => {
-  const inner = ts.findAncestor(node, ts.isFunctionLike)!;
+const isMaybeRun = (context: Context, declaration: ts.SignatureDeclaration, inner: ts.SignatureDeclaration): boolean => {
   if (inner === declaration || !isWithin(inner, declaration)) return true;
   const variable = ts.isFunctionDeclaration(inner) ? inner : ts.isVariableDeclaration(inner.parent) ? inner.parent : undefined;
   if (!variable) return true;
@@ -474,14 +485,51 @@ const isMaybeRun = (context: Context, declaration: ts.SignatureDeclaration, node
   return isUsed(declaration);
 };
 
+/**
+ * Whether a function only makes functions and puts them in objects of its own, as
+ * in `const get = () => { ... }; get.raw = raw; return get;`. Then none of them
+ * runs before it is done.
+ */
+const callsNothing = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  const isOwn = (object: ts.Expression): boolean => {
+    const variable = ts.isIdentifier(object) ? variableOf(context, object) : undefined;
+    const value = variable && ts.isVariableDeclaration(variable) && isWithin(variable, declaration) ? variable.initializer : undefined;
+    return value !== undefined && ts.isFunctionLike(unwrap(value));
+  };
+  const isQuiet = (node: ts.Node): boolean => {
+    if (ts.isTypeNode(node)) return true;
+    if (ts.isAccessor(node) || ts.isClassLike(node)) return false;
+    if (ts.isFunctionLike(node)) return node.name === undefined || !ts.isComputedPropertyName(node.name);
+    if (ts.isBinaryExpression(node)) {
+      const { left, operatorToken } = node;
+      const isPut = operatorToken.kind === ts.SyntaxKind.EqualsToken && (ts.isIdentifier(left) || (ts.isPropertyAccessExpression(left) && isOwn(left.expression)));
+      if (!isPut && !givesOperand(operatorToken.kind) && !/^[!=]==$/.test(operatorToken.getText())) return false;
+      return [node.left, node.right].every(isQuiet);
+    }
+    const isKnown =
+      ts.isBlock(node) || ts.isVariableStatement(node) || ts.isVariableDeclarationList(node) || ts.isVariableDeclaration(node) || ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isIfStatement(node) ||
+      ts.isIdentifier(node) || ts.isLiteralExpression(node) || ts.isPropertyAccessExpression(node) || ts.isObjectLiteralExpression(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) ||
+      ts.isParenthesizedExpression(node) || ts.isConditionalExpression(node) || ts.isObjectBindingPattern(node) || ts.isBindingElement(node) || ts.isParameter(node) || ts.isToken(node);
+    return isKnown && (ts.forEachChild(node, (child) => !isQuiet(child)) ?? false) === false;
+  };
+  return !ts.isConstructorDeclaration(declaration) && [...declaration.parameters, bodyOf(declaration)!].every(isQuiet);
+};
+
 const findLeaks = (context: Context, declaration: ts.SignatureDeclaration): readonly Leaks[] => {
   const body = bodyOf(declaration);
+  const isDoneBefore = body !== undefined && callsNothing(context, declaration);
   const found: { objects: readonly ts.Expression[]; site: ts.Node }[] = [];
+  const run = new Map<ts.SignatureDeclaration, boolean>();
+  const mayRun = (site: ts.Node): boolean => {
+    const inner = ts.findAncestor(site, ts.isFunctionLike)!;
+    if (!run.has(inner)) run.set(inner, isMaybeRun(context, declaration, inner));
+    return run.get(inner)!;
+  };
   const look = (node: ts.Node): void => {
-    if (ts.isTypeNode(node)) return;
+    if (ts.isTypeNode(node) || (isDoneBefore && ts.isFunctionLike(node))) return;
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
       const objects = leakedBy(context, declaration, node);
-      if (objects.length > 0 && isMaybeRun(context, declaration, node)) found.push({ objects, site: node });
+      if (objects.length > 0 && mayRun(node)) found.push({ objects, site: node });
     }
     ts.forEachChild(node, look);
   };

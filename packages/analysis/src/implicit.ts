@@ -311,9 +311,26 @@ const describedBy = (context: Context, description: ts.Expression, name: string 
   return name === undefined ? found("get or set") : [...found("get", getterOf(name)), ...found("set", setterOf(name))];
 };
 
+/** In JavaScript, `this.size = 1` looks like a new property, but it runs a setter `size` of the class that this one extends. */
+const inheritedAs = (checker: ts.TypeChecker, { name, declarations = [] }: ts.Symbol): ts.Symbol[] => {
+  const seen = new Set<ts.Type>();
+  const look = (type: ts.Type): ts.Symbol[] => {
+    if (seen.has(type)) return [];
+    seen.add(type);
+    const found = checker.getPropertyOfType(type, name);
+    return [...(found ? [found] : []), ...(type.isClassOrInterface() ? checker.getBaseTypes(type).flatMap(look) : [])];
+  };
+  return declarations
+    .filter((declaration) => !ts.isClassElement(declaration) && isJavaScript(declaration.getSourceFile()))
+    .flatMap((declaration) => {
+      const around = ts.findAncestor(declaration, ts.isClassLike);
+      return around?.heritageClauses ? look(checker.getTypeAtLocation(around)) : [];
+    });
+};
+
 const accessorsOf = ({ checker }: Context, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): ImplicitCall[] => {
   const symbols = ts.isPropertyAccessExpression(node) ? [checker.getSymbolAtLocation(node.name)] : propertiesAt(checker, node.expression, node.argumentExpression);
-  const accessors = symbols.flatMap((symbol) => symbol?.declarations?.filter(ts.isAccessor) ?? []);
+  const accessors = symbols.flatMap((symbol) => (symbol ? [symbol, ...inheritedAs(checker, symbol)] : [])).flatMap(({ declarations = [] }) => declarations.filter(ts.isAccessor));
   if (accessors.length === 0) return [];
   let access: ts.Expression = node;
   while (ts.isExpression(access.parent) && unwrap(access.parent) === node) access = access.parent;

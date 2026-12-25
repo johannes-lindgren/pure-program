@@ -316,7 +316,7 @@ export const givenToCallbacks = (context: Context, call: Call, { targets }: Valu
 const contentsOfType = (checker: ts.TypeChecker, type: ts.Type): readonly ts.Type[] =>
   type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(type as ts.TypeReference) : [];
 
-const callsWhatItGets = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+export const callsWhatItGets = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
   if (!bodyOf(declaration)) {
     const described = effectsIn(declaration);
     return !described || isRunAt(described, undefined) !== false || isInsideRunAt(described, undefined) !== false || [described.passesOn, described.passesOnInside].some((places) => places?.length);
@@ -1129,6 +1129,8 @@ export const directCallee = (context: Context, call: Call): ts.SignatureDeclarat
 
 interface State {
   values: WeakMap<ts.Expression, Value>;
+  /** The answers that were cut short, although nothing else was being evaluated. Asking again gives the same. */
+  cutShort: WeakMap<ts.Expression, Value>;
   /** The same for one call, of which the arguments are known. These are never changed once they are used. */
   valuesFor: WeakMap<Environment, WeakMap<ts.Expression, Value>>;
   inside: WeakMap<ts.Expression, readonly Target[]>;
@@ -1138,6 +1140,7 @@ interface State {
   getsFunctions: WeakMap<ts.Declaration, boolean | "asked">;
   /** The expressions that are being evaluated now, to notice when that goes in circles. */
   active: Set<ts.Expression>;
+  activeInside: Set<ts.Expression>;
   /** How often something was left out to end a circle. */
   cuts: number;
   /** Number of expressions since the first of the active ones. */
@@ -1149,7 +1152,7 @@ const states = new WeakMap<Context, State>();
 const stateOf = (context: Context): State => {
   let state = states.get(context);
   if (!state) {
-    state = { values: new WeakMap(), valuesFor: new WeakMap(), inside: new WeakMap(), insideFor: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), cuts: 0, steps: 0 };
+    state = { values: new WeakMap(), cutShort: new WeakMap(), valuesFor: new WeakMap(), inside: new WeakMap(), insideFor: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), activeInside: new Set(), cuts: 0, steps: 0 };
     states.set(context, state);
   }
   return state;
@@ -1172,7 +1175,10 @@ export const evaluate = (context: Context, expression: ts.Expression, env?: Envi
   const values = answersFor(state.values, state.valuesFor, env);
   const known = values.get(node);
   if (known) return known;
-  if (state.active.size === 0) state.steps = 0;
+  const isFirst = state.active.size === 0 && state.activeInside.size === 0;
+  const cutShort = isFirst && !env ? state.cutShort.get(node) : undefined;
+  if (cutShort) return cutShort;
+  if (isFirst) state.steps = 0;
   if (state.active.has(node) || state.steps++ > MAX_STEPS || isOutOfTime()) {
     state.cuts++;
     return UNRESOLVED;
@@ -1189,6 +1195,7 @@ export const evaluate = (context: Context, expression: ts.Expression, env?: Envi
     state.active.delete(node);
   }
   if (state.cuts === cuts) values.set(node, value);
+  else if (isFirst && !env && !isOutOfTime()) state.cutShort.set(node, value);
   return value;
 };
 
@@ -1285,11 +1292,31 @@ const typeOf = (context: Context, expression: ts.Expression): ts.Type => {
   return property ? checker.getTypeOfSymbolAtLocation(property, node) : type;
 };
 
+/** Whether this can be a method that was bound to one object, by `this.run = this.run.bind(this)`, and then copied to another. */
+const mayBeBoundCopy = (context: Context, node: ts.PropertyAccessExpression | ts.ElementAccessExpression): boolean => {
+  const { checker } = context;
+  const name = accessedName(checker, node);
+  const { byName, copies } = unclearWritesIn(context);
+  if (name === undefined || !byName.get(name)?.some(({ value }) => value && isBoundToItself(value, name))) return false;
+  const mayHave = (source: ts.Expression): boolean => (checker.getTypeAtLocation(source).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0 || checker.getPropertyOfType(checker.getTypeAtLocation(source), name) !== undefined;
+  return copies.some(({ names, sources }) => !names && (!sources || sources.some(mayHave)));
+};
+
+/** Whether a function can be `run.bind(box)`, which has the same type as `run`, but changes another object than the one it is called on. */
+const mayBeBound = (context: Context, expression: ts.Expression, declared: ts.SignatureDeclaration): boolean => {
+  if (ts.isConstructorDeclaration(declared) || !unclearWritesIn(context).names.has("bind")) return false;
+  const node = unwrap(expression);
+  const symbol = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? symbolOf(context.checker, node) : undefined;
+  return !symbol?.declarations?.includes(declared);
+};
+
 const declaredValue = (context: Context, expression: ts.Expression, declared: ts.SignatureDeclaration | undefined): Value => {
   if (declared && isStandardLibrary(context.program, declared)) return standardValue(context, expression, declared);
   if (declared && bodyOf(declared)) {
     // A function that another one returns can hold any callback, which its type does not tell.
-    return ts.findAncestor(declared.parent, ts.isFunctionLike) ? UNRESOLVED : definedValue(context, unwrap(expression), declared);
+    if (ts.findAncestor(declared.parent, ts.isFunctionLike)) return UNRESOLVED;
+    const value = definedValue(context, unwrap(expression), declared);
+    return mayBeBound(context, expression, declared) ? { ...value, targets: value.targets.map((target) => (target.kind === "function" ? { ...target, isBound: true } : target)) } : value;
   }
   const described = context.findEffects(expression);
   if (described) {
@@ -1315,7 +1342,8 @@ const definedValue = (context: Context, node: ts.Expression, definition: ts.Sign
   const targets = [definition, ...(isExact ? inheritedOverrides(context, definition) : overridesOf(context, definition)), ...alike.functions].map(
     (declaration): Target => ({ kind: "function", declaration, isCreated: false, ...(env && { env }) }),
   );
-  return merge({ targets, captured: [] }, ...assignedLater(context, node, definition));
+  const isBound = isPropertyOrElement(node) && mayBeBoundCopy(context, node);
+  return merge({ targets: isBound ? targets.map((target): Target => ({ ...target, isBound }) as Target) : targets, captured: [] }, ...assignedLater(context, node, definition));
 };
 
 /** What `run = ...` puts in place of `function run() { ... }`, which JavaScript allows. */
@@ -1376,6 +1404,8 @@ interface UnclearWrites {
   bases: ReadonlySet<ts.Node | undefined>;
   /** Whether there is such a prototype of a class or function that is not known, as in `(Box) => Object.create(Box.prototype)`. */
   hasUnknownPrototype: boolean;
+  /** What those were written as. */
+  baseExpressions: readonly ts.Expression[];
   /** The same for objects of which the code takes all functions, as in `Object.values(box)`. */
   lists: ReadonlySet<ts.Node | undefined>;
   /** The same for classes that are extended. */
@@ -1588,6 +1618,133 @@ const isPassedAsValue = (context: Context, home: ts.Node | undefined): boolean =
   });
 };
 
+const valuesNamed = new WeakMap<ts.Program, Map<string, readonly ts.Expression[] | undefined>>();
+
+/**
+ * Every value that an object of this program can have under a name, or
+ * undefined if it can get one in a way that does not show: from a prototype, a
+ * getter, a copy of another object, or under a name that is computed.
+ */
+export const valuesUnder = (context: Context, name: string): readonly ts.Expression[] | undefined => {
+  const known = valuesNamed.get(context.program) ?? new Map<string, readonly ts.Expression[] | undefined>();
+  valuesNamed.set(context.program, known);
+  if (!known.has(name)) known.set(name, findValuesUnder(context, name));
+  return known.get(name);
+};
+
+const findValuesUnder = (context: Context, name: string): readonly ts.Expression[] | undefined => {
+  const { checker, program } = context;
+  const { baseExpressions, byName, copies, methods, names, spreads, unnamed } = unclearWritesIn(context);
+  /** Whether something can have this property, as far as its type tells. */
+  const mayHave = (type: ts.Type): boolean => {
+    if (type.isUnionOrIntersection()) return type.types.some(mayHave);
+    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive)) return true;
+    return checker.getPropertyOfType(type, name) !== undefined || checker.getIndexInfoOfType(type, ts.IndexKind.String) !== undefined;
+  };
+  const mayHaveAt = (expression: ts.Expression): boolean => mayHave(checker.getTypeAtLocation(expression));
+  const values: ts.Expression[] = [];
+  for (const member of methods.get(name) ?? []) {
+    if (ts.isPropertyDeclaration(member) ? ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static : !ts.isPropertyAssignment(member)) return undefined;
+    const { initializer } = member as ts.PropertyDeclaration | ts.PropertyAssignment;
+    const holder = member.parent.parent;
+    // All objects with that prototype share it.
+    if (ts.isBinaryExpression(holder) || (ts.isPropertyAssignment(holder) && !ts.isIdentifier(holder.name))) return undefined;
+    if (initializer) values.push(initializer);
+  }
+  for (const { target, value } of byName.get(name) ?? []) {
+    if (!target || !value || isPrototype(checker, target.expression) || isFunctionType(checker, checker.getTypeAtLocation(target.expression)) || checker.getTypeAtLocation(target.expression).getConstructSignatures().length > 0) return undefined;
+    values.push(value);
+  }
+  // `constructor(readonly items: string[])`
+  if (names.get(name)?.some(({ parent }) => (ts.isParameter(parent) && ts.isParameterPropertyDeclaration(parent, parent.parent)) || (ts.isBindingElement(parent) && ts.isObjectBindingPattern(parent.parent) && parent.parent.elements.some(({ dotDotDotToken }) => dotDotDotToken)))) return undefined;
+  const isListed = ({ target, value }: ReplacingWrite): boolean =>
+    (value !== undefined && isPrimitive(checker, value)) ||
+    (target !== undefined && ((ts.isElementAccessExpression(target) && isPlaceInList(checker, target.argumentExpression)) || !mayHaveAt(target.expression)));
+  if (!unnamed.every(isListed)) return undefined;
+  if (!copies.every(({ target, sources, names }) => (names ? !names.includes(name) : target !== undefined && sources !== undefined && !sources.some(mayHaveAt) && !mayHaveAt(target)))) return undefined;
+  if (baseExpressions.some(mayHaveAt)) return undefined;
+  const mayGet = (literal: ts.ObjectLiteralExpression): boolean => {
+    const wanted = checker.getContextualType(literal);
+    return literal.properties.some((property) => ts.isSpreadAssignment(property) && mayHaveAt(property.expression)) || (wanted !== undefined && mayHave(wanted)) || mayHaveAt(literal);
+  };
+  if (spreads.some(mayGet) || restsIn(context).some(mayHave) || typesFromElsewhere(program, checker).some(mayHave)) return undefined;
+  return values;
+};
+
+/** The types of `rest` in `const { name, ...rest } = item`. */
+const restsIn = ({ checker, program }: Context): readonly ts.Type[] => typesIn(program, checker).rests;
+
+/** The types of what is created by code that is not in this program, such as `new Image()`. Something that looks the same can get those. */
+const typesFromElsewhere = (program: ts.Program, checker: ts.TypeChecker): readonly ts.Type[] => typesIn(program, checker).created;
+
+const typesOfPrograms = new WeakMap<ts.Program, { rests: readonly ts.Type[]; created: readonly ts.Type[] }>();
+
+const typesIn = (program: ts.Program, checker: ts.TypeChecker): { rests: readonly ts.Type[]; created: readonly ts.Type[] } => {
+  const known = typesOfPrograms.get(program);
+  if (known) return known;
+  const rests = new Set<ts.Type>();
+  const created = new Set<ts.Type>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isBindingElement(node) && node.dotDotDotToken && ts.isObjectBindingPattern(node.parent)) rests.add(checker.getTypeAtLocation(node));
+    if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
+      const type = checker.getTypeAtLocation(node);
+      if (type.symbol?.declarations?.some((declaration) => declaration.getSourceFile().isDeclarationFile)) created.add(type);
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  const found = { rests: [...rests], created: [...created] };
+  typesOfPrograms.set(program, found);
+  return found;
+};
+
+/** Whether a private field is only used to call it, so that it never gets another function and nothing else gets this one. */
+const isOnlyCalled = ({ name, parent }: ts.PropertyDeclaration): boolean => {
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isPrivateIdentifier(node) && node !== name && node.text === (name as ts.PrivateIdentifier).text) {
+      const { parent: access } = node;
+      return ts.isPropertyAccessExpression(access) && ts.isCallExpression(access.parent) && access.parent.expression === access;
+    }
+    return !ts.forEachChild(node, (child) => !visit(child));
+  };
+  return visit(parent);
+};
+
+/** The function in `#reset = () => { ... }`. */
+const privateFunction = ({ checker }: Context, name: ts.PrivateIdentifier): ts.SignatureDeclaration | undefined => {
+  const field = checker.getSymbolAtLocation(name)?.valueDeclaration;
+  if (!field || !ts.isPropertyDeclaration(field) || !field.initializer || !ts.isPrivateIdentifier(field.name) || !isOnlyCalled(field)) return undefined;
+  const value = unwrap(field.initializer);
+  return isFunctionLiteral(value) ? value : undefined;
+};
+
+/** Whether the function in a field of a class is only ever called on the object that it was created for. */
+export const isOnlyInItsObject = (context: Context, field: ts.PropertyDeclaration): boolean => {
+  const { checker } = context;
+  const { bases, byName, copies, hasUnknownPrototype, lists, taken } = unclearWritesIn(context);
+  if (!ts.isIdentifier(field.name) && !ts.isPrivateIdentifier(field.name)) return false;
+  const name = field.name.text;
+  if (ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static || byName.has(name) || taken.has(name)) return false;
+  if (ts.isPrivateIdentifier(field.name)) return isOnlyCalled(field);
+  if (hasUnknownPrototype || [...bases, ...lists].some((home) => home === undefined || home === field.parent)) return false;
+  const mayHave = (source: ts.Expression): boolean => {
+    const type = checker.getTypeAtLocation(source);
+    return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0 || checker.getPropertyOfType(type, name) !== undefined;
+  };
+  return copies.every(({ sources, names }) => names !== undefined || (sources !== undefined && !sources.some(mayHave)));
+};
+
+/** Whether nothing gives a property with this name a getter or setter, or keeps it from being set. */
+export const isPlainProperty = (context: Context, name: string): boolean => {
+  const { byName, copies, methods, names, unnamed } = unclearWritesIn(context);
+  return (
+    !["freeze", "defineProperties", "__defineGetter__", "__defineSetter__"].some((each) => names.has(each)) &&
+    !methods.get(name)?.some((member) => ts.isAccessor(member)) &&
+    !byName.get(name)?.some(({ target }) => target === undefined) &&
+    !(copies.some(({ target, names }) => target === undefined && !names) && unnamed.length > 0)
+  );
+};
+
 /** Whether one of them can be this one. */
 const mayInclude = (homes: ReadonlySet<ts.Node | undefined>, home: ts.Node | undefined): boolean => homes.has(home) || homes.has(undefined) || (home === undefined && homes.size > 0);
 
@@ -1780,7 +1937,7 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
     return homes;
   };
   const isUnknownPrototype = (base: ts.Expression): boolean => isPrototype(checker, base) && homeOf(checker, base) === undefined;
-  const found = { byName, members, unnamed, copies, names, taken, methods, spreads, bases: homesOf(bases.filter((base) => !isUnknownPrototype(base))), hasUnknownPrototype: bases.some(isUnknownPrototype), lists: homesOf(lists), parents: homesOf(parents), onPrototypes };
+  const found = { byName, members, unnamed, copies, names, taken, methods, spreads, baseExpressions: bases, bases: homesOf(bases.filter((base) => !isUnknownPrototype(base))), hasUnknownPrototype: bases.some(isUnknownPrototype), lists: homesOf(lists), parents: homesOf(parents), onPrototypes };
   unclearWrites.set(program, found);
   return found;
 };
@@ -3125,11 +3282,25 @@ const argumentInPlace = (context: Context, parameter: ts.ParameterDeclaration): 
   return call.arguments.slice(0, index + 1).some(ts.isSpreadElement) ? undefined : call.arguments[index];
 };
 
+/** The function in `reset = () => { ... }` in a class, if the objects of that class cannot have another one there. */
+const functionInField = (context: Context, holder: ts.ClassLikeDeclaration, name: string): ts.SignatureDeclaration | undefined => {
+  const { byName, methods } = unclearWritesIn(context);
+  const members = holder.members.filter((member) => member.name && (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) && member.name.text === name);
+  const [field, ...others] = members;
+  if (!field || others.length > 0 || !ts.isPropertyDeclaration(field) || ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static) return undefined;
+  const value = field.initializer && unwrap(field.initializer);
+  if (!value || !isFunctionLiteral(value) || byName.has(name)) return undefined;
+  const isInOtherClass = methods.get(name)?.some((member) => member !== field && ts.isClassLike(member.parent) && member.parent.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword));
+  return isInOtherClass ? undefined : value;
+};
+
 /** The function that `this.name` is in `{ name: function () { ... }, run: function () { this.name(); } }`. */
 const ownFunction = (context: Context, node: ts.PropertyAccessExpression | ts.ElementAccessExpression, name: string): ts.SignatureDeclaration | undefined => {
   if (!isJavaScript(node.getSourceFile()) || !isThis(context.checker, node.expression)) return undefined;
   const around = methodAround(node)?.declaration;
   const container = around && (isFunctionLiteral(around) ? around.parent.parent : around.parent);
+  const holder = ts.findAncestor(node, (outer) => ts.isClassLike(outer) || (ts.isFunctionLike(outer) && !ts.isArrowFunction(outer) && !ts.isClassLike(outer.parent)));
+  if (holder && ts.isClassLike(holder)) return functionInField(context, holder, name);
   const property = container && ts.isObjectLiteralExpression(container) ? propertyOf(context.checker, container, name) : undefined;
   const value = property && unwrap(property);
   // The type has to say the same, because that is used to find what replaces it.
@@ -3144,6 +3315,8 @@ const evaluateProperty = (
 ): Value => {
   const name = accessedName(context.checker, node);
   if (name === undefined) {
+    const own = ts.isPropertyAccessExpression(node) && ts.isPrivateIdentifier(node.name) ? privateFunction(context, node.name) : undefined;
+    if (own) return valueOf(own);
     const symbol = ts.isElementAccessExpression(node) && /^Symbol\.\w+$/.test(node.argumentExpression.getText()) ? `[${node.argumentExpression.getText()}]` : undefined;
     const value = inside(context, node.expression, env);
     return symbol === undefined ? value : { ...value, targets: value.targets.map((target) => (target.kind === "parameter" ? { ...target, name: symbol } : target)) };
@@ -3747,10 +3920,20 @@ export const functionsInside = (context: Context, expression: ts.Expression, env
   const answers = answersFor(state.inside, state.insideFor, env);
   const known = answers.get(expression);
   if (known) return known;
+  if (state.active.size === 0 && state.activeInside.size === 0) state.steps = 0;
+  if (state.activeInside.has(expression) || state.steps++ > MAX_STEPS || isOutOfTime()) {
+    state.cuts++;
+    return UNRESOLVED.targets;
+  }
   const { cuts } = state;
-  const found = findFunctionsInside(context, expression, env);
-  if (state.cuts === cuts && !isOutOfTime()) answers.set(expression, found);
-  return found;
+  state.activeInside.add(expression);
+  try {
+    const found = findFunctionsInside(context, expression, env);
+    if (state.cuts === cuts) answers.set(expression, found);
+    return found;
+  } finally {
+    state.activeInside.delete(expression);
+  }
 };
 
 const findFunctionsInside = (context: Context, expression: ts.Expression, env?: Environment): readonly Target[] => {
@@ -5120,6 +5303,8 @@ export const functionsOfSymbol = (checker: ts.TypeChecker, symbol: ts.Symbol, se
     }
     if (ts.isClassLike(declaration)) return declaration.members.filter(ts.isConstructorDeclaration).filter(bodyOf);
     const value = initialValue(checker, declaration);
+    // `this.run = this.run.bind(this)` gives the method that is there already.
+    if (value && isBoundToItself(value, symbol.name) && symbol.declarations!.length > 1) continue;
     const definitions = value ? resolveFunctions(checker, value, [...seen, symbol]) : [];
     if (value && definitions.length === 0) return [];
     for (const definition of definitions) found.add(definition);
