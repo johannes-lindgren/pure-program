@@ -118,6 +118,10 @@ impl<'a> Program<'a> {
         if let Some(answer) = known.known(&node) {
             return answer;
         }
+        assert!(
+            !node.is_made(),
+            "TypeScript does not know functions that are not in the code"
+        );
         if self.counts.are_enough(node, question) {
             let nodes: Vec<Node<'a>> = node
                 .file
@@ -144,6 +148,9 @@ impl<'a> Program<'a> {
 
     /// The type of an expression, a name or a declaration.
     pub fn type_at(&'a self, node: Node<'a>) -> Type<'a> {
+        if node.is_made() {
+            return self.any_type();
+        }
         self.get_at(
             node,
             Question::Type,

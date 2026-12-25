@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use pure_typescript::{
-    Channel, File, Node, Program, Store, SyntaxKind, find_executable, symbol_flags, type_flags,
+    File, Node, Program, Session, Store, SyntaxKind, find_executable, symbol_flags, type_flags,
 };
 
 const FOLDER: &str = "/pure-program-test";
@@ -19,9 +19,9 @@ fn with_files(files: &[(&str, &str)], test: impl for<'a> FnOnce(&'a Program<'a>)
         .collect();
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
     let executable = find_executable(&packages).expect("run `pnpm install` first");
-    let channel = Channel::start(&executable, "/", true).expect("TypeScript starts");
+    let session = Session::start(&executable, "/").expect("TypeScript starts");
     let store = Store::default();
-    let program = Program::open(&store, channel, &format!("{FOLDER}/tsconfig.json"), texts)
+    let program = Program::open(&store, &session, &format!("{FOLDER}/tsconfig.json"), texts)
         .expect("the project opens");
     test(program);
 }

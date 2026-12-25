@@ -32,6 +32,19 @@ struct RawNode {
     has_children: bool,
 }
 
+/// Numbers of functions that are not in the code of a file start here.
+const MADE: u32 = 1 << 31;
+static MADE_FUNCTION: RawNode = RawNode {
+    kind: Some(SyntaxKind::FunctionDeclaration),
+    pos: 0,
+    end: 0,
+    next: 0,
+    parent: ROOT,
+    data: 0,
+    flags: 0,
+    has_children: false,
+};
+
 /// A file of the program.
 pub struct File {
     /// What TypeScript calls it in requests.
@@ -132,6 +145,11 @@ impl File {
 
     pub fn root(&self) -> Node<'_> {
         self.node(ROOT)
+    }
+
+    /// A function without any code, which stands for one that is only described. The same number gives the same function.
+    pub fn made_function(&self, number: u32) -> Node<'_> {
+        self.node(MADE | number)
     }
 
     pub(crate) fn node(&self, index: u32) -> Node<'_> {
@@ -325,7 +343,16 @@ lists! {
 
 impl<'a> Node<'a> {
     fn raw(self) -> &'a RawNode {
-        &self.file.nodes[self.index as usize]
+        if self.is_made() {
+            &MADE_FUNCTION
+        } else {
+            &self.file.nodes[self.index as usize]
+        }
+    }
+
+    /// Whether it is no part of the code. See [`File::made_function`].
+    pub fn is_made(self) -> bool {
+        self.index & MADE != 0
     }
 
     pub(crate) fn index(self) -> u32 {

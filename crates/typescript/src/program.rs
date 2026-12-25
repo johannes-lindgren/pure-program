@@ -5,13 +5,13 @@ use std::collections::BTreeMap;
 use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use typed_arena::Arena;
 
 use crate::ast::{File, Node};
 use crate::batches::Counts;
-use crate::channel::Channel;
+use crate::session::Session;
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
 use crate::types::{Signature, SignatureData, Type, TypeData};
@@ -31,7 +31,7 @@ pub struct Store<'a> {
 }
 
 /// Answers that are remembered.
-pub(crate) struct Memory<Key, Answer>(RefCell<FxHashMap<Key, Answer>>);
+pub struct Memory<Key, Answer>(RefCell<FxHashMap<Key, Answer>>);
 
 impl<Key, Answer> Default for Memory<Key, Answer> {
     fn default() -> Self {
@@ -67,7 +67,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
 /// about the code has to catch it, and take those facts as unknown.
 pub struct Program<'a> {
     pub(crate) store: &'a Store<'a>,
-    channel: RefCell<Channel>,
+    session: Session,
     /// The start of each question, which says what program it is about.
     prefix: String,
     file_names: Vec<String>,
@@ -118,6 +118,22 @@ pub struct Diagnostic {
     pub code: u32,
 }
 
+/// Where an import in the files of a folder leads, for [`Program::of_files`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resolution {
+    pub module_name: String,
+    pub containing_directory: String,
+    pub result: ResolutionResult,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolutionResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_file_name: Option<String>,
+}
+
 /// The file that an import leads to.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -125,6 +141,14 @@ pub struct ResolvedModule {
     pub resolved_file_name: String,
     pub is_external_library_import: bool,
     pub extension: String,
+    pub package_id: Option<PackageId>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PackageId {
+    pub name: String,
+    pub version: String,
 }
 
 #[derive(Deserialize)]
@@ -180,24 +204,49 @@ impl<'a> Program<'a> {
     /// Opens the project of a `tsconfig.json`. `texts` count instead of what is on the disk.
     pub fn open(
         store: &'a Store<'a>,
-        mut channel: Channel,
+        session: &Session,
         config_file: &str,
         texts: BTreeMap<String, String>,
     ) -> Result<&'a Self, String> {
-        let mut question = serde_json::json!({ "openProjects": [config_file] });
+        let question = serde_json::json!({ "openProjects": [config_file] });
+        Self::create(store, session, question, texts)
+            .map_err(|error| format!("TypeScript cannot open {config_file}: {error}"))
+    }
+
+    /// A program of these files, and all that they import. `resolutions` says where each import leads.
+    pub fn of_files(
+        store: &'a Store<'a>,
+        session: &Session,
+        roots: &[String],
+        options: &serde_json::Value,
+        resolutions: &[Resolution],
+        texts: BTreeMap<String, String>,
+    ) -> Result<&'a Self, String> {
+        let resolver = serde_json::json!({ "compilerOptions": options, "moduleResolutions": { "fallback": "unresolved", "entries": resolutions } });
+        let resolver: u64 = serde_json::from_slice(
+            &session.request("createModuleResolver", &resolver.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        let question = serde_json::json!({ "createPrograms": [{ "rootFiles": roots, "compilerOptions": options, "options": { "moduleResolver": resolver } }] });
+        Self::create(store, session, question, texts)
+    }
+
+    fn create(
+        store: &'a Store<'a>,
+        session: &Session,
+        mut question: serde_json::Value,
+        texts: BTreeMap<String, String>,
+    ) -> Result<&'a Self, String> {
         if !texts.is_empty() {
             question["fileSystem"] = serde_json::json!({ "kind": "layer", "files": texts });
         }
-        let answer = channel.request("createSnapshot", question.to_string().as_bytes())?;
+        let answer = session.request("createSnapshot", &question.to_string())?;
         let Snapshot { snapshot, projects } =
             serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
-        let project = projects
-            .into_iter()
-            .next()
-            .ok_or_else(|| format!("TypeScript cannot open {config_file}"))?;
+        let project = projects.into_iter().next().ok_or("there is no project")?;
         Ok(store.programs.alloc(Self {
             store,
-            channel: RefCell::new(channel),
+            session: session.clone(),
             prefix: format!(r#"{{"snapshot":{snapshot},"project":{}"#, project.handle),
             file_names: project.parsed_command_line.file_names,
             options: project.parsed_command_line.options,
@@ -246,9 +295,8 @@ impl<'a> Program<'a> {
 
     /// Asks a question that says itself what it is about.
     pub(crate) fn request(&self, method: &str, content: &str) -> Vec<u8> {
-        self.channel
-            .borrow_mut()
-            .request(method, content.as_bytes())
+        self.session
+            .request(method, content)
             .unwrap_or_else(|error| panic!("{error}"))
     }
 
@@ -275,11 +323,7 @@ impl<'a> Program<'a> {
         let mut content = format!(r#"{{"requests":[{}]}}"#, requests.join(","));
         let mut index = 0;
         loop {
-            let Ok(bytes) = self
-                .channel
-                .borrow_mut()
-                .request("batchRequests", content.as_bytes())
-            else {
+            let Ok(bytes) = self.session.request("batchRequests", &content) else {
                 return;
             };
             let Batch {
@@ -537,6 +581,9 @@ impl<'a> Program<'a> {
     /// The signature of a function where it is declared.
     pub fn signature_of(&'a self, declaration: Node<'a>) -> Option<Signature<'a>> {
         self.declared_signatures.get(declaration, || {
+            if declaration.is_made() {
+                return None;
+            }
             let method = "getSignatureFromDeclaration";
             parse::<Option<SignatureResponse<'_>>>(method, &self.ask(method, &at(declaration)))
                 .map(|found| self.signature(found))

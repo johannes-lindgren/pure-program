@@ -10,6 +10,7 @@ mod channel;
 mod generated;
 mod javascript;
 mod program;
+mod session;
 mod symbols;
 mod system;
 mod text;
@@ -17,11 +18,15 @@ mod types;
 mod wire;
 
 pub use ast::{File, List, Node, Walk};
-pub use channel::{Channel, find_executable};
+pub use channel::{Files, find_executable};
 pub use generated::{
     Part, SyntaxKind, VERSION, modifier_flags, node_flags, object_flags, symbol_flags, type_flags,
 };
-pub use program::{Diagnostic, FileMetadata, Program, ResolvedModule, Store};
+pub use program::{
+    Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,
+    ResolvedModule, Store,
+};
+pub use session::{Resolver, ScriptKind, Session};
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;
 pub use text::Text;

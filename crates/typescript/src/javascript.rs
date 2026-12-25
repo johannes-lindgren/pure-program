@@ -110,6 +110,9 @@ impl<'a> Program<'a> {
     }
 
     fn find_symbol_at(&'a self, node: Node<'a>) -> Option<Symbol<'a>> {
+        if node.is_made() {
+            return None;
+        }
         if node.is(SyntaxKind::SourceFile) {
             return self.module_of(&node.file.file_name);
         }
