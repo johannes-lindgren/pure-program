@@ -234,7 +234,7 @@ impl<'a> Check<'_, 'a> {
                     "restrict-plus-operands",
                     operand,
                     format!(
-                        "`+` is only for two numbers or two texts, and this is a `{}`.",
+                        "`+` is only for two numbers or two texts, and this has the type `{}`.",
                         r#type.text()
                     ),
                 );
@@ -282,7 +282,7 @@ impl<'a> Check<'_, 'a> {
                     "restrict-template-expressions",
                     value,
                     format!(
-                        "This is a `{}`, which is no text or number, so the result can be a text such as `undefined`.",
+                        "This has the type `{}`, which is no text or number, so the result can be a text such as `undefined`.",
                         r#type.text()
                     ),
                 );
@@ -322,7 +322,7 @@ impl<'a> Check<'_, 'a> {
                 "no-unsafe-unary-minus",
                 node,
                 format!(
-                    "`-` is only for numbers, and this is a `{}`.",
+                    "`-` is only for numbers, and this has the type `{}`.",
                     r#type.text()
                 ),
             );
@@ -365,9 +365,10 @@ impl<'a> Check<'_, 'a> {
                     .is_some_and(|length| length.r#type().has_flags(type_flags::NUMBER_LIKE))
         };
         if some_part(r#type, &is_list) {
-            self.report(
+            self.report_range(
                 "no-for-in-array",
-                node,
+                node.start(),
+                node.expression().end(),
                 "`for (... in ...)` gives the indexes of a list as texts, leaves out holes, and gives other properties too. Use `for (... of ...)`.",
             );
         }

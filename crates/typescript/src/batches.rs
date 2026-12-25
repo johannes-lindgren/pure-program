@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::value::RawValue;
 
-use crate::ast::Node;
+use crate::ast::{File, Node};
 use crate::generated::{SyntaxKind, type_flags};
 use crate::program::{Memory, Program, at, location, parse};
 use crate::symbols::Symbol;
@@ -105,6 +105,17 @@ fn unknown<Thing: Copy + Eq + std::hash::Hash>(
         .collect()
 }
 
+fn unknown_in<'a, Answer: Clone>(
+    file: &'a File,
+    known: &Memory<Node<'a>, Answer>,
+    is_common: fn(Node<'a>) -> bool,
+) -> Vec<Node<'a>> {
+    file.root()
+        .walk(|_| true)
+        .filter(|node| is_common(*node) && !known.is_known(node))
+        .collect()
+}
+
 impl<'a> Program<'a> {
     fn get_at<Answer: Clone>(
         &'a self,
@@ -123,15 +134,14 @@ impl<'a> Program<'a> {
             "TypeScript does not know functions that are not in the code"
         );
         if self.counts.are_enough(node, question) {
-            let nodes: Vec<Node<'a>> = node
-                .file
-                .root()
-                .walk(|_| true)
-                .filter(|child| is_common(*child) && !known.is_known(child))
-                .collect();
-            prepare(&nodes);
+            prepare(&unknown_in(node.file, known, is_common));
         }
         known.get(node, ask)
+    }
+
+    /// Finds the types of all values in a file at once. That is only faster if most of them are needed.
+    pub fn prepare_types(&'a self, file: &'a File) {
+        self.ask_types_at(&unknown_in(file, &self.types_at, has_type));
     }
 
     /// What TypeScript itself says about a name.

@@ -60,6 +60,7 @@ impl<'c, 'a> Check<'c, 'a> {
     }
 
     pub fn run(&self) {
+        self.types.program.prepare_types(self.file);
         self.comments();
         self.expected_types();
         self.file.root().visit(&mut |node| {

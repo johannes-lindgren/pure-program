@@ -5,6 +5,9 @@
 //! does, and not about its style. Where typescript-eslint has a rule for it, the error has
 //! the name of that rule. All of them are on or off together.
 
+// Types are compared by their number, which never changes.
+#![allow(clippy::mutable_key_type)]
+
 mod check;
 mod rules;
 mod syntax;

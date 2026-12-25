@@ -101,12 +101,33 @@ fn needs_this(symbol: Symbol<'_>) -> bool {
     !is_free
 }
 
+/// Values that are certainly no objects.
+fn is_primitive(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        K::StringLiteral
+            | K::NoSubstitutionTemplateLiteral
+            | K::TemplateExpression
+            | K::NumericLiteral
+            | K::BigIntLiteral
+            | K::TrueKeyword
+            | K::FalseKeyword
+            | K::NullKeyword
+            | K::PrefixUnaryExpression
+            | K::PostfixUnaryExpression
+            | K::TypeOfExpression
+            | K::VoidExpression
+    )
+}
+
 /// Values that get a type from where they are, unlike `a ? b : c`, whose parts get it.
 fn is_site(node: Node<'_>) -> bool {
     !is_function_value(node)
-        && !node.is(K::ConditionalExpression)
-        && !node.is(K::SpreadElement)
-        && !node.is(K::OmittedExpression)
+        && !matches!(
+            node.kind(),
+            K::ConditionalExpression | K::SpreadElement | K::OmittedExpression
+        )
+        && !is_primitive(node)
         && logical_operator(node).is_none()
         && binary_operator(node) != Some(K::CommaToken)
 }
@@ -275,14 +296,15 @@ impl<'a> Check<'_, 'a> {
             K::InterfaceDeclaration => K::ClassDeclaration,
             _ => return,
         };
-        let Some(name) = node.name() else { return };
-        let Some(symbol) = self.types.program.symbol_at(name) else {
+        let (Some(name), Some(outer)) = (node.name(), node.parent()) else {
             return;
         };
-        let is_merged = symbol
-            .declarations()
-            .iter()
-            .any(|declaration| declaration.is(other) && declaration.parent() == node.parent());
+        let is_merged = outer.children().any(|sibling| {
+            sibling.is(other)
+                && sibling
+                    .name()
+                    .is_some_and(|other| other.text() == name.text())
+        });
         if is_merged {
             self.report(
                 "no-unsafe-declaration-merging",

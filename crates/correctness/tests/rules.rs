@@ -1,0 +1,814 @@
+//! Small pieces of code, and what is reported in each. One project holds all of them.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use pure_correctness::{Correctness, NAMES, Problem};
+use pure_typescript::{Program, Session, Store, find_executable};
+use serde_json::{Value, json};
+
+const FOLDER: &str = "/pure-correctness-test";
+
+/// Code, and the places in it that are reported.
+type Case = (&'static str, &'static [&'static str]);
+
+/// The problems in each text. Each is a module of its own.
+fn problems_in(codes: &[String], options: &Value) -> (Vec<Vec<Problem>>, Option<&'static str>) {
+    let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [] });
+    for (name, value) in options.as_object().expect("it is an object") {
+        settings[name] = value.clone();
+    }
+    let name_of = |index: usize| format!("{FOLDER}/case{index}.tsx");
+    let mut texts: BTreeMap<String, String> = codes
+        .iter()
+        .enumerate()
+        .map(|(index, code)| (name_of(index), format!("{code}\nexport {{}};")))
+        .collect();
+    let config = format!("{FOLDER}/tsconfig.json");
+    texts.insert(
+        config.clone(),
+        json!({ "compilerOptions": settings }).to_string(),
+    );
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
+    let executable = find_executable(&packages).expect("run `pnpm install` first");
+    let session = Session::start(&executable, "/").expect("TypeScript starts");
+    let store = Store::default();
+    let program = Program::open(&store, &session, &config, texts).expect("the project opens");
+    let correctness = Correctness::new(program);
+    let found = (0..codes.len())
+        .map(|index| correctness.check(program.file(&name_of(index)).expect("the file is there")))
+        .collect();
+    (found, correctness.mistake_in_options())
+}
+
+/// The places that one error names. The code has only ASCII characters, so all ways to count are the same.
+fn places<'c>(code: &'c str, problems: &[Problem], name: &str) -> Vec<&'c str> {
+    problems
+        .iter()
+        .filter(|problem| problem.name == name)
+        .map(|problem| &code[problem.start as usize..problem.end as usize])
+        .collect()
+}
+
+fn check_all(rules: &[(&str, &[Case])], before: &str, options: &Value) {
+    let all: Vec<(&str, String, &[&str])> = rules
+        .iter()
+        .flat_map(|(name, cases)| {
+            cases
+                .iter()
+                .map(move |(code, expected)| (*name, format!("{before}{code}"), *expected))
+        })
+        .collect();
+    let codes: Vec<String> = all.iter().map(|(_, code, _)| code.clone()).collect();
+    let (found, _) = problems_in(&codes, options);
+    let wrong: Vec<String> = all
+        .iter()
+        .zip(&found)
+        .filter_map(|((name, code, expected), problems)| {
+            let actual = places(code, problems, name);
+            (actual != *expected)
+                .then(|| format!("{name}: {code}\n  expected {expected:?}\n  found    {actual:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// Values that the code of [`UNSAFE`] can use.
+const BEFORE_UNSAFE: &str = "interface User { name: string; age?: number } declare const user: User; declare const text: string | undefined; declare const unknown: unknown; declare const data: any; ";
+
+const UNSAFE: &[(&str, &[Case])] = &[
+    (
+        "no-assertion",
+        &[
+            ("export const a = {} as User;", &["{} as User"]),
+            ("export const a = text as string;", &["text as string"]),
+            ("export const a = unknown as User;", &["unknown as User"]),
+            (
+                "export const a = 1 as unknown as User;",
+                &["1 as unknown as User"],
+            ),
+            ("export const a = data as User;", &["data as User"]),
+            (
+                "export const a = user as unknown as Map<string, User>;",
+                &["user as unknown as Map<string, User>"],
+            ),
+            (
+                "export const f = ((x: string) => x) as (x: string) => number;",
+                &["((x: string) => x) as (x: string) => number"],
+            ),
+            ("export const f = <T,>(x: unknown) => x as T;", &["x as T"]),
+            (
+                r#"export const f = (x: string) => x as "a" | "b";"#,
+                &[r#"x as "a" | "b""#],
+            ),
+            (
+                r#"export const a = user as { name: string }; export const b = "a" as string;"#,
+                &[],
+            ),
+            ("export const a = [] as string[];", &[]),
+            ("export const a = { b: 1 } as const;", &[]),
+            (r#"export const a = { name: "a" } satisfies User;"#, &[]),
+            ("export const a = user as unknown;", &[]),
+        ],
+    ),
+    (
+        "no-non-null",
+        &[
+            ("export const a = text!;", &["text!"]),
+            ("export const a = text!.length;", &["text!"]),
+            ("export const a = [1][0]!;", &["[1][0]!"]),
+            ("let a!: string; export const f = () => a;", &["a"]),
+            ("export class A { b!: string }", &["b"]),
+            ("export const a = !text; export const b = !!text;", &[]),
+            ("export const a = text !== undefined;", &[]),
+            (
+                "export class A { b?: string } export const c = text?.length;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-unsafe-any",
+        &[
+            ("export const a = data.name;", &["data"]),
+            ("export const a = data.user.name.first();", &["data"]),
+            ("export const a = data[0];", &["data"]),
+            ("data();", &["data"]),
+            ("new data();", &["data"]),
+            ("data`a`;", &["data"]),
+            (
+                r#"export const a: User = JSON.parse("{}");"#,
+                &[r#"JSON.parse("{}")"#],
+            ),
+            (
+                r#"export const a = JSON.parse("{}").name;"#,
+                &[r#"JSON.parse("{}")"#],
+            ),
+            ("const f = (x: string) => x; f(data);", &["data"]),
+            (
+                "export const f = (): string => { return data; };",
+                &["data"],
+            ),
+            ("export const f = (): string => data;", &["data"]),
+            (
+                "const list: any[] = []; export const a: string[] = list;",
+                &["list"],
+            ),
+            (
+                r#"let a = ""; a = data; export const f = () => a;"#,
+                &["data"],
+            ),
+            ("export const a: User = { name: data };", &["data"]),
+            ("export const { name } = data;", &["data"]),
+            ("export const f = ({ name }: any) => 1;", &["{ name }"]),
+            (
+                "declare global { namespace JSX { interface IntrinsicElements { p: { title: string } } interface Element {} } } export const a = <p title={data} />; export const b = <p {...data} />;",
+                &["data", "data"],
+            ),
+            ("export const a = data; export const f = () => data;", &[]),
+            (
+                "const f = (x: unknown) => x; f(data); export const a: unknown = data;",
+                &[],
+            ),
+            (
+                r#"export const a = typeof data === "string" ? data.length : 0;"#,
+                &[],
+            ),
+            ("export const a = data === 1;", &[]),
+            ("export const a: Map<string, User> = new Map();", &[]),
+            (
+                "export const a: Map<string, User> = new Map(data);",
+                &["data"],
+            ),
+        ],
+    ),
+];
+
+const RULES: &[(&str, &[Case])] = &[
+    (
+        "await-thenable",
+        &[
+            ("await 1;", &["await 1"]),
+            ("const f = async () => 1; await f;", &["await f"]),
+            ("await Promise.all([1, Promise.resolve(2)]);", &["1"]),
+            (
+                "for await (const a of [1]) console.log(a);",
+                &["for await (const a of [1]"],
+            ),
+            ("await Promise.resolve(1);", &[]),
+            ("declare const a: number | Promise<number>; await a;", &[]),
+            ("declare const a: unknown; await a;", &[]),
+            ("await { then(run: (a: number) => void) { run(1); } };", &[]),
+            (
+                "for await (const a of [Promise.resolve(1)]) console.log(a);",
+                &["for await (const a of [Promise.resolve(1)]"],
+            ),
+            (
+                "declare const all: AsyncIterable<number>; for await (const a of all) console.log(a);",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-any",
+        &[
+            ("export const a: any = 1;", &["any"]),
+            ("export const a: Map<string, any[]> = new Map();", &["any"]),
+            ("export const f = (x: any): any => x;", &["any", "any"]),
+            ("export const a = 1 as any;", &["any"]),
+            ("export const a = new Set<any>();", &["any"]),
+            ("export type A = { b: any };", &["any"]),
+            ("export const f = <T extends any>(x: T) => x;", &["any"]),
+            ("export const a: unknown = 1;", &[]),
+            ("export const any = { any: 1 }; any.any;", &[]),
+        ],
+    ),
+    (
+        "no-array-delete",
+        &[
+            ("const a = [1, 2]; delete a[0];", &["delete a[0]"]),
+            (
+                "const a: Record<string, number> = {}; delete a.b; delete a['c'];",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-base-to-string",
+        &[
+            ("console.log(`${{}}`);", &["{}"]),
+            ("const a = { b: 1 }; console.log('' + a);", &["a"]),
+            ("console.log(String({}));", &["{}"]),
+            ("const a = { b: 1 }; a.toString();", &["a"]),
+            ("console.log([{}].join(','));", &["[{}]"]),
+            (
+                "class A { toString() { return 'a'; } } console.log(`${new A()}`);",
+                &[],
+            ),
+            ("console.log(`${new Date()} ${[1]} ${/a/}`);", &[]),
+        ],
+    ),
+    (
+        "no-confusing-void-expression",
+        &[
+            ("const a = console.log(1);", &["console.log(1)"]),
+            (
+                "const f = (): number => { return console.log(1) ?? 1; };",
+                &["console.log(1)"],
+            ),
+            ("const f = () => console.log(1);", &[]),
+            ("const f = (): void => { return console.log(1); };", &[]),
+            ("declare const a: boolean; a && console.log(1);", &[]),
+            ("const a = void console.log(1);", &[]),
+            ("const f = (a: number) => (console.log(a), a);", &[]),
+            ("const f = (a: number) => (a, console.log(a), a);", &[]),
+            (
+                "declare const next: () => void; for (;; next()) break;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-duplicate-enum-values",
+        &[
+            ("enum A { B = 1, C = 1 }", &["C = 1"]),
+            ("enum A { B = 'a', C = `a` }", &["C = `a`"]),
+            // Both are the member `A[0]`.
+            ("enum A { B = -0, C = 0 }", &["C = 0"]),
+            ("enum A { B = 1, C = 2, D }", &[]),
+        ],
+    ),
+    (
+        "no-empty-object-type",
+        &[
+            ("type A = {};", &["{}"]),
+            ("interface A {}", &["A"]),
+            ("type A = string & {};", &[]),
+            ("interface A { b: string } interface C extends A {}", &[]),
+            ("const a = {}; class B {}", &[]),
+        ],
+    ),
+    (
+        "no-floating-promises",
+        &[
+            ("Promise.resolve(1);", &["Promise.resolve(1);"]),
+            ("const f = async () => 1; f();", &["f();"]),
+            (
+                "const f = async () => 1; f().then(() => 2);",
+                &["f().then(() => 2);"],
+            ),
+            (
+                "const f = async () => 1; f().catch(undefined);",
+                &["f().catch(undefined);"],
+            ),
+            ("const f = async () => 1; [1].map(f);", &["[1].map(f);"]),
+            ("const f = async () => 1; await f(); void f();", &[]),
+            ("const f = async () => 1; f().catch(() => 2);", &[]),
+            ("const f = async () => 1; f().then(() => 2, () => 3);", &[]),
+            ("const a = Promise.resolve(1);", &[]),
+        ],
+    ),
+    (
+        "no-for-in-array",
+        &[
+            (
+                "for (const a in [1]) console.log(a);",
+                &["for (const a in [1]"],
+            ),
+            ("for (const a in { b: 1 }) console.log(a);", &[]),
+            ("for (const a of [1]) console.log(a);", &[]),
+        ],
+    ),
+    (
+        "no-generated-empty-object-type",
+        &[
+            ("type A = Omit<{ a: 1 }, 'a'>;", &["Omit<{ a: 1 }, 'a'>"]),
+            ("type A = Omit<{ a: 1; b: 1 }, 'a'>;", &[]),
+        ],
+    ),
+    (
+        "no-implied-eval",
+        &[
+            ("setTimeout('run()', 1);", &["'run()'"]),
+            (
+                "new Function('a', 'return a');",
+                &["new Function('a', 'return a')"],
+            ),
+            ("setTimeout(() => {}, 1);", &[]),
+            ("const setTimeout = (a: string) => a; setTimeout('a');", &[]),
+        ],
+    ),
+    (
+        "no-invalid-void-type",
+        &[
+            ("let a: void;", &["void"]),
+            ("const f = (a: void) => a;", &["void"]),
+            ("type A = string | void;", &["void"]),
+            (
+                "const f = (): void => {}; type A = Promise<void>; type B = () => void;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-misused-new",
+        &[
+            ("interface A { new (): A; }", &["new (): A;"]),
+            (
+                "interface A { constructor(): void; }",
+                &["constructor(): void;"],
+            ),
+            (
+                "class A { constructor() {} } interface B { new (): A; }",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-misused-promises",
+        &[
+            (
+                "if (Promise.resolve(true)) console.log(1);",
+                &["Promise.resolve(true)"],
+            ),
+            ("[1].filter(async () => true);", &["async () => true"]),
+            ("[1].forEach(async () => {});", &["async () => {}"]),
+            (
+                "[1].forEach(async function () {});",
+                &["async function () {}"],
+            ),
+            (
+                "[1].forEach(() => Promise.resolve(1));",
+                &["() => Promise.resolve(1)"],
+            ),
+            (
+                "[1].forEach((): Promise<number> => Promise.resolve(1));",
+                &["(): Promise<number> => Promise.resolve(1)"],
+            ),
+            (
+                "const a: { b: () => void } = { b: async () => {} };",
+                &["async () => {}"],
+            ),
+            ("const a: { b(): void } = { async b() {} };", &["b"]),
+            (
+                "let a: () => void; a = async () => {};",
+                &["async () => {}"],
+            ),
+            (
+                "interface A { b(): void } class C implements A { async b() {} }",
+                &["async b() {}"],
+            ),
+            ("await Promise.all([1].map(async () => {}));", &[]),
+            ("[1].forEach(() => { void Promise.resolve(1); });", &[]),
+            (
+                "declare const f: (run: () => void | Promise<void>) => void; f(async () => {});",
+                &[],
+            ),
+            ("await Promise.resolve(1).finally(async () => {});", &[]),
+        ],
+    ),
+    (
+        "no-misused-spread",
+        &[
+            ("const a = [...'text'];", &["...'text'"]),
+            (
+                "const a = { ...Promise.resolve({}) };",
+                &["...Promise.resolve({})"],
+            ),
+            (
+                "const a = { ...new Map([[1, 2]]) };",
+                &["...new Map([[1, 2]])"],
+            ),
+            ("const a = { ...[1] };", &["...[1]"]),
+            ("const f = () => ({}); const a = { ...f };", &["...f"]),
+            (
+                "class A { b = 1; } const a = { ...new A() };",
+                &["...new A()"],
+            ),
+            (
+                "const a = [...[1], ...new Set([1])]; const b = { ...{ c: 1 } };",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-mixed-enums",
+        &[
+            ("enum A { B = 1, C = 'c' }", &["'c'"]),
+            ("enum A { B = 1, C = 2 } enum D { E = 'e' }", &[]),
+        ],
+    ),
+    (
+        "no-ts-comment",
+        &[
+            (
+                "// @ts-ignore\nexport const a: string = 1;",
+                &["// @ts-ignore"],
+            ),
+            (
+                "// @ts-expect-error: later\nexport const a: string = 1;",
+                &["// @ts-expect-error: later"],
+            ),
+            ("/* @ts-nocheck */", &["/* @ts-nocheck */"]),
+            (
+                "/**\n * @ts-ignore\n */\nexport const a = 1;",
+                &["/**\n * @ts-ignore\n */"],
+            ),
+            ("// @ts-check\nexport const a = 1;", &[]),
+            ("export const a = '// @ts-ignore';", &[]),
+            ("// Do not use @ts-ignore here\nexport const a = 1;", &[]),
+        ],
+    ),
+    (
+        "no-unnecessary-condition",
+        &[
+            ("declare const a: { b: 1 }; if (a) console.log(1);", &["a"]),
+            ("declare const a: null; if (!a) console.log(1);", &["!a"]),
+            ("declare const a: string; a ?? 'b';", &["a"]),
+            ("declare const a: { b: 1 }; a?.b;", &["?."]),
+            (
+                "declare const a: { b: { c: 1 } } | undefined; a?.b?.c;",
+                &["?."],
+            ),
+            (
+                "declare const a: string; if (a === null) console.log(1);",
+                &["a === null"],
+            ),
+            ("const a = 1; if (a === 1) console.log(1);", &["a === 1"]),
+            ("[1].filter(() => true);", &["true"]),
+            (
+                "declare const a: string | undefined; if (a) console.log(1); a ?? 'b'; a?.length;",
+                &[],
+            ),
+            ("declare const a: unknown; if (a) console.log(1);", &[]),
+            ("const f = <T,>(a: T) => (a ? 1 : 2);", &[]),
+            ("while (true) break;", &[]),
+            // Without `noUncheckedIndexedAccess`, the type does not say that these can be missing.
+            (
+                "const a: string[] = []; a[0]?.length; a[0] ?? 'b'; if (a[0]) console.log(1);",
+                &[],
+            ),
+            (
+                "type A = { [key in Lowercase<string>]?: A }; declare const a: A; a.b?.c?.d;",
+                &[],
+            ),
+            (
+                "class A { #b?: string; c() { return (this.#b ??= 'b'); } }",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-unsafe-class-instance-assignment",
+        &[
+            ("class A { b = 1; } const a: A = { b: 1 };", &["{ b: 1 }"]),
+            (
+                "class A { b = 1; } class C { b = 1; } const a: A = new C();",
+                &["new C()"],
+            ),
+            (
+                "class A { b = 1; } class C extends A {} const a: A = new C();",
+                &[],
+            ),
+            ("class A { b = 1; } const a: { b: number } = new A();", &[]),
+            (
+                "class A { kind = 'a' as const; } class B { kind = 'b' as const; } declare const f: (b: B) => void; declare const a: (A | B) & { kind: 'b' }; f(a);",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-unsafe-declaration-merging",
+        &[
+            ("interface A { b: string } class A {}", &["A", "A"]),
+            ("interface A { b: string } class C {}", &[]),
+        ],
+    ),
+    (
+        "no-unsafe-enum-assignment",
+        &[
+            ("enum A { B, C } const a: A = 0;", &["a: A = 0"]),
+            ("enum A { B, C } let a = A.B; a++;", &["a++"]),
+            (
+                "enum A { B, C } declare const f: (a: A) => void; f(1);",
+                &["1"],
+            ),
+            ("enum A { B, C } const a: A = A.B; let b: A = a;", &[]),
+        ],
+    ),
+    (
+        "no-unsafe-enum-comparison",
+        &[
+            ("enum A { B, C } declare const a: A; a === 0;", &["a === 0"]),
+            (
+                "enum A { B, C } declare const a: A; switch (a) { case 0: break; }",
+                &["case 0: break;"],
+            ),
+            ("enum A { B, C } declare const a: A; a === A.B;", &[]),
+        ],
+    ),
+    (
+        "no-unsafe-function-type",
+        &[
+            ("let a: Function;", &["Function"]),
+            ("class A implements Function {}", &["Function"]),
+            ("let a: () => void;", &[]),
+            ("type Function = () => void; let a: Function;", &[]),
+        ],
+    ),
+    (
+        "no-unsafe-type-parameter",
+        &[
+            ("declare const get: <T>() => T;", &["T"]),
+            ("declare const get: <T>(url: string) => Promise<T>;", &["T"]),
+            ("const f = <T,>(a: T): T => a;", &[]),
+            ("const f = <T,>(): T[] => [];", &[]),
+        ],
+    ),
+    (
+        "no-unsafe-unary-minus",
+        &[
+            ("declare const a: string; -a;", &["-a"]),
+            ("declare const a: number | bigint; -a;", &[]),
+        ],
+    ),
+    (
+        "no-unused-expressions",
+        &[
+            ("declare const a: number; a;", &["a;"]),
+            ("declare const a: number; a === 1;", &["a === 1;"]),
+            ("declare const a: () => void; a;", &["a;"]),
+            (
+                "declare const a: () => void; a(); true && a(); true ? a() : a();",
+                &[],
+            ),
+            ("declare let a: number; a = 1; a++;", &[]),
+            ("function f() { 'use strict'; }", &[]),
+        ],
+    ),
+    (
+        "no-useless-default-assignment",
+        &[
+            ("[1].map((a = 1) => a);", &["1"]),
+            (
+                "declare const a: { b: string }; const { b = '' } = a;",
+                &["''"],
+            ),
+            ("declare const a: [string]; const [b = ''] = a;", &["''"]),
+            (
+                "declare const a: { b?: string }; const { b = '' } = a;",
+                &[],
+            ),
+            ("const f = (a = 1) => a;", &[]),
+            ("declare const a: string[]; const [b = ''] = a;", &[]),
+        ],
+    ),
+    (
+        "no-var",
+        &[
+            ("var a = 1;", &["var a = 1"]),
+            ("for (var a = 1; a < 2; a++);", &["var a = 1"]),
+            ("let a = 1; const b = 1;", &[]),
+            ("declare global { var a: number; }", &[]),
+        ],
+    ),
+    (
+        "no-wrapper-object-types",
+        &[
+            ("let a: String;", &["String"]),
+            ("let a: Object;", &["Object"]),
+            ("let a: string; let b: object;", &[]),
+        ],
+    ),
+    (
+        "only-throw-error",
+        &[
+            ("throw 'a';", &["'a'"]),
+            ("throw { message: 'a' };", &["{ message: 'a' }"]),
+            ("throw new Error('a');", &[]),
+            ("class A extends TypeError {} throw new A();", &[]),
+            (
+                "try { console.log(1); } catch (error) { throw error; }",
+                &[],
+            ),
+            (
+                "Promise.reject(new Error()).catch((error: string) => { throw error; });",
+                &[],
+            ),
+            (
+                "Promise.reject(new Error()).catch((...all) => { throw all; });",
+                &["all"],
+            ),
+        ],
+    ),
+    (
+        "prefer-promise-reject-errors",
+        &[
+            ("Promise.reject('a');", &["Promise.reject('a')"]),
+            ("Promise.reject();", &["Promise.reject()"]),
+            (
+                "new Promise((resolve, reject) => reject(1));",
+                &["reject(1)"],
+            ),
+            ("Promise.reject(new Error('a'));", &[]),
+            (
+                "declare const a: Readonly<Error> | Readonly<Readonly<TypeError>>; Promise.reject(a);",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "related-getter-setter-pairs",
+        &[
+            (
+                "interface A { get b(): string; set b(c: number); }",
+                &["string"],
+            ),
+            (
+                "interface A { get b(): string; set b(c: string | number); }",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "restrict-plus-operands",
+        &[
+            ("const a = 1 + 'a';", &["1 + 'a'"]),
+            ("const a = {} + 'a';", &["{}"]),
+            ("declare const a: string | undefined; a + 'b';", &["a"]),
+            (
+                "const a = 1 + 2; const b = 'a' + 'b'; const c = 1n + 2n;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "restrict-template-expressions",
+        &[
+            (
+                "declare const a: string | undefined; console.log(`${a}`);",
+                &["a"],
+            ),
+            ("console.log(`${null} ${true}`);", &["null", "true"]),
+            ("console.log(`${'a'} ${1} ${1n}`);", &[]),
+        ],
+    ),
+    (
+        "return-await",
+        &[
+            (
+                "const f = async () => { try { return Promise.resolve(1); } catch { return 2; } };",
+                &["Promise.resolve(1)"],
+            ),
+            (
+                "const f = async () => { try { return await Promise.resolve(1); } catch { return 2; } };",
+                &[],
+            ),
+            ("const f = async () => { return Promise.resolve(1); };", &[]),
+        ],
+    ),
+    (
+        "unbound-method",
+        &[
+            ("class A { b() {} } const c = new A().b;", &["new A().b"]),
+            ("class A { b() {} } const { b } = new A();", &["b"]),
+            (
+                "class A { b() {} } new A().b(); const c = () => new A().b();",
+                &[],
+            ),
+            ("class A { b = () => {}; } const c = new A().b;", &[]),
+            ("class A { b(this: void) {} } const c = new A().b;", &[]),
+            ("const a = Math.max; const { parse } = JSON;", &[]),
+        ],
+    ),
+    (
+        "use-unknown-in-catch-callback-variable",
+        &[
+            ("Promise.resolve(1).catch(error => error);", &["error"]),
+            (
+                "Promise.resolve(1).then(() => 1, error => error);",
+                &["error"],
+            ),
+            ("Promise.resolve(1).catch((error: unknown) => error);", &[]),
+        ],
+    ),
+];
+
+#[test]
+fn finds_mistakes() {
+    check_all(RULES, "", &json!({}));
+}
+
+#[test]
+fn finds_code_that_is_not_checked() {
+    check_all(UNSAFE, BEFORE_UNSAFE, &json!({}));
+}
+
+#[test]
+fn tests_all_errors() {
+    let tested: BTreeSet<&str> = RULES.iter().chain(UNSAFE).map(|(name, _)| *name).collect();
+    assert_eq!(tested.into_iter().collect::<Vec<_>>(), NAMES);
+}
+
+#[test]
+fn knows_that_indexes_are_checked() {
+    let rules: &[(&str, &[Case])] = &[(
+        "no-unnecessary-condition",
+        &[
+            ("const a: string[] = []; a[0]?.length; a[0] ?? 'b';", &[]),
+            (
+                "const a: string[] = []; if (a[0]) console.log(a[0] ?? 'b');",
+                &["a[0]"],
+            ),
+            ("const a: [string] = ['a']; a[0]?.length;", &["?."]),
+        ],
+    )];
+    check_all(rules, "", &json!({ "noUncheckedIndexedAccess": true }));
+}
+
+#[test]
+fn says_that_types_have_to_be_strict() {
+    let code = "declare const a: { b: 1 }; if (a) console.log(1); a?.b;".to_owned();
+    let (found, mistake) = problems_in(&[code], &json!({ "strict": false }));
+    assert!(
+        found[0]
+            .iter()
+            .all(|problem| problem.name != "no-unnecessary-condition")
+    );
+    assert!(mistake.is_some_and(|mistake| mistake.contains("`strictNullChecks`")));
+}
+
+#[test]
+fn explains_what_is_wrong() {
+    let code = r#"// @ts-ignore
+export const a = {} as { b: string }, c: any = [1][0]!, d = JSON.parse("").e;
+export const f = async (g: number | undefined) => { f(1); return `${g}`; };"#;
+    let (found, mistake) = problems_in(&[code.to_owned()], &json!({}));
+    let messages: Vec<String> = found[0]
+        .iter()
+        .map(|problem| format!("{}: {}", problem.name, problem.message))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "no-ts-comment: `@ts-ignore` hides type errors. Fix the error instead.",
+            "no-assertion: Nothing checks that this has the type `{ b: string }`. Check it in code, or give the value the right type where it is made.",
+            "no-any: `any` turns off type checking. Use `unknown` instead, or the real type.",
+            "no-non-null: Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
+            "no-unsafe-any: `JSON.parse(\"\")` has the type `any`, so nothing checks that reading a property of it works.",
+            "no-floating-promises: Nothing waits for this promise, so an error in it gets lost. Use `await`, or `.catch(...)`, or `void` if that is meant.",
+            "restrict-template-expressions: This has the type `number | undefined`, which is no text or number, so the result can be a text such as `undefined`.",
+        ]
+    );
+    assert_eq!(mistake, None);
+}
+
+#[test]
+fn counts_as_javascript_does() {
+    let code = "const face = '\u{1F600}'; face;";
+    let (found, _) = problems_in(&[code.to_owned()], &json!({}));
+    let start = code[..code.rfind("face").expect("it is there")]
+        .encode_utf16()
+        .count();
+    assert_eq!(found[0][0].start as usize, start);
+}

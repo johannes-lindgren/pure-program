@@ -474,6 +474,12 @@ impl<'a> Type<'a> {
 
     /// With the methods that a text or a number has.
     pub fn apparent(self) -> Type<'a> {
+        // An object is what it seems, and so is a union.
+        if self.is_union()
+            || self.has_flags(type_flags::OBJECT) && !self.has_object_flags(object_flags::MAPPED)
+        {
+            return self;
+        }
         *self.0.apparent.get_or_init(|| {
             self.program()
                 .ask_some_type("getApparentType", &self.object())

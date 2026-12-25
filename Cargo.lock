@@ -230,6 +230,7 @@ dependencies = [
  "pure-typescript",
  "regex",
  "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]

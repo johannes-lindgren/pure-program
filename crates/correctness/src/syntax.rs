@@ -208,12 +208,6 @@ pub fn heritage<'a>(node: Node<'a>) -> impl Iterator<Item = Node<'a>> {
         .flat_map(|clause| clause.types().iter())
 }
 
-/// The type arguments that a type has in the code, such as `string` in `Set<string>`.
-pub fn is_type_argument(node: Node<'_>) -> bool {
-    let (outer, part) = around(node);
-    outer.type_arguments().position(part).is_some()
-}
-
 /// The parameters without `this`, which only has a type.
 pub fn parameters<'a>(function: Node<'a>) -> impl Iterator<Item = Node<'a>> {
     function

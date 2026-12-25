@@ -153,7 +153,10 @@ impl<'a> Check<'_, 'a> {
         let Some(expected) = self.expected_at(node) else {
             return;
         };
-        if !loses(r#type, expected, 0) || self.is_reported(node) {
+        if !loses(r#type, expected, 0)
+            || self.is_reported(node)
+            || self.is_empty_collection(node, r#type)
+        {
             return;
         }
         self.report(
@@ -162,10 +165,25 @@ impl<'a> Check<'_, 'a> {
             format!(
                 "{} has the type `{}`, so nothing checks that it is a `{}`.",
                 shown(node),
-                r#type.text(),
+                // The type `any` of an import that is not found has the name of that import.
+                if r#type.is_any() {
+                    "any"
+                } else {
+                    r#type.text()
+                },
                 expected.text()
             ),
         );
+    }
+
+    /// `new Map()` has the type `Map<any, any>`, but nothing is in it.
+    fn is_empty_collection(&self, node: Node<'a>, r#type: Type<'a>) -> bool {
+        let node = unwrap(node);
+        node.is(K::NewExpression)
+            && node.arguments().is_empty()
+            && self
+                .types
+                .is_built_in_named(r#type, &["Map", "Set", "WeakMap", "WeakSet"])
     }
 
     fn expected_at(&self, node: Node<'a>) -> Option<Type<'a>> {

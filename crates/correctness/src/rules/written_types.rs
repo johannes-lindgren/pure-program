@@ -213,11 +213,10 @@ impl<'a> Check<'_, 'a> {
         for clause in node.heritage_clauses().iter() {
             if node.is(K::InterfaceDeclaration) || clause.is_implements() {
                 for r#type in clause.types().iter() {
-                    self.banned_type(if r#type.is(K::TypeReference) {
-                        r#type.type_name()
-                    } else {
-                        r#type.expression()
-                    });
+                    // References to types are looked at wherever they are.
+                    if !r#type.is(K::TypeReference) {
+                        self.banned_type(r#type.expression());
+                    }
                 }
             }
         }

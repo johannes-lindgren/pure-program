@@ -1,6 +1,8 @@
 //! Promises that nothing waits for, or that are used as if they were the value itself.
 
-use pure_typescript::{Node, SyntaxKind as K, Type, node_flags, symbol_flags, type_flags};
+use pure_typescript::{
+    Node, SyntaxKind as K, Type, modifier_flags, node_flags, symbol_flags, type_flags,
+};
 
 use crate::check::Check;
 use crate::syntax::{
@@ -9,7 +11,6 @@ use crate::syntax::{
     parameters,
 };
 use crate::types::{Awaitable, constrained, is_rest, well_known_property};
-use pure_typescript::modifier_flags;
 
 const MISUSED: &str = "no-misused-promises";
 const IGNORED_RESULT: &str = "This function returns a promise, but nothing waits for its result here, so an error in it gets lost.";
@@ -147,11 +148,20 @@ impl<'a> Check<'_, 'a> {
     pub fn for_await(&self, node: Node<'a>) {
         let list = inside(node.expression());
         if node.await_modifier().is_some() && self.lacks_symbol(list, "asyncIterator") {
+            let r#type = self.types.at(list);
+            let has_promises = r#type
+                .number_index_type()
+                .or_else(|| r#type.arguments().first().copied())
+                .is_some_and(|each| self.types.is_thenable(each));
             self.report_range(
                 "await-thenable",
                 node.start(),
                 node.expression().end(),
-                "This gives its values at once, so `await` does nothing here.",
+                if has_promises {
+                    "All of these promises have started already, so while one is awaited, nothing handles an error in the next one. Use `await Promise.all(...)`."
+                } else {
+                    "This gives its values at once, so `await` does nothing here."
+                },
             );
         }
     }
@@ -463,7 +473,16 @@ impl<'a> Check<'_, 'a> {
     }
 
     fn gives_promise(&self, value: Node<'a>) -> bool {
-        self.types.returns_thenable(self.types.at(inside(value)))
+        let value = inside(value);
+        // Most callbacks are like `(each) => each.name`, whose result is known already.
+        if value.is(K::ArrowFunction)
+            && value.type_node().is_none()
+            && !is_async(value)
+            && let Some(result) = value.body().filter(|body| !body.is(K::Block))
+        {
+            return self.types.is_thenable(self.types.at(inside(result)));
+        }
+        self.types.returns_thenable(self.types.at(value))
     }
 
     /// Whether functions of a type give no result, and never a promise.

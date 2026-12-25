@@ -6,7 +6,6 @@ use pure_typescript::{Node, SyntaxKind as K, node_flags};
 use regex::Regex;
 
 use crate::check::Check;
-use crate::types::ANYTHING;
 use pure_typescript::type_flags;
 
 static TURNS_OFF: LazyLock<Regex> = LazyLock::new(|| {
@@ -114,10 +113,5 @@ impl<'a> Check<'_, 'a> {
                 self.promise_from_dispose(value);
             }
         }
-    }
-
-    /// Whether nothing is known about a value.
-    pub fn is_anything(&self, node: Node<'a>) -> bool {
-        self.types.at(node).has_flags(ANYTHING)
     }
 }

@@ -451,7 +451,7 @@ impl<'a> Check<'_, 'a> {
             ASSIGNED,
             reported,
             format!(
-                "This is a `{}`, and a `{}` is expected. Nothing checks that it is a value of the enum. Use a member of the enum.",
+                "This has the type `{}`, and a `{}` is expected. Nothing checks that it is a value of the enum. Use a member of the enum.",
                 from.text(),
                 to.text()
             ),
