@@ -446,7 +446,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
 | `no-any`, `no-floating-promises` and 41 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
-| `typescript-options` | Always | [Options of TypeScript](#options-of-typescript) that the project needs |
+| `typescript-options` | Yes | [Options of TypeScript](#options-of-typescript) that the project needs |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
@@ -477,6 +477,46 @@ const user = data as User;
 ```
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
+
+#### Adopting it step by step
+
+An existing project can start with type errors and the rules that typescript-eslint has too. Put the rest in a config that all your projects share, and delete one line after the other:
+
+```ts
+// packages/config/pure-program.ts
+import { defineConfig } from "pure-program";
+
+export const shared = defineConfig({
+  check: [
+    {
+      rules: {
+        "allowed-effects": false,
+        "require-pure": false,
+        "no-assertion": false,
+        "no-declare": false,
+        "no-unsafe-method": false,
+        "no-unsafe-mutation": false,
+        "no-unsafe-narrowing": false,
+        "no-unsafe-property-value": false,
+        "no-unsafe-spread": false,
+        "no-unsafe-type-guard": false,
+        "typescript-options": false,
+      },
+    },
+  ],
+});
+```
+
+```ts
+// apps/shop/pure-program.config.ts
+import { defineConfig } from "pure-program";
+import { shared } from "@acme/config/pure-program";
+
+export default defineConfig({
+  extends: [shared],
+  check: [{ files: "src/new", rules: { "no-assertion": true } }], // Counts more than what is shared
+});
+```
 
 #### Forbidding ignores
 
@@ -513,7 +553,7 @@ A content mapper runs code of a package. TypeScript only does that if you allow 
 pnpm pure-program check --runExternalCode
 ```
 
-The rules about [correctness](#correctness) in ESLint need the same permission, in the config of ESLint: `settings: { "pure-program": { runExternalCode: true } }`.
+To allow it for every run, also for the rules about [correctness](#correctness) in ESLint, set `runExternalCode: true` in [`pure-program.config.ts`](#pure-programconfigts). That file is code that runs too, so this is no more of a risk. In ESLint, `settings: { "pure-program": { runExternalCode: true } }` does the same.
 
 A mapper does not tell when code runs, which matters for [pure modules](#pure-modules). If nothing else is known, all code in the file runs on import. The settings `vue` know better. For another framework, you can write this yourself:
 
@@ -563,7 +603,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-declare` ([`declare`](#declare) outside of `.d.ts` files), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-declare` ([`declare`](#declare) outside of `.d.ts` files), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`), `no-unsafe-type-argument` ([types that you claim](#types-that-you-claim) for what a library returns) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
@@ -635,6 +675,35 @@ The proof comes from TypeScript itself, so what works in an `if` works here: `ty
 - `Array.isArray(value) && value.every(isUser)`
 
 It cannot follow loops over a list, a schema such as `schema.safeParse(value).success`, a regular expression, or a function that returns a `boolean`. For a list, use `every`. With a schema, use the value that it returns instead of a guard. For a type such as `string & { __brand: "email" }`, which no code can prove, accept the error with a comment (`// pure-program-ignore no-unsafe-type-guard: ...`) in the one place that makes such values.
+
+### Types that you claim
+
+Some libraries let you choose the type of what they return, although nothing checks it. `no-unsafe-type-argument` reports that:
+
+```ts
+// In axios: get<T>(url: string): Promise<{ data: T; ... }>
+const { data } = await axios.get<User>("/user"); // Error: nothing checks that this is a `User`.
+
+const { data } = await axios.get<unknown>("/user");
+if (isUser(data)) show(data); // Fine
+```
+
+This is the same as `data as User`. Types are gone when the program runs, so `get<User>("/user")` and `get<string>("/user")` are the same call, and no function can return the right thing for both. A type that is only expected, as in `const user: User = get("/user")`, is an error too, because TypeScript then chooses it for you.
+
+Fine is everything that can be true:
+
+- `unknown`, `void`, and what the library itself says: `getConfig()` for `getConfig<T = Config>(): T`. Then the library claims it, and not you.
+- A function that gets something with that type, such as a schema or a callback: `parse<User>(userSchema, data)`.
+- A result that can be there without such a value: `useState<User>()` can give `undefined`, and `new Set<User>()` is empty.
+
+In your own code, the error is where such a function is written: `no-unsafe-type-parameter`, or `no-assertion` inside of it.
+
+It does not find everything:
+
+- Results that can be `null` or `undefined`, as in `document.querySelector<HTMLInputElement>("input")`, and lists, as in `findAll<User>()`. The type of the function can be true, although the value may still be something else.
+- Functions where the type is also in an argument that says nothing about the value, or only in what a callback gets, as in `listen<User>("login", user => ...)`.
+- Values that a method of the result gives later, as in `http.get<User>(url).subscribe(...)` in Angular.
+- What is more than four steps inside of the result.
 
 ### Wider types
 
@@ -864,7 +933,16 @@ const onChange = (key: keyof Form, value: string | number) =>
   update(form, key, value); // `key` can be `age` while `value` is a text
 ```
 
-Make `onChange` generic in the same way as `update`: `<K extends keyof Form>(key: K, value: Form[K])`.
+If that can happen, pass the two as one pair, which TypeScript checks together:
+
+```ts
+type Change = { key: "name"; value: string } | { key: "age"; value: number };
+
+const update = (form: Form, change: Change): Form =>
+  ({ ...form, [change.key]: change.value });
+
+update(form, { key, value }); // TypeScript reports this
+```
 
 **Rare ones.** Each of these can crash too:
 
@@ -896,7 +974,7 @@ if (queue.next !== undefined) queue.next.toUpperCase();
 
 ### Options of TypeScript
 
-Some mistakes are only found with the right options in `tsconfig.json`. A project without them gets the error `typescript-options`, which lists all that are missing. The command always checks this. In ESLint, it is a rule, which reports it in each file.
+Some mistakes are only found with the right options in `tsconfig.json`. A project without them gets the error `typescript-options`, which lists all that are missing. To add them later, turn it off with `"typescript-options": false`. If that entry has `files`, those are about the `tsconfig.json`. In ESLint, it is a rule, which reports it in each file.
 
 | Option | Why |
 | --- | --- |
@@ -1490,8 +1568,8 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
 | `contentMappers` | `{}` | What [content mappers](#vue-svelte-and-others) do not tell: which files need them, and which code does not run on import |
-| `runExternalCode` | `false` | Whether ESLint may run [content mappers](#vue-svelte-and-others). Only in the config of ESLint. The command has `--runExternalCode` |
-| `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
+| `runExternalCode` | `false` | Whether TypeScript may run [content mappers](#vue-svelte-and-others), as with the option `--runExternalCode` of the command |
+| `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`, or [your own](#adopting-it-step-by-step). Only in `pure-program.config.ts` |
 | `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
 
 `configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`, and turn on the rules about [correctness](#correctness).

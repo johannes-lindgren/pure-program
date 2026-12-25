@@ -165,9 +165,14 @@ test.runIf(isChecker).each([
   expect(code).toBe(2);
 }, 60_000);
 
-test.runIf(isChecker)("the config cannot allow to run mappers, but only the command line", () => {
-  const { code, lines } = run({ "src/a.ts": "", "pure-program.config.ts": "export default { runExternalCode: true };" });
-  expect(lines.join("\n")).toContain('no option "runExternalCode"');
+test.runIf(isChecker)("the config can allow to run mappers", () => {
+  const expected = run(files, "--runExternalCode");
+  const withConfig = (config: string) => run({ ...files, "pure-program.config.ts": `export default ${config};` });
+  expect(withConfig("{ runExternalCode: true }")).toEqual(expected);
+  expect(withConfig("{ extends: [{ runExternalCode: true }] }")).toEqual(expected);
+  expect(withConfig("{ extends: [{ runExternalCode: true }], runExternalCode: false }").lines.join("\n")).toContain("require the '--runExternalCode'");
+  const { code, lines } = withConfig(`{ runExternalCode: "yes" }`);
+  expect(lines.join("\n")).toContain("runExternalCode must be true or false");
   expect(code).toBe(2);
 }, 60_000);
 

@@ -81,6 +81,16 @@ test.runIf(isChecker)("finds unsafe writes in scripts and templates", () => {
   expect(places).toEqual(["src/App.vue:6:10 [no-unsafe-mutation]", "src/App.vue:11:26 [no-unsafe-mutation]"]);
 }, 60_000);
 
+test.runIf(isChecker)("finds types that are claimed for the result of a library", () => {
+  const files: Files = {
+    ...library("buttons", "1.0.0", { "index.js": "export const get = async () => 1;\n", "index.d.ts": "export declare const get: <T>(url: string) => Promise<T>;\n" }),
+    // The macros of Vue have type parameters too, but Vue checks those.
+    "src/App.vue": `<script setup lang="ts">\nimport { get } from "buttons";\ninterface User { name: string }\nconst props = defineProps<User>();\nconst emit = defineEmits<{ change: [User] }>();\nconst model = defineModel<User>({ required: true });\ndefineSlots<{ default: (user: User) => void }>();\nconst load = () => get<User>("/user");\nconst loadOther = (): Promise<User> => get("/user");\n</script>\n<template>\n  <button @click="emit('change', model)">{{ props.name }}</button>\n  <button @click="load(); loadOther(); get<User>('/user')">Load</button>\n</template>\n`,
+  };
+  const places = run(files).filter((line) => line.endsWith("[no-unsafe-type-argument]")).map((line) => line.replace(/ .* /, " "));
+  expect(places).toEqual(["src/App.vue:8:24 [no-unsafe-type-argument]", "src/App.vue:9:40 [no-unsafe-type-argument]", "src/App.vue:13:44 [no-unsafe-type-argument]"]);
+}, 60_000);
+
 test.runIf(isChecker)("reports `declare` in scripts, but not what the mapper adds", () => {
   const files: Files = {
     "src/App.vue": `<script setup lang="ts" generic="T extends string">\ndefineProps<{ name: T }>();\ndefineEmits<{ close: [] }>();\ndefineSlots<{ default: () => unknown }>();\nconst text = defineModel<string>();\n</script>\n<template>\n  <p>{{ name }} {{ text }}</p>\n  <slot />\n</template>\n`,

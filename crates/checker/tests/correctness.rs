@@ -161,9 +161,17 @@ fn needs_options_of_typescript() {
     ];
     let expected = ["tsconfig.json:1 typescript-options"];
     assert_eq!(run("options", &files, &Value::Null).1, expected);
-    // Turning rules off changes nothing about that.
+    // It is not about code, so the other rules change nothing about that.
     let check = json!([{ "rules": { "correctness": false } }]);
-    assert_eq!(run("options-off", &files, &check).1, expected);
+    assert_eq!(run("options-on", &files, &check).1, expected);
+    let off = json!({ "typescript-options": false });
+    let check = json!([{ "rules": off }]);
+    assert_eq!(run("options-off", &files, &check), (0, vec![]));
+    let check = json!([{ "files": "old", "rules": off }]);
+    assert_eq!(run("options-elsewhere", &files, &check).1, expected);
+    let check =
+        json!([{ "rules": off }, { "files": "*.json", "rules": { "typescript-options": true } }]);
+    assert_eq!(run("options-on-again", &files, &check).1, expected);
     // This one has no code of its own.
     let files = [
         (

@@ -55,7 +55,7 @@ const BREAK = 10_000;
 const RULES = { "allowed-effects": false, "pure-modules": false, "require-pure": false };
 
 /** What TypeScript says is about its own command. */
-const NO_EXTERNAL_CODE = "The `tsconfig.json` names content mappers, which are packages with code that TypeScript has to run. Allow that with `runExternalCode: true` in `settings[\"pure-program\"]` of the config of ESLint";
+const NO_EXTERNAL_CODE = "The `tsconfig.json` names content mappers, which are packages with code that TypeScript has to run. Allow that with `runExternalCode: true` in `settings[\"pure-program\"]` of the config of ESLint, or in `pure-program.config.ts`";
 
 const run = ({ tsconfig, runsExternalCode }: Place, file?: { name: string; text: string }): Result => {
   const folder = dirname(tsconfig);

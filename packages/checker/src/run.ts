@@ -11,6 +11,8 @@ export interface Config {
   settings: Settings;
   /** Which rules run where. */
   check?: unknown;
+  /** Whether TypeScript may start content mappers, as with `--runExternalCode`. */
+  runExternalCode?: boolean | undefined;
   /** Patterns in `check` start here. */
   folder: string;
 }
