@@ -3,7 +3,7 @@
 //!
 //! The errors are those of typescript-eslint's strict rules that are about what the code
 //! does, and not about its style. Where typescript-eslint has a rule for it, the error has
-//! the name of that rule. All of them are on or off together.
+//! the name of that rule.
 
 // Types are compared by their number, which never changes.
 #![allow(clippy::mutable_key_type)]
@@ -105,13 +105,6 @@ impl<'a> Correctness<'a> {
                 checks_indexes: option("noUncheckedIndexedAccess").unwrap_or(false),
             },
         }
-    }
-
-    /// What is wrong with the settings, if some mistakes cannot be found with them.
-    pub fn mistake_in_options(&self) -> Option<&'static str> {
-        (!self.options.has_strict_null_checks).then_some(
-            "The setting `strictNullChecks` of TypeScript is off, so types do not say what can be `null` or `undefined`. Turn on `strict`. Until then, conditions and defaults are not checked.",
-        )
     }
 
     /// The problems of a file, in the order of the code.

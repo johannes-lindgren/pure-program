@@ -1,4 +1,4 @@
-//! The setting `correctness` turns on many errors, each with a name of its own.
+//! The errors of `correctness`, each with a name of its own, and the options that TypeScript needs.
 
 use std::fs;
 use std::path::Path;
@@ -44,10 +44,10 @@ fn run(name: &str, files: &[(&str, &str)], check: &Value) -> (i32, Vec<String>) 
     (code, lines)
 }
 
-const STRICT: &str = r#"{ "compilerOptions": { "strict": true, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "types": [] }, "include": ["*"] }"#;
+const STRICT: &str = r#"{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true, "noImplicitReturns": true, "noImplicitOverride": true, "noFallthroughCasesInSwitch": true, "allowUnreachableCode": false, "allowUnusedLabels": false, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "types": [] }, "include": ["*"] }"#;
 
 #[test]
-fn has_one_setting_for_all_errors() {
+fn turns_errors_off_one_by_one_or_together() {
     let code = "export const run = async () => 1;\nrun();\nexport const a: any = 1;";
     let files = [("tsconfig.json", STRICT), ("a.ts", code), ("b.ts", code)];
     let (exit, found) = run("setting", &files, &Value::Null);
@@ -61,37 +61,67 @@ fn has_one_setting_for_all_errors() {
     assert_eq!(exit, 1);
     let check = json!([{ "files": "b.ts", "rules": { "correctness": false } }]);
     assert_eq!(run("off", &files, &check).1, of("a.ts"));
+    let check = json!([{ "rules": { "no-any": false } }]);
+    let left = ["a.ts:2 no-floating-promises", "b.ts:2 no-floating-promises"];
+    assert_eq!(run("one-off", &files, &check).1, left);
+    let check = json!([{ "rules": { "no-any": true, "correctness": false } }]);
+    assert_eq!(
+        run("one-on", &files, &check).1,
+        ["a.ts:3 no-any", "b.ts:3 no-any"]
+    );
+    let check = json!([{ "rules": { "correctness": false } }, { "files": "b.ts", "rules": { "no-any": true } }]);
+    assert_eq!(run("later", &files, &check).1, ["b.ts:3 no-any"]);
 }
 
 #[test]
-fn takes_the_name_of_an_error_only_in_comments() {
+fn takes_the_names_of_errors_in_comments_and_in_the_config() {
     let code = "// pure-program-ignore no-any: a reason\nexport const a: any = [1][0]!;\n// pure-program-ignore no-var: a reason\nexport const b = 1;";
     let files = [("tsconfig.json", STRICT), ("a.ts", code)];
     let (_, found) = run("comments", &files, &Value::Null);
     assert_eq!(found, ["a.ts:2 no-non-null", "a.ts:3 ignores"]);
 
-    let check = json!([{ "rules": { "no-any": false } }]);
-    let (exit, lines) = run("names", &files, &check);
-    assert_eq!(exit, 2);
+    let mistake = |name: &str, rules: Value| {
+        let (exit, lines) = run(name, &files, &json!([{ "rules": rules }]));
+        assert_eq!(exit, 2);
+        lines.concat()
+    };
+    let unknown = mistake("unknown", json!({ "no-anny": false }));
     assert!(
-        lines[0].contains("\"no-any\" is an error of the rule \"correctness\""),
-        "{lines:?}"
+        unknown.contains("there is no rule \"no-anny\". These exist: allowed-effects"),
+        "{unknown}"
+    );
+    let wrong = mistake("wrong", json!({ "no-any": "error" }));
+    assert!(
+        wrong.contains("\"no-any\": it must be true or false"),
+        "{wrong}"
     );
 }
 
 #[test]
-fn says_once_that_types_have_to_be_strict() {
+fn needs_options_of_typescript() {
     let files = [
         (
             "tsconfig.json",
-            r#"{ "include": ["*"], "compilerOptions": { "strict": false, "types": [] } }"#,
+            r#"{ "include": ["*"], "compilerOptions": { "types": [] } }"#,
         ),
         ("a.ts", "export const a = 1;"),
         ("b.ts", "export const b = 1;"),
     ];
-    assert_eq!(run("strict", &files, &Value::Null).1, [":1 correctness"]);
+    let expected = ["tsconfig.json:1 typescript-options"];
+    assert_eq!(run("options", &files, &Value::Null).1, expected);
+    // Turning rules off changes nothing about that.
     let check = json!([{ "rules": { "correctness": false } }]);
-    assert_eq!(run("strict-off", &files, &check), (0, vec![]));
+    assert_eq!(run("options-off", &files, &check).1, expected);
+    // This one has no code of its own.
+    let files = [
+        (
+            "tsconfig.json",
+            r#"{ "files": [], "references": [{ "path": "./app" }] }"#,
+        ),
+        ("app/tsconfig.json", STRICT),
+        ("app/a.ts", "export const a = 1;"),
+    ];
+    assert_eq!(run("references", &files, &Value::Null), (0, vec![]));
 }
 
 #[test]

@@ -1,9 +1,15 @@
+# TURNED OFF by Johannes on 2026-12-25. DO NOT TURN IT ON AGAIN without a new yes from Johannes.
+# Why: the repository is private, so every minute of CI costs money. Run the tests on your own computer instead:
+# `CI=true pnpm test`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
+# All workflows are also disabled in the settings of GitHub Actions. Do not add new ones, or triggers for these.
+#
 name: Continuous Integration
 
 on:
-  pull_request:
-    # ready_for_review is not in the default list. Without it, a draft would never be checked.
-    types: [opened, synchronize, reopened, ready_for_review]
+  # Only by hand. Before, it ran for pull requests that were not drafts:
+  #   pull_request:
+  #     types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read

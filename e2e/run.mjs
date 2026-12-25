@@ -89,8 +89,8 @@ const test = (manager, folder, files) => {
   };
   const isPnp = manager === "yarn-pnp";
   const generate = isPnp ? generateElsewhere : generateNow;
-  const lint = (path) =>
-    JSON.parse(run(join(root, path), ...exec("eslint", ".", "--format", "json"), { canFail: true }))
+  const lint = (path, ...args) =>
+    JSON.parse(run(join(root, path), ...exec("eslint", ".", "--format", "json", ...args), { canFail: true }))
       .flatMap(({ filePath, messages }) => messages.map(({ line, message }) => `${filePath.slice(join(root, path).length + 1).replaceAll("\\", "/")}:${line} ${message}`))
       .sort();
   const check = (name, actual, expected) => {
@@ -132,6 +132,12 @@ const test = (manager, folder, files) => {
 
   const expected = read(HERE, "expected.json");
   check("lints an app with its own config", lint("apps/web"), expected.web);
+  const loose = join(root, "apps/web/src/loose.ts");
+  write("export type Loose = any;\n", loose);
+  const about = lint("apps/web", "--rule", "pure-program/no-any: error").filter((problem) => /loose|correctness/.test(problem));
+  rmSync(loose);
+  if (isPnp) assert(about.some((problem) => problem.includes("cannot find packages with Yarn Plug'n'Play yet")), about.join("\n"));
+  else check("finds errors of correctness in ESLint", about, ["src/loose.ts:1 `any` turns off type checking. Use `unknown` instead, or the real type."]);
   if (!isPnp) {
     // The config of ESLint also has `pure-modules`.
     const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--json"), { canFail: true }));

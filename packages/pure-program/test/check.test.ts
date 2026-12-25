@@ -1,6 +1,6 @@
 /** `pure-program check`, from the config to the exit code. */
 import { expect, test } from "vitest";
-import { createRepo, library, type Files } from "./repo.js";
+import { createRepo, library, OPTIONS, type Files } from "./repo.js";
 
 // TypeScript 7 is needed for this, which the other half of the tests does not have.
 const isChecker = process.env["CHECKER"] !== undefined;
@@ -20,7 +20,7 @@ test.runIf(isChecker)("reports type errors, effects and unsafe code together, in
     "src/b.ts": `import { now } from "./clock.js";\nexport const later: string = 1;\n/** @pure */\nexport const f = () => now();\n`,
     "src/a.ts": `export const a = JSON.parse("") as string;\nconsole.log(a);\n`,
     "src/clock.ts": clock,
-    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, types: [] }, include: ["src"] },
+    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] }, include: ["src"] },
     "pure-program.config.ts": `export default { check: [{ files: "src/a.ts", rules: { "pure-modules": true } }] };`,
   });
   expect(lines).toEqual([
@@ -74,7 +74,7 @@ test.runIf(isChecker)("needs an effect file for a library, and says so once", as
 }, 60_000);
 
 test.runIf(isChecker)("follows references to other projects", async () => {
-  const project = (...references: string[]) => ({ compilerOptions: { composite: true, strict: true, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] }, include: ["*.ts"], references: references.map((path) => ({ path })) });
+  const project = (...references: string[]) => ({ compilerOptions: { composite: true, strict: true, ...OPTIONS, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] }, include: ["*.ts"], references: references.map((path) => ({ path })) });
   const files = { "tsconfig.json": { files: [], references: [{ path: "a" }, { path: "b/tsconfig.json" }] }, "a/tsconfig.json": project("../b"), "a/a.ts": `export const a = 1 as unknown as string;`, "b/tsconfig.json": project(), "b/b.ts": `export const b = 1 as unknown as string;` };
   const { lines } = await run(files);
   expect(lines.map((line) => line.split(" ")[0])).toEqual(["a/a.ts:1:18", "b/b.ts:1:18", "", "2"]);
@@ -106,7 +106,7 @@ const vue = library("vue", "3.5.0", {
 test.runIf(isChecker)("reads the scripts of .vue files", async () => {
   const files: Files = {
     ...vue,
-    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, types: [] }, include: ["src"] },
+    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] }, include: ["src"] },
     ...library("buttons", "1.0.0", { "Button.vue": `<script setup>\nconsole.log(1);\n</script>\n` }),
     "package.json": { name: "app", dependencies: { vue: "3.5.0", buttons: "1.0.0" } },
     "pure-program.config.ts": `export default { effects: { vue: { import: { effects: [] } } }, check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
@@ -142,7 +142,7 @@ test.runIf(isChecker)("finds .vue files next to the project, and leaves out thos
     {
       ...vue,
       ".git/HEAD": "",
-      "app/tsconfig.json": { compilerOptions: { strict: true, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] } },
+      "app/tsconfig.json": { compilerOptions: { strict: true, ...OPTIONS, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] } },
       "app/a.ts": `import { size } from "../shared/Box.vue";\nexport const a: string = size;\n`,
       "shared/Box.vue": `<script lang="ts">\nexport const size = 1;\n</script>\n`,
     },

@@ -13,7 +13,7 @@ const FOLDER: &str = "/pure-correctness-test";
 type Case = (&'static str, &'static [&'static str]);
 
 /// The problems in each text. Each is a module of its own.
-fn problems_in(codes: &[String], options: &Value) -> (Vec<Vec<Problem>>, Option<&'static str>) {
+fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
     let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [] });
     for (name, value) in options.as_object().expect("it is an object") {
         settings[name] = value.clone();
@@ -35,10 +35,9 @@ fn problems_in(codes: &[String], options: &Value) -> (Vec<Vec<Problem>>, Option<
     let store = Store::default();
     let program = Program::open(&store, &session, &config, texts).expect("the project opens");
     let correctness = Correctness::new(program);
-    let found = (0..codes.len())
+    (0..codes.len())
         .map(|index| correctness.check(program.file(&name_of(index)).expect("the file is there")))
-        .collect();
-    (found, correctness.mistake_in_options())
+        .collect()
 }
 
 /// The places that one error names. The code has only ASCII characters, so all ways to count are the same.
@@ -60,7 +59,7 @@ fn check_all(rules: &[(&str, &[Case])], before: &str, options: &Value) {
         })
         .collect();
     let codes: Vec<String> = all.iter().map(|(_, code, _)| code.clone()).collect();
-    let (found, _) = problems_in(&codes, options);
+    let found = problems_in(&codes, options);
     let wrong: Vec<String> = all
         .iter()
         .zip(&found)
@@ -767,15 +766,14 @@ fn knows_that_indexes_are_checked() {
 }
 
 #[test]
-fn says_that_types_have_to_be_strict() {
+fn does_not_guess_without_strict_types() {
     let code = "declare const a: { b: 1 }; if (a) console.log(1); a?.b;".to_owned();
-    let (found, mistake) = problems_in(&[code], &json!({ "strict": false }));
+    let found = problems_in(&[code], &json!({ "strict": false }));
     assert!(
         found[0]
             .iter()
             .all(|problem| problem.name != "no-unnecessary-condition")
     );
-    assert!(mistake.is_some_and(|mistake| mistake.contains("`strictNullChecks`")));
 }
 
 #[test]
@@ -783,7 +781,7 @@ fn explains_what_is_wrong() {
     let code = r#"// @ts-ignore
 export const a = {} as { b: string }, c: any = [1][0]!, d = JSON.parse("").e;
 export const f = async (g: number | undefined) => { f(1); return `${g}`; };"#;
-    let (found, mistake) = problems_in(&[code.to_owned()], &json!({}));
+    let found = problems_in(&[code.to_owned()], &json!({}));
     let messages: Vec<String> = found[0]
         .iter()
         .map(|problem| format!("{}: {}", problem.name, problem.message))
@@ -800,13 +798,12 @@ export const f = async (g: number | undefined) => { f(1); return `${g}`; };"#;
             "restrict-template-expressions: This has the type `number | undefined`, which is no text or number, so the result can be a text such as `undefined`.",
         ]
     );
-    assert_eq!(mistake, None);
 }
 
 #[test]
 fn counts_as_javascript_does() {
     let code = "const face = '\u{1F600}'; face;";
-    let (found, _) = problems_in(&[code.to_owned()], &json!({}));
+    let found = problems_in(&[code.to_owned()], &json!({}));
     let start = code[..code.rfind("face").expect("it is there")]
         .encode_utf16()
         .count();

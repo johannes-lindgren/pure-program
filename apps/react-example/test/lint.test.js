@@ -19,6 +19,8 @@ const lint = async (overrideConfig = {}) => {
 
 const ONLY_HOOKS = "Components and hooks may use other hooks, but have no other effects while they render.";
 
+const UNSAFE = "Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.";
+
 const RENDERED = "is used in JSX here, which needs a function with no other effects than `react:hook`, `readsReactive`, but it";
 
 test("reports each mistake, and nothing else", async () => {
@@ -40,7 +42,9 @@ test("reports each mistake, and nothing else", async () => {
     `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13). ${ONLY_HOOKS}`,
     "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/people.ts:13).",
     "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7).",
+    `Visit.tsx:11: ${UNSAFE}`,
     // The components with mistakes are also reported where they are rendered.
+    `main.tsx:12: ${UNSAFE}`,
     `main.tsx:19: \`People\` ${RENDERED} calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13).`,
     `main.tsx:20: \`Mistakes\` ${RENDERED} calls \`names.sort\` (src/Mistakes.tsx:18).`,
     `main.tsx:21: \`FrozenClock\` ${RENDERED} calls \`timeNow\` → \`Date\` (src/Clock.tsx:5).`,
@@ -57,8 +61,7 @@ test("accepts styles in components with a setting", async () => {
   assert.deepEqual(problems, usual.filter((problem) => !problem.startsWith("Banner.tsx")));
 });
 
-test("`pure-program check` finds the same, and places where the code is unsafe", async () => {
+test("`pure-program check` finds the same", async () => {
   const problems = (await check()).map(({ fileName, line, message }) => `${basename(fileName)}:${line}: ${message}`);
-  const unsafe = "Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.";
-  assert.deepEqual(problems.toSorted(), [...(await lint()), `Visit.tsx:11: ${unsafe}`, `main.tsx:12: ${unsafe}`].toSorted());
+  assert.deepEqual(problems.toSorted(), (await lint()).toSorted());
 });

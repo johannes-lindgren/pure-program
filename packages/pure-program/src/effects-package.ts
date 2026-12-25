@@ -70,6 +70,18 @@ const writeIndex = (out: string): void => {
   writeFileSync(join(out, "index.ts"), `${lines.join("\n")}\n`);
 };
 
+/** Without these, `pure-program check` gives an error. */
+const NEEDED = {
+  strict: true,
+  noUncheckedIndexedAccess: true,
+  exactOptionalPropertyTypes: true,
+  noImplicitReturns: true,
+  noImplicitOverride: true,
+  noFallthroughCasesInSwitch: true,
+  allowUnreachableCode: false,
+  allowUnusedLabels: false,
+};
+
 /** Writes the index, and makes the folder a package of the repository. Says what is left to do. */
 export const finish = ({ root, scope, out, config }: { root: string; scope: string; out: string; config?: string }, print: Print): void => {
   writeIndex(out);
@@ -77,7 +89,7 @@ export const finish = ({ root, scope, out, config }: { root: string; scope: stri
   const isNew = readPackage(out) === undefined;
   if (isNew) {
     writeJson(out, "package.json", { name: NAME, version: "0.0.0", private: true, type: "module", exports: "./index.ts", imports: IMPORTS });
-    writeJson(out, "tsconfig.json", { compilerOptions: { module: "NodeNext", noEmit: true, strict: true, skipLibCheck: true, types: [] } });
+    writeJson(out, "tsconfig.json", { compilerOptions: { module: "NodeNext", noEmit: true, ...NEEDED, skipLibCheck: true, types: [] } });
   }
   setImports(out, IMPORTS);
 

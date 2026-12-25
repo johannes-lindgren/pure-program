@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{folder_of, join, relative};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::project::{Input, ProjectResult, check_project, read_input};
 use crate::rule::Problem;
@@ -175,13 +175,13 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
 
     // A file can be in more than one project.
     let mut problems = IndexMap::new();
-    let mut files = 0;
+    let mut files = IndexSet::new();
     for config_file in &configs {
         let ProjectResult {
             problems: found,
-            files: count,
+            files: checked,
         } = check_project(input, config_file, options.workers)?;
-        files += count;
+        files.extend(checked);
         for problem in found {
             let key = (
                 problem.file_name.clone(),
@@ -193,13 +193,15 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         }
     }
     let all = once_per_library(problems.into_values().collect());
-    if options.is_json {
+    if own.is_for_linter {
+        print(&json!({ "files": files, "problems": all }).to_string());
+    } else if options.is_json {
         print(&serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?);
     } else {
         for problem in &all {
             print(&text_of(problem, folder));
         }
-        if files == 0 {
+        if files.is_empty() {
             let names: Vec<_> = configs.iter().map(|name| relative(folder, name)).collect();
             return Err(format!(
                 "There are no TypeScript files in {}",
@@ -212,7 +214,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         print(&format!(
             "{} in {} ({:.1} s)",
             count(all.len(), "problem"),
-            count(files, "file"),
+            count(files.len(), "file"),
             start.elapsed().as_secs_f64()
         ));
     }

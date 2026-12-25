@@ -121,8 +121,11 @@ fn is_in_setup(text: &str, position: u32) -> bool {
 }
 
 /// What TypeScript should read for a `.vue` file: its scripts, and the component that others can import.
-fn script_for(file_name: &str) -> (String, String, VueScript) {
-    let text = System::read_file(file_name).unwrap_or_default();
+fn script_for(file_name: &str, texts: &BTreeMap<String, String>) -> (String, String, VueScript) {
+    let text = texts.get(file_name).cloned();
+    let text = text
+        .or_else(|| System::read_file(file_name))
+        .unwrap_or_default();
     let scripts = scripts_in(&text);
     let is_tsx = scripts
         .iter()
@@ -165,7 +168,11 @@ fn add_vue_files(folder: &str, found: &mut Vec<String>) {
 }
 
 /// The scripts that a project can import, and their texts, by the name that TypeScript finds them by.
-pub fn vue_scripts(config_file: &str) -> (VueScripts, BTreeMap<String, String>) {
+/// `written` are texts of files that count instead of what is on the disk.
+pub fn vue_scripts(
+    config_file: &str,
+    written: &BTreeMap<String, String>,
+) -> (VueScripts, BTreeMap<String, String>) {
     let own = folder_of(config_file);
     let folders: Vec<&str> = std::iter::successors(Some(own), |&folder| {
         Some(folder_of(folder)).filter(|&outer| outer != folder)
@@ -183,7 +190,7 @@ pub fn vue_scripts(config_file: &str) -> (VueScripts, BTreeMap<String, String>) 
     let mut files = vec![];
     add_vue_files(root, &mut files);
     let (mut scripts, mut texts) = (VueScripts::default(), BTreeMap::new());
-    for (name, code, script) in files.iter().map(|file| script_for(file)) {
+    for (name, code, script) in files.iter().map(|file| script_for(file, written)) {
         if !System::file_exists(&name) {
             texts.insert(name.clone(), code);
         }
