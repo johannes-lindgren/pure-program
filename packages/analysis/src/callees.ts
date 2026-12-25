@@ -4616,10 +4616,14 @@ const isReplaceCallback = ({ program, checker }: Context, callback: ts.Signature
   return declarationsCalled(checker, call).every((declared) => declared !== undefined && isStandardLibrary(program, declared) && /^String\.replace(All)?$/.test(nameOf(checker, declared)));
 };
 
-const isDataType = (checker: ts.TypeChecker, type: ts.Type): boolean => {
-  if (type.isUnion()) return type.types.every((part) => isDataType(checker, part));
+/** `around` are the lists that it is in, since a type can contain itself: `type Data = string | Data[]`. */
+const isDataType = (checker: ts.TypeChecker, type: ts.Type, around: readonly ts.Type[] = []): boolean => {
+  if (type.isUnion()) return type.types.every((part) => isDataType(checker, part, around));
   if (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return true;
-  return (checker.isArrayType(type) || checker.isTupleType(type)) && checker.getTypeArguments(type as ts.TypeReference).every((part) => isDataType(checker, part));
+  if (around.includes(type)) return true;
+  // Some types never end, as in `type Lists<T> = T | Lists<T[]>[]`.
+  if (!(checker.isArrayType(type) || checker.isTupleType(type)) || around.length > 8) return false;
+  return checker.getTypeArguments(type as ts.TypeReference).every((part) => isDataType(checker, part, [...around, type]));
 };
 
 /** A method of an object that is passed, and that object, unless it is only inside of what is passed. */

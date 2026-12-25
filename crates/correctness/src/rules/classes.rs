@@ -8,7 +8,7 @@ use crate::syntax::{
     around, binary_operator, has_modifier, has_written_parameter, inside, is_access, is_ambient,
     is_function_value, is_pattern, is_plain_assignment, logical_operator,
 };
-use crate::types::{all_parts, class_of, intersected, itself_or_base, literal_names};
+use crate::types::{MOST_INSIDE, all_parts, class_of, intersected, itself_or_base, literal_names};
 
 /// Built-in objects whose functions do not need them as `this`.
 const FREE: [&str; 14] = [
@@ -225,7 +225,7 @@ impl<'a> Check<'_, 'a> {
         let (from, to) = (resolved(from)?, resolved(to)?);
         if from == to
             || from.has_flags(type_flags::ANY | type_flags::UNKNOWN | type_flags::NEVER)
-            || !contains_class(to, &mut FxHashSet::default())
+            || !contains_class(to, &mut FxHashSet::default(), 0)
             || active.contains(&(from, to))
         {
             return None;
@@ -468,8 +468,8 @@ fn resolved(r#type: Type<'_>) -> Option<Type<'_>> {
     }
 }
 
-fn contains_class<'a>(r#type: Type<'a>, seen: &mut FxHashSet<Type<'a>>) -> bool {
-    if r#type.has_flags(type_flags::PRIMITIVE) || !seen.insert(r#type) {
+fn contains_class<'a>(r#type: Type<'a>, seen: &mut FxHashSet<Type<'a>>, depth: usize) -> bool {
+    if depth > MOST_INSIDE || r#type.has_flags(type_flags::PRIMITIVE) || !seen.insert(r#type) {
         return false;
     }
     let Some(r#type) = resolved(r#type) else {
@@ -479,18 +479,18 @@ fn contains_class<'a>(r#type: Type<'a>, seen: &mut FxHashSet<Type<'a>>) -> bool 
         return r#type
             .types()
             .iter()
-            .any(|&part| contains_class(part, seen));
+            .any(|&part| contains_class(part, seen, depth));
     }
     r#type.has_flags(type_flags::OBJECT)
         && (itself_or_base(r#type, &|each| class_of(each).is_some()).is_some()
             || r#type
                 .arguments()
                 .iter()
-                .any(|&part| contains_class(part, seen))
+                .any(|&part| contains_class(part, seen, depth + 1))
             || r#type
                 .index_infos()
                 .iter()
-                .any(|info| contains_class(info.value, seen)))
+                .any(|info| contains_class(info.value, seen, depth + 1)))
 }
 
 /// Whether a value is made by a class, or by one that extends it.

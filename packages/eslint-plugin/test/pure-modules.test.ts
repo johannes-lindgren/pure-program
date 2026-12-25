@@ -194,6 +194,13 @@ test("does not stop at code that TypeScript cannot handle", async () => {
   expect(await lint(`import { f } from "strange"; export const g = () => f;`)).toHaveLength(1);
 });
 
+test("does not stop at types that contain themselves", async () => {
+  const add = "const add = (values: Data[], value: Data): void => { values.push(value); }; const start: Data[] = [];";
+  expect(await lint(`type Data = string | readonly Data[]; ${add} export const a = (value: Data) => { const list = [value]; list.push(...list); add(list, value); return list; };`)).toEqual([]);
+  // Each is another type than the one around it.
+  expect(await lint(`type Lists<T> = T | readonly Lists<T[]>[]; type Data = Lists<string>; ${add} export const a = (value: Data) => { const list = [value]; list.push(...list); add(list, value); return list; };`)).toEqual([]);
+});
+
 const js = async (code: string): Promise<string[]> => {
   write({ "node_modules/loads/package.json": `{ "name": "loads", "main": "index.js", "types": "index.d.ts" }`, "node_modules/loads/index.d.ts": `export declare const f: () => number;` });
   // Each has its own file, because TypeScript remembers what it read.

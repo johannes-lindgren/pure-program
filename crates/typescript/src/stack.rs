@@ -31,7 +31,8 @@ pub fn spawn_deep<'scope, Answer: Send + 'scope>(
     })
 }
 
-/// Panics if the stack is nearly full. Everything that asks TypeScript something comes here.
+/// Panics if the stack is nearly full. Everything that asks TypeScript something comes
+/// here, and so does all that looks into a type, since those can contain themselves.
 #[inline]
 pub(crate) fn check_depth() {
     assert!(here() > END.get(), "the code goes too deep");

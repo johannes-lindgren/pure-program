@@ -150,17 +150,11 @@ fn resolved(r#type: Type<'_>) -> Option<Type<'_>> {
 }
 
 /// Whether a type has type parameters of the class or interface around the function.
-fn depends_on_object<'a>(own: &Own<'a>, r#type: Type<'a>) -> bool {
+fn depends_on_object<'a>(own: &Own<'a>, r#type: Type<'a>, depth: usize) -> bool {
+    let is_inside = |&part: &Type<'a>| depth < DEPTH && depends_on_object(own, part, depth + 1);
     r#type.is_type_parameter() && own.position(r#type).is_none()
-        || r#type
-            .types()
-            .iter()
-            .any(|&part| depends_on_object(own, part))
-        || r#type.is_reference()
-            && r#type
-                .arguments()
-                .iter()
-                .any(|&part| depends_on_object(own, part))
+        || r#type.types().iter().any(is_inside)
+        || r#type.is_reference() && r#type.arguments().iter().any(is_inside)
 }
 
 /// Whether a type is made of the same class, interface or alias as the one that is not meant here.
@@ -430,7 +424,7 @@ impl<'a> Check<'_, 'a> {
         // In a `Repository<Entity>`, a default of `Entity` is another type for each object, so
         // this can be the default.
         if written.is_empty()
-            && default.is_some_and(|default| depends_on_object(&call.own, default))
+            && default.is_some_and(|default| depends_on_object(&call.own, default, 0))
         {
             return None;
         }
