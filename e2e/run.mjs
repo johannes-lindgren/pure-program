@@ -40,6 +40,9 @@ const pack = (folder) =>
       }),
   );
 
+/** Without the checker for other systems, which cannot be installed here. */
+const installable = (files) => Object.fromEntries(Object.entries(files).filter(([name]) => !name.includes("/checker-") || name.endsWith(`-${process.platform}-${process.arch}`)));
+
 /** How each package manager is told to use files instead of what is on npm, where these packages are not. */
 const setUp = {
   pnpm: (root, files) => {
@@ -51,7 +54,7 @@ const setUp = {
   npm: (root, files) => {
     const content = read(root, "package.json");
     // npm wants the same thing in both places.
-    write({ ...content, packageManager: "npm@10.9.9", devDependencies: { ...content.devDependencies, ...files }, overrides: files }, root, "package.json");
+    write({ ...content, packageManager: "npm@10.9.9", devDependencies: { ...content.devDependencies, ...installable(files) }, overrides: files }, root, "package.json");
     return { install: ["npm", ["install", "--no-audit", "--no-fund"]], exec: (name, ...args) => ["npx", ["--no-install", name, ...args]] };
   },
   yarn: (root, files, linker = "node-modules") => {

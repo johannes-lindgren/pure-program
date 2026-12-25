@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const ROOT = join(import.meta.dirname, "..");
@@ -16,8 +16,8 @@ export const publishedPackages = () => {
   );
   const sorted = new Set();
   const add = (entry) => {
-    const { dependencies, peerDependencies } = entry.manifest;
-    for (const name of Object.keys({ ...dependencies, ...peerDependencies })) {
+    const { dependencies, optionalDependencies, peerDependencies } = entry.manifest;
+    for (const name of Object.keys({ ...dependencies, ...optionalDependencies, ...peerDependencies })) {
       if (packages.has(name)) add(packages.get(name));
     }
     sorted.add(entry);
@@ -25,6 +25,9 @@ export const publishedPackages = () => {
   for (const entry of packages.values()) add(entry);
   return [...sorted];
 };
+
+/** Whether this is the checker for another system, which only the release workflow builds. */
+export const isWithoutProgram = ({ folder, manifest }) => manifest.os !== undefined && !manifest.files.every((name) => existsSync(join(folder, name)));
 
 /** The versions of a package on npm. None when the package does not exist. */
 export const publishedVersions = async (name) => {

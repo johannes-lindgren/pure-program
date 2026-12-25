@@ -602,9 +602,6 @@ importers:
       '@pure-program/analysis':
         specifier: workspace:*
         version: link:../analysis
-      '@pure-program/presets':
-        specifier: workspace:*
-        version: link:../presets
       '@pure-program/typescript':
         specifier: workspace:*
         version: link:../typescript
@@ -618,6 +615,32 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(yaml@2.9.1))
+    optionalDependencies:
+      '@pure-program/checker-darwin-arm64':
+        specifier: workspace:*
+        version: link:../checker-darwin-arm64
+      '@pure-program/checker-darwin-x64':
+        specifier: workspace:*
+        version: link:../checker-darwin-x64
+      '@pure-program/checker-linux-arm64':
+        specifier: workspace:*
+        version: link:../checker-linux-arm64
+      '@pure-program/checker-linux-x64':
+        specifier: workspace:*
+        version: link:../checker-linux-x64
+      '@pure-program/checker-win32-x64':
+        specifier: workspace:*
+        version: link:../checker-win32-x64
+
+  packages/checker-darwin-arm64: {}
+
+  packages/checker-darwin-x64: {}
+
+  packages/checker-linux-arm64: {}
+
+  packages/checker-linux-x64: {}
+
+  packages/checker-win32-x64: {}
 
   packages/core:
     devDependencies:

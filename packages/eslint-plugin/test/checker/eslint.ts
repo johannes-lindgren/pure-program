@@ -30,7 +30,7 @@ const optionsFor = (code: string, { selector, ...others }: { selector: string })
 };
 
 /** The rules that ESLint does not run in these tests. */
-const OFF = Object.fromEntries(["allowed-effects", "require-pure", "no-any", "no-assertion", "no-non-null", "no-ts-comment", "no-unsafe-any"].map((name) => [name, false]));
+const OFF = { "allowed-effects": false, "require-pure": false, correctness: false };
 
 export const check = (code: string, fileName: string, config: Config, cwd: string): { message: string; ruleId: string; line: number }[] => {
   const { project = "./tsconfig.json", tsconfigRootDir = cwd } = config.languageOptions?.parserOptions ?? {};

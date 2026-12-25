@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use typed_arena::Arena;
 
@@ -91,6 +91,7 @@ pub struct Program<'a> {
     pub(crate) signatures_at: Memory<Node<'a>, Signature<'a>>,
     pub(crate) declared_signatures: Memory<Node<'a>, Option<Signature<'a>>>,
     pub(crate) contextual_types: Memory<Node<'a>, Option<Type<'a>>>,
+    contextual_types_of_arguments: Memory<(Node<'a>, usize), Option<Type<'a>>>,
     pub(crate) shorthand_symbols: Memory<Node<'a>, Option<Symbol<'a>>>,
     pub(crate) types_of_symbols_at: Memory<(Symbol<'a>, Node<'a>), Type<'a>>,
     pub(crate) is_assignable: Memory<(Type<'a>, Type<'a>), bool>,
@@ -192,8 +193,13 @@ struct Batch<'j> {
 
 #[derive(Deserialize)]
 struct BatchResponse<'j> {
-    #[serde(borrow, default)]
+    /// Missing if TypeScript has a fault, and `null` if the answer is that there is nothing.
+    #[serde(borrow, default, deserialize_with = "also_null")]
     result: Option<&'j RawValue>,
+}
+
+fn also_null<'j, D: Deserializer<'j>>(value: D) -> Result<Option<&'j RawValue>, D::Error> {
+    Deserialize::deserialize(value).map(Some)
 }
 
 /// As JSON.
@@ -302,6 +308,7 @@ impl<'a> Program<'a> {
             signatures_at: Memory::default(),
             declared_signatures: Memory::default(),
             contextual_types: Memory::default(),
+            contextual_types_of_arguments: Memory::default(),
             shorthand_symbols: Memory::default(),
             types_of_symbols_at: Memory::default(),
             is_assignable: Memory::default(),
@@ -575,6 +582,14 @@ impl<'a> Program<'a> {
         self.constant("getNeverType")
     }
 
+    pub fn number_type(&'a self) -> Type<'a> {
+        self.constant("getNumberType")
+    }
+
+    pub fn string_type(&'a self) -> Type<'a> {
+        self.constant("getStringType")
+    }
+
     pub fn undefined_type(&'a self) -> Type<'a> {
         self.constant("getUndefinedType")
     }
@@ -632,6 +647,21 @@ impl<'a> Program<'a> {
     pub fn contextual_type(&'a self, node: Node<'a>) -> Option<Type<'a>> {
         self.contextual_types
             .get(node, || self.ask_type("getContextualType", &at(node)))
+    }
+
+    /// The type that is expected of an argument, from 0.
+    pub fn contextual_type_of_argument(
+        &'a self,
+        call: Node<'a>,
+        position: usize,
+    ) -> Option<Type<'a>> {
+        self.contextual_types_of_arguments
+            .get((call, position), || {
+                self.ask_type(
+                    "getContextualTypeForArgument",
+                    &format!(r#"{},"index":{position}"#, at(call)),
+                )
+            })
     }
 
     pub fn is_assignable(&'a self, from: Type<'a>, to: Type<'a>) -> bool {

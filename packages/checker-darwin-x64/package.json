@@ -1,0 +1,25 @@
+{
+  "name": "@pure-program/checker-darwin-x64",
+  "version": "0.0.0",
+  "description": "The checker of pure-program for darwin on x64",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/checker-darwin-x64"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "pure-program"
+  ],
+  "publishConfig": {
+    "executableFiles": [
+      "./pure-program"
+    ]
+  }
+}

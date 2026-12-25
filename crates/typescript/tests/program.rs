@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use pure_typescript::{
-    File, Node, Program, Session, Store, SyntaxKind, find_executable, symbol_flags, type_flags,
+    File, Node, Program, Session, Store, SyntaxKind, element_flags, find_executable, symbol_flags,
+    type_flags,
 };
 
 const FOLDER: &str = "/pure-program-test";
@@ -178,6 +179,73 @@ fn finds_comments() {
             nodes(file(program, "b.ts"), SyntaxKind::NumericLiteral).len(),
             1
         );
+    });
+}
+
+#[test]
+fn finds_the_types_of_a_file_at_once() {
+    let files = [("a.ts", "export const a = 1;\nexport const b = a + 1;")];
+    with_files(&files, |program| {
+        let file = file(program, "a.ts");
+        program.prepare_types(file);
+        assert_eq!(program.type_at(last_named(file, "a")).text(), "1");
+        assert_eq!(program.type_at(last_named(file, "b")).text(), "number");
+    });
+}
+
+#[test]
+fn finds_what_an_argument_has_to_be() {
+    let code = "declare function run(first: string, ...rest: number[]): void;\nrun('a', 1, 2);";
+    with_files(&[("a.ts", code)], |program| {
+        let file = file(program, "a.ts");
+        let call = nodes(file, SyntaxKind::CallExpression)[0];
+        let expected = [0, 1, 2].map(|position| {
+            program
+                .contextual_type_of_argument(call, position)
+                .expect("it is known")
+                .text()
+        });
+        assert_eq!(expected, ["string", "number", "number"]);
+        let arguments: Vec<Node> = call.arguments().iter().collect();
+        program.prepare_contextual_types(arguments.iter().copied());
+        assert_eq!(
+            program
+                .contextual_type(arguments[0])
+                .map(|each| each.text()),
+            Some("string")
+        );
+        assert!(program.contextual_type(call).is_none());
+    });
+}
+
+#[test]
+fn knows_the_parts_of_a_tuple() {
+    let code = "declare const a: [string, number?, ...boolean[]];\na;\ndeclare const b: 'b';\nb;";
+    with_files(&[("a.ts", code)], |program| {
+        let file = file(program, "a.ts");
+        let tuple = program.type_at(last_named(file, "a"));
+        assert_eq!(
+            tuple.element_flags(),
+            [
+                element_flags::REQUIRED,
+                element_flags::OPTIONAL,
+                element_flags::REST
+            ]
+        );
+        let text = program.type_at(last_named(file, "b"));
+        assert_eq!(text.base_of_literal(), program.string_type());
+    });
+}
+
+#[test]
+fn asks_what_a_value_seems_only_if_it_is_no_object() {
+    let code = "declare const a: { b: 1 };\na;\ndeclare const c: string;\nc;";
+    with_files(&[("a.ts", code)], |program| {
+        let file = file(program, "a.ts");
+        let object = program.type_at(last_named(file, "a"));
+        assert_eq!(object.apparent(), object);
+        let text = program.type_at(last_named(file, "c"));
+        assert_eq!(text.apparent().text(), "String");
     });
 }
 

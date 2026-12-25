@@ -18,14 +18,21 @@ writeFileSync(
   JSON.stringify({ compilerOptions: { strict: true, target: "ES2023", module: "ESNext", moduleResolution: "Bundler", jsx: "preserve", lib: ["ES2023"], types: [] }, include: ["*"] }),
 );
 writeFileSync(join(folder, "main.ts"), "");
+writeFileSync(join(folder, "view.tsx"), "");
 
-const OFF: Rules = { "allowed-effects": false, "require-pure": false, "no-any": false, "no-assertion": false, "no-non-null": false, "no-ts-comment": false, "no-unsafe-any": false };
+const OFF: Rules = { "allowed-effects": false, "require-pure": false, correctness: false };
 
 /** What the checker finds in some code, with only these rules. */
-export const problemsIn = (code: string, rules: Rules): Problem[] => {
-  const file = join(folder, "main.ts");
+export const problemsIn = (code: string, rules: Rules, name = "main.ts"): Problem[] => {
+  const file = join(folder, name);
   const config = { settings: {}, check: [{ rules: { ...OFF, ...rules } }], folder };
   const { code: exit, output } = runChecker(["--json"], { folder, config, texts: { [file]: code }, files: [file] }, "pipe");
   if (exit === 2) throw new Error(output);
   return JSON.parse(output) as Problem[];
 };
+
+/** The code that one error of the rule `correctness` is about, in the order of the file. */
+export const placesIn = (error: string, code: string, name?: string): string[] =>
+  problemsIn(code, { correctness: true }, name)
+    .filter(({ rule }) => rule === error)
+    .map(({ start, end }) => code.slice(start, end));

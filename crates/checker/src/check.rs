@@ -2,9 +2,10 @@
 
 use std::rc::Rc;
 
+use pure_correctness::Correctness;
 use pure_typescript::File;
 
-use crate::config::rule_names;
+use crate::config::error_names;
 use crate::ignores::{may_ignore, without_ignored};
 use crate::purity::Purity;
 use crate::rule::{FileContext, Problem, Rule};
@@ -12,9 +13,10 @@ use crate::rule::{FileContext, Problem, Rule};
 pub fn check_file<'a>(
     file: &'a File,
     purity: &Purity<'a>,
+    correctness: &Correctness<'a>,
     rules: &[Rc<dyn Rule>],
 ) -> Result<Vec<Problem>, String> {
-    let context = FileContext::new(file, purity);
+    let context = FileContext::new(file, purity, correctness);
     for rule in rules {
         rule.check_file(&context)?;
     }
@@ -27,8 +29,8 @@ pub fn check_file<'a>(
     }
     let mut problems = context.into_problems();
     if may_ignore(file) {
-        let known: Vec<_> = rule_names().collect();
-        let active: Vec<_> = rules.iter().map(|rule| rule.name()).collect();
+        let known: Vec<_> = error_names().collect();
+        let active: Vec<_> = rules.iter().flat_map(|rule| rule.errors()).collect();
         problems = without_ignored(file, problems, &known, &active);
     }
     problems.sort_by_key(|problem| (problem.start, problem.end));

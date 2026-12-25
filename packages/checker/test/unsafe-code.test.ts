@@ -9,7 +9,7 @@ const before = `interface User { name: string; age?: number } declare const user
 const describeRule = (rule: string, cases: Case[]): void =>
   describe(rule, () => {
     test.each(cases)("%s", (_, code, ...places) => {
-      expect(placesIn(`${before.replace("declare const data: any;", rule === "no-any" ? "" : "declare const data: any;")}${code}`, { [rule]: true })).toEqual(places);
+      expect(placesIn(rule, `${before.replace("declare const data: any;", rule === "no-any" ? "" : "declare const data: any;")}${code}`)).toEqual(places);
     });
   });
 
@@ -89,9 +89,8 @@ describeRule("no-unsafe-any", [
 ]);
 
 test("the messages", () => {
-  const all = { "no-any": true, "no-assertion": true, "no-non-null": true, "no-ts-comment": true, "no-unsafe-any": true } as const;
   const code = `${before.replace(/declare const data: any; $/, "")}// @ts-ignore\nexport const a = {} as User, b: any = text!, c = JSON.parse("").d;\nexport const e: User = JSON.parse("");`;
-  expect(problemsIn(code, all).map(({ rule, message }) => `${rule}: ${message}`)).toMatchInlineSnapshot(`
+  expect(problemsIn(code, { correctness: true }).map(({ rule, message }) => `${rule}: ${message}`)).toMatchInlineSnapshot(`
     [
       "no-ts-comment: \`@ts-ignore\` hides type errors. Fix the error instead.",
       "no-assertion: Nothing checks that this has the type \`User\`. Check it in code, or give the value the right type where it is made.",
@@ -105,5 +104,5 @@ test("the messages", () => {
 
 test("JSX", () => {
   const code = `declare global { namespace JSX { interface IntrinsicElements { p: { title: string } } interface Element {} } } declare const data: any; export const a = <p title={data} />; export const b = <p {...data} />;`;
-  expect(placesIn(code, { "no-unsafe-any": true }, "view.tsx")).toEqual(["data", "data"]);
+  expect(placesIn("no-unsafe-any", code, "view.tsx")).toEqual(["data", "data"]);
 });

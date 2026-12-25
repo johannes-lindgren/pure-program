@@ -443,11 +443,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
-| `no-any` | Yes | `any` in a type |
-| `no-unsafe-any` | Yes | Using a value that has the type `any`, such as what `JSON.parse` returns, without checking what it is |
-| `no-assertion` | Yes | `value as User`. Allowed are `as const`, and types that TypeScript would accept without it |
-| `no-non-null` | Yes | `value!`, also in `let name!: string` |
-| `no-ts-comment` | Yes | `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` |
+| `correctness` | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
@@ -459,7 +455,7 @@ export default defineConfig({
   check: [
     { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
     { files: "src/main.tsx", rules: { "pure-modules": false } },
-    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-non-null": false } },
+    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { correctness: false } },
   ],
 });
 ```
@@ -470,7 +466,7 @@ export default defineConfig({
 "allowed-effects": [{ functions: /Reducer$/, allow: [], message: "Reducers must be pure." }],
 ```
 
-To accept one place, name the rule in a comment, on the same line or the one before it. If the rule finds nothing there any more, that is an error too, so these comments do not outlive their reason:
+To accept one place, name the error in a comment, on the same line or the one before it. If there is no such error any more, that is an error too, so these comments do not outlive their reason:
 
 ```ts
 // pure-program-ignore no-assertion: the server has checked this
@@ -484,6 +480,32 @@ const user = data as User;
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type.
+
+### Correctness
+
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. You turn them on or off together, with `correctness`. Each kind of mistake is an error with a name of its own, which a comment can accept in one place.
+
+| About | Errors |
+| --- | --- |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
+| Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
+| Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
+| Code that does nothing | `no-confusing-void-expression`, `no-unnecessary-condition`, `no-unused-expressions`, `no-useless-default-assignment` |
+| Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
+| Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
+| Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
+
+Except for those that turn off type checking and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+
+- `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
+- `no-empty-object-type` accepts an empty interface that extends another.
+- `no-unnecessary-condition` accepts `while (true)`.
+- `no-unused-expressions` accepts `isOpen && close()`.
+- `only-throw-error` accepts to throw what a `catch` got, and `restrict-template-expressions` accepts numbers.
+- `return-await` is only about places where it changes which errors are handled.
+
+Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`. The setting `strictNullChecks` of TypeScript has to be on, which it is with `strict`. Without it, one error says so, because `no-unnecessary-condition` and `no-useless-default-assignment` cannot work.
 
 ## What counts as pure
 
@@ -655,6 +677,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | Path | What it is |
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
+| `crates/correctness` | The rule `correctness`, in Rust, on the types of TypeScript 7.1 |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |

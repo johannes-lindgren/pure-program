@@ -209,6 +209,7 @@ dependencies = [
  "indexmap",
  "pure-analysis",
  "pure-core",
+ "pure-correctness",
  "pure-typescript",
  "regex",
  "regress",
@@ -221,6 +222,16 @@ name = "pure-core"
 version = "0.0.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "pure-correctness"
+version = "0.0.0"
+dependencies = [
+ "pure-typescript",
+ "regex",
+ "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]

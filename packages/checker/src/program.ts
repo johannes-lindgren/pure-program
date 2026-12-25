@@ -1,23 +1,13 @@
-/** Finds the checker, which is a program of its own. */
-import { existsSync } from "node:fs";
+/** Finds the checker. There is a package for each system, of which only the right one gets installed. */
 import { createRequire } from "node:module";
-import { join } from "node:path";
 
 const name = process.platform === "win32" ? "pure-program.exe" : "pure-program";
 const system = `${process.platform}-${process.arch}`;
 
-/** There is a package for each system, of which only the right one gets installed. In this repository, Cargo makes it. */
-const installed = (): string | undefined => {
+export const findProgram = (): string => {
   try {
     return createRequire(import.meta.url).resolve(`@pure-program/checker-${system}/${name}`);
   } catch {
-    return undefined;
+    throw new Error(`The package @pure-program/checker-${system} is missing. It exists for Linux with glibc, macOS and Windows. If yours is one of those, install again with optional dependencies.`);
   }
-};
-
-export const findProgram = (): string => {
-  const built = join(import.meta.dirname, "../../../target/release", name);
-  const found = installed() ?? (existsSync(built) ? built : undefined);
-  if (found === undefined) throw new Error(`There is no checker for ${system}. In the repository of pure-program, \`pnpm build\` makes it.`);
-  return found;
 };

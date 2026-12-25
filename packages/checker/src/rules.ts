@@ -24,16 +24,8 @@ export interface Rules {
   "pure-modules"?: boolean;
   /** Functions with a tag such as `@pure` must be what that says. */
   "require-pure"?: boolean;
-  /** No `any` in types. */
-  "no-any"?: boolean;
-  /** No `value as Type`, unless TypeScript would accept the value without it. */
-  "no-assertion"?: boolean;
-  /** No `value!`. */
-  "no-non-null"?: boolean;
-  /** No `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`. */
-  "no-ts-comment"?: boolean;
-  /** No use of a value that has the type `any`, such as what `JSON.parse` returns. */
-  "no-unsafe-any"?: boolean;
+  /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. Each kind is an error with a name of its own. */
+  correctness?: boolean;
 }
 
 export interface CheckEntry {
