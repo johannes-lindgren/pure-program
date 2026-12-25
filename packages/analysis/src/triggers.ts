@@ -4,7 +4,8 @@
  * nothing as long as no code turns an object into text.
  */
 import ts from "@pure-program/typescript";
-import { objectsAt, type Builtin } from "./builtins.js";
+import { objectsAt } from "./builtins.js";
+import type { Builtin } from "./catalog.js";
 import type { Context } from "./context.js";
 import { isOutdated } from "./checker.js";
 import { directCallee } from "./callees.js";

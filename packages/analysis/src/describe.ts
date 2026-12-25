@@ -1,6 +1,6 @@
 import { relative } from "node:path";
 import { isKnown, isNamed, type Effect, type KnownEffect } from "@pure-program/core";
-import { DEFAULT_NAMES } from "./builtins.js";
+import { DEFAULT_NAMES } from "./catalog.js";
 import type { Explanation } from "./typescript-host.js";
 
 const ACTIONS: Record<KnownEffect, (code: string) => string> = {

@@ -1,6 +1,6 @@
 /** The list of a tag such as `@effects network, throws, mutates(items)`: the most that a function may do. */
-import { EFFECTS } from "@pure-program/core";
-import type { Place } from "./builtins.js";
+import { EFFECTS } from "@pure-program/core/effects";
+import type { Place } from "./catalog.js";
 import { distance } from "./spelling.js";
 
 /** What goes before a list is resolved: a place can still be the name of a parameter. */

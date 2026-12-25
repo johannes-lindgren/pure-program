@@ -1,0 +1,91 @@
+/** What is known about standard JavaScript and browsers, by name. This is apart from the analysis, because the settings need it too. */
+import catalog from "@pure-program/builtins/catalog.json" with { type: "json" };
+import platform from "@pure-program/builtins/platform.json" with { type: "json" };
+import type { Effect } from "@pure-program/core/effects";
+import type { FunctionEffects } from "./effects.js";
+
+/** The position of an argument, or the object that a method is called on. */
+export type Place = number | "this";
+
+/** An entry of the catalog. Its README explains the fields. */
+export interface Builtin {
+  name: string;
+  /** This is from an effect file, which has more fields but does not have all of these. */
+  described?: FunctionEffects;
+  effects: readonly Effect[];
+  /** What it is called in JavaScript, such as `Date.now`. */
+  js?: string;
+  /** For something from the platform, the name that it has in `globals` of the settings. */
+  global?: string;
+  /** What it reads or changes outside of the program, such as `clock`. */
+  touches?: readonly string[];
+  mutates?: readonly Place[];
+  stores?: readonly Place[];
+  /** For an entry that a person wrote, or of an effect file: what is kept after the call. */
+  escapes?: readonly Place[];
+  shares?: readonly Place[];
+  returns?: Place | "new" | "inside" | "callback" | "primitive";
+  calls?: readonly Place[];
+  later?: readonly Place[];
+  implicit?: Partial<Record<"convert" | "getters" | "iterate" | "then" | "toJSON" | "traps", readonly Place[]>>;
+  /** For an entry that tells an error that is thrown from a promise that is rejected: which of those it can be. */
+  errors?: { throws: boolean; rejects: boolean };
+  /** Position of the parameter that takes all further arguments. */
+  rest?: number;
+  /** When it throws, for arguments of the right type. */
+  throws?: string;
+  /** What rules that out. */
+  throwsUnless?: string;
+  unless?: readonly ({ when: string } & Partial<Omit<Builtin, "name" | "unless">>)[];
+}
+
+/** The names of effects of built-ins. The rest of what those do to the outside is a `sideEffect`. */
+export const DEFAULT_NAMES = {
+  dom: "dom",
+  log: "log",
+  network: "network",
+  random: "random",
+  storage: "storage",
+  time: "time",
+  timer: "timer",
+} as const;
+
+/** By what the catalog says that a function touches. */
+const TOUCHED: Readonly<Record<string, string>> = { clock: DEFAULT_NAMES.time, random: DEFAULT_NAMES.random };
+
+/** Gives the side effect a name, if that says all of it. */
+const named = (entry: Omit<Builtin, "name">): Omit<Builtin, "name"> => {
+  const names = entry.touches?.map((touched) => TOUCHED[touched]) ?? [];
+  if (names.length === 0 || names.includes(undefined)) return entry;
+  return { ...entry, effects: entry.effects.flatMap((effect) => (effect === "sideEffect" ? (names as string[]) : [effect])) };
+};
+
+export const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>).map(([name, entry]) => [name, named(entry)]));
+
+/** What browsers and Node.js add to JavaScript. Both declare some of these. */
+const LISTED = platform as unknown as Record<string, Omit<Builtin, "name">>;
+
+/** They can turn what they get into text, and read its properties. */
+const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };
+
+export const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) => [name, { ...READS_ARGUMENTS, ...entry }]));
+
+/** `Window` and every kind of element have these. */
+export const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
+
+/** What `globals` calls something of the platform: `console.log`, and `addEventListener` for every object that has it. */
+export const globalNameOf = (name: string): string => IMPURE.exec(name)?.[2] ?? name.replace(/^(?:Console|Performance)\./, (type) => type.toLowerCase());
+
+/** All that an entry in `globals` can be about. More than one can have the same name, such as `Function.prototype.call`. */
+const byGlobalName = new Map<string, Omit<Builtin, "name">[]>();
+for (const [name, entry] of [...[...standard.values()].map((entry) => [entry.js, entry] as const), ...Object.entries(PLATFORM).map(([name, entry]) => [globalNameOf(name), entry] as const)]) {
+  if (name !== undefined) byGlobalName.set(name, [...(byGlobalName.get(name) ?? []), entry]);
+}
+
+/** Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that. */
+export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>
+  throws !== undefined && !/^(the types are right|nothing is (frozen|detached))$/.test(throwsUnless);
+
+/** What is wrong with the name of an entry. */
+export const mistakeInGlobal = (name: string): string | undefined =>
+  byGlobalName.has(name) || /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;

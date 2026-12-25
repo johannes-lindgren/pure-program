@@ -11,6 +11,8 @@
   "type": "module",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./config": { "types": "./dist/config.d.ts", "default": "./dist/config.js" },
+    "./settings": { "types": "./dist/trust.d.ts", "default": "./dist/trust.js" },
     "./effects": { "types": "./dist/effects.d.ts", "default": "./dist/effects.js" }
   },
   "files": ["dist"],

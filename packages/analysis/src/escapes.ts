@@ -9,7 +9,8 @@
  */
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
-import { builtinIn, builtinOf, isAt, objectsAt, type Builtin, type Place } from "./builtins.js";
+import { builtinIn, builtinOf, isAt, objectsAt } from "./builtins.js";
+import type { Builtin, Place } from "./catalog.js";
 import { calleeOf, evaluate, isRunInPlace, listChangedBy, mayBeFunction, passedAt } from "./callees.js";
 import type { Context } from "./context.js";
 import { keepsOutside } from "./effects.js";
