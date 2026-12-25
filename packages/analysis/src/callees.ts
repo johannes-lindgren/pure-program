@@ -1879,7 +1879,7 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
   const addTaken = (node: ts.Node): void => {
     bases.push(...basesIn(checker, node));
     if (ts.isCallExpression(node) && node.arguments[0] && /^(Object\.(entries|getOwnPropertyDescriptors?|values)|Reflect\.(get|getOwnPropertyDescriptor))$/.test(node.expression.getText())) lists.push(node.arguments[0]);
-    if (ts.isHeritageClause(node) && node.token === ts.SyntaxKind.ExtendsKeyword) parents.push(...node.types.map(({ expression }) => expression));
+    if (ts.isHeritageClause(node) && node.token === ts.SyntaxKind.ExtendsKeyword && ts.isClassLike(node.parent)) parents.push(...node.types.map(({ expression }) => expression));
     if (ts.isObjectLiteralExpression(node) && node.properties.some(ts.isSpreadAssignment)) spreads.push(node);
     if ((ts.isClassElement(node) || ts.isObjectLiteralElementLike(node)) && node.name) {
       const name = ts.isComputedPropertyName(node.name) ? constantName(checker, node.name.expression) : node.name.text;

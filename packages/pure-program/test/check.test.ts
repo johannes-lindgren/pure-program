@@ -150,3 +150,14 @@ test.runIf(isChecker)("finds .vue files next to the project, and leaves out thos
   );
   expect(lines).toEqual(["app/a.ts:2:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]", "", "1 problem in 1 file"]);
 }, 60_000);
+
+// TypeScript 7.1.2 itself crashes on such a file.
+test.runIf(isChecker)("reads files that start with a long number", async () => {
+  const code = "/** @pure */ export const f = () => Date.now();\n";
+  expect((await run({ "src/a.ts": `let a = 1e20;\n${code}`, "src/b.ts": `let b = 0x${"f".repeat(99)}n;\n${code}` })).lines).toEqual([
+    "src/a.ts:2:31 This function must be `@pure`, but it calls `Date.now` (src/a.ts:2). [require-pure]",
+    "src/b.ts:2:31 This function must be `@pure`, but it calls `Date.now` (src/b.ts:2). [require-pure]",
+    "",
+    "2 problems in 2 files",
+  ]);
+}, 60_000);
