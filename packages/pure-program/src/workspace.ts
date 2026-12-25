@@ -1,7 +1,7 @@
 /** Reads and changes the files that say which packages a repository has. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isSeq, parseDocument } from "yaml";
 
 export type Print = (line: string) => void;

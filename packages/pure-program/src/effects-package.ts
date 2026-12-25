@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { isMade, loadConfig, parseLibraryEffects, writeLines, type MadeEffects } from "@pure-program/analysis";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, setImports, VERSION, type Print } from "./workspace.js";
 
 const MARK = "// Made by `pure-program generate`";

@@ -1,8 +1,10 @@
 import { dirname } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { codeFilesOf } from "./program-files.js";
 import { checkerOf } from "./checker.js";
 import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 import { withoutDeadCode } from "./production.js";
+import { ownFilesOf } from "./program-files.js";
 import { addTo } from "./syntax.js";
 
 /** A program that reads the JavaScript of a package instead of its declarations. */
@@ -99,6 +101,8 @@ const emptyFile = (name: string): ts.SourceFile => ts.createSourceFile(name, "mo
 const asModule = (file: ts.SourceFile): ts.SourceFile =>
   ts.isExternalModule(file) ? file : ts.createSourceFile(file.fileName, `${file.text}\nexport {};`, { languageVersion: file.languageVersion, impliedNodeFormat: file.impliedNodeFormat }, true);
 
+const knowsModules = Number.parseInt(ts.versionMajorMinor) >= 7;
+
 const isScript = (file: ts.SourceFile): boolean =>
   !file.isDeclarationFile && installedAt(file.fileName) !== undefined && !file.fileName.endsWith(".json") && !ts.isExternalModule(file) && (file as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator === undefined;
 
@@ -113,7 +117,7 @@ interface Navigator { readonly userAgentData?: NavigatorUAData }
 const filesIn = (program: ts.Program, own: readonly string[], pathTo: (folder: string | undefined) => readonly string[]): Map<string, string[]> => {
   const standard = dirname(ts.getDefaultLibFilePath({})).replaceAll("\\", "/");
   const found = new Map<string, string[]>();
-  for (const { fileName } of program.getSourceFiles()) {
+  for (const { fileName } of ownFilesOf(program)) {
     if (own.includes(fileName) || isEmptyModule(fileName) || (fileName.endsWith(".d.ts") && dirname(fileName) === standard)) continue;
     addTo(found, pathTo(installedAt(fileName)).join(" > ") || ".", fileName);
   }
@@ -161,10 +165,21 @@ export const loadLibrary = (fileNames: readonly string[], { options, target, max
       return found;
     });
 
+  // Version 7 knows which files are CommonJS modules as soon as it has read them.
+  if (knowsModules) {
+    const readKnown = host.getSourceFile;
+    const modules = new Map<string, ts.SourceFile>();
+    host.getSourceFile = (name, ...rest) => {
+      const file = readKnown(name, ...rest);
+      if (!file || !isScript(file)) return file;
+      if (!modules.has(name)) modules.set(name, asModule(file));
+      return modules.get(name);
+    };
+  }
   let program = ts.createProgram([entryName, browserName], options, host);
-  // Which files are CommonJS modules is known after this.
+  // Version 6 knows it after this.
   program.getTypeChecker();
-  const scripts = new Map(program.getSourceFiles().filter(isScript).map((file) => [file.fileName, asModule(file)]));
+  const scripts = new Map(codeFilesOf(program).filter(isScript).map((file) => [file.fileName, asModule(file)]));
   if (scripts.size > 0) {
     const readKnown = host.getSourceFile;
     host.getSourceFile = (name, ...rest) => {

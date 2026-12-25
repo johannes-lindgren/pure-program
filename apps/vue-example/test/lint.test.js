@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { ESLint } from "eslint";
+
+/** What the command prints. It ends with an exit code of 1, because there are mistakes. */
+const check = () =>
+  new Promise((resolve) => {
+    execFile("pnpm", ["exec", "pure-program", "check", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+  });
 
 const lint = async (overrideConfig = {}) => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles("src");
@@ -52,4 +59,16 @@ run(log);
   assert.deepEqual(messages.map(({ line, message }) => [line, message]), [
     [5, "This function must be `@pure`, but it calls `console.log` (src/Cart.vue:5)."],
   ]);
+});
+
+test("`pure-program check` finds the same in modules, and knows the types in .vue files", async () => {
+  assert.deepEqual(
+    (await check()).map(({ fileName, message }) => `${basename(fileName)}: ${message}`),
+    [
+      `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
+      `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3).`,
+      `Banner.vue: ${importing} imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
+      `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
+    ],
+  );
 });

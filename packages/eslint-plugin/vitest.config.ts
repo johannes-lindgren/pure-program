@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { projects } from "./test/checker/vitest.js";
 
 export default defineConfig({
   test: {
@@ -6,5 +7,6 @@ export default defineConfig({
     testTimeout: 30_000,
     // On CI, typescript-eslint reads each file only once, but the tests write new files as they go.
     env: { TSESTREE_SINGLE_RUN: "false" },
+    projects,
   },
 });

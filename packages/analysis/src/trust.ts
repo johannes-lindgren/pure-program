@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { changesOf, readConfigFile, rootOf } from "./config.js";
 import { readDpts } from "./dpts.js";

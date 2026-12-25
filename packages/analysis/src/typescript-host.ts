@@ -4,7 +4,7 @@
  */
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import type { Missing, Problem } from "./effect-files.js";
 import { covers, effectsAllowedBy, type EffectList, type Requirement, type Tag } from "./effect-list.js";
 import { hasEscapedBefore, keptBy } from "./escapes.js";

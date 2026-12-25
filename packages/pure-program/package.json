@@ -1,7 +1,7 @@
 {
   "name": "pure-program",
   "version": "0.0.0",
-  "description": "Generates effect files, which say what the functions of a package do besides returning a value",
+  "description": "Finds effects, type errors and unsafe code in a TypeScript project, and generates effect files for libraries",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,11 +15,10 @@
   "scripts": { "build": "tsc", "test": "vitest run" },
   "dependencies": {
     "@pure-program/analysis": "workspace:*",
+    "@pure-program/checker": "workspace:*",
     "@pure-program/presets": "workspace:*",
+    "@pure-program/typescript": "workspace:*",
     "yaml": "^2.8.0"
-  },
-  "peerDependencies": {
-    "typescript": ">=5.9.0 <6.1.0"
   },
   "devDependencies": {
     "@pure-program/eslint-plugin": "workspace:*",

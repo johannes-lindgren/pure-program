@@ -83,6 +83,10 @@ describe("the rule", () => {
   test("a mistake in the config is an error", async () => {
     await expect(lint(`export {};`, every("react:hok"))).rejects.toThrow(`allows the effect "react:hok", but nothing in the settings has it`);
     await expect(lint(`export {};`, every("logs"))).rejects.toThrow(`allows the effect "logs"`);
+  });
+
+  // The checker without ESLint has no selectors.
+  test.skipIf(process.env["CHECKER"])("a selector that picks something else than a function is an error", async () => {
     // This would check nothing.
     expect(await lint(`const count = 1;`, allowed({ selector: "VariableDeclarator", allow: [] }))).toEqual([expect.stringContaining("it is not a function. Change the selector")]);
   });

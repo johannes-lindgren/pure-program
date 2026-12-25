@@ -7,7 +7,9 @@
  * can run both.
  */
 import type { Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { codeFilesOf } from "./program-files.js";
+import { isOfFile } from "./scopes.js";
 import { isOutdated, startsEmpty } from "./checker.js";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
@@ -534,7 +536,7 @@ export const extendedBy = (declaration: ts.ClassLikeDeclaration | undefined): ts
 
 /** What runs to create an object with a class that is not defined in place, such as one that another class extends. */
 export const constructorOf = (context: Context, expression: ts.Expression): Value =>
-  writtenValue(context, expression) ?? declaredValue(context, expression, declarationOf(context.checker.getSignaturesOfType(context.checker.getTypeAtLocation(expression), ts.SignatureKind.Construct)[0]));
+  writtenValue(context, expression) ?? declaredValues(context, expression, declarationsOf(context.checker, context.checker.getTypeAtLocation(expression), ts.SignatureKind.Construct));
 
 /** What has this name in the object that a function returns, or in what its promise resolves to. */
 const insideReturned = (context: Context, target: Target, argument: ts.Expression, name: string): Passable => {
@@ -1273,9 +1275,9 @@ export const valueInCode = (context: Context, node: ts.Expression, env?: Environ
   }
 
   // Methods, such as those of the standard library.
-  const declared = declarationOf(checker.getSignaturesOfType(type, ts.SignatureKind.Call)[0]);
-  if (declared && ts.isPropertyAccessExpression(node)) {
-    const value = declaredValue(context, node, declared);
+  const declared = declarationsOf(checker, type, ts.SignatureKind.Call);
+  if (declared.some((each) => each) && ts.isPropertyAccessExpression(node)) {
+    const value = declaredValues(context, node, declared);
     return value.targets.some(({ kind }) => kind === "unresolved") ? (methodMadeBy(context, node.expression, node.name.text) ?? value) : value;
   }
 
@@ -1290,7 +1292,7 @@ export const valueInCode = (context: Context, node: ts.Expression, env?: Environ
   const standard = isPropertyOrElement(node) && type.flags & ts.TypeFlags.Any ? checker.getSignaturesOfType(typeOf(context, node), ts.SignatureKind.Call)[0]?.declaration : undefined;
   if (standard && isStandardLibrary(context.program, standard)) return standardValue(context, node, standard as ts.SignatureDeclaration);
   // Covers functions without source, such as the standard library.
-  return declaredValue(context, node, declared);
+  return declaredValues(context, node, declared);
 };
 
 /**
@@ -1380,6 +1382,11 @@ const mayBeBound = (context: Context, expression: ts.Expression, declared: ts.Si
   const node = unwrap(expression);
   const symbol = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? symbolOf(context.checker, node) : undefined;
   return !symbol?.declarations?.includes(declared);
+};
+
+const declaredValues = (context: Context, expression: ts.Expression, all: readonly (ts.SignatureDeclaration | undefined)[]): Value => {
+  const values = all.map((declared) => declaredValue(context, expression, declared));
+  return values.length === 1 ? values[0]! : values.includes(UNRESOLVED) ? UNRESOLVED : merge(...values);
 };
 
 const declaredValue = (context: Context, expression: ts.Expression, declared: ts.SignatureDeclaration | undefined): Value => {
@@ -1783,7 +1790,7 @@ const typesIn = (program: ts.Program, checker: ts.TypeChecker): TypesOfProgram =
     }
     ts.forEachChild(node, visit);
   };
-  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  for (const file of codeFilesOf(program)) visit(file);
   const found = { rests: [...rests], created: [...created], bound, bindsAny };
   typesOfPrograms.set(program, found);
   return found;
@@ -2004,7 +2011,7 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
       return void copies.push({ target: undefined });
     }
   };
-  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  for (const file of codeFilesOf(program)) visit(file);
   for (const next of waiting) next();
   const onPrototypes = new Map<ts.Node, ts.Expression[]>();
   for (const { target, value } of [...[...byName.values()].flat(), ...unnamed]) {
@@ -2321,8 +2328,7 @@ const usesOfModules = ({ program, checker }: Context): Exports => {
     const { parent } = outer;
     return (ts.isPropertyAccessExpression(parent) && parent.expression === outer && !isAssignedTo(parent) && !ts.isDeleteExpression(parent.parent)) || ts.isTypeNode(parent) || ts.isQualifiedName(parent) || ts.isTypeOfExpression(parent);
   };
-  for (const file of program.getSourceFiles()) {
-    if (file.isDeclarationFile) continue;
+  for (const file of codeFilesOf(program)) {
     const names = identifiersOf(file);
     const isNameOnlyRead = (name: ts.Identifier): boolean => (names.get(name.text) ?? []).every((other) => other === name || isOnlyRead(other) || isNameOfProperty(other));
     const visitImport = (specifier: ts.Expression, isSafe: boolean): void => {
@@ -2486,7 +2492,7 @@ const isInEscapedModule = ({ program, checker }: Context, declaration: ts.Declar
       if (ts.isCallExpression(node) && node.arguments[0] && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) addExports(node.arguments[0]);
       ts.forEachChild(node, visit);
     };
-    for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+    for (const file of codeFilesOf(program)) visit(file);
     escapedModules.set(program, (found = exported));
   }
   return found.has(declaration);
@@ -2744,7 +2750,7 @@ const hasUnclearOverride = (context: Context, { name, parent }: ts.SignatureDecl
 export const ownFiles = (program: ts.Program): readonly ts.SourceFile[] => {
   let found = ownFilesOf.get(program);
   if (!found) {
-    const files = program.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    const files = codeFilesOf(program);
     const own = files.filter((file) => installedAt(file.fileName) === undefined);
     found = own.length > 0 ? own : files;
     ownFilesOf.set(program, found);
@@ -4018,7 +4024,8 @@ const isMarkedModule = (file: ts.SourceFile): boolean =>
   file.statements.some((statement) => /^(Object\.defineProperty\(exports, ["']__esModule["'], \{ value: (true|!0) \}\)|exports\.__esModule = (true|!0));?$/.test(statement.getText()));
 
 /** Whether a function gives back what it gets if that is such a module: `if (mod && mod.__esModule) return mod`. */
-const returnsMarkedModule = ({ parameters: [parameter], ...declaration }: ts.SignatureDeclaration): boolean => {
+const returnsMarkedModule = (declaration: ts.SignatureDeclaration): boolean => {
+  const [parameter] = declaration.parameters;
   const body = "body" in declaration ? (declaration.body as ts.Node | undefined) : undefined;
   const [first] = body && ts.isBlock(body) ? body.statements : [];
   if (!first || !parameter || !ts.isIdentifier(parameter.name)) return false;
@@ -4600,8 +4607,7 @@ const isReplaceCallback = ({ program, checker }: Context, callback: ts.Signature
   while (ts.isParenthesizedExpression(argument.parent)) argument = argument.parent;
   const call = argument.parent;
   if (!ts.isCallExpression(call) || call.arguments[1] !== argument) return false;
-  const declared = declarationOf(checker.getResolvedSignature(call));
-  return declared !== undefined && isStandardLibrary(program, declared) && /^String\.replace(All)?$/.test(nameOf(checker, declared));
+  return declarationsCalled(checker, call).every((declared) => declared !== undefined && isStandardLibrary(program, declared) && /^String\.replace(All)?$/.test(nameOf(checker, declared)));
 };
 
 const isDataType = (checker: ts.TypeChecker, type: ts.Type): boolean => {
@@ -4929,8 +4935,7 @@ const isGivenByLibrary = ({ program, checker }: Context, parameter: ts.Parameter
   if (!isFunctionLiteral(callback) || !isRunInPlace(callback)) return false;
   const call = ts.findAncestor(callback.parent, (node) => ts.isCallExpression(node) || ts.isNewExpression(node));
   if (!call || !ts.isCallExpression(call) || unwrap(call.expression) === callback) return false;
-  const declared = declarationOf(checker.getResolvedSignature(call));
-  return declared !== undefined && isStandardLibrary(program, declared);
+  return declarationsCalled(checker, call).every((declared) => declared !== undefined && isStandardLibrary(program, declared));
 };
 
 /** For `item` in `list.map((item) => ...)`, this is `list`. */
@@ -4941,18 +4946,11 @@ export const listOfCallback = ({ program, checker }: Context, parameter: ts.Para
   while (ts.isParenthesizedExpression(argument.parent)) argument = argument.parent;
   const call = argument.parent;
   if (!ts.isCallExpression(call) || call.arguments[0] !== argument || !ts.isPropertyAccessExpression(call.expression)) return undefined;
-  const declared = declarationOf(checker.getResolvedSignature(call));
-  if (!declared || !isStandardLibrary(program, declared)) return undefined;
   // `reduce` passes the result so far first.
   const index = callback.parameters.indexOf(parameter);
-  const name = nameOf(checker, declared);
-  const isElement =
-    index === 0
-      ? /^(Readonly)?Array\.(every|filter|find|findIndex|findLast|findLastIndex|flatMap|forEach|map|some)$/.test(name)
-      : index === 1 && /^(Readonly)?Array\.reduce(Right)?$/.test(name);
-  return isElement
-    ? call.expression.expression
-    : undefined;
+  const names = index === 0 ? /^(Readonly)?Array\.(every|filter|find|findIndex|findLast|findLastIndex|flatMap|forEach|map|some)$/ : index === 1 ? /^(Readonly)?Array\.reduce(Right)?$/ : undefined;
+  const isElement = names && declarationsCalled(checker, call).every((declared) => declared !== undefined && isStandardLibrary(program, declared) && names.test(nameOf(checker, declared)));
+  return isElement ? call.expression.expression : undefined;
 };
 
 /**
@@ -5150,7 +5148,7 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
       // `Date()` is another function than `new Date()`, so this is only for functions that can be read.
       if (value.targets.every((target) => target.kind === "function" && bodyOf(target.declaration) !== undefined)) return value;
     }
-    return declaredValue(context, call.expression, declarationOf(checker.getResolvedSignature(call)));
+    return declaredValues(context, call.expression, declarationsCalled(checker, call));
   }
   const expression = ts.isTaggedTemplateExpression(call) ? call.tag : call.expression;
   // `super()`, for a class of a library.
@@ -5181,7 +5179,7 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
   }
   if (target?.kind !== "unresolved" || value.targets.length > 1 || isReassignable(checker, expression) || isOfAnyKey(context, method) || (isPropertyOrElement(method) && (isReplacedByOthers(context, method) || isOfOtherThis(context, method))) || replacedImport(context, method)) return value;
   // Covers calls through types, and picks the right overload.
-  return declaredValue(context, expression, declarationOf(checker.getResolvedSignature(call)));
+  return declaredValues(context, expression, declarationsCalled(checker, call));
 };
 
 /**
@@ -5640,8 +5638,11 @@ const changesIn = new WeakMap<ts.SourceFile, Changes>();
  */
 export const changedLater = (context: Context, file: ts.SourceFile): Set<ts.Node> => changesOf(context, file).later;
 
-/** The same for variables of any file, with changes in all of the code of this one. */
-export const changedIn = (context: Context, file: ts.SourceFile): Set<ts.Node> => changesOf(context, file).all;
+/** The variables of other files that the code of this one changes. */
+export const changedElsewhere = (context: Context, file: ts.SourceFile): Set<ts.Node> => {
+  const changed = findChanges(context, file, (root) => ts.isIdentifier(root) && !isOfFile(root)).all;
+  return new Set([...changed].filter((declaration) => declaration.getSourceFile() !== file));
+};
 
 /** Whether a variable or its object is changed anywhere in its file after it was declared. */
 export const isChanged = (context: Context, declaration: ts.Declaration): boolean =>
@@ -5655,29 +5656,34 @@ const variableOf = (checker: ts.TypeChecker, name: ts.Identifier): ts.Declaratio
   return symbolOf(checker, parent)?.valueDeclaration;
 };
 
-const changesOf = ({ checker }: Context, file: ts.SourceFile): Changes => {
+const changesOf = (context: Context, file: ts.SourceFile): Changes => {
   let changed = changesIn.get(file);
-  if (!changed) {
-    changed = { later: new Set(), all: new Set() };
-    const visit = (node: ts.Node): void => {
-      const isCall = ts.isCallExpression(node);
-      const mutated = isCall && isMutatorName(node) ? changedObject(checker, node) : undefined;
-      // What a method of the project changes can be found out better than by its name.
-      const method = mutated && isCall && ts.isPropertyAccessExpression(node.expression) ? checker.getSymbolAtLocation(node.expression.name)?.valueDeclaration : undefined;
-      const isOwnMethod = method !== undefined && !method.getSourceFile().isDeclarationFile;
-      for (const target of [...assignmentTargets(node), ...(mutated ? [mutated] : [])]) {
-        const root = rootOf(target);
-        const declaration = ts.isIdentifier(root) ? variableOf(checker, root) : undefined;
-        if (!declaration) continue;
-        changed!.all.add(declaration);
-        const isLater = ts.findAncestor(node, ts.isFunctionLike) !== ts.findAncestor(declaration, ts.isFunctionLike);
-        if (isLater && !(isOwnMethod && target === mutated)) changed!.later.add(declaration);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(file);
-    changesIn.set(file, changed);
-  }
+  if (!changed) changesIn.set(file, (changed = findChanges(context, file)));
+  return changed;
+};
+
+/** With `isMeant`, only for variables with such names. */
+const findChanges = ({ checker }: Context, file: ts.SourceFile, isMeant: (name: ts.Expression) => boolean = () => true): Changes => {
+  const changed: Changes = { later: new Set(), all: new Set() };
+  const visit = (node: ts.Node): void => {
+    // Either can be the one that is changed. This does not need types yet.
+    const mayChange = ts.isCallExpression(node) && isMutatorName(node) && [node.expression, ...node.arguments.slice(0, 1)].some((part) => isMeant(rootOf(part)));
+    const mutated = mayChange ? changedObject(checker, node) : undefined;
+    const targets = [...assignmentTargets(node), ...(mutated ? [mutated] : [])].filter((target) => isMeant(rootOf(target)));
+    // What a method of the project changes can be found out better than by its name.
+    const method = mutated && targets.length > 0 && mayChange && ts.isPropertyAccessExpression(node.expression) ? checker.getSymbolAtLocation(node.expression.name)?.valueDeclaration : undefined;
+    const isOwnMethod = method !== undefined && !method.getSourceFile().isDeclarationFile;
+    for (const target of targets) {
+      const root = rootOf(target);
+      const declaration = ts.isIdentifier(root) ? variableOf(checker, root) : undefined;
+      if (!declaration) continue;
+      changed.all.add(declaration);
+      const isLater = ts.findAncestor(node, ts.isFunctionLike) !== ts.findAncestor(declaration, ts.isFunctionLike);
+      if (isLater && !(isOwnMethod && target === mutated)) changed.later.add(declaration);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
   return changed;
 };
 
@@ -5706,6 +5712,39 @@ const fromLibrary = (context: Context, expression: ts.Expression): Value => {
   const values = (found.symbol.declarations ?? []).flatMap((declaration) => initialValue(found.context.checker, declaration) ?? []);
   return values.length > 0 ? merge(...values.map((value) => evaluate(found.context, value))) : UNRESOLVED;
 };
+
+/**
+ * The functions that a type belongs to. For `flag ? Box : Object`, TypeScript only
+ * tells about the one that it happens to have first. `resolved` is the overload that a call uses.
+ */
+const declarationsOf = (checker: ts.TypeChecker, type: ts.Type, kind: ts.SignatureKind, resolved?: ts.Signature): (ts.SignatureDeclaration | undefined)[] => {
+  const whole = type.flags & ts.TypeFlags.Instantiable ? checker.getBaseConstraintOfType(type) ?? type : type;
+  if (!whole.isUnion()) {
+    // `class Q extends (flag ? Box : Object) {}`, which runs the constructor of either one.
+    const made = kind === ts.SignatureKind.Construct ? whole.symbol?.valueDeclaration : undefined;
+    const base = made && ts.isClassLike(made) && !made.members.some(ts.isConstructorDeclaration) ? extendedBy(made) : undefined;
+    const inherited = base ? declarationsOf(checker, checker.getTypeAtLocation(base), kind) : [];
+    return inherited.length > 1 ? inherited : [declarationOf(resolved ?? checker.getSignaturesOfType(type, kind)[0])];
+  }
+  const found = new Map<unknown, ts.SignatureDeclaration | undefined>();
+  for (const part of whole.types) {
+    if (part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) continue;
+    const signatures = checker.getSignaturesOfType(part, kind);
+    if (signatures.length === 0) return [undefined];
+    const own = signatures.filter(({ declaration }) => declaration !== undefined && declaration === resolved?.declaration);
+    for (const signature of own.length > 0 ? own : signatures) {
+      const declared = declarationOf(signature);
+      // `map` of a list and of one that is read-only is the same function.
+      const key = declared?.getSourceFile().isDeclarationFile && !ts.isConstructSignatureDeclaration(declared) ? nameOf(checker, declared).replace(/^Readonly/, "") : declared;
+      if (!found.has(key)) found.set(key, declared);
+    }
+  }
+  return found.size > 0 ? [...found.values()] : [declarationOf(resolved)];
+};
+
+/** The functions that a call can run, according to the types. */
+export const declarationsCalled = (checker: ts.TypeChecker, call: Call): (ts.SignatureDeclaration | undefined)[] =>
+  declarationsOf(checker, checker.getTypeAtLocation(ts.isTaggedTemplateExpression(call) ? call.tag : call.expression), ts.isNewExpression(call) ? ts.SignatureKind.Construct : ts.SignatureKind.Call, checker.getResolvedSignature(call));
 
 /** The function that a type belongs to, unless other functions can have that type too. */
 const declarationOf = (signature: ts.Signature | undefined): ts.SignatureDeclaration | undefined => {

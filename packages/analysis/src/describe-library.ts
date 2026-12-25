@@ -1,7 +1,8 @@
 /** Works out what goes into an effect file: what each function that a module exports does. */
 import { createAnalyzer, type Effect } from "@pure-program/core";
 import { dirname } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { codeFilesOf } from "./program-files.js";
 import { builtinOf, effectsIn, type Place } from "./builtins.js";
 import { calleeOf, calls, changes, evaluate, functionsInside, isCallable, isFunctionType, isRewritten, keyOf, mayBeFunction, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
 import { createContext, type Context } from "./context.js";
@@ -64,11 +65,18 @@ export const describeImport = (fileName: string, timeLimit: number, target = DEF
   const file = program.getSourceFile(fileName);
   if (!file) return isUnknown;
   const context = createContext(program, { root: "", readsLibraries: true });
-  return withTimeLimit(file, timeLimit, () => {
-    const { effects, hidden } = createImports(context).describe(file);
-    return isOutOfTime() ? isUnknown : toEntry<ImportEffects>({ effects, ...(hidden.length > 0 && { hidden }) });
-  });
+  try {
+    return withTimeLimit(file, timeLimit, () => {
+      const { effects, hidden } = createImports(context).describe(file);
+      return isOutOfTime() ? isUnknown : toEntry<ImportEffects>({ effects, ...(hidden.length > 0 && { hidden }) });
+    });
+  } finally {
+    release(program);
+  }
 };
+
+/** TypeScript 7 is another process, which has to be told that a program is not needed any more. */
+const release = (program: ts.Program): void => (program as { dispose?: () => void }).dispose?.();
 
 /** Reads the source of a package in the repository. */
 export const describeSource = (fileNames: readonly string[], projectFiles: readonly string[], options: ts.CompilerOptions, settings: Settings, timeLimit: number): Described => {
@@ -125,10 +133,10 @@ const describeModules = (load: (code: string) => Loaded, fileNames: readonly str
   const code = `${imports.join("\n")}\n${exported.map(({ code }) => `(() => ${code});`).join("\n")}\n`;
   const { program, dependencies = new Map<string, string>(), files = new Map<string, string[]>() } = load(code);
   const context = createContext(program, { ...settings, readsLibraries: settings.root === "" });
-  const entry = program.getSourceFiles().find(({ fileName }) => fileName === `${fileNames[0]}.entry.js` || fileName === `${fileNames[0]}.entry.ts`)!;
+  const entry = codeFilesOf(program).find(({ fileName }) => fileName === `${fileNames[0]}.entry.js` || fileName === `${fileNames[0]}.entry.ts`)!;
   const callsInEntry = entry.statements.filter(ts.isExpressionStatement).map(({ expression }) => (expression as ts.ParenthesizedExpression).expression as ts.ArrowFunction);
 
-  return withTimeLimit(entry, timeLimit, () => {
+  const describeAll = (): Described => withTimeLimit(entry, timeLimit, () => {
     const describer = createDescriber(context, fileNames.flatMap((fileName) => program.getSourceFile(fileName) ?? []));
     const functions = fileNames.map(() => new Map<string, FunctionEffects>());
     for (const [index, { name, module }] of exported.entries()) {
@@ -152,6 +160,12 @@ const describeModules = (load: (code: string) => Loaded, fileNames: readonly str
     });
     return { entryPoints, dependencies: Object.fromEntries([...dependencies].sort()), files, isComplete: !isOutOfTime() };
   });
+  try {
+    return describeAll();
+  } finally {
+    release(first.program);
+    release(program);
+  }
 };
 
 const isName = (name: string): boolean => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name);

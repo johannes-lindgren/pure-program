@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { STRIPPED, stripPts } from "@pure-program/analysis";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import type { Print } from "./workspace.js";
 
 const isMade = (text: string): boolean => text.trimEnd().split("\n").at(-1)!.startsWith(STRIPPED);

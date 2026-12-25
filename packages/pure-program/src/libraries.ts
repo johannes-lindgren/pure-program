@@ -21,7 +21,7 @@ import {
   type MadeEffects,
   type Target,
 } from "@pure-program/analysis";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { describedIn, findOut, finish, readFile, writeFile } from "./effects-package.js";
 import { foldersOf, readPackage, TIME_LIMIT, VERSION, type Print } from "./workspace.js";
 

@@ -2,6 +2,7 @@ import { relative } from "node:path";
 import { isKnown, isNamed, type Effect, type KnownEffect } from "@pure-program/core";
 import { DEFAULT_NAMES } from "./builtins.js";
 import type { Explanation } from "./typescript-host.js";
+import { writtenName } from "./vue.js";
 
 const ACTIONS: Record<KnownEffect, (code: string) => string> = {
   sideEffect: (code) => `assigns to \`${code}\``,
@@ -53,7 +54,7 @@ export const describe = ({ effect, imports = [], calls, cause, problem, location
 
   const reason = parts.join(", which ");
   return location
-    ? `${reason} (${shorten(relative(cwd, location.fileName))}:${location.line})`
+    ? `${reason} (${shorten(relative(cwd, writtenName(location.fileName)))}:${location.line})`
     : reason;
 };
 

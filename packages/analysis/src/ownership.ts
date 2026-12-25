@@ -6,7 +6,9 @@
  * It does not matter whether the object has been handed to others in between:
  * whoever keeps it for later has a side effect of its own.
  */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { isOfFile } from "./scopes.js";
+import { askTogether, codeFilesOf } from "./program-files.js";
 import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder, classOf, constructorOf, extendedBy } from "./callees.js";
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
@@ -849,7 +851,7 @@ export const givesNewPrototypes = (context: Context, byAnyName = false): boolean
     });
   };
   const visit = (node: ts.Node): boolean => isOther(node) || (ts.forEachChild(node, visit) ?? false);
-  isNew = !program.getSourceFiles().some((file) => !file.isDeclarationFile && visit(file));
+  isNew = !codeFilesOf(program).some((file) => visit(file));
   known.set(program, isNew);
   return isNew;
 };
@@ -979,7 +981,7 @@ const inheritedNamesIn = (program: ts.Program): readonly string[] => {
     if (ts.isStringLiteralLike(node) && isInheritedAction(node.text, [Object.prototype, Array.prototype, Function.prototype]) && isName(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
-  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  for (const file of codeFilesOf(program)) visit(file);
   const found = [...names];
   inheritedNames.set(program, found);
   return found;
@@ -1016,7 +1018,7 @@ const keysGivenFor = (context: Context, key: ts.Expression): readonly string[] |
 
 /** Whether no other file of the program could import something from this one. */
 const isOnlyFile = ({ program }: Context, file: ts.SourceFile): boolean =>
-  program.getSourceFiles().every((other) => other === file || other.isDeclarationFile || other.fileName === `${file.fileName}.entry.js`);
+  codeFilesOf(program).every((other) => other === file || other.fileName === `${file.fileName}.entry.js`);
 
 const keysPassedTo = (context: Context, parameter: ts.ParameterDeclaration): readonly string[] | undefined => {
   const keys = new Set<string>();
@@ -1678,21 +1680,51 @@ export const referencesTo = ({ checker }: Context, declaration: ts.Declaration):
   return found;
 };
 
-/** Where a file uses what it imports from other files, by declaration. */
-export const importedIn = ({ checker }: Context, file: ts.SourceFile): Map<ts.Declaration, ts.Identifier[]> => {
+const nameOfImport = ({ parent }: ts.Identifier): boolean => ts.isImportClause(parent) || ts.isImportSpecifier(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent);
+
+/** Whether a name stands for a value here. The names of properties and in types do not. */
+const isPlainUse = (node: ts.Identifier): boolean => {
+  const { parent } = node;
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) return parent.expression === node || ts.isElementAccessExpression(parent);
+  if (ts.isPropertyAssignment(parent) || ts.isVariableDeclaration(parent)) return parent.initializer === node;
+  return (
+    ts.isCallExpression(parent) ||
+    ts.isNewExpression(parent) ||
+    ts.isBinaryExpression(parent) ||
+    ts.isConditionalExpression(parent) ||
+    ts.isArrayLiteralExpression(parent) ||
+    ts.isReturnStatement(parent) ||
+    ts.isParenthesizedExpression(parent) ||
+    ts.isSpreadElement(parent) ||
+    ts.isJsxExpression(parent) ||
+    ts.isJsxOpeningElement(parent) ||
+    ts.isJsxClosingElement(parent) ||
+    ts.isJsxSelfClosingElement(parent)
+  );
+};
+
+/** Where files use the variables, functions and classes that they import from other files, by declaration. */
+export const importedIn = ({ checker }: Context, files: readonly ts.SourceFile[]): Map<ts.Declaration, ts.Identifier[]> => {
   const found = new Map<ts.Declaration, ts.Identifier[]>();
-  const add = (node: ts.Identifier): void => {
-    const declaration = symbolOf(checker, node)?.valueDeclaration;
-    if (declaration && declaration.getSourceFile() !== file) addTo(found, declaration, node);
+  const add = (node: ts.Identifier, symbol = symbolOf(checker, node)): void => {
+    const declaration = symbol?.valueDeclaration;
+    if (declaration && declaration.getSourceFile() !== node.getSourceFile()) addTo(found, declaration, node);
   };
-  for (const [, nodes] of identifiersIn(file)) {
-    const isImported = nodes.some(({ parent }) => ts.isImportClause(parent) || ts.isImportSpecifier(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent));
-    if (!isImported) continue;
+  const uses = files.flatMap((file) => [...identifiersIn(file).values()].map((nodes) => ({ nodes, imports: nodes.filter(nameOfImport) })).filter(({ imports }) => imports.length > 0));
+  askTogether(checker, uses.flatMap(({ imports }) => imports));
+  for (const { nodes, imports } of uses) {
+    // `import { count as total }` has two names, of which the first is about the other file.
+    const [first, ...others] = imports.filter((node) => !(ts.isImportSpecifier(node.parent) && node.parent.propertyName === node));
+    const imported = first && others.length === 0 ? symbolOf(checker, first) : undefined;
+    const isModule = !imported || (imported.flags & ts.SymbolFlags.Module) !== 0;
     for (const node of nodes) {
-      if (ts.findAncestor(node, ts.isImportDeclaration)) continue;
-      add(node);
+      if (ts.isTypeNode(node.parent) || ts.findAncestor(node, ts.isImportDeclaration)) continue;
+      // All of these stand for the same, which saves asking about each.
+      if (first && others.length === 0 && isPlainUse(node) && !isOfFile(node)) {
+        if (imported) add(node, imported);
+      } else add(node);
       // `counter.count`, for `import * as counter`.
-      if (ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ts.isIdentifier(node.parent.name)) add(node.parent.name);
+      if (isModule && ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node && ts.isIdentifier(node.parent.name)) add(node.parent.name);
     }
   }
   return found;

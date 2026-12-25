@@ -1,7 +1,7 @@
 /** Finds functions that run without a call in the code: getters, setters and conversions such as `toString`. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { builtinIn, objectsAt } from "./builtins.js";
-import { accessorsInside, calleeOf, classGivenBy, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
+import { accessorsInside, calleeOf, classGivenBy, declarationsCalled, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { isPatternTarget } from "./ownership.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
@@ -159,8 +159,7 @@ const givesNames = (context: Context, declaration: ts.SignatureDeclaration): boo
 /** The functions in the handler of a proxy, which any use of the proxy can run. */
 const trapsIn = (context: Context, node: ts.NewExpression): HiddenFunction[] | undefined => {
   const { checker } = context;
-  const declaration = checker.getResolvedSignature(node)?.declaration;
-  const places = declaration && !ts.isJSDocSignature(declaration) ? builtinIn(context, node, declaration)?.implicit?.traps : undefined;
+  const places = declarationsCalled(checker, node).map((declaration) => declaration && builtinIn(context, node, declaration)?.implicit?.traps).find((traps) => traps !== undefined);
   const [handler] = places ? objectsAt(node, places) : [];
   if (!places) return undefined;
   const object = handler && objectLiteralOf(context, handler);
@@ -276,8 +275,8 @@ const descriptorsIn = (context: Context, node: ts.Node): HiddenFunction[] => {
   if (!ts.isCallExpression(node) || node.arguments.length < 2) return [];
   const { checker } = context;
   // The type tells which function it is, also under another name. Only without a type, there is more to find out.
-  const typed = checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.Any ? undefined : checker.getResolvedSignature(node)?.declaration;
-  const called = typed && !ts.isJSDocSignature(typed) ? [typed] : calleeOf(context, node).targets.flatMap((target) => (target.kind === "function" ? [target.declaration] : []));
+  const typed = checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.Any ? undefined : declarationsCalled(checker, node).filter((declaration) => declaration !== undefined);
+  const called = typed && typed.length > 0 ? typed : calleeOf(context, node).targets.flatMap((target) => (target.kind === "function" ? [target.declaration] : []));
   return called.flatMap((declaration) => {
     const index = bodyOf(declaration) ? undefined : DESCRIPTIONS.get(nameOf(checker, declaration));
     const description = index === undefined ? undefined : node.arguments[index];

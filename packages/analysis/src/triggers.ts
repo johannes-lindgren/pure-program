@@ -3,7 +3,7 @@
  * for the import of a library: a `toString` that is only defined there does
  * nothing as long as no code turns an object into text.
  */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { objectsAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isOutdated } from "./checker.js";

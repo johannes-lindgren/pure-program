@@ -8,7 +8,7 @@
 import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { digestOf, folderOf, nameIn, type ReadFiles } from "./digest.js";
 import { complete, effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";

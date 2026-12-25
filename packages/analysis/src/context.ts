@@ -1,7 +1,7 @@
 /** Finds things in a TypeScript program, and in the JavaScript of the packages it uses. */
 import { dirname } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Problem, type Written } from "./effect-files.js";
 import { createDescriber } from "./describe-library.js";
@@ -115,6 +115,8 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
       if (isVueFile(specifier.text)) {
         const fileName = resolveVueFile(specifier.text, fromFile, program.getCompilerOptions());
         if (fileName === undefined) return undefined;
+        const script = program.getSourceFile(`${fileName}.ts`) ?? program.getSourceFile(`${fileName}.tsx`);
+        if (script) return script;
         const file = vueFiles.get(fileName) ?? readVueFile(fileName);
         vueFiles.set(fileName, file);
         return file;

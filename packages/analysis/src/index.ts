@@ -1,5 +1,5 @@
 export { EFFECTS, isAction, isNamed, type Effect, type KnownEffect, type NamedEffect, type Purity } from "@pure-program/core";
-export { findConfig, loadConfig, readForCommand, rootOf, type PureConfig } from "./config.js";
+export { findConfig, loadConfig, readCheckConfig, readForCommand, rootOf, type PureConfig } from "./config.js";
 export { readDpts, writeDpts, type Names } from "./dpts.js";
 export { describe } from "./describe.js";
 export { describeImport, describeLibrary, describeSource, type Described } from "./describe-library.js";
@@ -40,4 +40,4 @@ export type { Call } from "./syntax.js";
 export { DEFAULT_NAMES } from "./builtins.js";
 export { checkEffects, hasLimit, hasLimitInside, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
 export { analyze, isFunctionDefinition, type Explanation, type FunctionNode, type RestrictingCall } from "./typescript-host.js";
-export { isInSetup, isVueFile, readVueFile } from "./vue.js";
+export { isInSetup, isSetupCode, isVueFile, readVueFile, resolveVueFile, vueScriptFor, vueScriptOf, writtenName, type VueScript } from "./vue.js";

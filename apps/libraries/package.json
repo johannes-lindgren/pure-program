@@ -8,7 +8,8 @@
     "test": "node --test test/*.test.js"
   },
   "devDependencies": {
-    "@pure-program/analysis": "workspace:*"
+    "@pure-program/analysis": "workspace:*",
+    "@pure-program/typescript": "workspace:*"
   },
   "dependencies": {
     "@babel/runtime": "8.1.8",

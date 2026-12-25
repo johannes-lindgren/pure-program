@@ -1,5 +1,5 @@
 /** The conventions of React that code follows without saying so in its types. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isFunctionLiteral, unwrap } from "./syntax.js";
 
 const WRAPPERS = new Set(["forwardRef", "memo", "observer"]);

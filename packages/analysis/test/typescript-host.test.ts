@@ -1,5 +1,5 @@
 import type { FunctionFacts } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { expect, test } from "vitest";
 import { createContext } from "../src/context.js";
 import { createHost } from "../src/typescript-host.js";

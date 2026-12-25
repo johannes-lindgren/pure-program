@@ -8,7 +8,7 @@
  * timer: what that does is a part of the effects already.
  */
 import { isAction, type Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { builtinIn, builtinOf, isAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import { calleeOf, evaluate, isRunInPlace, listChangedBy, mayBeFunction, passedAt } from "./callees.js";
 import type { Context } from "./context.js";

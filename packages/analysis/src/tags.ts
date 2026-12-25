@@ -3,7 +3,8 @@
  * makes the checker believe something: on a function, the function is checked,
  * and on a parameter, what is passed for it.
  */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { ownTextsOf } from "./program-files.js";
 import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isClass, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
 import { covers, parseList, resolveList, TAGS, type Requirement, type Tag, type WrittenList } from "./effect-list.js";
 import { builtinIn, effectsIn, isCallbackAt, type Builtin } from "./builtins.js";
@@ -166,10 +167,12 @@ const passedTo = (checker: ts.TypeChecker, node: ts.Node): ts.Type => {
 
 const files = new WeakMap<ts.SourceFile, boolean>();
 
+const TAG = new RegExp(`@(${TAGS.join("|")})\\b`);
+
 const hasTags = (file: ts.SourceFile): boolean => {
   let isFound = files.get(file);
   if (isFound === undefined) {
-    isFound = new RegExp(`@(${TAGS.join("|")})\\b`).test(file.text);
+    isFound = TAG.test(file.text);
     files.set(file, isFound);
   }
   return isFound;
@@ -181,7 +184,8 @@ const programs = new WeakMap<ts.Program, boolean>();
 const usesTags = (program: ts.Program): boolean => {
   let isFound = programs.get(program);
   if (isFound === undefined) {
-    isFound = program.getSourceFiles().some(hasTags);
+    isFound = false;
+    for (const text of ownTextsOf(program)) if ((isFound = TAG.test(text))) break;
     programs.set(program, isFound);
   }
   return isFound;

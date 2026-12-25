@@ -75,7 +75,20 @@ const test = (manager, folder, files) => {
   const web = read(root, "apps/web/package.json");
   write({ ...web, dependencies: { ...web.dependencies, "@shop/dates": local } }, root, "apps/web/package.json");
   const reinstall = () => run(root, ...install);
-  const generate = (path, ...args) => run(join(root, path), ...exec("pure-program", "generate", ...args));
+  const generateNow = (path, ...args) => run(join(root, path), ...exec("pure-program", "generate", ...args));
+  /** TypeScript 7 cannot find packages with Plug'n'Play. The files that it writes with the other setting work for ESLint. */
+  const generateElsewhere = (...args) => {
+    const config = readFileSync(join(root, ".yarnrc.yml"), "utf8");
+    write(config.replace("nodeLinker: pnp", "nodeLinker: node-modules"), root, ".yarnrc.yml");
+    reinstall();
+    const output = generateNow(...args);
+    write(config, root, ".yarnrc.yml");
+    for (const path of [".", "apps/web", "apps/old", "packages/dates", "packages/effects"]) rmSync(join(root, path, "node_modules"), { recursive: true, force: true });
+    reinstall();
+    return output;
+  };
+  const isPnp = manager === "yarn-pnp";
+  const generate = isPnp ? generateElsewhere : generateNow;
   const lint = (path) =>
     JSON.parse(run(join(root, path), ...exec("eslint", ".", "--format", "json"), { canFail: true }))
       .flatMap(({ filePath, messages }) => messages.map(({ line, message }) => `${filePath.slice(join(root, path).length + 1).replaceAll("\\", "/")}:${line} ${message}`))
@@ -94,7 +107,8 @@ const test = (manager, folder, files) => {
   const without = (text) => (problem) => !problem.includes(text);
 
   step("installs", reinstall);
-  assert.equal(existsSync(join(root, "node_modules/eslint")), manager !== "yarn-pnp");
+  assert.equal(existsSync(join(root, "node_modules/eslint")), !isPnp);
+  if (isPnp) assert.throws(() => generateNow(".", "--all"), /cannot find packages with Yarn Plug'n'Play yet/);
 
   // Before there is anything, the errors name the command.
   const first = lint("apps/web");
@@ -118,6 +132,12 @@ const test = (manager, folder, files) => {
 
   const expected = read(HERE, "expected.json");
   check("lints an app with its own config", lint("apps/web"), expected.web);
+  if (!isPnp) {
+    // The config of ESLint also has `pure-modules`.
+    const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--json"), { canFail: true }));
+    const problems = found.map(({ fileName, line, message }) => `${fileName.slice(join(root, "apps/web").length + 1).replaceAll("\\", "/")}:${line} ${message}`);
+    check("checks the app without ESLint", problems.sort(), expected.web.filter((problem) => problem.includes("must be `@pure`")));
+  }
   check("does not use a file for another version", lint("apps/old"), expected.old);
   check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");
 

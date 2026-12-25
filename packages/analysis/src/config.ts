@@ -3,7 +3,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { compileFunction } from "node:vm";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
 import { DEFAULT_TARGET, targetOf, type Target } from "./resolve.js";
 import { combine, effectFilesIn, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
@@ -11,6 +11,8 @@ import { combine, effectFilesIn, parseSettings, type ParsedSettings, type Purity
 export interface PureConfig extends PuritySettings {
   /** Settings to start from, such as those for React. The ones in the file itself are added to these. */
   extends?: readonly PuritySettings[];
+  /** Which rules `pure-program check` runs, and where. The ESLint plugin does not use it. */
+  check?: unknown;
 }
 
 const NAMES = ["pure-program.config.ts", "pure-program.config.js", "pure-program.config.mjs"];
@@ -31,35 +33,47 @@ interface Config {
   files: readonly string[];
 }
 
+/** Settings from the file, and what it says about the command. */
+interface ReadConfig {
+  settings: ParsedSettings;
+  check: unknown;
+}
+
 const NO_SETTINGS: ParsedSettings = {};
-const configs = new Map<string, { config: Config; changed: string; checked: number; settings: ParsedSettings }>();
+const configs = new Map<string, { config: Config; changed: string; checked: number } & ReadConfig>();
 
 /** Each rule asks for the settings of each file that is linted. */
 const CHECK_EVERY = 100;
 
 /** The settings in the file. An editor keeps the plugin running, so this notices when a file changes. */
-export const readConfigFile = (folder: string): ParsedSettings => {
+export const readConfigFile = (folder: string): ParsedSettings => read(folder)?.settings ?? NO_SETTINGS;
+
+/** What the config file says about `pure-program check`, as it is written there. */
+export const readCheckConfig = (folder: string): unknown => read(folder)?.check;
+
+const read = (folder: string): ReadConfig | undefined => {
   const fileName = findConfig(folder);
-  if (!fileName) return NO_SETTINGS;
+  if (!fileName) return undefined;
   const known = configs.get(fileName);
   const now = Date.now();
   if (known) {
-    if (now - known.checked < CHECK_EVERY) return known.settings;
+    if (now - known.checked < CHECK_EVERY) return known;
     known.checked = now;
-    if (known.changed === changesOf(known.config.files)) return known.settings;
+    if (known.changed === changesOf(known.config.files)) return known;
   }
   const { value, files } = loadConfig(fileName);
   const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
   const settings = parseConfig(config.value, fileName);
-  configs.set(fileName, { config, changed: changesOf(config.files), checked: now, settings });
-  return settings;
+  const found = { config, changed: changesOf(config.files), checked: now, settings, check: isRecord(value) ? value.check : undefined };
+  configs.set(fileName, found);
+  return found;
 };
 
 export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
 
 /** The settings to start from, and then the own ones. */
 const partsOf = (value: unknown): unknown[] => {
-  const { extends: bases, ...own } = isRecord(value) ? value : {};
+  const { extends: bases, check: _, ...own } = isRecord(value) ? value : {};
   return [...(Array.isArray(bases) ? bases : []), own];
 };
 

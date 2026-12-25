@@ -1,6 +1,7 @@
 /** Compares what a person wrote about a library with its types, because both describe the same functions. */
 import { mayBePromise } from "./errors.js";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { codeFilesOf, ownFilesOf } from "./program-files.js";
 import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
 import { fits, packageNameOf } from "./effect-files.js";
@@ -41,7 +42,7 @@ export const checkShapes = (program: ts.Program, { effects = [] }: ParsedSetting
       const file = module.declarations?.[0]?.getSourceFile();
       if (!file || checked.get(library)?.has(file)) continue;
       const packageName = packageNameOf(specifier);
-      check(specifier, module, () => program.getSourceFiles().filter(({ fileName, isDeclarationFile }) => isDeclarationFile && packageOf(fileName) === packageName));
+      check(specifier, module, () => ownFilesOf(program, (name) => packageOf(name) === packageName).filter(({ isDeclarationFile }) => isDeclarationFile));
       // A mistake is reported each time.
       checked.set(library, (checked.get(library) ?? new WeakSet()).add(file));
     }
@@ -74,8 +75,8 @@ const writtenIn = (layers: NonNullable<ParsedSettings["effects"]>): Written[] =>
 /** The modules with types that the project imports. */
 const importsOf = (program: ts.Program, checker: ts.TypeChecker): ReadonlyMap<string, ts.Symbol> => {
   const found = new Map<string, ts.Symbol>();
-  for (const file of program.getSourceFiles()) {
-    if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file)) continue;
+  for (const file of codeFilesOf(program)) {
+    if (program.isSourceFileFromExternalLibrary(file)) continue;
     for (const statement of file.statements) {
       const specifier =
         ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)
