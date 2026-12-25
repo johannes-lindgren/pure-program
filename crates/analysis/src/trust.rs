@@ -11,8 +11,7 @@ use serde_json::Value;
 use crate::builtins::DEFAULT_NAMES;
 use crate::context::Context;
 use crate::effects::{
-    DeclaredEffect, EFFECTS, FunctionEffects, LibraryEffects, ParameterEffects, Platform, Same,
-    ValueEffects,
+    DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Platform, Same, ValueEffects,
 };
 use crate::paths::{find_package_file, folder_of, installed_at, package_part};
 use crate::syntax::{is_javascript, is_string_literal_like};
@@ -38,7 +37,7 @@ impl FunctionList {
     fn has(&self, package_name: &str, names: &[&str]) -> bool {
         match self.0.get(package_name) {
             None => false,
-            Some(Names::All(_)) => true,
+            Some(Names::All(all)) => all == "*",
             Some(Names::Some(listed)) => listed.iter().any(|entry| {
                 names.iter().any(|name| {
                     name == entry
@@ -169,7 +168,7 @@ impl Settings {
             }
         };
         for library in self.effects.iter().flat_map(|layer| layer.0.values()) {
-            for library in library {
+            for library in library.iter() {
                 if let Some(import) = &library.import {
                     let effects: Vec<_> = import
                         .effects
@@ -422,9 +421,4 @@ fn assigned_name(value: Node) -> Option<Node> {
         }
         _ => None,
     }
-}
-
-/// Whether an effect is one that nothing in the settings has.
-pub fn is_unknown_name(effect: &Effect, names: &IndexSet<String>) -> bool {
-    !EFFECTS.contains(effect) && !names.contains(crate::effects::effect_name(effect))
 }

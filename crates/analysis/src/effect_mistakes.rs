@@ -1,6 +1,5 @@
 //! Finds mistakes in effect files. A typing error must not make a function pure.
 
-use pure_core::Effect;
 use serde_json::{Map, Value};
 
 use crate::effects::{EFFECTS, FORMAT, LibraryEffects, effect_name};
@@ -349,14 +348,14 @@ pub fn parse_library_effects(value: Value, whose: &str) -> Result<LibraryEffects
     };
     let is_made = fields.contains_key("checker");
     // One of another version can have other fields. It does not count, and says so where it is used.
-    if let Some(checker) = fields.get("checker").and_then(Value::as_str) {
-        if value["format"] != FORMAT {
-            return Ok(LibraryEffects {
-                checker: Some(checker.to_owned()),
-                format: Some(-1),
-                ..LibraryEffects::default()
-            });
-        }
+    if let Some(checker) = fields.get("checker").and_then(Value::as_str)
+        && value["format"] != FORMAT
+    {
+        return Ok(LibraryEffects {
+            checker: Some(checker.to_owned()),
+            format: Some(-1),
+            ..LibraryEffects::default()
+        });
     }
     if let Some(mistake) = mistake_in(fields, is_library_field) {
         return reject(&mistake, "");
@@ -394,11 +393,6 @@ pub fn parse_library_effects(value: Value, whose: &str) -> Result<LibraryEffects
         return reject(missing, "");
     }
     serde_json::from_value(value).map_err(|error| format!("{whose}: {error}"))
-}
-
-/// Whether nothing else than an effect of this name was meant.
-pub fn is_known_name(effect: &Effect) -> bool {
-    EFFECTS.contains(effect)
 }
 
 #[cfg(test)]

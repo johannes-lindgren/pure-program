@@ -157,13 +157,15 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
     })
 }
 
+type Active = Rc<[Rc<dyn Rule>]>;
+
 /// Gives the rules for a file.
 pub struct Selector {
     entries: Vec<Entry>,
     folder: String,
     defaults: Chosen,
     /// Most files have the same rules.
-    known: RefCell<HashMap<Vec<bool>, Rc<[Rc<dyn Rule>]>>>,
+    known: RefCell<HashMap<Vec<bool>, Active>>,
 }
 
 impl Selector {
@@ -191,7 +193,7 @@ impl Selector {
     }
 
     /// The last entry that is about a file and names a rule counts.
-    pub fn rules_for(&self, file_name: &str) -> Rc<[Rc<dyn Rule>]> {
+    pub fn rules_for(&self, file_name: &str) -> Active {
         let path = relative(&self.folder, file_name);
         let is_about =
             |entry: &Entry| entry.wanted.is_match(&path) && !entry.ignored.is_match(&path);

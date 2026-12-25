@@ -245,7 +245,7 @@ impl<'a> Context<'a> {
 }
 
 /// The import that a declaration is in, and the name that it takes from there.
-fn imported_by(declaration: Node) -> Option<(&str, Vec<String>)> {
+fn imported_by(declaration: Node<'_>) -> Option<(&str, Vec<String>)> {
     let statement = declaration.ancestors().find(|node| {
         matches!(
             node.kind(),

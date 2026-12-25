@@ -32,9 +32,7 @@ mod results;
 mod this;
 mod written;
 
-pub use fields::run_around;
 use inside::Key;
-pub use references::Assignments;
 pub use this::{is_deferred, object_of_call, receiver_of};
 pub use written::{Write, Written, is_pattern_target};
 
@@ -177,12 +175,5 @@ impl<'a> Question<'a, '_> {
             all.extend(self.owners(expression)?.iter().copied());
         }
         (!is_empty).then(|| Rc::new(all))
-    }
-
-    fn with_context(&self, context: Context<'a>) -> Self {
-        Self {
-            context,
-            ..self.clone()
-        }
     }
 }

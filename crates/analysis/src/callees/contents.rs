@@ -9,8 +9,8 @@ use crate::context::Context;
 use crate::effects::Place;
 use crate::paths::installed_at;
 use crate::syntax::{
-    function_around, is_class_like, is_function_literal, is_indirect, is_property_or_element,
-    is_string_literal_like, unwrap,
+    function_around, is_class_like, is_indirect, is_property_or_element, is_string_literal_like,
+    unwrap,
 };
 
 /// Stands for the name of a getter or setter in an object that describes a property.

@@ -214,9 +214,9 @@ enum Key<'a> {
 
 #[derive(PartialEq, Eq, Hash)]
 enum Way {
-    OfPart,
-    OfItself,
-    OfResult,
+    Part,
+    Itself,
+    Result,
 }
 
 fn key_of<'a>(target: &Target<'a>) -> Key<'a> {
@@ -228,11 +228,11 @@ fn key_of<'a>(target: &Target<'a>) -> Key<'a> {
         Target::Parameter(target) if !target.is_inside => Key::Parameter(target.declaration),
         Target::Parameter(target) => {
             let (name, way) = if target.is_from_result {
-                (Some(target.name.unwrap_or_default()), Way::OfResult)
+                (Some(target.name.unwrap_or_default()), Way::Result)
             } else if target.is_direct {
-                (target.name, Way::OfItself)
+                (target.name, Way::Itself)
             } else {
-                (target.name, Way::OfPart)
+                (target.name, Way::Part)
             };
             Key::Inside(target.declaration, name, way)
         }

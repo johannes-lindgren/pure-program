@@ -244,17 +244,18 @@ impl<'a, 'f> Search<'a, 'f> {
             self.functions.foreign_promises.borrow_mut().insert(node);
             self.add_effect(Effect::Throws, node);
         }
-        if is_promise_unit(self.unit) && node.is(K::Identifier) {
-            if let Some(promise) = context.outer_promise_of(node, errors) {
-                let id = self.functions.id_of(
-                    promise,
-                    Circumstances {
-                        is_throw_caught: true,
-                        ..Circumstances::default()
-                    },
-                );
-                self.add_call(id, node);
-            }
+        if is_promise_unit(self.unit)
+            && node.is(K::Identifier)
+            && let Some(promise) = context.outer_promise_of(node, errors)
+        {
+            let id = self.functions.id_of(
+                promise,
+                Circumstances {
+                    is_throw_caught: true,
+                    ..Circumstances::default()
+                },
+            );
+            self.add_call(id, node);
         }
     }
 

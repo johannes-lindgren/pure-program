@@ -41,6 +41,7 @@ pub(crate) fn check_depth() {
 mod tests {
     use super::{check_depth, spawn_deep};
 
+    #[expect(unconditional_recursion)]
     fn endless(depth: usize) -> usize {
         check_depth();
         endless(depth + 1).wrapping_add(std::hint::black_box(depth))

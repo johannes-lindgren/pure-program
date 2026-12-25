@@ -188,12 +188,7 @@ impl<'a> DescribedCall<'a> {
     }
 
     /// The functions inside of a value that the described function gave.
-    fn inside_of(
-        &self,
-        given: &ValueEffects,
-        r#type: Type<'a>,
-        otherwise: &[Target<'a>],
-    ) -> Vec<Target<'a>> {
+    fn inside_of(&self, given: &ValueEffects, r#type: Type<'a>) -> Vec<Target<'a>> {
         let ValueEffects::Object(entry) = given else {
             return vec![Target::Unresolved];
         };
@@ -222,7 +217,7 @@ impl<'a> DescribedCall<'a> {
                 let r#type = r#type
                     .property(name)
                     .map_or(r#type, |property| property.r#type());
-                named.extend(self.inside_of(part, r#type, otherwise));
+                named.extend(self.inside_of(part, r#type));
             }
         }
         let has = |name: &str| {
@@ -394,7 +389,7 @@ impl<'a> DescribedCall<'a> {
                     inside: Some(inside),
                     ..FunctionEffects::default()
                 }));
-                described.extend(self.inside_of(&whole, r#type, &[]));
+                described.extend(self.inside_of(&whole, r#type));
             }
         }
         let has_all = parameter
@@ -820,7 +815,7 @@ impl<'a> Context<'a> {
             Given::Undescribed => vec![Target::Unresolved],
             Given::Other => otherwise.to_vec(),
             Given::Passed(targets) => targets.to_vec(),
-            Given::Value(run, given) => run.inside_of(given, r#type, otherwise),
+            Given::Value(run, given) => run.inside_of(given, r#type),
         }
     }
 

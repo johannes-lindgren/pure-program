@@ -115,12 +115,17 @@ pub struct FileMetadata {
 pub struct Diagnostic {
     #[serde(default)]
     pub file_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "position")]
     pub pos: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "position")]
     pub end: u32,
     pub text: String,
     pub code: u32,
+}
+
+/// TypeScript says -1 if an error is not about a place in a file.
+fn position<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    i64::deserialize(deserializer).map(|position| u32::try_from(position).unwrap_or(0))
 }
 
 /// Where an import in the files of a folder leads, for [`Program::of_files`].

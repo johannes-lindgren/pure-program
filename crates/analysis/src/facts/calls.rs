@@ -190,10 +190,10 @@ impl<'a> Search<'a, '_> {
             None
         };
         let fields = created.and_then(|created| context.fields_without_constructor(created));
-        if fields.is_some() {
-            if let Some(class) = created.and_then(|created| context.class_of(created)) {
-                self.add_decorated(class);
-            }
+        if fields.is_some()
+            && let Some(class) = created.and_then(|created| context.class_of(created))
+        {
+            self.add_decorated(class);
         }
         if is_function_literal(literal) {
             self.visit_function(literal);

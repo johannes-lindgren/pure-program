@@ -158,7 +158,7 @@ impl<'a> Question<'a, '_> {
     }
 
     fn owners_of_builtin(&self, call: Node<'a>, builtin: Option<&Builtin>) -> Owners<'a> {
-        match builtin.and_then(|builtin| builtin.returns.clone()) {
+        match builtin.and_then(|builtin| builtin.returns) {
             Some(Returns::New | Returns::Primitive) => return created(),
             Some(Returns::Place(place)) => {
                 return self.owners((*objects_at(call, &[place], None).first()?)?);

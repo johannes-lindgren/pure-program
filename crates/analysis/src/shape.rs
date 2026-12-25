@@ -170,10 +170,10 @@ impl<'a> Context<'a> {
         let places = entry.mutated().into_iter().chain(entry.escaping());
         let passed = entry.passes_on.iter().chain(&entry.passes_on_inside);
         for place in places.chain(passed.flatten().copied()) {
-            if let Place::At(index) = place {
-                if parameter_types(&signatures, index).is_none() {
-                    return Err(format!("{}has no parameter at position {index}", at(path)));
-                }
+            if let Place::At(index) = place
+                && parameter_types(&signatures, index).is_none()
+            {
+                return Err(format!("{}has no parameter at position {index}", at(path)));
             }
         }
         self.at_positions(
@@ -323,13 +323,14 @@ impl<'a> Context<'a> {
         if parts.iter().any(|&part| is_loose(part)) {
             return Ok(());
         }
-        if let Some(Place::At(param)) = object.param {
-            if !outer.is_empty() && parameter_types(outer, param).is_none() {
-                return Err(format!(
-                    "{}is about a parameter that does not exist",
-                    at(&[path, &["param"]].concat())
-                ));
-            }
+        if let Some(Place::At(param)) = object.param
+            && !outer.is_empty()
+            && parameter_types(outer, param).is_none()
+        {
+            return Err(format!(
+                "{}is about a parameter that does not exist",
+                at(&[path, &["param"]].concat())
+            ));
         }
         // What is only about the value itself says nothing about calling it.
         let called = FunctionEffects {

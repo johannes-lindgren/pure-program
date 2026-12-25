@@ -440,8 +440,8 @@ impl<'a> Node<'a> {
         let mut is_same_line = from != 0;
         let mut rest = space;
         while !rest.is_empty() {
-            let length = if rest.starts_with("/*") {
-                rest[2..].find("*/").map_or(rest.len(), |end| end + 4)
+            let length = if let Some(inside) = rest.strip_prefix("/*") {
+                inside.find("*/").map_or(rest.len(), |end| end + 4)
             } else if rest.starts_with("//") {
                 rest.find(['\n', '\r', '\u{2028}', '\u{2029}'])
                     .unwrap_or(rest.len())

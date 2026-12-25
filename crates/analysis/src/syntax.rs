@@ -75,7 +75,7 @@ pub fn is_iteration_statement(node: Node) -> bool {
 }
 
 /// The name of something, if that is a plain word and not a pattern or `[expression]`.
-pub fn identifier_name(node: Node) -> Option<&str> {
+pub fn identifier_name(node: Node<'_>) -> Option<&str> {
     node.name()
         .filter(|name| name.is(K::Identifier))
         .map(Node::text)
@@ -119,7 +119,7 @@ pub fn is_mutator_name(call: Node) -> bool {
 }
 
 /// The `name` in `object.name`.
-pub fn member_name(access: Node) -> &str {
+pub fn member_name(access: Node<'_>) -> &str {
     access.name().map_or("", Node::text)
 }
 

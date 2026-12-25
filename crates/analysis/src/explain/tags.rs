@@ -175,6 +175,6 @@ impl<'a> Analysis<'a> {
     }
 }
 
-pub fn name_of(parameter: Node) -> &str {
+pub fn name_of(parameter: Node<'_>) -> &str {
     parameter.name().map_or("", Node::code)
 }

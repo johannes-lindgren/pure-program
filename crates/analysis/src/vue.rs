@@ -93,7 +93,7 @@ fn scripts_in(text: &str) -> Vec<Script<'_>> {
 fn only_scripts(text: &str) -> String {
     let mut only = String::with_capacity(text.len());
     let mut end = 0;
-    let mut add_blank = |only: &mut String, text: &str| {
+    let add_blank = |only: &mut String, text: &str| {
         for character in text.chars() {
             match character {
                 '\r' | '\n' => only.push(character),

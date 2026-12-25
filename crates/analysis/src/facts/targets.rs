@@ -171,7 +171,7 @@ impl<'a> Search<'a, '_> {
                 rejects: true,
             };
         }
-        let called = Some(called).filter(|_| holders.is_none());
+        let called = holders.is_none().then_some(called);
         let handled = if is_callback {
             context.handled_for_callback(call, site, called, errors)
         } else {

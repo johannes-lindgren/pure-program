@@ -335,14 +335,16 @@ impl<'a> Analysis<'a> {
             .iter()
             .position(|target| self.effects_of_target(target, may_change).contains(effect))?;
         let target = &targets[index];
-        if *effect == Effect::Unknown && !is_definition(node) && !target.has_body() {
-            if let Some(Problem { text, missing }) = self.context.problem_of(node) {
-                return Some(Explanation {
-                    calls: vec![code_of(node)],
-                    missing,
-                    ..Explanation::about(node, text, effect.clone())
-                });
-            }
+        if *effect == Effect::Unknown
+            && !is_definition(node)
+            && !target.has_body()
+            && let Some(Problem { text, missing }) = self.context.problem_of(node)
+        {
+            return Some(Explanation {
+                calls: vec![code_of(node)],
+                missing,
+                ..Explanation::about(node, text, effect.clone())
+            });
         }
         let Target::Function(target) = target else {
             return Some(Explanation {
@@ -358,10 +360,11 @@ impl<'a> Analysis<'a> {
         };
         let mut explanation = self.explain_id(self.target_id(target, may_change), effect)?;
         // For `arrayOf(isText)`, tell which of the two it is about.
-        if !node.kind().is_function_like() && index > 0 {
-            if let Some(name) = name_node_of(target.declaration) {
-                explanation.calls.insert(0, name.code().to_owned());
-            }
+        if !node.kind().is_function_like()
+            && index > 0
+            && let Some(name) = name_node_of(target.declaration)
+        {
+            explanation.calls.insert(0, name.code().to_owned());
         }
         Some(explanation)
     }

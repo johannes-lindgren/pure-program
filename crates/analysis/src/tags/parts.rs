@@ -150,7 +150,7 @@ fn is_inherited(name: &str) -> bool {
 }
 
 /// `["tags", "all"]` for `item.tags.all`, where `item` is a parameter or `this`.
-fn names_of_part(object: Node) -> Option<Vec<&str>> {
+fn names_of_part(object: Node<'_>) -> Option<Vec<&str>> {
     let node = unwrap(object);
     match node.kind() {
         K::Identifier | K::ThisKeyword => Some(vec![]),

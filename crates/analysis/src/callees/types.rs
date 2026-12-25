@@ -90,8 +90,8 @@ impl<'a> Context<'a> {
         };
         if !whole.is_union() {
             // `class Q extends (flag ? Box : Object) {}`, which runs the constructor of either one.
-            let base = Some(whole)
-                .filter(|_| kind == SignatureKind::Construct)
+            let base = (kind == SignatureKind::Construct)
+                .then_some(whole)
                 .and_then(|whole| whole.symbol()?.value_declaration())
                 .filter(|&made| {
                     is_class_like(made)

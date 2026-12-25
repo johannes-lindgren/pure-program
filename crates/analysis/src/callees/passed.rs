@@ -85,7 +85,7 @@ impl<'a> Context<'a> {
                 } else {
                     Value::nothing()
                 },
-                inside: self.functions_inside(argument, None).into(),
+                inside: self.functions_inside(argument, None),
                 argument: None,
                 given: None,
             })

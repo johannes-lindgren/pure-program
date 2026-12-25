@@ -49,7 +49,6 @@ pub use changes::*;
 pub use common_js::*;
 pub use contents::*;
 pub use data::*;
-pub use definitions::*;
 pub use described::*;
 pub use evaluate::*;
 pub use held::*;
@@ -60,16 +59,12 @@ pub use namespaces::*;
 pub use objects::*;
 pub use passed::*;
 pub use program_types::*;
-pub use replaced::*;
 pub use restricted::*;
 pub use results::*;
-pub use standard::*;
 pub use traced::*;
 pub use types::*;
 pub use uses::*;
 pub use values::*;
-pub use variables::*;
-pub use writes::*;
 
 /// What is remembered about the project and its packages together.
 #[derive(Default)]
