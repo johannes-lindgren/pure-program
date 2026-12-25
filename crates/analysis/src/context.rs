@@ -33,6 +33,7 @@ use crate::tags::{ProgramTags, TagMemory};
 use crate::time_limit::TimeLimit;
 use crate::together::Worker;
 use crate::trust::{FunctionList, PackageNames, Settings};
+use crate::widened::WidenedMemory;
 
 /// What is needed to find out which function is called. It is cheap to copy.
 #[derive(Clone, Copy)]
@@ -111,6 +112,7 @@ pub struct Shared<'a> {
     pub scopes: ScopeMemory<'a>,
     pub syntax: SyntaxMemory<'a>,
     pub tags: TagMemory<'a>,
+    pub widened: WidenedMemory<'a>,
     pub mapped: MappedMemory,
 }
 
@@ -162,6 +164,7 @@ impl<'a> Room<'a> {
             scopes: ScopeMemory::default(),
             syntax: SyntaxMemory::default(),
             tags: TagMemory::default(),
+            widened: WidenedMemory::default(),
             mapped: MappedMemory::default(),
         });
         let shared: &'a Shared<'a> = shared;

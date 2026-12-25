@@ -70,6 +70,16 @@ test.runIf(isChecker)("reports comments in templates that hide errors", () => {
   expect(places("--no-ignores")).toEqual(["src/expect-error.vue:2:3 [ignores]", "src/ignore.vue:2:3 [ignores]", "src/skip.vue:2:3 [ignores]"]);
 }, 60_000);
 
+test.runIf(isChecker)("finds unsafe writes in scripts and templates", () => {
+  const files: Files = {
+    "src/animals.ts": `export interface Animal { name: string }\nexport interface Dog extends Animal { bark: string }\nexport const addCat = (animals: Animal[]): void => {\n  animals.push({ name: "Tom" });\n};\n`,
+    "src/List.vue": `<script setup lang="ts">\nimport type { Animal } from "./animals";\ndefineProps<{ animals: Animal[] }>();\n</script>\n<template>\n  <p v-for="animal in animals" :key="animal.name">{{ animal.name }}</p>\n</template>\n`,
+    "src/App.vue": `<script setup lang="ts">\nimport List from "./List.vue";\nimport { addCat, type Dog } from "./animals";\nconst { dogs } = defineProps<{ dogs: Dog[] }>();\nconst add = (): void => {\n  addCat(dogs);\n};\n</script>\n<template>\n  <List :animals="dogs" />\n  <button @click="addCat(dogs)">Add</button>\n</template>\n`,
+  };
+  const places = run(files).filter((line) => line.endsWith("]")).map((line) => line.replace(/ .* /, " "));
+  expect(places).toEqual(["src/App.vue:6:10 [no-unsafe-mutation]", "src/App.vue:11:26 [no-unsafe-mutation]"]);
+}, 60_000);
+
 /** Each has a script that calls `evil` on import. */
 const TRICKS = [
   `<script lang="ts">\nevil();\n</script>`,

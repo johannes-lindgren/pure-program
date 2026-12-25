@@ -187,7 +187,7 @@ impl<'a> Type<'a> {
         self.0.id
     }
 
-    fn program(self) -> &'a Program<'a> {
+    pub fn program(self) -> &'a Program<'a> {
         self.0.program
     }
 

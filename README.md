@@ -443,7 +443,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
-| `no-any`, `no-floating-promises` and 38 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
+| `no-any`, `no-floating-promises` and 41 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
 | `typescript-options` | Always | [Options of TypeScript](#options-of-typescript) that the project needs |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
@@ -533,7 +533,7 @@ Good to know:
 
 ### Correctness
 
-These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. Each is a rule of its own, and all of them are on. The command and the ESLint plugin have the same ones.
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does, and some of our own. Each is a rule of its own, and all of them are on. The command and the ESLint plugin have the same ones.
 
 In `pure-program.config.ts`, turn one off with its name, or all of them with `correctness`. A name counts more than `correctness` in the same entry:
 
@@ -566,9 +566,10 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Code that does nothing | `no-confusing-void-expression`, `no-unnecessary-condition`, `no-unused-expressions`, `no-useless-default-assignment` |
 | Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
 | Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
+| Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -610,6 +611,46 @@ The proof comes from TypeScript itself, so what works in an `if` works here: `ty
 - `Array.isArray(value) && value.every(isUser)`
 
 It cannot follow loops over a list, a schema such as `schema.safeParse(value).success`, a regular expression, or a function that returns a `boolean`. For a list, use `every`. With a schema, use the value that it returns instead of a guard. For a type such as `string & { __brand: "email" }`, which no code can prove, accept the error with a comment (`// pure-program-ignore no-unsafe-type-guard: ...`) in the one place that makes such values.
+
+### Wider types
+
+TypeScript accepts a `Dog[]` where a function takes an `Animal[]`. That is right for a function that only reads the list, and wrong for one that puts a cat in it. Two rules find the calls where it goes wrong, by looking at what the function does, and at the functions that it calls.
+
+`no-unsafe-mutation` reports a value that gets a wider type in code that changes it:
+
+```ts
+const count = (animals: Animal[]) => animals.length;
+const addCat = (animals: Animal[]) => { animals.push(cat) };
+
+count(dogs); // Fine
+addCat(dogs); // Error: `animals.push(cat)` can put something in `dogs[…]` that its own type does not allow.
+addCat([...dogs]); // Fine, since nothing else has this list
+```
+
+The same goes for objects, `Map` and `Set`, for `delete`, for tuples that get more items or other places for them, for props of components, and for a variable with a type, as in `const animals: Animal[] = dogs`.
+
+Some functions cannot be followed, such as those of a library without an [effect file](#effect-files), or one that was passed as an argument. If such a function takes a list, `Map` or `Set` with a wider type, that is an error too, unless the type is `readonly`, as in `readonly Animal[]`. For a function that is passed as an argument, the [tag](#tags) `@noMutation` works as well. If it takes an object of which only a property has a wider type, that is accepted: most such functions only read it. On the code of 19 popular packages, reporting those too gave more than 900 further errors.
+
+`no-unsafe-spread` reports a call that hides a property which a spread then copies over another one:
+
+```ts
+const configure = (options: { name?: string }) => ({ retries: 3, ...options });
+
+const input = { name: "Ann", retries: "many" };
+configure(input); // Error: `input` also has `retries`, which the type `{ name?: string }` does not show.
+configure({ name: input.name }); // Fine
+```
+
+`Object.assign` and spreads in JSX count too. A hidden property that replaces nothing is fine.
+
+Neither rule finds everything:
+
+- A function that keeps the list, or returns it, and code that changes it after that.
+- A wider type that comes from elsewhere: the type of what a function returns, a property that is assigned, or a type assertion.
+- Properties that no type shows, such as those of what a library returns, or of parsed JSON.
+- Spreads in functions that cannot be followed.
+- What a template passes to a component, as in Vue.
+- Places that are more than four steps inside of a value.
 
 ### Options of TypeScript
 

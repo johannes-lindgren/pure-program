@@ -1,8 +1,9 @@
 //! Puts an explanation into words.
 
 use pure_core::Effect;
+use pure_typescript::Node;
 
-use super::{Analysis, Cause, Explanation};
+use super::{Analysis, Cause, Explanation, Location};
 use crate::builtins::DEFAULT_NAMES;
 use crate::effects::effect_name;
 use crate::paths::relative;
@@ -107,11 +108,18 @@ impl Analysis<'_> {
         }
         let reason = parts.join(", which ");
         match &explanation.location {
-            Some(location) => {
-                let path = shorten(&relative(folder, &location.file_name));
-                format!("{reason} ({path}:{})", location.line)
-            }
+            Some(location) => format!("{reason} ({})", Self::describe_location(location, folder)),
             None => reason,
         }
+    }
+
+    fn describe_location(location: &Location, folder: &str) -> String {
+        let path = shorten(&relative(folder, &location.file_name));
+        format!("{path}:{}", location.line)
+    }
+
+    /// Where some code is, such as `src/pricing.ts:20`.
+    pub fn place_of(&self, node: Node<'_>, folder: &str) -> String {
+        Self::describe_location(&Location::of(node), folder)
     }
 }
