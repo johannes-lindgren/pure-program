@@ -26,6 +26,7 @@ export const CORRECTNESS_ERRORS = {
   "no-unsafe-enum-assignment": "Disallow assigning other values to an enum",
   "no-unsafe-enum-comparison": "Disallow comparing an enum with other values",
   "no-unsafe-function-type": "Disallow the type `Function`",
+  "no-unsafe-type-guard": "Require that the code of a type guard, such as `value is User`, proves that type",
   "no-unsafe-type-parameter": "Disallow type parameters that only the result uses, as in `<T>() => T`",
   "no-unsafe-unary-minus": "Disallow `-value` for what is not a number",
   "no-unused-expressions": "Disallow expressions that do nothing",
