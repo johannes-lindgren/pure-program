@@ -25,6 +25,7 @@ import {
   bodyOf,
   changedObject,
   constantName,
+  decoratorsOf,
   isFunctionLiteral,
   isIndirect,
   isJavaScript,
@@ -1253,6 +1254,18 @@ export const valueInCode = (context: Context, node: ts.Expression, env?: Environ
   if (standard && isStandardLibrary(context.program, standard)) return standardValue(context, node, standard as ts.SignatureDeclaration);
   // Covers functions without source, such as the standard library.
   return declaredValue(context, node, declared);
+};
+
+/**
+ * Whether something in a class can be another function than the one that is
+ * written there, because a decorator gives something else for it.
+ */
+export const replacingDecorator = (context: Context, node: ts.Node): ts.Decorator | undefined => {
+  const givesNothing = (target: Target): boolean => target.kind === "function" && (bodyOf(target.declaration) ? returnedBy(target.declaration).length === 0 && !isDeferred(target.declaration) : builtinOf(context, target.declaration)?.returns === "primitive");
+  return decoratorsOf(node).find(({ expression }) => {
+    const { targets } = evaluate(context, expression);
+    return targets.length === 0 || !targets.every(givesNothing);
+  });
 };
 
 /** Whether this is `items[key]`, or `const { [key]: item } = items`, and the key can be that of a method that every list has, such as `push`. */
@@ -5264,7 +5277,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
     }
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node) && node !== declaration && (!isRunInPlace(node) || kept.has(node))) return;
+    if (ts.isFunctionLike(node) && node !== declaration && (!isRunInPlace(node) || kept.has(node))) return decoratorsOf(node).forEach(visit);
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) visitCall(node);
     if (ts.isDecorator(node)) addCalled(functionsOf(context, node.expression));
     for (const hidden of hiddenFunctionsIn(context, node)) {
