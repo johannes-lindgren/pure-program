@@ -301,3 +301,11 @@ export const isCalledInPlace = (node: ts.Node): boolean => {
 };
 
 export const isAsync = (declaration: ts.SignatureDeclaration): boolean => (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) !== 0;
+
+/** Whether this is a method that is called right here: `box.reset()`, `(box.reset)()` or ``box.reset`now` ``. */
+export const isCalled = (method: ts.Expression): boolean => {
+  let node = method;
+  while (ts.isExpression(node.parent) && unwrap(node.parent) === method) node = node.parent;
+  const { parent } = node;
+  return (ts.isCallExpression(parent) && parent.expression === node) || (ts.isTaggedTemplateExpression(parent) && parent.tag === node);
+};
