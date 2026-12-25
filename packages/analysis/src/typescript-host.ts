@@ -56,7 +56,7 @@ import { createContext, type Context } from "./context.js";
 import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
 import { mayReplaceThis, givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
-import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn } from "./implicit.js";
+import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, usesUpIterator } from "./implicit.js";
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
@@ -1075,6 +1075,8 @@ const factsOf = (
       if (!isInside) addEffect("sideEffect", target);
     }
     for (const iterator of iteratorsUsedIn(context, node)) if (!isChangeable(iterator)) addEffect("sideEffect", iterator);
+    // There is no telling whose iterator that is.
+    if (usesUpIterator(context, node)) addEffect("unknown", node);
     if (isHiddenLeftIn(context, node)) addEffect("unknown", node);
     if (isPropertyOrElement(node) && isReactive(context, node.expression)) addEffect("readsReactive", node);
     if (ts.isIdentifier(node) && readsMutable(context, node, run)) addEffect("readsMutable", isBrowserVariable(context, node) ? accessOf(node) : node);
