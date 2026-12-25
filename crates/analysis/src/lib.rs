@@ -25,6 +25,7 @@ mod modules;
 mod narrowed;
 mod ownership;
 mod paths;
+mod portable;
 mod react;
 mod reads;
 mod resolve;

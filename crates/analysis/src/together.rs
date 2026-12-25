@@ -5,6 +5,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use pure_typescript::{Node, Program};
 
+use crate::callees::{MembersInFiles, WritesInFiles};
+use crate::portable::Search;
 use crate::reads::UsesInFile;
 
 /// A place that means the same for all threads.
@@ -33,6 +35,8 @@ impl Address {
 #[derive(Default)]
 pub struct Together {
     pub other_files: Parts<Vec<UsesInFile>>,
+    pub writes: Search<WritesInFiles>,
+    pub members: Search<MembersInFiles>,
 }
 
 /// One of the threads.

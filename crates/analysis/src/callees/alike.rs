@@ -12,9 +12,11 @@ use super::extended_by;
 use super::writes::ByName;
 use crate::context::Context;
 use crate::paths::installed_at;
+use crate::portable::{Named, PART, Place, Portable, Reader, Stored, ToIndex, Writer, index_of};
 use crate::syntax::{
     add_to, is_class_like, is_javascript, is_object_element, unwrap, without_alias,
 };
+use crate::together::Together;
 
 #[derive(Debug, Default)]
 pub struct Lookalikes<'a> {
@@ -43,7 +45,32 @@ pub struct AlikeMemory<'a> {
     own_files: OnceCell<Vec<Node<'a>>>,
     subclasses: OnceCell<IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher>>,
     lookalikes: Memory<(Node<'a>, Rc<str>), Rc<Lookalikes<'a>>>,
-    members: OnceCell<ByName<'a, Member<'a>>>,
+    members: OnceCell<Named<'a, MembersInFiles, Member<'a>>>,
+}
+
+impl<'a> Portable<'a> for Member<'a> {
+    type Stored = (Place, bool, Option<Place>);
+
+    fn store(self, writer: &mut Writer<'a>) -> Self::Stored {
+        let Owner { node, is_static } = self.owner;
+        (writer.place(node), is_static, self.value.store(writer))
+    }
+
+    fn load((node, is_static, value): &Self::Stored, reader: &Reader<'a>) -> Self {
+        Self {
+            owner: Owner {
+                node: reader.node(*node),
+                is_static: *is_static,
+            },
+            value: Portable::load(value, reader),
+        }
+    }
+}
+
+/// What a part of the files has, the same for all threads.
+pub struct MembersInFiles {
+    files: Vec<String>,
+    members: Stored<<Member<'static> as Portable<'static>>::Stored>,
 }
 
 fn is_static(member: Node) -> bool {
@@ -216,14 +243,40 @@ impl<'a> Context<'a> {
     /// Everything with this name that the objects, classes and modules of the project have.
     pub fn members_named(self, name: &str) -> &'a [Member<'a>] {
         let members = self.data().callees.alike.members.get_or_init(|| {
-            let mut members = ByName::default();
-            for &file in self.own_files() {
-                file.visit(&mut |node| {
-                    self.add_members(node, &mut members);
-                    Visit::Continue
-                });
-            }
-            members
+            let files: Vec<_> = self.own_files().chunks(PART).collect();
+            let search_part = |part: usize| {
+                let mut members = ByName::default();
+                for file in files[part] {
+                    file.visit(&mut |node| {
+                        self.add_members(node, &mut members);
+                        Visit::Continue
+                    });
+                }
+                let mut writer = Writer::new(self);
+                MembersInFiles {
+                    members: writer.write_all(members),
+                    files: writer.finish(),
+                }
+            };
+            let index: ToIndex<MembersInFiles> =
+                |parts| index_of(parts.iter().map(|part| &part.members));
+            let own = Together::default();
+            let worker = &self.shared.worker;
+            let together = if self.is_main() {
+                &worker.together
+            } else {
+                &own
+            };
+            let searched = together
+                .members
+                .run(worker, files.len(), search_part, &[index]);
+            let (parts, mut indexes) = searched;
+            let readers = parts
+                .iter()
+                .map(|part| Reader::new(self, &part.files))
+                .collect();
+            let index = indexes.remove(0);
+            Named::new(parts, readers, index, |part| &part.members)
         });
         members.get(name).map(Vec::as_slice).unwrap_or_default()
     }
