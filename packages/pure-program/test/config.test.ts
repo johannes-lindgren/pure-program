@@ -1,3 +1,4 @@
+import { describedIn } from "../../analysis/test/described.js";
 import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -19,7 +20,7 @@ test("ESLint reads the file, and adds the settings of its own config", async () 
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("3");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { functions: { other: { effects: [] } } } } }))).toBe("");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { import: { effects: ["sideEffect"] } } } }))).toBe("1 3");
-  expect(linesOf(await repo.lint("src/main.ts", { effects: { math: false } }))).toBe("1 2 3");
+  expect(linesOf(await repo.lint("src/main.ts", { effects: { math: false } }))).toBe("1");
 }, 60_000);
 
 test("counts what only runs in development if the config says so", async () => {
@@ -37,19 +38,19 @@ test("counts what only runs in development if the config says so", async () => {
   expect(generate()).toBe("Every effect file is up to date.");
 
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { effects, productionOnly: false };` });
-  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described with `productionOnly: true`: run `pure-program generate warns`")]);
+  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described with `productionOnly: true`. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("has side effects")]);
 
   // Files from before these were noted down say less than they should.
   repo.write({ "effects/warns.ts": repo.read("effects/warns.ts").replace(/format: \d+/, "format: 3, other: true") });
-  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described by another version of pure-program: run `pure-program generate warns`")]);
+  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described by another version of pure-program. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
 });
 
 test("notices that the file changed", async () => {
   const repo = create(`export default {};`);
-  expect(linesOf(await repo.lint("src/main.ts"))).toBe("1 2 3");
+  expect(linesOf(await repo.lint("src/main.ts"))).toBe("1");
   repo.write({ "pure-program.config.ts": `export default { effects: { math: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };` });
   utimesSync(join(repo.root, "pure-program.config.ts"), new Date(), new Date(Date.now() + 5000));
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("");
@@ -69,6 +70,6 @@ test("the settings for React are only there when the config has them", async () 
     "src/main.ts": `import { memo } from "react";\nmemo(() => null);`,
     ...library("react", "19.0.0", { "index.js": `console.log("loaded"); export const memo = (f) => { console.log(f); return f; };`, "index.d.ts": `export declare const memo: <T>(f: T) => T;` }),
   });
-  expect(linesOf(await repo.lint("src/main.ts", { maxDependencyDepth: 1 }))).toBe("1 2");
+  expect(linesOf(await repo.lint("src/main.ts", { effects: describedIn(repo.root, ["react"]) }))).toBe("1 2");
   expect(linesOf(await repo.lint("src/main.ts", react))).toBe("");
 }, 60_000);

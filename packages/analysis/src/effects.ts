@@ -5,6 +5,7 @@
  */
 import { EFFECTS, type Effect } from "@pure-program/core";
 import type { Place } from "./builtins.js";
+import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
 import type { Platform, Target } from "./resolve.js";
 
@@ -181,6 +182,8 @@ export interface Origin extends MadeWith {
   version: string;
   /** The versions of other packages that it uses, by the import that leads there. */
   dependencies: Readonly<Record<string, string>>;
+  /** The files that were read, by the same imports, with `"."` for the library itself. */
+  files: Readonly<Record<string, ReadFiles>>;
 }
 
 /** The declaration for one import path of a library. */
@@ -218,7 +221,7 @@ export interface Effects {
   readonly globals?: GlobalEffects;
 }
 
-export const FORMAT = 8;
+export const FORMAT = 9;
 
 export const madeWith = (checker: string, { productionOnly, platform }: Target): MadeWith => ({ checker, format: FORMAT, productionOnly, platform });
 
@@ -332,6 +335,7 @@ const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   productionOnly: isFlag,
   platform: optional((value) => value === "browser" || value === "node"),
   dependencies: optional((value) => isRecord(value) && Object.values(value).every(isText)),
+  files: optional((value) => isRecord(value) && Object.values(value).every((files) => isRecord(files) && isText(files.digest) && Array.isArray(files.names) && files.names.every(isText))),
   import: optional((value) => findMistake(value, IMPORT_FIELDS) === undefined),
   commonJs: isFlag,
   functions: optional(isRecord),
@@ -583,7 +587,7 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
     reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
   }
   if (isMade(library)) {
-    for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
+    for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }
   return library;
 };

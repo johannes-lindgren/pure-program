@@ -9,6 +9,7 @@ import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
+import { digestOf, folderOf, nameIn, type ReadFiles } from "./digest.js";
 import { complete, effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
@@ -38,6 +39,25 @@ const otherWay = ({ format, productionOnly, platform }: LibraryEffects, wanted: 
   return undefined;
 };
 
+/** Goes from a library to a package that it uses, such as `"other > package"`. */
+const follow = (library: ts.ResolvedModuleFull, path: string, options: ts.CompilerOptions): ts.ResolvedModuleFull | undefined =>
+  path === "." ? library : path.split(" > ").reduce<ts.ResolvedModuleFull | undefined>((found, specifier) => found && findLibrary(specifier, found.resolvedFileName, options), library);
+
+/** What to write down about the files that were read, for `staleness`. */
+export const digestFiles = (library: ts.ResolvedModuleFull, files: ReadonlyMap<string, readonly string[]>, options: ts.CompilerOptions): Record<string, ReadFiles> =>
+  Object.fromEntries(
+    [...files]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([path, fileNames]) => {
+        const entry = follow(library, path, options)?.resolvedFileName;
+        if (entry === undefined) throw new Error(`\`${path}\` was not found`);
+        const names = fileNames.map((fileName) => nameIn(folderOf(entry), fileName)).sort();
+        const digest = digestOf(entry, names);
+        if (digest === undefined) throw new Error(`the files of \`${path === "." ? packageIdOf(library).name : path}\` changed while they were read`);
+        return [path, { digest, names }];
+      }),
+  );
+
 /** Why a declaration that was made does not fit what is installed. Undefined if it does. */
 export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, target: Target): string | undefined => {
   const other = otherWay(made, target);
@@ -45,10 +65,13 @@ export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, opt
   const { name, version = "" } = packageIdOf(library);
   if (name !== made.package || version !== made.version) return `was described for \`${made.package}\` ${made.version} instead of ${version}`;
   for (const [path, version] of Object.entries(made.dependencies)) {
-    let found: ts.ResolvedModuleFull | undefined = library;
-    for (const specifier of path.split(" > ")) found = found && findLibrary(specifier, found.resolvedFileName, options);
+    const found = follow(library, path, options);
     const installed = (found && packageIdOf(found).version) ?? "";
     if (!found || installed !== version) return `was described with \`${path}\` ${version} instead of ${installed || "none"}`;
+  }
+  for (const [path, { digest, names }] of Object.entries(made.files)) {
+    const found = follow(library, path, options);
+    if (!found || digestOf(found.resolvedFileName, names) !== digest) return `was described with other files of \`${path === "." ? name : path}\` than those that are installed`;
   }
   return undefined;
 };
@@ -57,7 +80,28 @@ export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, opt
 type Found =
   | { kind: "described"; library: EntryPoint }
   /** The text goes after "which". */
-  | { kind: "problem"; problem: string; isUnbuilt?: boolean; isBroken?: boolean };
+  | { kind: "problem"; problem: Problem; isUnbuilt?: boolean; isBroken?: boolean };
+
+/** Why it is not known what a function or an import does. */
+export interface Problem {
+  /** What goes after "which". */
+  text: string;
+  /** If nothing is known about anything from an import path, which one command can solve for all code that uses it. */
+  missing?: Missing;
+}
+
+export interface Missing {
+  /** The import path. */
+  library: string;
+  /** What is wrong and what to do, in whole sentences. */
+  message: string;
+}
+
+/** `what` goes after "which", and `todo` is what solves it. */
+const missing = (library: string, what: string, todo: string, message = `The effect file of \`${library}\` is out of date: it ${what}.`): Problem => ({
+  text: `${what}: ${todo}`,
+  missing: { library, message: `${message} ${todo[0]!.toUpperCase()}${todo.slice(1)}.` },
+});
 
 /** An entry that a person wrote. One for another version makes the function unknown. */
 export interface Written<Entry> {
@@ -89,8 +133,8 @@ export interface EffectFiles {
   hiddenIn(specifier: string, fromFile: string): readonly string[];
   /** What was made for all import paths of a package, for `methodOf` in the context. */
   entryPointsOf(packageName: string, fromFile: string): { specifier: string; library: EntryPoint }[];
-  /** Why it is not known what is behind an import, in words that go after "which". */
-  problemOf(specifier: string, fromFile: string, path?: readonly string[]): string | undefined;
+  /** Why it is not known what is behind an import. */
+  problemOf(specifier: string, fromFile: string, path?: readonly string[]): Problem | undefined;
   /** Whether the effect file of a package is needed but cannot be used: its build did not create it, or it has a mistake. */
   isUnusable(specifier: string, fromFile: string): boolean;
 }
@@ -179,23 +223,31 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     if (library && isInRepo(library.resolvedFileName, root)) return findInExports(specifier, fromFile, library);
 
     const made = declarations.for(specifier).find(isMade);
-    if (!made) return { kind: "problem", problem: `is not in \`effects\` of the config: run \`pure-program generate ${specifier}\`` };
+    const command = `run \`pure-program generate ${specifier}\``;
+    if (!made) {
+      const { version = "" } = library ? packageIdOf(library) : {};
+      return { kind: "problem", problem: missing(specifier, "is not in `effects` of the config", command, `No effects are known for \`${specifier}\`${version && ` ${version}`}.`) };
+    }
     // Without the JavaScript, there is no telling which version this is.
-    const stale = library ? staleness(made, library, options, target) : "is in `effects` of the config, but its JavaScript cannot be found";
-    return stale ? { kind: "problem", problem: `${stale}: run \`pure-program generate ${specifier}\`` } : { kind: "described", library: made };
+    if (!library) {
+      const what = "is in `effects` of the config, but its JavaScript cannot be found";
+      return { kind: "problem", problem: missing(specifier, what, command, `\`${specifier}\` ${what}.`) };
+    }
+    const stale = staleness(made, library, options, target);
+    return stale ? { kind: "problem", problem: missing(specifier, stale, command) } : { kind: "described", library: made };
   };
 
   const findInExports = (specifier: string, fromFile: string, library: ts.ResolvedModuleFull): Found | undefined => {
     const file = findLibrary(specifier, fromFile, withEffects)?.resolvedFileName;
     if (file?.endsWith(".json") && file !== library.resolvedFileName) {
-      const made = parseLibraryEffects({ package: "", version: "", dependencies: {}, ...(readJson(file) as object) }, file);
+      const made = parseLibraryEffects({ package: "", version: "", dependencies: {}, files: {}, ...(readJson(file) as object) }, file);
       const other = otherWay(made, target);
-      return other ? { kind: "problem", problem: `${other}: build \`${packageNameOf(specifier)}\` again`, isUnbuilt: true } : { kind: "described", library: made };
+      return other ? { kind: "problem", problem: missing(specifier, other, `build \`${packageNameOf(specifier)}\` again`), isUnbuilt: true } : { kind: "described", library: made };
     }
     // Without the file, TypeScript goes on to the next condition.
     const packageFile = ts.findConfigFile(dirname(library.resolvedFileName), ts.sys.fileExists, "package.json");
     const isDeclared = packageFile !== undefined && /"effects"\s*:/.test(JSON.stringify((readJson(packageFile) as { exports?: unknown }).exports) ?? "");
-    return isDeclared && /\.[cm]?js$/.test(library.resolvedFileName) ? { kind: "problem", problem: `has no effect file yet: build \`${packageNameOf(specifier)}\` first`, isUnbuilt: true } : undefined;
+    return isDeclared && /\.[cm]?js$/.test(library.resolvedFileName) ? { kind: "problem", problem: missing(specifier, "has no effect file yet", `build \`${packageNameOf(specifier)}\` first`, `\`${specifier}\` has no effect file yet.`), isUnbuilt: true } : undefined;
   };
 
   /** A mistake in a file is reported where it is used, since an error that is thrown could be taken for one of TypeScript. */
@@ -203,7 +255,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     try {
       return find(specifier, fromFile);
     } catch (error) {
-      return { kind: "problem", problem: `has an effect file with a mistake: ${(error as Error).message}`, isBroken: true };
+      return { kind: "problem", problem: { text: `has an effect file with a mistake: ${(error as Error).message}` }, isBroken: true };
     }
   };
 
@@ -258,12 +310,12 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       if (found?.kind !== "described") return found?.problem;
       const { library } = found;
       const hidden = hiddenOf(library);
-      if (path && hidden.length > 0 && !entryIn(library, path)) return `can run ${hidden.map((name) => `\`${name}\``).join(", ")} in \`${specifier}\`, which has an effect or is unknown`;
+      if (path && hidden.length > 0 && !entryIn(library, path)) return { text: `can run ${hidden.map((name) => `\`${name}\``).join(", ")} in \`${specifier}\`, which has an effect or is unknown` };
       const entry = path ? entryIn(library, path) : (library.import ?? UNKNOWN);
-      if (!entry) return `is not among the functions of \`${specifier}\` in its effect file`;
+      if (!entry) return { text: `is not among the functions of \`${specifier}\` in its effect file` };
       const effects = effectsOfEntry(entry);
-      if (!path && effects.some((effect) => effect !== "unknown" && isAction(effect))) return `has side effects, according to the effect file of \`${specifier}\``;
-      return effects.includes("unknown") ? `is marked as unknown in the effect file of \`${specifier}\`` : undefined;
+      if (!path && effects.some((effect) => effect !== "unknown" && isAction(effect))) return { text: `has side effects, according to the effect file of \`${specifier}\`` };
+      return effects.includes("unknown") ? { text: `is marked as unknown in the effect file of \`${specifier}\`` } : undefined;
     },
     isUnusable: (specifier, fromFile) => {
       const found = lookUp(specifier, fromFile);

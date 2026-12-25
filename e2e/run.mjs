@@ -98,7 +98,7 @@ const test = (manager, folder, files) => {
 
   // Before there is anything, the errors name the command.
   const first = lint("apps/web");
-  assert(first.some((problem) => problem.includes("imports `@floating-ui/core`, which is not in `effects` of the config: run `pure-program generate @floating-ui/core`")), first.join("\n"));
+  assert(first.some((problem) => /No effects are known for `@floating-ui\/core` [\d.]+\. Run `pure-program generate @floating-ui\/core`\./.test(problem)), first.join("\n"));
 
   const output = step("generates", () => generate(".", "--all", "--out", "packages/effects"));
   assert.match(output, /so that your packages can import @repo\/effects/);
@@ -120,6 +120,24 @@ const test = (manager, folder, files) => {
   check("lints an app with its own config", lint("apps/web"), expected.web);
   check("does not use a file for another version", lint("apps/old"), expected.old);
   check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");
+
+  // Someone can change a package without a new version. With Plug'n'Play, those are in zip files.
+  const library = ["apps/web", "."].map((path) => join(root, path, "node_modules/@floating-ui/core")).find((path) => existsSync(path));
+  if (library !== undefined) {
+    const [, name] = /names: \["([^"]+)"/.exec(readFileSync(join(root, "packages/effects/@floating-ui/core.ts"), "utf8"));
+    const file = join(realpathSync(library), name);
+    const code = readFileSync(file, "utf8");
+    // pnpm shares the file with other projects, so it has to be a new one.
+    const replace = (content) => {
+      rmSync(file);
+      writeFileSync(file, content);
+    };
+    replace(`${code}\nconsole.log("patched");\n`);
+    const problems = lint("apps/web").filter((problem) => problem.includes("The effect file of `@floating-ui/core` is out of date: it was described with other files of `@floating-ui/core`"));
+    assert(problems.length > 0, `${manager}: a patched library is not noticed`);
+    replace(code);
+    check("notices a patched library", lint("apps/web"), expected.web);
+  }
 
   // The app can have files of its own.
   generate("apps/old", "--all", "--out", "effects");

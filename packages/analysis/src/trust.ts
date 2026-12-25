@@ -60,12 +60,6 @@ export interface PuritySettings {
    */
   timeLimit?: number;
   /**
-   * Whether to analyze the JavaScript of npm packages that have no effect file.
-   * At 1, that is done for the packages that your code imports, at 2 also for the
-   * ones that those import, and so on. It is 0 if not set: they are unknown.
-   */
-  maxDependencyDepth?: number;
-  /**
    * Whether to look at npm packages as they are in production. That is so if not
    * set: code that only runs if `process.env.NODE_ENV` is not `"production"` is
    * left out, as bundlers do. With `false`, it counts too.
@@ -89,6 +83,8 @@ export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
 export interface Settings extends ParsedSettings {
   /** The folder of the repository. */
   root: string;
+  /** Whether to follow the JavaScript of npm packages, which only `pure-program generate` does. */
+  readsLibraries?: boolean;
 }
 
 const known = new WeakMap<object, { cwd: string; file: unknown; changed: string; settings: Settings }>();
@@ -252,7 +248,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   };
 
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, react, jsx, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
+  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, platform, ...others } = value;
   rejectOthers(others, "");
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
@@ -270,9 +266,6 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   if (productionOnly !== undefined && typeof productionOnly !== "boolean") fail(".productionOnly must be true or false");
   if (platform !== undefined && platform !== "browser" && platform !== "node") fail('.platform must be "browser" or "node"');
   if (timeLimit !== undefined && !(typeof timeLimit === "number" && timeLimit >= 0)) fail(".timeLimit must be a number of milliseconds");
-  if (maxDependencyDepth !== undefined && !(Number.isInteger(maxDependencyDepth) && (maxDependencyDepth as number) >= 0)) {
-    fail(".maxDependencyDepth must be a whole number");
-  }
   const parsed: Record<keyof ParsedSettings, unknown> = {
     effects: effects === undefined ? undefined : layers.map(({ libraries }) => libraries),
     globals: layers.map(({ globals }) => globals).reduce(merge, undefined),
@@ -284,7 +277,6 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     react,
     jsx,
     timeLimit,
-    maxDependencyDepth,
     productionOnly,
     platform,
   };

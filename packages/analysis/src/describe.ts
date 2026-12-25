@@ -41,7 +41,7 @@ export const describe = ({ effect, imports = [], calls, cause, problem, location
   if (calls.length > 0) parts.push(`calls ${listed(calls)}`);
   if (problem !== undefined) {
     if (cause) parts.push(cause.isImport ? `imports \`${cause.code}\`` : `calls \`${cause.code}\``);
-    parts.push(problem);
+    if (problem !== "") parts.push(problem);
   } else if (cause?.isOutOfTime) parts.push("takes longer to check than the time limit allows");
   else if (cause?.isChange && cause.effect === "sideEffect") parts.push(`changes \`${cause.code}\``);
   else if (cause) parts.push(actionOf(cause.effect, cause.code, cause.isImport));

@@ -4,7 +4,7 @@ export { readDpts, writeDpts, type Names } from "./dpts.js";
 export { describe } from "./describe.js";
 export { describeImport, describeLibrary, describeSource, type Described } from "./describe-library.js";
 
-export { isInRepo, packageNameOf, staleness } from "./effect-files.js";
+export { digestFiles, isInRepo, packageNameOf, staleness, type Missing, type Problem } from "./effect-files.js";
 export {
   generatedIn,
   isMade,

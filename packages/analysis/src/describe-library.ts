@@ -23,6 +23,8 @@ export interface Described {
   /** One for each file that was asked for. */
   entryPoints: EntryPoint[];
   dependencies: Record<string, string>;
+  /** The files that were read, with their full paths, by the import that leads to their package. */
+  files: ReadonlyMap<string, readonly string[]>;
   /** Whether all functions were checked before the time limit. */
   isComplete: boolean;
 }
@@ -31,6 +33,7 @@ interface Loaded {
   program: ts.Program;
   modules: readonly (ts.Symbol | undefined)[];
   dependencies?: ReadonlyMap<string, string>;
+  files?: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Reads the JavaScript of a package from npm, and of the packages that it uses. */
@@ -60,7 +63,7 @@ export const describeImport = (fileName: string, timeLimit: number, target = DEF
   const { program } = loadLibrary([fileName], { options, target, maxDepth: Infinity, getSourceFile: readOnceIfStandard }, "");
   const file = program.getSourceFile(fileName);
   if (!file) return isUnknown;
-  const context = createContext(program, { root: "", maxDependencyDepth: Infinity });
+  const context = createContext(program, { root: "", readsLibraries: true });
   return withTimeLimit(file, timeLimit, () => {
     const { effects, hidden } = createImports(context).describe(file);
     return isOutOfTime() ? isUnknown : toEntry<ImportEffects>({ effects, ...(hidden.length > 0 && { hidden }) });
@@ -120,8 +123,8 @@ const describeModules = (load: (code: string) => Loaded, fileNames: readonly str
   }
   // Calling each function in code of its own lets the analysis treat it as any other call.
   const code = `${imports.join("\n")}\n${exported.map(({ code }) => `(() => ${code});`).join("\n")}\n`;
-  const { program, dependencies = new Map<string, string>() } = load(code);
-  const context = createContext(program, { ...settings, maxDependencyDepth: settings.root === "" ? Infinity : (settings.maxDependencyDepth ?? 0) });
+  const { program, dependencies = new Map<string, string>(), files = new Map<string, string[]>() } = load(code);
+  const context = createContext(program, { ...settings, readsLibraries: settings.root === "" });
   const entry = program.getSourceFiles().find(({ fileName }) => fileName === `${fileNames[0]}.entry.js` || fileName === `${fileNames[0]}.entry.ts`)!;
   const callsInEntry = entry.statements.filter(ts.isExpressionStatement).map(({ expression }) => (expression as ts.ParenthesizedExpression).expression as ts.ArrowFunction);
 
@@ -147,7 +150,7 @@ const describeModules = (load: (code: string) => Loaded, fileNames: readonly str
         functions: Object.fromEntries([...functions[module]!].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, entry]) => [name, toEntry(entry)])),
       };
     });
-    return { entryPoints, dependencies: Object.fromEntries([...dependencies].sort()), isComplete: !isOutOfTime() };
+    return { entryPoints, dependencies: Object.fromEntries([...dependencies].sort()), files, isComplete: !isOutOfTime() };
   });
 };
 

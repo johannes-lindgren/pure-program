@@ -1,3 +1,4 @@
+import { describedIn } from "../../analysis/test/described.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
@@ -18,6 +19,9 @@ const write = (files: Record<string, string>): void => {
 /** Returns what is wrong with a module. */
 const lint = async (code: string, settings: object = {}): Promise<string[]> => {
   write({ "main.ts": code });
+  // Most cases are about what is found out about a package.
+  const { effects = {}, ...others } = settings as { effects?: object };
+  const specifiers = [...code.matchAll(/(?:from|import|require\()\s*"([^".][^"]*)"/g)].map(([, specifier]) => specifier!);
   const eslint = new ESLint({
     cwd: directory,
     overrideConfigFile: true,
@@ -26,8 +30,7 @@ const lint = async (code: string, settings: object = {}): Promise<string[]> => {
       languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
       plugins: { "pure-program": plugin },
       rules: { "pure-program/pure-modules": "error" },
-      // Most cases are about what happens when a package is analyzed.
-      settings: { "pure-program": { maxDependencyDepth: 5, ...settings } },
+      settings: { "pure-program": { effects: [describedIn(directory, specifiers, others), effects].flat(), ...others } },
     } as unknown as Linter.Config,
   });
   const [result] = await eslint.lintFiles("main.ts");
@@ -111,8 +114,8 @@ test.each([
   [`import "./style.css";`, ["1: imports the styles in `./style.css` (main.ts:1)"]],
   // It is not reported in that file, but it still has side effects.
   [`import { x } from "./exempt"; export { x };`, ["1: imports `./exempt`, which calls `console.log` (exempt.ts:1)"]],
-  [`import { f } from "loud"; export { f };`, ["1: imports `loud` → `./setup.js`, which assigns to `globalThis.loud` (node_modules/loud/setup.js:1)"]],
-  [`import { f } from "closed"; export { f };`, ["1: imports `closed`, which cannot be traced (main.ts:1)"]],
+  [`import { f } from "loud"; export { f };`, ["1: imports `loud`, which has side effects, according to the effect file of `loud` (main.ts:1)"]],
+  [`import { f } from "closed"; export { f };`, ["1: No effects are known for `closed`. Run `pure-program generate closed`. The code here imports `closed` (main.ts:1)"]],
 ])("reports %s", async (code, problems) => {
   expect(await lint(code)).toEqual(problems);
 });
@@ -142,7 +145,7 @@ test("adds imports to the ones that are built in", async () => {
 test("does not count functions that a call only keeps for later", async () => {
   expect(await lint(`import { compileKept } from "wraps"; const wrap = (f: () => void) => () => f(); export const log = wrap(() => console.log(1)); export const compile = () => compileKept("1");`)).toEqual([]);
   expect(await lint(`import { compileKept } from "wraps";\nexport const f = compileKept("1");`)).toEqual([
-    expect.stringMatching(/^2: calls `compileKept\("1"\)` → `f` → `Function`/),
+    expect.stringMatching(/^2: calls `compileKept`/),
   ]);
 });
 
@@ -305,7 +308,7 @@ test.each([
   const name = `development-${code.replace(/\W+/g, "").toLowerCase()}`;
   const module = `exports.y = 1; ${code}`;
   expect(await importOf(name, module)).toEqual([]);
-  expect(await importOf(name, module, { settings: { productionOnly: false } })).toEqual([expect.stringContaining("console.log")]);
+  expect(await importOf(name, module, { settings: { productionOnly: false } })).toEqual([expect.stringContaining("which has side effects")]);
 });
 
 test.each([
@@ -322,7 +325,7 @@ test.each([
   `if ((${LOUD.slice(0, -1)}, ${E} !== "production")) {}`,
   `const f = () => { if (${E} === "test") return; ${LOUD} }; f();`,
 ])("keeps what can run in production: %s", async (code) => {
-  expect(await importOf(`production-${code.replace(/\W+/g, "").toLowerCase()}`, `exports.y = 1; ${code}`)).toEqual([expect.stringContaining("console.log")]);
+  expect(await importOf(`production-${code.replace(/\W+/g, "").toLowerCase()}`, `exports.y = 1; ${code}`)).toEqual([expect.stringContaining("which has side effects")]);
 });
 
 test("does the same for the project itself only if a bundler does not matter", async () => {

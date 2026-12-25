@@ -5,10 +5,16 @@ export default {
   package: "pure-parse",
   version: "1.1.0",
   checker: "0.0.0",
-  format: 8,
+  format: 9,
   productionOnly: true,
   platform: "browser",
   dependencies: {},
+  files: {
+    ".": {
+      digest: "sha256-gf664qzUm9MGdGwze7E9ZbwHhASEY_4HsqlVp56eMMI",
+      names: ["dist/common/lazy.js", "dist/guards/arrays.js", "dist/guards/dictionary.js", "dist/guards/equals.js", "dist/guards/instanceOfGuard.js", "dist/guards/json.js", "dist/guards/lazyGuard.js", "dist/guards/never.js", "dist/guards/object.js", "dist/guards/oneOf.js", "dist/guards/optional.js", "dist/guards/primitives.js", "dist/guards/tuples.js", "dist/guards/unknown.js", "dist/index.js", "dist/internals/optionalSymbol.js", "dist/internals/recursive.js", "dist/internals/stringify.js", "dist/memoization/guards.js", "dist/memoization/memo.js", "dist/memoization/parsers.js", "dist/parsers/ParseResult.js", "dist/parsers/Parser.js", "dist/parsers/arrays.js", "dist/parsers/dictionary.js", "dist/parsers/equals.js", "dist/parsers/formatting.js", "dist/parsers/instanceOf.js", "dist/parsers/json.js", "dist/parsers/lazyParser.js", "dist/parsers/never.js", "dist/parsers/object.js", "dist/parsers/oneOf.js", "dist/parsers/optional.js", "dist/parsers/parseNumberFromString.js", "dist/parsers/primitives.js", "dist/parsers/tuples.js", "dist/parsers/unknown.js", "dist/parsers/withDefault.js"],
+    },
+  },
   import: { effects: [] },
   functions: {
     array: { effects: [], params: { "*": { runs: "later" } }, returns: { effects: [], params: { "*": { runs: "later" } }, new: true, passesOnInside: [0], returns: "new", keeps: [0] } },

@@ -11,8 +11,7 @@
     "src/wrong.ts:7 Importing this module must not have side effects, but this calls `createStore`, which is marked as unknown in the effect file of `redux` (src/wrong.ts:7)."
   ],
   "old": [
-    "src/main.ts:1 Importing this module must not have side effects, but this imports `clsx`, which was described for `clsx` 2.1.1 instead of 2.0.0: run `pure-program generate clsx` (src/main.ts:1).",
-    "src/main.ts:4 Importing this module must not have side effects, but this calls `clsx`, which was described for `clsx` 2.1.1 instead of 2.0.0: run `pure-program generate clsx` (src/main.ts:4).",
+    "src/main.ts:1 The effect file of `clsx` is out of date: it was described for `clsx` 2.1.1 instead of 2.0.0. Run `pure-program generate clsx`. The code here imports `clsx` (src/main.ts:1).",
     "src/main.ts:6 Importing this module must not have side effects, but this calls `Date.now` (src/main.ts:6)."
   ]
 }

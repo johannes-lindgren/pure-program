@@ -2,6 +2,7 @@
 import { join, relative } from "node:path";
 import {
   describeLibrary,
+  digestFiles,
   findLibrary,
   generatedIn,
   importOf,
@@ -148,9 +149,9 @@ const generate = (root: string, out: string, { name, specifiers }: Library, { is
   if (outdated.length === 0) return false;
 
   const start = performance.now();
-  const { entryPoints, dependencies, isComplete } = describeLibrary(outdated.map(({ library }) => library.resolvedFileName), TIME_LIMIT, target);
+  const { entryPoints, dependencies, files, isComplete } = describeLibrary(outdated.map(({ library }) => library.resolvedFileName), TIME_LIMIT, target);
   const { name: packageName = name, version = "" } = packageIdOf(outdated[0]!.library);
-  const libraries = outdated.map(({ old }, index): MadeEffects => ({ package: packageName, version, ...madeWith(VERSION, target), dependencies, ...withReviewed(entryPoints[index]!, old) }));
+  const libraries = outdated.map(({ library, old }, index): MadeEffects => ({ package: packageName, version, ...madeWith(VERSION, target), dependencies, files: digestFiles(library, files, options), ...withReviewed(entryPoints[index]!, old) }));
   for (const [index, { specifier }] of outdated.entries()) writeFile(out, specifier, libraries[index]!);
 
   const all = libraries.flatMap(({ functions }) => Object.entries(functions)).map(([name, entry]) => ({ name, entry }));

@@ -2,6 +2,7 @@
  * No library is an exception. What the checker has to know about one, or takes on
  * trust, is in the presets, which a project has to choose in its config.
  */
+import { describedIn } from "../../analysis/test/described.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
@@ -57,13 +58,13 @@ test.each(LIBRARIES)("without settings, %s is checked like any other library", a
     "index.d.ts": `declare const f: (value?: unknown) => number; export { f as ref, f as memo, f as useState, f as computed, f as defineComponent, f as createElement, f as object };`,
   };
   const names = ["ref", "memo", "useState", "computed", "defineComponent", "createElement", "object"];
-  const { lint } = createRepo({
+  const { lint, root } = createRepo({
     "package.json": { name: "app" },
     "src/main.ts": [`import { ${names.join(", ")} } from "${name}";`, ...names.map((name) => `${name}();`)].join("\n"),
     ...library(name, "1.0.0", files),
   });
   const lines = (problems: string[]): string[] => problems.map((problem) => problem.split(":")[0]!);
   const all = ["1", ...names.map((_, index) => String(index + 2))];
-  expect(lines(await lint("src/main.ts"))).toEqual(all);
-  expect(lines(await lint("src/main.ts", { maxDependencyDepth: 1 }))).toEqual(all);
+  expect(await lint("src/main.ts")).toEqual([expect.stringContaining(`No effects are known for \`${name}\` 1.0.0.`)]);
+  expect(lines(await lint("src/main.ts", { effects: describedIn(root, [name]) }))).toEqual(all);
 }, 60_000);

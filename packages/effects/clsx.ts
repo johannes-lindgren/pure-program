@@ -5,10 +5,16 @@ export default {
   package: "clsx",
   version: "2.1.1",
   checker: "0.0.0",
-  format: 8,
+  format: 9,
   productionOnly: true,
   platform: "browser",
   dependencies: {},
+  files: {
+    ".": {
+      digest: "sha256-XmorU7o6FcBc8YTM2C-ylvgADuqfR2qrMYGQxZXZUho",
+      names: ["dist/clsx.mjs"],
+    },
+  },
   import: { effects: [] },
   functions: {
     clsx: { effects: [], params: { "*": { runs: "later" } }, returns: "primitive" },

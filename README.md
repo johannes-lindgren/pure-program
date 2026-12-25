@@ -685,7 +685,7 @@ pnpm pure-program generate --all        # Every library in `dependencies` that y
 
 Commit the files. Nothing depends on how they are made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library. It can also come from JSON, or from npm. A mistake in it is an error.
 
-**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It does not count for a package that has another version installed, and the error says so. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
+**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
 
 **Corrections.** If the file has a function as unknown and you know better, say so [in the config](#what-you-take-on-trust). You can also change the entry itself, and add the version that you looked at:
 
@@ -779,9 +779,15 @@ All settings are listed under [Options](#options).
 
 The file can import other files and packages, in TypeScript, JavaScript or JSON. The nearest one counts, from the folder where ESLint runs, so there can be one in the root or one in each package.
 
-By default, ESLint never analyzes libraries. With `maxDependencyDepth: 1`, it analyzes those without an effect file, and with 2 also the libraries that those use, and so on. That takes no setup, but time in each run.
+ESLint never analyzes libraries, because that would take time in each run. If your code needs to know what a library does and nothing says so, that is an error, which names the command to run:
 
-For each thing that an entry can say, ESLint looks in this order: what a person wrote in `effects`, what `pure-program generate` made, the code if `maxDependencyDepth` allows that, and otherwise the function is unknown.
+```
+No effects are known for `dayjs` 1.11.13. Run `pure-program generate dayjs`. The code here calls `format` → `dayjs` (src/dates.ts:3).
+```
+
+Each rule reports it once for each library in a file, and not at every function that uses it. In a file with an `eslint-disable` comment, it is there every time, so that the comment cannot hide more than it seems to. A library that is only used where any effect is allowed needs no file.
+
+For each thing that an entry can say, ESLint looks in this order: what a person wrote in `effects`, what `pure-program generate` made, and otherwise the function is unknown.
 
 ### Development and production
 
@@ -886,7 +892,7 @@ Run it again with `pnpm --filter libraries check`, or add the names of some pack
 
 This is for [production](#development-and-production). With `productionOnly: false`, fewer pass. React fails then, because its development build calls the React extension, and so do packages that import it.
 
-**Hidden functions.** A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required. With `maxDependencyDepth`, there is no effect file to list it in, so the import itself is an error.
+**Hidden functions.** A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required.
 
 If you accept what a package does, give it `import: { effects: [] }` in [`effects`](#what-you-take-on-trust).
 
@@ -903,7 +909,6 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a [`.d.pts` file](#dpts-files), or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
-| `maxDependencyDepth` | `0` | How deep ESLint analyzes [packages without an effect file](#pure-programconfigts). At 0, they are unknown |
 | `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown |
 | `reactive.types` | `{}` | [Types of reactive values](#rules-about-effects), such as refs: `{ vue: ["Ref"] }` |
 | `reactive.functions` | `{}` | Functions that read a reactive value and do nothing else |
