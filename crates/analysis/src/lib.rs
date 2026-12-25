@@ -36,15 +36,17 @@ mod time_limit;
 mod together;
 mod trust;
 mod vue;
+mod widened;
 
 pub use context::{Context, Room};
 pub use effect_files::Missing;
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effects::{DeclaredEffect, EFFECTS, Place, effect_name, effect_named, is_action};
-pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom};
+pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom, code_of};
 pub use paths::{folder_of, join, relative};
 pub use spelling::distance;
 pub use tags::{RequiredTag, Tagged, tag_names_in};
 pub use together::Worker;
 pub use trust::Settings;
 pub use vue::{VueScript, VueScripts, vue_scripts};
+pub use widened::{Harm, Widened};

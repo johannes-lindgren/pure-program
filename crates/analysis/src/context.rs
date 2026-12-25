@@ -33,6 +33,7 @@ use crate::time_limit::TimeLimit;
 use crate::together::Worker;
 use crate::trust::{FunctionList, PackageNames, Settings};
 use crate::vue::{VueMemory, VueScripts, is_vue_file};
+use crate::widened::WidenedMemory;
 
 /// What is needed to find out which function is called. It is cheap to copy.
 #[derive(Clone, Copy)]
@@ -112,6 +113,7 @@ pub struct Shared<'a> {
     pub syntax: SyntaxMemory<'a>,
     pub tags: TagMemory<'a>,
     pub vue: VueMemory<'a>,
+    pub widened: WidenedMemory<'a>,
 }
 
 /// Keeps what an analysis needs. It has to live longer than the contexts.
@@ -164,6 +166,7 @@ impl<'a> Room<'a> {
             syntax: SyntaxMemory::default(),
             tags: TagMemory::default(),
             vue: VueMemory::with(scripts),
+            widened: WidenedMemory::default(),
         });
         let shared: &'a Shared<'a> = shared;
         Ok(*shared

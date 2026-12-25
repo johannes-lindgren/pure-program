@@ -121,7 +121,7 @@ enum ErrorPart {
 }
 
 /// The code of a node in one line, but not all of it if that is long.
-fn code_of(node: Node) -> String {
+pub fn code_of(node: Node) -> String {
     if is_imported(node) {
         return node.text().to_owned();
     }
@@ -190,7 +190,7 @@ impl<'a> Analysis<'a> {
     }
 
     /// Answers something about a node within the time limit of its file.
-    fn limited<T>(&self, node: Node<'a>, answer: impl FnOnce() -> T) -> T {
+    pub(crate) fn limited<T>(&self, node: Node<'a>, answer: impl FnOnce() -> T) -> T {
         let limit = self.context.settings().time_limit;
         let time_limit = &self.context.shared.time_limit;
         time_limit.run(&node.file.file_name, limit, answer)

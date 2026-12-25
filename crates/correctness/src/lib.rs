@@ -30,6 +30,10 @@ pub struct Problem {
     pub message: String,
 }
 
+/// These two need to know what functions do, so they are found by the command and not here.
+pub const UNSAFE_MUTATION: &str = "no-unsafe-mutation";
+pub const UNSAFE_SPREAD: &str = "no-unsafe-spread";
+
 /// The names of all errors.
 pub const NAMES: &[&str] = &[
     "await-thenable",
@@ -58,6 +62,8 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-enum-assignment",
     "no-unsafe-enum-comparison",
     "no-unsafe-function-type",
+    UNSAFE_MUTATION,
+    UNSAFE_SPREAD,
     "no-unsafe-type-parameter",
     "no-unsafe-unary-minus",
     "no-unused-expressions",

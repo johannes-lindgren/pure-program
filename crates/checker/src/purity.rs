@@ -3,7 +3,7 @@
 use indexmap::IndexSet;
 use pure_analysis::{
     Analysis, EFFECTS, Explanation, Missing, PromiseFrom, RequiredTag, Requirement, Tagged,
-    effect_name, is_action, mistake_in,
+    Widened, code_of, effect_name, is_action, mistake_in,
 };
 use pure_core::Effect;
 use pure_typescript::{File, Node, SyntaxKind as K};
@@ -221,6 +221,17 @@ impl<'a> Purity<'a> {
     /// The tags on parameters of a function that its callers cannot see, because of the type that is expected here.
     pub fn tags_lost_at(&self, node: Node<'a>) -> Vec<Requirement> {
         self.analysis.context.tags_lost_at(node)
+    }
+
+    /// What goes wrong because of the wider types that a call, JSX or a variable gives to values.
+    pub fn widened_in(&self, node: Node<'a>) -> Vec<Widened<'a>> {
+        self.analysis.widened_in(node)
+    }
+
+    /// Some code and where it is, for a message about other code.
+    pub fn code_at(&self, site: Node<'a>) -> String {
+        let place = self.analysis.place_of(site, &self.folder);
+        format!("`{}` ({place})", code_of(site))
     }
 
     /// Whether this runs for each component of Vue, instead of on import.

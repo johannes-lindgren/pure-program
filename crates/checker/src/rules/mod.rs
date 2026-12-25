@@ -4,3 +4,4 @@ pub mod allowed_effects;
 pub mod correctness;
 pub mod pure_modules;
 pub mod require_pure;
+mod widened;
