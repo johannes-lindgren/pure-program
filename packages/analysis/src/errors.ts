@@ -130,6 +130,8 @@ const handledForOuter = (context: Context, unit: ErrorUnit): Handled => {
 /** What is being looked at, since functions can pass a parameter to each other in a circle. */
 const active = new Map<ts.ParameterDeclaration, number>();
 const MAX_DEPTH = 6;
+/** Only answers that did not depend on what was being looked at. */
+const answers = new WeakMap<ts.ParameterDeclaration, Map<number, Handled>>();
 
 /** For a function that was passed for this parameter: what happens to its errors everywhere it is used. */
 const handledForParameter = (context: Context, parameter: ts.ParameterDeclaration, unit: ErrorUnit): Handled => {
@@ -137,6 +139,8 @@ const handledForParameter = (context: Context, parameter: ts.ParameterDeclaratio
   // It is kept in `this`.
   if (ts.isParameterPropertyDeclaration(parameter, parameter.parent) || usesArguments(unit.node)) return NOTHING;
   const state = Number(unit.throws) + 2 * Number(unit.rejects);
+  const answer = answers.get(parameter)?.get(state);
+  if (answer) return answer;
   const known = active.get(parameter);
   // Going around does not add an error. With other surroundings, it has to be looked at again.
   if (known === state) return EVERYTHING;
@@ -156,7 +160,9 @@ const handledForParameter = (context: Context, parameter: ts.ParameterDeclaratio
       ts.forEachChild(node, visit);
     };
     visit(unit.node);
-    return both(found);
+    const result = both(found);
+    if (active.size === 1) answers.set(parameter, (answers.get(parameter) ?? new Map<number, Handled>()).set(state, result));
+    return result;
   } finally {
     active.delete(parameter);
   }
