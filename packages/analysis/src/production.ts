@@ -91,7 +91,27 @@ export const withoutDeadCode = (file: ts.SourceFile, options: ts.ScriptTarget | 
       }
       return;
     }
+    if (ts.isTryStatement(node) && node.catchClause && node.tryBlock.statements.length > 0 && node.tryBlock.statements.every(isExport)) {
+      replace(startOf(node.catchClause.block), node.catchClause.block.end, "{}");
+      visit(node.tryBlock);
+      if (node.finallyBlock) visit(node.finallyBlock);
+      return;
+    }
     ts.forEachChild(node, visit);
+  };
+
+  /** Asking for a function or a `var` never throws, also not before it has its value. */
+  const isAlwaysThere = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) || (ts.isVariableDeclaration(node) && ts.isVariableDeclarationList(node.parent) && !(node.parent.flags & ts.NodeFlags.BlockScoped));
+
+  /** Whether this is `module.exports = run`, which never throws. */
+  const isExport = (node: ts.Statement): boolean => {
+    const assignment = ts.isExpressionStatement(node) ? unwrap(node.expression) : undefined;
+    if (!isUniversal || !assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken || /freeze|seal|defineProperty|defineProperties|preventExtensions|setPrototypeOf|__/.test(source.text)) return false;
+    const target = unwrap(assignment.left);
+    const module = nameOfProperty(target) === "exports" ? unwrap((target as ts.PropertyAccessExpression).expression) : undefined;
+    const value = unwrap(assignment.right);
+    const isFunction = ts.isFunctionExpression(value) || (ts.isIdentifier(value) && variables.declarations.get(value.text)?.every(isAlwaysThere) === true);
+    return isFunction && module !== undefined && ts.isIdentifier(module) && module.text === "module" && isFree(variables, module) && !isAssigned(variables, "module");
   };
 
   /** Whether the code after this never runs. */

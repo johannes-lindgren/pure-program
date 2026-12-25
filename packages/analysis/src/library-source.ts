@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import ts from "typescript";
 import { checkerOf } from "./checker.js";
-import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveScript, type Target } from "./resolve.js";
+import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 import { withoutDeadCode } from "./production.js";
 
 /** A program that reads the JavaScript of a package instead of its declarations. */
@@ -88,20 +88,42 @@ interface LoadOptions {
 /** A module that is left out for browsers is an empty object. */
 const emptyFile = (name: string): ts.SourceFile => ts.createSourceFile(name, "module.exports = {};", ts.ScriptTarget.ESNext, true);
 
+/**
+ * For TypeScript, a file without any import or export shares its variables with
+ * all other files, and `const navigator = { ... }` in there would be the one of
+ * the browser. But in a package, every file is a module of its own.
+ */
+const asModule = (file: ts.SourceFile): ts.SourceFile =>
+  ts.isExternalModule(file) ? file : ts.createSourceFile(file.fileName, `${file.text}\nexport {};`, { languageVersion: file.languageVersion, impliedNodeFormat: file.impliedNodeFormat }, true);
+
+const isScript = (file: ts.SourceFile): boolean =>
+  !file.isDeclarationFile && installedAt(file.fileName) !== undefined && !file.fileName.endsWith(".json") && !ts.isExternalModule(file) && (file as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator === undefined;
+
+/** What some browsers have, but TypeScript does not know. */
+const MORE_OF_BROWSER = `
+interface NavigatorUABrandVersion { readonly brand: string; readonly version: string }
+interface NavigatorUAData { readonly brands: readonly NavigatorUABrandVersion[]; readonly mobile: boolean; readonly platform: string }
+interface Navigator { readonly userAgentData?: NavigatorUAData }
+`;
+
 /** Reads the JavaScript of a package, starting with these files. */
 export const loadLibrary = (fileNames: readonly string[], { options, target, maxDepth, getSourceFile }: LoadOptions, code = ""): Library => {
   const host = ts.createCompilerHost(options);
   const readOriginal = host.getSourceFile.bind(host);
   const readFile = (...args: Parameters<typeof readOriginal>): ts.SourceFile | undefined => {
     const file = readOriginal(...args);
-    return file && installedAt(file.fileName) !== undefined && /\.[cm]?js$/.test(file.fileName) ? withoutDeadCode(file, args[1], target.productionOnly) : file;
+    if (!file || installedAt(file.fileName) === undefined || !/\.[cm]?js$/.test(file.fileName)) return file;
+    const live = withoutDeadCode(file, args[1], target.productionOnly);
+    return /\b(require|module|exports)\b/.test(file.text) ? live : asModule(live);
   };
   const [first = ""] = fileNames;
   // TypeScript gives access to a CommonJS module only through an import.
   const entryName = `${first}.entry.js`;
   const imports = fileNames.map((name, index) => `import * as module${index} from ${JSON.stringify(name)};\n`);
   const entry = ts.createSourceFile(entryName, imports.join("") + code, ts.ScriptTarget.ESNext, true);
-  host.getSourceFile = (name, ...rest) => (name === entryName ? entry : isEmptyModule(name) ? emptyFile(name) : getSourceFile(name, () => readFile(name, ...rest)));
+  const browserName = `${first}.browser.d.ts`;
+  const browser = ts.createSourceFile(browserName, MORE_OF_BROWSER, ts.ScriptTarget.ESNext, true);
+  host.getSourceFile = (name, ...rest) => (name === entryName ? entry : name === browserName ? browser : isEmptyModule(name) ? emptyFile(name) : getSourceFile(name, () => readFile(name, ...rest)));
 
   const start = installedAt(first);
   const packages = new Map([[start, { depth: start === undefined ? 0 : 1, path: [] as string[] }]]);
@@ -125,7 +147,18 @@ export const loadLibrary = (fileNames: readonly string[], { options, target, max
       return found;
     });
 
-  const program = ts.createProgram([entryName], options, host);
+  let program = ts.createProgram([entryName, browserName], options, host);
+  // Which files are CommonJS modules is known after this.
+  program.getTypeChecker();
+  const scripts = new Map(program.getSourceFiles().filter(isScript).map((file) => [file.fileName, asModule(file)]));
+  if (scripts.size > 0) {
+    const readKnown = host.getSourceFile;
+    host.getSourceFile = (name, ...rest) => {
+      const file = readKnown(name, ...rest);
+      return (file && scripts.get(file.fileName)) ?? file;
+    };
+    program = ts.createProgram([entryName, browserName], options, host);
+  }
   const checker = program.getTypeChecker();
   const modules = entry.statements.slice(0, fileNames.length).map((statement) => (ts.isImportDeclaration(statement) ? checker.getSymbolAtLocation(statement.moduleSpecifier) : undefined));
   return { program, modules, dependencies };
@@ -160,10 +193,7 @@ export const createLibrarySources = (main: ts.Program, maxDepth: number, target 
   };
 
   const fileOf = cachedByFolder((specifier, fromFile) => findLibrary(specifier, fromFile, options)?.resolvedFileName);
-  const isLibrary = cachedByFolder((specifier, fromFile) => {
-    const { resolvedModule } = ts.resolveModuleName(specifier, fromFile, main.getCompilerOptions(), ts.sys);
-    return resolvedModule?.isExternalLibraryImport === true;
-  });
+  const isLibrary = cachedByFolder((specifier, fromFile) => resolveImport(specifier, fromFile, main)?.isExternalLibraryImport === true);
   // Several settings are looked up for the same expression.
   const references = new WeakMap<ts.Expression, { found: Reference | undefined }>();
   const referenceTo = (expression: ts.Expression, checker = mainChecker): Reference | undefined => {

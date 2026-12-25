@@ -95,6 +95,8 @@ export const pure: Record<string, OwnModule> = {
   "registry: set": "class T { private seen = new Set<string>(); add(x: string): void { this.seen.add(x); } } export const t = new T(); t.add(\"a\");",
   "registry: in function": "class T { list: number[] = []; add(x: number): void { this.list.push(x); } } export function f(): T { const t = new T(); t.add(1); return t; } export const t = f();",
 
+  "global name in a script: o10": "const box = { abs(n: number) { return n; } }; box.abs(1);",
+  "global name in a script: o11": "const o = { name: 1, Math: 2 }; o.Math + o.name; Math.abs(1);",
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -1052,4 +1054,14 @@ export const impure: Record<string, OwnModule> = {
   "bind: o bind": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const o = { a: 0, f: t.go.bind(t) }; o.f();",
   "bind: o generic": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const b = <F extends () => void>(f: F, x: unknown): F => f.bind(x) as F; const o = { a: 0, f: b(t.go, t) }; o.f();",
   "bind: o generic 2": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const b = <F extends Function>(f: F, x: unknown): F => f.bind(x); const o = { a: 0, f: b(t.go, t) }; o.f();",
+  "global name in a script: o1": "const Math = { abs(n: number) { console.log(n); return n; } }; Math.abs(1);",
+  "global name in a script: o2": "var parseInt = (s: string) => { console.log(s); return 1; }; parseInt(\"1\");",
+  "global name in a script: o3": "class Map { constructor() { console.log(1); } } new Map();",
+  "global name in a script: o4": "function parseInt(s: string) { console.log(s); return 1; } parseInt(\"1\");",
+  "global name in a script: o5": "const Math = { abs(n: number) { console.log(n); return n; } }; Math.abs(1); export {};",
+  "global name in a script: o6": "declare global { interface Math { go(): void } } Math.go = () => { console.log(1); }; Math.go(); export {};",
+  "global name in a script: o7": "namespace Math { export const abs = () => { console.log(1); }; } Math.abs();",
+  "global name in a script: o8": "interface Array<T> { go(): void } [1].go();",
+  "global name in a script: o12": "const { parseInt } = { parseInt: (s: string) => { console.log(s); } }; parseInt(\"1\");",
+  "global name in a script: o13": "const Map = class { constructor() { console.log(1); } }; const f = () => new Map(); f();",
 };

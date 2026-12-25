@@ -7,7 +7,7 @@ import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./ef
 import { createDescriber } from "./describe-library.js";
 import { complete, effectsOfEntry, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
-import { targetOf } from "./resolve.js";
+import { resolveImport, targetOf } from "./resolve.js";
 import { valueInCode } from "./callees.js";
 import { bodyOf, symbolOf, unwrap } from "./syntax.js";
 import { isImportListed, isListed, packageOf, placeOf, type FunctionList, type Settings } from "./trust.js";
@@ -119,7 +119,7 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
         vueFiles.set(fileName, file);
         return file;
       }
-      const { resolvedModule } = ts.resolveModuleName(specifier.text, fromFile, program.getCompilerOptions(), ts.sys);
+      const resolvedModule = resolveImport(specifier.text, fromFile, program);
       const file = resolvedModule && program.getSourceFile(resolvedModule.resolvedFileName);
       if (file && !file.isDeclarationFile) return file;
       if (libraries.isLibrary(specifier.text, fromFile) && effectFiles.isUnusable(specifier.text, fromFile)) return undefined;
@@ -180,7 +180,7 @@ const lookUpEffects = (
   const moduleOf = (specifier: string, fromFile: string): ts.Symbol | undefined => {
     const key = `${dirname(fromFile)}\n${specifier}`;
     if (!modules.has(key)) {
-      const { resolvedModule } = ts.resolveModuleName(specifier, fromFile, program.getCompilerOptions(), ts.sys);
+      const resolvedModule = resolveImport(specifier, fromFile, program);
       const file = resolvedModule && program.getSourceFile(resolvedModule.resolvedFileName);
       modules.set(key, file && checker.getSymbolAtLocation(file));
     }

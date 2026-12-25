@@ -33,6 +33,7 @@ import {
   evaluate,
   isGuessed,
   listChangedBy,
+  isNameOfProperty,
   mayHoldObject,
   mayBeFunction,
   passedBy,
@@ -74,6 +75,7 @@ import {
   symbolOf,
   unwrap,
   type Call,
+  mistakenForGlobal,
 } from "./syntax.js";
 import { callbackBeyond, changeOfArgument, isInsideArgument, isInsideThis, isTagged, outerCallbackIn, tagsLostAt, tagsOf, tagsRequiredBy, takesObjects, type RequiredTag } from "./tags.js";
 import { isListed, type FunctionList, type Settings } from "./trust.js";
@@ -948,6 +950,7 @@ const factsOf = (
       visit(node.name);
       return;
     }
+    if (ts.isIdentifier(node) && !isVueFile(unit.getSourceFile().fileName) && !isNameOfProperty(node) && mistakenForGlobal(program, unit.getSourceFile()).has(node.text)) addEffect("unknown", node);
     if (isJsx(node) || ts.isJsxOpeningFragment(node)) addJsx(node);
     if (ts.isDecorator(node)) addCallees(functionsOf(context, node.expression), node.expression);
     const required = requiredBy(node);

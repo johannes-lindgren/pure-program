@@ -225,6 +225,34 @@ export const isFromBrowser = (program: ts.Program, declaration: ts.Declaration):
 export const isStandardLibrary = (program: ts.Program, declaration: ts.Declaration): boolean =>
   program.isSourceFileDefaultLibrary(declaration.getSourceFile());
 
+const mistaken = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
+
+/**
+ * The names of a file that TypeScript takes for global ones, because a file
+ * without any import or export shares its variables with all others:
+ * `const Math = { ... }`.
+ */
+export const mistakenForGlobal = (program: ts.Program, file: ts.SourceFile): ReadonlySet<string> => {
+  const known = mistaken.get(file);
+  if (known) return known;
+  const names = new Set<string>();
+  mistaken.set(file, names);
+  if (ts.isExternalModule(file) || file.isDeclarationFile || (file as { commonJsModuleIndicator?: unknown }).commonJsModuleIndicator !== undefined) return names;
+  const checker = program.getTypeChecker();
+  const add = (name: ts.Node | undefined): void => {
+    if (!name || !ts.isIdentifier(name)) return;
+    const global = checker.resolveName(name.text, undefined, ts.SymbolFlags.Value, false);
+    if (global?.declarations?.some((declaration) => isStandardLibrary(program, declaration))) names.add(name.text);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) || ts.isBindingElement(node)) add(node.name);
+    if (ts.isClassDeclaration(node) || ts.isFunctionDeclaration(node) || ts.isModuleDeclaration(node) || ts.isEnumDeclaration(node)) return add(node.name);
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return names;
+};
+
 /** Whether this is `null` or `undefined`, as it is written. */
 export const isEmpty = (expression: ts.Expression): boolean => {
   const node = unwrap(expression);
