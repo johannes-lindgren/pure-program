@@ -72,11 +72,36 @@ const forScripts = (host: ts.ModuleResolutionHost): ts.ModuleResolutionHost => {
   return own;
 };
 
+const caches = new WeakMap<object, WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionCache>>();
+
+/**
+ * What TypeScript found before with this host, so that it does not look for the
+ * same folders again. It is kept as long as `owner`, because files can come and
+ * go while an editor is open.
+ */
+const foundFor = (owner: object, options: ts.CompilerOptions, host: ts.ModuleResolutionHost): ts.ModuleResolutionCache => {
+  const byHost = caches.get(owner) ?? new WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionCache>();
+  caches.set(owner, byHost);
+  let cache = byHost.get(host);
+  if (!cache) {
+    cache = ts.createModuleResolutionCache(ts.sys.getCurrentDirectory(), (name) => (ts.sys.useCaseSensitiveFileNames ? name : name.toLowerCase()), options);
+    byHost.set(host, cache);
+  }
+  return cache;
+};
+
+/** The file that an import in a program leads to, as TypeScript finds it. */
+export const resolveImport = (specifier: string, fromFile: string, program: ts.Program): ts.ResolvedModuleFull | undefined => {
+  const options = program.getCompilerOptions();
+  return ts.resolveModuleName(specifier, fromFile, options, ts.sys, foundFor(program, options, ts.sys)).resolvedModule;
+};
+
 export const resolveScript = (specifier: string, fromFile: string, options: ts.CompilerOptions, anyHost: ts.ModuleResolutionHost = ts.sys, mode?: ts.ResolutionMode): ts.ResolvedModuleFull | undefined => {
   const host = forScripts(anyHost);
   // Some packages only have TypeScript.
   const resolve = (specifier: string, fromFile: string): ts.ResolvedModuleFull | undefined =>
-    ts.resolveModuleName(specifier, fromFile, options, host, undefined, undefined, mode).resolvedModule ?? ts.resolveModuleName(specifier, fromFile, options, anyHost, undefined, undefined, mode).resolvedModule;
+    ts.resolveModuleName(specifier, fromFile, options, host, foundFor(options, options, host), undefined, mode).resolvedModule ??
+    ts.resolveModuleName(specifier, fromFile, options, anyHost, foundFor(options, options, anyHost), undefined, mode).resolvedModule;
   if (!options.customConditions?.includes("browser")) return resolve(specifier, fromFile);
 
   const isRelative = /^\.{1,2}(?:\/|$)/.test(specifier);

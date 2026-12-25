@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import ts from "typescript";
 import { checkerOf } from "./checker.js";
-import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveScript, type Target } from "./resolve.js";
+import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 import { withoutDeadCode } from "./production.js";
 
 /** A program that reads the JavaScript of a package instead of its declarations. */
@@ -193,10 +193,7 @@ export const createLibrarySources = (main: ts.Program, maxDepth: number, target 
   };
 
   const fileOf = cachedByFolder((specifier, fromFile) => findLibrary(specifier, fromFile, options)?.resolvedFileName);
-  const isLibrary = cachedByFolder((specifier, fromFile) => {
-    const { resolvedModule } = ts.resolveModuleName(specifier, fromFile, main.getCompilerOptions(), ts.sys);
-    return resolvedModule?.isExternalLibraryImport === true;
-  });
+  const isLibrary = cachedByFolder((specifier, fromFile) => resolveImport(specifier, fromFile, main)?.isExternalLibraryImport === true);
   // Several settings are looked up for the same expression.
   const references = new WeakMap<ts.Expression, { found: Reference | undefined }>();
   const referenceTo = (expression: ts.Expression, checker = mainChecker): Reference | undefined => {
