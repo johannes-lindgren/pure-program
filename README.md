@@ -425,7 +425,7 @@ This rule is about what importing a module changes. So unlike in other pure func
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [much less time](#performance). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [about a tenth of the time](#without-eslint). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -745,14 +745,21 @@ So loading types is not what makes pure-program slower than typescript-eslint. I
 
 Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
 
-`pure-program check` does the same without ESLint. This is the app with 1,000 files, measured once, on a slower machine than the tables above, so only compare these with each other:
+### Without ESLint
 
-| What | Before | `pure-program check` |
+`pure-program check` does all of this in one program, written in Rust. The app has 1,000 files with 88,512 lines. The times are medians of 3 runs, on a slower machine than the tables above, so only compare these with each other:
+
+| What | Seconds | Range |
 | --- | ---: | ---: |
-| Type errors and unsafe code | 68 s: `tsc` 6.0 takes 17 s, and `recommendedTypeChecked` 51 s | 8 s |
-| The same, and all rules of pure-program | 132 s: `tsc` 6.0 takes 17 s, and ESLint 115 s | 59 s |
+| `tsc` 6 | 14.4 | 13.7–15.3 |
+| ESLint with typescript-eslint | 46.2 | 45.0–46.8 |
+| ESLint with typescript-eslint and all rules of pure-program | 91.2 | 87.1–92.3 |
+| `pure-program check`, which replaces the first and the third | 10.8 | 10.5–11.1 |
+| `pure-program check --workers 0`, on one thread | 32.1 | 31.6–32.2 |
 
-It finds the same problems of pure-program. `recommendedTypeChecked` also has rules that the command does not have, such as `no-floating-promises`. The command uses up to one process for each core, and with one it takes 86 s in the last case, and 15 s in the first. TypeScript 7 finds the type errors in 1 s, so nearly all of the rest is our own analysis.
+So the command takes about a tenth of the 106 s that `tsc` and ESLint take together. All rules were on, also [`correctness`](#correctness), and it finds the same problems of pure-program. The rules of typescript-eslint in this test are those of `recommendedTypeChecked`. The command has most of these and some stricter ones, so the work is similar, but not the same.
+
+Measure it again with `pnpm benchmark`. It stops if one of them finds another number of problems than there are in the app. Run nothing else meanwhile: the same machine was a quarter faster at another time.
 
 ## Effect files
 
