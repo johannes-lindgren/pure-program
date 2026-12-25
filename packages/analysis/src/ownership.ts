@@ -224,8 +224,7 @@ const assignedJustBefore = ({ checker }: Context, node: ts.Identifier, declarati
   const before = call.arguments.slice(0, Math.max(0, call.arguments.indexOf(node)));
   // Nothing may set it to something else after that.
   const isSet = (part: ts.Node): boolean => assignmentTargets(part).some((target) => ts.isIdentifier(unwrap(target)) && unwrap(target).getText() === node.text) || (ts.forEachChild(part, isSet) ?? false);
-  const mayRunCode = (part: ts.Node): boolean => ts.isCallExpression(part) || ts.isNewExpression(part) || (ts.forEachChild(part, mayRunCode) ?? false);
-  if (before.filter(isSet).length !== 1 || before.some(mayRunCode)) return undefined;
+  if (before.filter(isSet).length !== 1 || !before.every(isPlainArgument)) return undefined;
   for (const argument of before) {
     let part = unwrap(argument);
     while (ts.isPropertyAccessExpression(part)) part = unwrap(part.expression);
@@ -234,6 +233,30 @@ const assignedJustBefore = ({ checker }: Context, node: ts.Identifier, declarati
     if (ts.isIdentifier(target) && symbolOf(checker, target)?.valueDeclaration === declaration && ts.isObjectLiteralExpression(value)) return value;
   }
   return undefined;
+};
+
+/**
+ * Whether no code can run for this argument. Besides calls, there are getters,
+ * setters, `toString` and iterators, so only what is written here is accepted:
+ * `(mod = { exports: {} }).exports`, names, fixed values and functions.
+ */
+const isPlainArgument = (argument: ts.Expression): boolean => {
+  const node = unwrap(argument);
+  if (ts.isIdentifier(node) || ts.isLiteralExpression(node) || isFunctionLiteral(node)) return true;
+  if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return true;
+  if (ts.isVoidExpression(node)) return isPlainArgument(node.expression);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every(isPlainArgument);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.every((property) => {
+      if (!property.name || ts.isComputedPropertyName(property.name) || property.name.text === "__proto__") return false;
+      return ts.isShorthandPropertyAssignment(property) || ts.isMethodDeclaration(property) || (ts.isPropertyAssignment(property) && isPlainArgument(property.initializer));
+    });
+  }
+  if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(unwrap(node.left)) && isPlainArgument(node.right);
+  // A property of an object that is written right here, which has no getters.
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const object = unwrap(node.expression);
+  return ts.isBinaryExpression(object) && ts.isObjectLiteralExpression(unwrap(object.right)) && isPlainArgument(object);
 };
 
 const ownersOfParameter = (question: Question, parameter: ts.ParameterDeclaration): Owners => {
@@ -361,7 +384,10 @@ const ownersOfResult = (question: Question, call: ts.CallExpression): Owners => 
     if (target.kind !== "function") return undefined;
     const { declaration } = target;
     // What `f.bind(null, box)` was given is not among the arguments of the call.
-    if (target.isBound || !bodyOf(declaration) || ts.isConstructorDeclaration(declaration) || isDeferred(declaration)) return undefined;
+    if (target.isBound || !bodyOf(declaration) || ts.isConstructorDeclaration(declaration)) return undefined;
+    // Each call of a generator function gives a new iterator.
+    if ("asteriskToken" in declaration && declaration.asteriskToken) continue;
+    if (isDeferred(declaration)) return undefined;
     const returned = returnedBy(declaration);
     // Without a result, there is no object to change.
     if (returned.length === 0) continue;

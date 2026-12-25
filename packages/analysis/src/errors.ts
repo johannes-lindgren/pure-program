@@ -7,6 +7,7 @@ import { builtinOf } from "./builtins.js";
 import { calleeOf, evaluate, isFunctionType, mayBeFunction, nameOf, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { covers } from "./effect-list.js";
+import { implicitCallsIn } from "./implicit.js";
 import { referencesTo } from "./ownership.js";
 import { tagsOf } from "./tags.js";
 import { argumentsOf, bodyOf, isAsync, isFunctionLiteral, isIndirect, isPropertyOrElement, isStandardLibrary, isWithin, keepsInitialValue, symbolOf, unwrap, type Call } from "./syntax.js";
@@ -375,6 +376,8 @@ const isHarmless = (context: Context, node: ts.Node): boolean => {
   if (ts.isFunctionLike(node) || ts.isTypeNode(node)) return true;
   if (ts.isStatement(node) && !ts.isVariableStatement(node) && !ts.isExpressionStatement(node) && !ts.isFunctionDeclaration(node) && !ts.isEmptyStatement(node) && !ts.isInterfaceDeclaration(node) && !ts.isTypeAliasDeclaration(node)) return false;
   if (ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node) || ts.isClassLike(node) || ts.isSpreadElement(node) || ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) return false;
+  // `toString` in `${box}`, or a getter.
+  if (implicitCallsIn(context, node).length > 0) return false;
   if (isPropertyOrElement(node) && propertyOf(context, node)?.declarations?.some(ts.isAccessor)) return false;
   if (ts.isCallExpression(node)) {
     const { targets } = calleeOf(context, node);
