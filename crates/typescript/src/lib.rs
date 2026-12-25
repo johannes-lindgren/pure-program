@@ -23,7 +23,8 @@ pub use ast::{File, List, Node, Visit, Walk};
 pub use channel::{Files, find_executable};
 pub use comments::Comment;
 pub use generated::{
-    Part, SyntaxKind, VERSION, modifier_flags, node_flags, object_flags, symbol_flags, type_flags,
+    Part, SyntaxKind, VERSION, element_flags, modifier_flags, node_flags, object_flags,
+    symbol_flags, type_flags,
 };
 pub use program::{
     Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,

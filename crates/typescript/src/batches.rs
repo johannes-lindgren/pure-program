@@ -169,10 +169,9 @@ impl<'a> Program<'a> {
                 method,
                 nodes.iter().map(|&node| at(node)),
                 |index, answer| {
-                    self.signatures_at.know(
-                        nodes[index],
-                        self.signature(read::<SignatureResponse<'_>>(method, answer)),
-                    );
+                    if let Some(found) = read::<Option<SignatureResponse<'_>>>(method, answer) {
+                        self.signatures_at.know(nodes[index], self.signature(found));
+                    }
                 },
             );
         };
@@ -194,6 +193,21 @@ impl<'a> Program<'a> {
             .filter(|node| !self.names_at.is_known(node))
             .collect();
         self.ask_names(&nodes);
+    }
+
+    /// Finds the types that are expected at many places at once, which is faster than asking for them one by one later.
+    pub fn prepare_contextual_types(&'a self, places: impl Iterator<Item = Node<'a>>) {
+        let method = "getContextualType";
+        let nodes = unknown(places, |node| !self.contextual_types.is_known(&node));
+        self.ask_together(
+            method,
+            nodes.iter().map(|&node| at(node)),
+            |index, answer| {
+                let expected = read::<Option<TypeResponse<'_>>>(method, answer);
+                self.contextual_types
+                    .know(nodes[index], expected.map(|found| self.r#type(found)));
+            },
+        );
     }
 
     fn ask_names(&'a self, nodes: &[Node<'a>]) {

@@ -65,6 +65,7 @@ pub(crate) struct TypeData<'a> {
     flags: u32,
     object_flags: u32,
     is_tuple: bool,
+    element_flags: Box<[u32]>,
     value: Option<Literal>,
     target_id: Option<u32>,
     symbol_id: Option<SymbolId>,
@@ -86,6 +87,7 @@ pub(crate) struct TypeData<'a> {
     awaited: OnceCell<Option<Type<'a>>>,
     non_nullable: OnceCell<Type<'a>>,
     constraint: OnceCell<Option<Type<'a>>>,
+    base_of_literal: OnceCell<Type<'a>>,
     is_array: OnceCell<bool>,
     is_array_like: OnceCell<bool>,
     text: OnceCell<String>,
@@ -99,6 +101,7 @@ impl<'a> TypeData<'a> {
             flags,
             object_flags,
             is_tuple_type,
+            element_flags,
             value,
             target,
             symbol,
@@ -111,6 +114,7 @@ impl<'a> TypeData<'a> {
             flags,
             object_flags,
             is_tuple: is_tuple_type,
+            element_flags: element_flags.unwrap_or_default().into(),
             value: value.and_then(|value| Literal::read(value, flags)),
             target_id: target,
             symbol_id: symbol.map(|link| link.id()),
@@ -131,6 +135,7 @@ impl<'a> TypeData<'a> {
             awaited: OnceCell::new(),
             non_nullable: OnceCell::new(),
             constraint: OnceCell::new(),
+            base_of_literal: OnceCell::new(),
             is_array: OnceCell::new(),
             is_array_like: OnceCell::new(),
             text: OnceCell::new(),
@@ -254,6 +259,11 @@ impl<'a> Type<'a> {
 
     pub fn is_tuple(self) -> bool {
         self.0.is_tuple
+    }
+
+    /// Of each part of a tuple. See `element_flags`.
+    pub fn element_flags(self) -> &'a [u32] {
+        &self.target().unwrap_or(self).0.element_flags
     }
 
     pub fn value(self) -> Option<&'a Literal> {
@@ -491,6 +501,14 @@ impl<'a> Type<'a> {
         *self.0.constraint.get_or_init(|| {
             self.program()
                 .ask_type("getBaseConstraintOfType", &self.field())
+        })
+    }
+
+    /// `string` for `"text"`, and the type itself if it is of no literal.
+    pub fn base_of_literal(self) -> Type<'a> {
+        *self.0.base_of_literal.get_or_init(|| {
+            self.program()
+                .ask_some_type("getBaseTypeOfLiteralType", &self.field())
         })
     }
 

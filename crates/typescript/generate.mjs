@@ -96,5 +96,5 @@ const lines = [
   "}",
   "",
 ];
-for (const name of ["ModifierFlags", "NodeFlags", "ObjectFlags", "SymbolFlags", "TypeFlags"]) lines.push(await flags(name));
+for (const name of ["ElementFlags", "ModifierFlags", "NodeFlags", "ObjectFlags", "SymbolFlags", "TypeFlags"]) lines.push(await flags(name));
 writeFileSync(new URL("src/generated.rs", import.meta.url), lines.join("\n"));

@@ -105,6 +105,8 @@ pub(crate) struct TypeResponse<'j> {
     #[serde(default)]
     pub is_tuple_type: bool,
     #[serde(default)]
+    pub element_flags: Option<Vec<u32>>,
+    #[serde(default)]
     pub value: Option<serde_json::Value>,
     #[serde(default)]
     pub target: Option<u32>,

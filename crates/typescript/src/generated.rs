@@ -1744,6 +1744,18 @@ pub enum Part {
     WhenTrue,
 }
 
+pub mod element_flags {
+    pub const NONE: u32 = 0;
+    pub const REQUIRED: u32 = 1;
+    pub const OPTIONAL: u32 = 2;
+    pub const REST: u32 = 4;
+    pub const VARIADIC: u32 = 8;
+    pub const FIXED: u32 = 3;
+    pub const VARIABLE: u32 = 12;
+    pub const NON_REQUIRED: u32 = 14;
+    pub const NON_REST: u32 = 11;
+}
+
 pub mod modifier_flags {
     pub const NONE: u32 = 0;
     pub const PUBLIC: u32 = 1;
