@@ -2,7 +2,7 @@
 
 mod cases;
 
-use cases::{Case, check, check_together, problems_in};
+use cases::{Case, check, check_messages, check_together};
 
 const RULE: &str = "no-unsafe-narrowing";
 
@@ -1340,6 +1340,51 @@ const f = (user: User) => {
 /// Calls that do not undo the check.
 const HARMLESS: &[Case] = &[
     (
+        "a list that gets longer inside of one of several types",
+        r#"
+type Output = { type: "text"; text: string; parts: string[] } | { type: "refusal"; refusal: string };
+const add = (output: { parts: string[] }) => { output.parts.push("more") };
+const f = (output: Output) => {
+  if (output.type !== "text" || output.parts.length > 3) return;
+  add(output);
+  output.text;
+};"#,
+    ),
+    (
+        "a property without a known name",
+        r#"
+type Output = { type: "text"; text: string } | { type: "refusal"; refusal: string };
+const set = (output: Record<string, unknown>, key: string) => { output[key] = 1 };
+const f = (output: Output) => {
+  if (output.type !== "text") return;
+  set(output, "more");
+  output.text;
+};"#,
+    ),
+    (
+        "options that can also be a boolean",
+        r#"
+interface Options { size: number; name?: string }
+const fill = (one: Options, other: Options) => { one.size = other.size };
+const f = (holder: { video: boolean | Options }, other: Options) => {
+  if (typeof holder.video !== "object") return;
+  fill(holder.video, other);
+  holder.video.size;
+};"#,
+    ),
+    (
+        "a type that has itself inside",
+        r#"
+type Nested = string | readonly Nested[] | undefined;
+declare const encode: (value: Nested) => string;
+const f = (value: Nested, list: Nested[]) => {
+  if (value === undefined) return;
+  list.push(value);
+  [...list].sort().map((each) => encode(each));
+  value.length;
+};"#,
+    ),
+    (
         "a function that reads",
         r#"
 const f = (user: User) => {
@@ -1826,16 +1871,6 @@ const f = (user: User) => {
 };"#,
     ),
     (
-        "other code during an await",
-        r#"
-const f = async (user: User) => {
-  if (user.name !== undefined) {
-    await Promise.resolve();
-    user.name.length;
-  }
-};"#,
-    ),
-    (
         "a getter",
         r#"
 class Session { user: User | undefined; get size() { this.user = undefined; return 1 } }
@@ -2147,16 +2182,7 @@ fn files() {
 
 #[test]
 fn messages() {
-    let cases: Vec<Case> = MESSAGES.iter().map(|&(case, _)| case).collect();
-    let found = problems_in("messages", &[RULE], USERS, &cases);
-    for ((case, expected), found) in MESSAGES.iter().zip(found) {
-        let messages: Vec<_> = found.iter().map(|each| each.message.as_str()).collect();
-        // The checker hides the message of a panic.
-        if messages != [*expected] {
-            eprintln!("{}:\n{}", case.0, messages.join("\n"));
-        }
-        assert_eq!(messages, [*expected]);
-    }
+    check_messages("messages", RULE, USERS, MESSAGES);
 }
 
 #[test]

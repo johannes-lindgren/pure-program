@@ -3,10 +3,11 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Type, modifier_flags};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Type, modifier_flags, type_flags};
 
-use super::references::{Reference, Root, holder_of_this, is_target};
+use super::references::{Known, Reference, Root, has_nothing, holder_of_this, is_target};
 use super::runs::{Run, RunMemory};
+use super::waits::WaitMemory;
 use crate::context::Context;
 use crate::explain::Analysis;
 use crate::syntax::{
@@ -16,6 +17,14 @@ use crate::syntax::{
 use crate::trust::name_of_declaration;
 use crate::widened::follow::{Fact, Start, Use, Value};
 use crate::widened::places::{Step, accepts, needs, types_at};
+
+/// Types with only one value, which can tell which one of several types an object has.
+const TELLING: u32 = type_flags::STRING_LITERAL
+    | type_flags::NUMBER_LITERAL
+    | type_flags::BIG_INT_LITERAL
+    | type_flags::BOOLEAN_LITERAL
+    | type_flags::UNDEFINED
+    | type_flags::NULL;
 
 /// Something that has another value after a call.
 #[derive(Clone, Debug)]
@@ -34,8 +43,31 @@ enum Puts<'a> {
 }
 
 impl<'a> Change<'a> {
+    /// The same, for the property that is this step of a value.
+    pub fn inside_of(&self, reference: &Reference<'a>, step: usize) -> Self {
+        Self {
+            root: reference.root,
+            steps: [&reference.steps[..=step], &self.steps].concat(),
+            ..self.clone()
+        }
+    }
+
+    /// A value that something may have changed, but nobody knows to what.
+    pub fn unclear(reference: &Reference<'a>, site: Node<'a>) -> Self {
+        Self {
+            root: reference.root,
+            steps: reference.steps.clone(),
+            site,
+            puts: Puts::Unclear,
+        }
+    }
+
     /// Whether what TypeScript knows about a value can be wrong after this.
-    pub fn undoes(&self, reference: &Reference<'a>, known: Type<'a>) -> bool {
+    pub fn undoes(&self, reference: &Reference<'a>, known: Known<'a>) -> bool {
+        let Known {
+            r#type: known,
+            is_only_there,
+        } = known;
         let (own, changed) = (&reference.steps, &self.steps);
         if self.root != reference.root
             || !own
@@ -49,12 +81,20 @@ impl<'a> Change<'a> {
             let Puts::Types(types) = &self.puts else {
                 return true;
             };
+            // Any other value that fits is as good. Comparing large types can take seconds.
+            if is_only_there && rest.is_empty() {
+                return types.iter().any(|&put| has_nothing(put));
+            }
             return !types.iter().all(|&put| is_still(put, rest, known));
         }
         // It changes something inside, which can tell which one of several types the whole has.
         let (last, holder) = changed[own.len()..]
             .split_last()
             .expect("there is more, since the other is shorter");
+        // TypeScript only goes by properties with a name.
+        if changed[own.len()..].contains(&Step::Any) {
+            return false;
+        }
         let holders = types_at(&[known], holder);
         let places = types_at(&holders, &[*last]);
         match &self.puts {
@@ -64,7 +104,11 @@ impl<'a> Change<'a> {
                 let mut parts = types.iter().flat_map(|put| put.members());
                 !places.is_empty() && parts.any(|part| !fits(part))
             }
-            Puts::Unclear => !places.is_empty(),
+            // Any number can be the length of a list, but not of `[string, string]`.
+            Puts::Unclear => places
+                .iter()
+                .flat_map(|place| place.members())
+                .any(|part| part.has_flags(TELLING)),
         }
     }
 }
@@ -75,7 +119,7 @@ fn is_still<'a>(put: Type<'a>, steps: &[Step<'a>], known: Type<'a>) -> bool {
     for step in steps {
         let is_there = types
             .iter()
-            .all(|&each| !super::references::has_nothing(each) && needs(each, step));
+            .all(|&each| !has_nothing(each) && needs(each, step));
         if !is_there {
             return false;
         }
@@ -95,6 +139,7 @@ pub struct FarChange<'a> {
 #[derive(Default)]
 pub struct NarrowedMemory<'a> {
     far: Memory<Root<'a>, Rc<[FarChange<'a>]>>,
+    pub waits: WaitMemory<'a>,
     pub runs: RunMemory<'a>,
 }
 
@@ -107,7 +152,7 @@ impl<'a> Analysis<'a> {
     ) -> Vec<Option<Change<'a>>> {
         let known: Vec<_> = references
             .iter()
-            .map(|reference| self.context.type_at(reference.node))
+            .map(|reference| self.context.known_about(reference))
             .collect();
         let mut found = vec![None; references.len()];
         // Most calls change nothing that matters, and finding out what else they run takes long.
@@ -204,26 +249,42 @@ impl<'a> Analysis<'a> {
                 let Some(reference) = context.reference_of(node) else {
                     continue;
                 };
-                let mut found = vec![];
-                if is_target(node) {
-                    let user = outermost(node).outer();
-                    let is_plain = user.is(K::BinaryExpression)
-                        && user.operator() == K::EqualsToken
-                        && unwrap(user.left()) == node;
-                    let value = is_plain.then(|| Value::Of(context.type_at(user.right())));
-                    found.push(Change {
-                        root,
-                        steps: vec![],
-                        site: if is_plain { user } else { node },
-                        puts: self.puts_of(&[value.unwrap_or(Value::Unclear)]),
-                    });
-                } else {
-                    self.add_facts(Start::of(node), &reference, &mut found);
-                }
+                let found = self.changes_at(&reference);
                 all.extend(found.into_iter().map(|change| FarChange { node, change }));
             }
             all.into()
         })
+    }
+
+    /// What code does to a value where it uses it.
+    pub fn changes_at(&self, reference: &Reference<'a>) -> Vec<Change<'a>> {
+        let node = reference.node;
+        let user = outermost(node).outer();
+        let mut found = vec![];
+        let (site, puts) = if user.is(K::DeleteExpression) {
+            (user, Puts::Nothing)
+        } else if !is_target(node) {
+            self.add_facts(Start::of(node), reference, &mut found);
+            return found;
+        } else if user.is(K::BinaryExpression) && unwrap(user.left()) == node {
+            // `+=` and `??=` give what they assign.
+            let is_plain = user.operator() == K::EqualsToken;
+            let value = if is_plain { user.right() } else { user };
+            let put = Value::Of(self.context.type_at(value));
+            (user, self.puts_of(&[put]))
+        } else if is_counted(user) {
+            let put = Value::Of(self.context.type_at(user));
+            (user, self.puts_of(&[put]))
+        } else {
+            (node, Puts::Unclear)
+        };
+        found.push(Change {
+            root: reference.root,
+            steps: reference.steps.clone(),
+            site,
+            puts,
+        });
+        found
     }
 
     fn puts_of(&self, values: &[Value<'a>]) -> Puts<'a> {
@@ -277,44 +338,58 @@ impl<'a> Analysis<'a> {
     }
 }
 
+/// `count++`
+fn is_counted(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        K::PrefixUnaryExpression | K::PostfixUnaryExpression
+    )
+}
+
 impl<'a> Context<'a> {
+    /// Where a variable is used, in all files.
+    pub fn uses_of_variable(self, declaration: Node<'a>) -> Vec<Node<'a>> {
+        let name = name_of_declaration(declaration).filter(|name| name.is(K::Identifier));
+        let Some(name) = name else { return vec![] };
+        let is_it = |node: &Node<'a>| {
+            *node != name
+                && self
+                    .symbol_of(*node)
+                    .and_then(|symbol| symbol.value_declaration())
+                    == Some(declaration)
+        };
+        let is_exported = declaration.combined_modifier_flags() & modifier_flags::EXPORT != 0;
+        let own = declaration.file;
+        let others = if is_exported {
+            self.program.code_files()
+        } else {
+            &[]
+        };
+        let others = others
+            .iter()
+            .filter(|&&file| !std::ptr::eq(file, own) && file.text.as_str().contains(name.text()));
+        std::iter::once(own)
+            .chain(others.copied())
+            .flat_map(|file| {
+                let identifiers = self.identifiers_in(file);
+                let same = identifiers.get(name.text()).cloned();
+                same.unwrap_or_default()
+            })
+            .filter(is_it)
+            .collect()
+    }
+
     /// Where functions use a variable, or `this`, of the code around them.
     fn far_uses_of(self, root: Root<'a>) -> Vec<Node<'a>> {
         let is_far = |node: Node<'a>, declaration: Node<'a>| {
             function_around(node).is_some_and(|function| !is_within(declaration, function))
         };
         match root {
-            Root::Variable(declaration) => {
-                let name = name_of_declaration(declaration).filter(|name| name.is(K::Identifier));
-                let Some(name) = name else { return vec![] };
-                let is_it = |node: &Node<'a>| {
-                    is_far(*node, declaration)
-                        && self
-                            .symbol_of(*node)
-                            .and_then(|symbol| symbol.value_declaration())
-                            == Some(declaration)
-                };
-                let is_exported =
-                    declaration.combined_modifier_flags() & modifier_flags::EXPORT != 0;
-                let own = declaration.file;
-                let others = if is_exported {
-                    self.program.code_files()
-                } else {
-                    &[]
-                };
-                let others = others.iter().filter(|&&file| {
-                    !std::ptr::eq(file, own) && file.text.as_str().contains(name.text())
-                });
-                std::iter::once(own)
-                    .chain(others.copied())
-                    .flat_map(|file| {
-                        let identifiers = self.identifiers_in(file);
-                        let same = identifiers.get(name.text()).cloned();
-                        same.unwrap_or_default()
-                    })
-                    .filter(is_it)
-                    .collect()
-            }
+            Root::Variable(declaration) => self
+                .uses_of_variable(declaration)
+                .into_iter()
+                .filter(|&node| is_far(node, declaration))
+                .collect(),
             Root::This(holder) => holder
                 .walk(|_| true)
                 .filter(|&node| {

@@ -1,9 +1,9 @@
-//! Checks that no longer count, because a function changed the value since.
+//! Checks that no longer count, because a function or other code changed the value since.
 //! This error belongs to `correctness`, but needs to know what functions do.
 
 use pure_analysis::{Checked, Narrowed, code_of};
 use pure_correctness::{Problem, UNNECESSARY_CONDITION, UNSAFE_NARROWING};
-use pure_typescript::Node;
+use pure_typescript::{Node, SyntaxKind as K};
 
 use crate::rule::FileContext;
 
@@ -50,19 +50,32 @@ fn message_of<'a>(narrowed: &Narrowed<'a>, context: &FileContext<'_, 'a>) -> Str
         Some(Checked::Assignment(node)) => format!("what line {} assigns", line_of(*node)),
         None => "what was known about it".to_owned(),
     };
+    let line = line_of(*call);
+    let (who, wait) = match call.kind() {
+        K::AwaitExpression => (
+            format!(
+                "While `{}` (line {line}) waited, other code",
+                code_of(*call)
+            ),
+            "`await`",
+        ),
+        K::ForOfStatement => (
+            format!("While `for await` (line {line}) waited, other code"),
+            "wait",
+        ),
+        _ => (format!("`{}` (line {line})", code_of(*call)), "call"),
+    };
     let after = format!(
-        "`{}` (line {}) may have changed `{changed}`{place}, so {what} no longer counts. Here, `{code}` can be `{type}`.",
-        code_of(*call),
-        line_of(*call),
+        "{who} may have changed `{changed}`{place}, so {what} no longer counts. Here, `{code}` can be `{type}`."
     );
     if *is_inside {
         return format!(
-            "{after} Check `{changed}` again after the call, or read what you need from `{code}` before the call."
+            "{after} Check `{changed}` again after the {wait}, or read what you need from `{code}` before the {wait}."
         );
     }
     let name = name_for(code);
     format!(
-        "{after} Check `{code}` again after the call, or save it before the call and use that: `const {name} = {code}`."
+        "{after} Check `{code}` again after the {wait}, or save it before the {wait} and use that: `const {name} = {code}`."
     )
 }
 
