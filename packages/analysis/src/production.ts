@@ -1,6 +1,6 @@
 /** Leaves out the code of a package that never runs, as bundlers do. */
 import { dirname } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { assignmentTargets, isCalledInPlace, isFirst, isPropertyOrElement, unwrap, addTo } from "./syntax.js";
 
 interface Edit {

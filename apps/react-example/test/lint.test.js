@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { ESLint } from "eslint";
+
+/** What the command prints. It ends with an exit code of 1, because there are mistakes. */
+const check = () =>
+  new Promise((resolve) => {
+    execFile("pnpm", ["exec", "pure-program", "check", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+  });
 
 const lint = async (overrideConfig = {}) => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles("src");
@@ -48,4 +55,10 @@ test("accepts styles in components with a setting", async () => {
   const usual = await lint();
   const problems = await lint({ settings: { "pure-program": { effects: { "*.css": { import: { effects: [] } } } } } });
   assert.deepEqual(problems, usual.filter((problem) => !problem.startsWith("Banner.tsx")));
+});
+
+test("`pure-program check` finds the same, and places where the code is unsafe", async () => {
+  const problems = (await check()).map(({ fileName, line, message }) => `${basename(fileName)}:${line}: ${message}`);
+  const unsafe = "Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.";
+  assert.deepEqual(problems.toSorted(), [...(await lint()), `Visit.tsx:11: ${unsafe}`, `main.tsx:12: ${unsafe}`].toSorted());
 });

@@ -1,5 +1,5 @@
 /** Reads blocks of facts, which are JSON5, and what is around them. Both `.d.pts` and `.pts` files have these. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 
 /** Stands between a signature and its facts. In logic, it means "satisfies". */
 export const SATISFIES = "⊨";

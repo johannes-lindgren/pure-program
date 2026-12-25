@@ -1,0 +1,39 @@
+{
+  "name": "@pure-program/checker",
+  "version": "0.0.0",
+  "description": "Finds effects and unsafe code in a TypeScript project, without a linter",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/checker"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./project": {
+      "types": "./dist/project.d.ts",
+      "default": "./dist/project.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@pure-program/analysis": "workspace:*",
+    "@pure-program/presets": "workspace:*",
+    "@pure-program/typescript": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

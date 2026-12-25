@@ -1,5 +1,6 @@
 /** The type checker of TypeScript, for an analysis that asks it the same questions many times. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { codeFilesOf } from "./program-files.js";
 import { addTo, assignmentTargets, unwrap } from "./syntax.js";
 
 const checkers = new WeakMap<ts.Program, ts.TypeChecker>();
@@ -127,7 +128,7 @@ const accessors = new WeakMap<ts.Program, boolean>();
 const hasAccessors = (program: ts.Program): boolean => {
   let isFound = accessors.get(program);
   if (isFound === undefined) {
-    const texts = program.getSourceFiles().flatMap((file) => (file.isDeclarationFile ? [] : [file.text]));
+    const texts = codeFilesOf(program).map((file) => file.text);
     // `Object.create(box, { name: { get: read } })` makes one too.
     isFound = texts.some((text) => ACCESSOR.test(text)) || (texts.some((text) => /\bcreate\b/.test(text)) && texts.some((text) => /\b[gs]et\b/.test(text)));
     accessors.set(program, isFound);

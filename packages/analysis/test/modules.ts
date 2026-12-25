@@ -5,6 +5,9 @@
 export type Module = string | Record<string, string>;
 
 export const pure: Record<string, Module> = {
+  "the same file with import and require": { "index.js": "import { a } from \"./m.js\"; export const b = a, load = () => require(\"./m.js\");", "m.js": "export const a = 1;" },
+  "type in a comment: function": "/** @type {(a: string) => void} */ function f(a) { a; } f(\"\"); export {};",
+  "type in a comment: only types": "/** @typedef {{ a: number }} Box */ /** @callback Run @param {Box} b */ export const f = () => 1; f();",
   "parameter called exports": "(function(f){ f({}) })(function(exports){ exports.x=1 })",
   "wrapper: factory gets exports": "(function (global, factory) { typeof exports === \"object\" && typeof module !== \"undefined\" ? factory(exports) : typeof define === \"function\" && define.amd ? define([\"exports\"], factory) : factory((global.lib = {})); })(this, function (exports) { exports.x = 1; });",
   "wrapper: factory gets a new object": "(function(f){ f({}) })(function(e){ e.x=1 })",
@@ -787,6 +790,11 @@ export const pure: Record<string, Module> = {
 
 /** Each of these does something on import that is not pure. */
 export const impure: Record<string, Module> = {
+  "type in a comment: function": "/** @type {(a: string) => void} */ function f(a) { console.log(a); } f(\"\"); export {};",
+  "type in a comment: arrow": "export const f = /** @type {(a: string) => void} */ (a) => { console.log(a); }; f(\"\");",
+  "type in a comment: expression": "export const f = /** @type {(a: string) => void} */ function (a) { console.log(a); }; f(\"\");",
+  "type in a comment: result": "export const f = /** @type {(a: string) => string} */ (a) => String(console.log(a)); f(\"\");",
+  "type in a comment: property": "const o = { /** @type {(a: string) => void} */ f: function (a) { console.log(a); } }; o.f(\"\"); export {};",
   "parameter called exports, window": "(function(f){ f(window) })(function(exports){ exports.x=1 })",
   "parameter called exports, inner": "(function(exports){ (function(exports){ exports.x=1 })(window) })({})",
   "parameter called exports, block": "exports.a=1; (function(){ { const exports=window; exports.x=1 } })()",

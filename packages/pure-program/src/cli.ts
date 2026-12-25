@@ -5,7 +5,8 @@ import { generateLibraries } from "./libraries.js";
 import { generateOwn } from "./own-package.js";
 import { strip } from "./strip.js";
 
-const HELP = `Usage: pure-program generate <folder or library...> [--out <folder>]
+const HELP = `Usage: pure-program check [<folder or tsconfig.json>...]
+       pure-program generate <folder or library...> [--out <folder>]
        pure-program generate --all [--out <folder>]
        pure-program convert <file...> [--out <file>]
        pure-program strip [<folder or file>...]
@@ -13,6 +14,8 @@ const HELP = `Usage: pure-program generate <folder or library...> [--out <folder
 Writes effect files, which say what the functions of a package do besides
 returning a value. ESLint then reads those instead of the code.
 
+  pure-program check             Finds type errors, effects that are not allowed, and
+                                 unsafe code. With --help, it tells more.
   pure-program generate .          For the package in this folder, as a step of its
                                  build. "effects" in its exports says which files.
   pure-program generate dayjs      For an installed library, or an import path such

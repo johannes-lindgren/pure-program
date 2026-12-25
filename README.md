@@ -419,6 +419,72 @@ effects: { "*.css": { import: { effects: [] } }, "some-library": { import: { eff
 
 This rule is about what importing a module changes. So unlike in other pure functions, reading a value that can change, such as `window.innerWidth`, is not an error here, and neither is code that can throw. For example, es-toolkit looks for `window` when it is imported, and still passes.
 
+## Checking without ESLint
+
+```sh
+pnpm pure-program check
+```
+
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [much less time](#performance). It has no rules about style.
+
+```
+src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
+src/user.ts:8:9 Type 'string' is not assignable to type 'number'. (TS2322) [types]
+src/cart.ts:12:7 This function must be `@pure`, but it calls `now` → `Date.now` (src/clock.ts:1). [require-pure]
+
+3 problems in 214 files (2.1 s)
+```
+
+It reads the `tsconfig.json` in the folder where it runs, with the projects that this one refers to. You can also name folders or files: `pure-program check apps/shop apps/admin/tsconfig.json`. The exit code is 1 if there are problems, and 2 if it could not check.
+
+| Rule | On by default | What it finds |
+| --- | --- | --- |
+| `types` | Always | Type errors, as `tsc` does |
+| `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
+| `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
+| `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
+| `no-any` | Yes | `any` in a type |
+| `no-unsafe-any` | Yes | Using a value that has the type `any`, such as what `JSON.parse` returns, without checking what it is |
+| `no-assertion` | Yes | `value as User`. Allowed are `as const`, and types that TypeScript would accept without it |
+| `no-non-null` | Yes | `value!`, also in `let name!: string` |
+| `no-ts-comment` | Yes | `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` |
+
+Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
+
+```ts
+import { componentsAndHooks, defineConfig, react } from "pure-program";
+
+export default defineConfig({
+  extends: [react],
+  check: [
+    { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
+    { files: "src/main.tsx", rules: { "pure-modules": false } },
+    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-non-null": false } },
+  ],
+});
+```
+
+`componentsAndHooks` is what React requires of functions with the name of a component or a hook. You can write such entries yourself. They pick functions by name, and not with a selector as in ESLint:
+
+```ts
+"allowed-effects": [{ functions: /Reducer$/, allow: [], message: "Reducers must be pure." }],
+```
+
+To accept one place, name the rule in a comment, on the same line or the one before it. If the rule finds nothing there any more, that is an error too, so these comments do not outlive their reason:
+
+```ts
+// pure-program-ignore no-assertion: the server has checked this
+const user = data as User;
+```
+
+`// pure-program-ignore-file no-any: generated code` does the same for a whole file.
+
+**Vue.** The scripts in `.vue` files are checked, with their types. Type errors in these files are left to `vue-tsc`, because they depend on the template too. Scripts without `lang="ts"` have no types, so only the rules about effects run there.
+
+**Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
+
+**Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type.
+
 ## What counts as pure
 
 A function is **impure** if it, or anything it calls:
@@ -592,7 +658,9 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
-| `packages/pure-program` | `pure-program`: the command that makes [effect files](#effect-files), and `defineConfig` |
+| `packages/pure-program` | `pure-program`: the command that [checks a project](#checking-without-eslint) and makes [effect files](#effect-files), and `defineConfig` |
+| `packages/checker` | `@pure-program/checker`: the rules of `pure-program check`, for one file or a whole project. The command only prints what it finds, so an editor could use it too |
+| `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
@@ -617,7 +685,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 The analyzer never sees code or types, only numbers for functions and plain data about them. This is the `Host` and `Analyzer` interface in [`packages/core/src/index.ts`](packages/core/src/index.ts), and it allows both sides to be replaced:
 
 - **The core in another language**, such as Go or Haskell: implement `createAnalyzer`, and pass the cases in [`packages/core/test/cases.json`](packages/core/test/cases.json).
-- **TypeScript 7**: rewrite the files in [`packages/analysis/src`](packages/analysis/src) that use the compiler API, mainly `typescript-host.ts`. typescript-eslint requires TypeScript below 6.1 today.
+- **Another version of TypeScript**: the analysis only uses [`packages/typescript`](packages/typescript/src), which gives the functions of TypeScript 6, or the same ones on top of the API of 7.1. The command uses 7.1. The ESLint plugin uses 6, because typescript-eslint requires a version below 6.1 today. The tests run on both.
 
 ## Performance
 
@@ -648,6 +716,15 @@ The app has no tags. How long `require-pure` takes with many of them was not mea
 So loading types is not what makes pure-program slower than typescript-eslint. In a profile of an older version, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
 
 Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
+
+`pure-program check` does the same without ESLint. This is the app with 1,000 files, measured once, on a slower machine than the tables above, so only compare these with each other:
+
+| What | Before | `pure-program check` |
+| --- | ---: | ---: |
+| Type errors and unsafe code | 68 s: `tsc` 6.0 takes 17 s, and `recommendedTypeChecked` 51 s | 8 s |
+| The same, and all rules of pure-program | 132 s: `tsc` 6.0 takes 17 s, and ESLint 115 s | 59 s |
+
+It finds the same problems of pure-program. `recommendedTypeChecked` also has rules that the command does not have, such as `no-floating-promises`. The command uses up to one process for each core, and with one it takes 86 s in the last case, and 15 s in the first. TypeScript 7 finds the type errors in 1 s, so nearly all of the rest is our own analysis.
 
 ## Effect files
 
@@ -684,6 +761,10 @@ pnpm pure-program generate --all        # Every library in `dependencies` that y
 ```
 
 Commit the files. Nothing depends on how they are made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library. It can also come from JSON, or from npm. A mistake in it is an error.
+
+**Old JavaScript.** The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as below or in a [`.d.pts` file](#dpts-files).
+
+**Yarn Plug'n'Play.** TypeScript 7 cannot find packages in it [yet](https://github.com/microsoft/TypeScript/issues/63769), so `generate` and `check` need `nodeLinker: node-modules`. The ESLint plugin works with both, also with files that were made with the other setting.
 
 **Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
 
@@ -763,7 +844,7 @@ A path instead of the name of a library stands for a package of your own. The co
 
 ### `pure-program.config.ts`
 
-This file is optional. The command and ESLint both read it. Which rules are on stays in the config of ESLint, where you can also add settings under `settings["pure-program"]`.
+This file is optional. The command and ESLint both read it. [`check`](#checking-without-eslint) says which rules `pure-program check` runs. Which rules ESLint runs stays in the config of ESLint, where you can also add settings under `settings["pure-program"]`.
 
 ```ts
 import effects from "@repo/effects";
@@ -880,9 +961,9 @@ You can have the same map in the config of ESLint, under `settings["pure-program
 
 | Result | Packages |
 | --- | --- |
-| Pure (79) | @babel/runtime/helpers/extends, @floating-ui/core, @floating-ui/dom, @mobily/ts-belt, @preact/signals-core, @standard-schema/spec, @tanstack/query-core, @tanstack/react-query, ansi-regex, big.js, clone, clsx, color-name, colord, cookie, css-what, d3-array, d3-color, date-fns, dayjs, deepmerge, dequal, entities, es-toolkit, escape-string-regexp, eventemitter3, fast-deep-equal, fast-json-stable-stringify, hash-wasm, hoist-non-react-statics, hono, immer, inherits, internmap, invariant, is-plain-object, jotai, json-stringify-safe, kleur, lodash.debounce, lru-cache, mitt, ms, nanoid, neverthrow, object-assign, optics-ts, p-limit, path-to-regexp, picocolors, picomatch, preact, prop-types, proxy-compare, pure-parse, purify-ts, radash, rambda, react, react-is, remeda, reselect, robust-predicates, rxjs, safe-buffer, strip-ansi, superstruct, tiny-invariant, tiny-warning, true-myth, ts-pattern, tslib, use-sync-external-store/shim, uuid, valibot, xstate, yallist, yup, zustand |
+| Pure (79) | @babel/runtime/helpers/extends, @floating-ui/core, @floating-ui/dom, @mobily/ts-belt, @preact/signals-core, @standard-schema/spec, @tanstack/query-core, @tanstack/react-query, ansi-regex, big.js, clone, clsx, color-name, colord, cookie, css-what, d3-array, d3-color, date-fns, dayjs, deepmerge, dequal, entities, es-toolkit, escape-string-regexp, eventemitter3, fast-deep-equal, fast-json-stable-stringify, hash-wasm, hoist-non-react-statics, hono, immer, inherits, internmap, invariant, is-plain-object, jotai, json-stringify-safe, kleur, lodash.debounce, lru-cache, mitt, ms, nanoid, neverthrow, object-assign, optics-ts, p-limit, path-to-regexp, picocolors, picomatch, preact, prop-types, proxy-compare, pure-parse, purify-ts, radash, rambda, react, react-is, remeda, reselect, robust-predicates, rxjs, safe-buffer, strip-ansi, superstruct, supports-color, tiny-invariant, tiny-warning, true-myth, ts-pattern, tslib, use-sync-external-store/shim, uuid, valibot, xstate, yallist, zustand |
 | A real effect (28) | @reduxjs/toolkit: redux calls Math.random; redux: calls Math.random to name its first action; minimatch: calls Math.random; axios: calls Math.random; three: calls Math.random; lodash: reads the clock; lodash.merge: reads the clock; lodash-es: reads the clock; d3-scale: d3-time reads the clock with `new Date`; luxon: formats the current time to find out whether a time zone exists; scheduler: reads the clock, and opens a message channel; express: depd changes Error.prepareStackTrace; vue: sets global variables; pinia: imports vue, which sets global variables; vue-router: imports vue, which sets global variables; zod: keeps its registry in a global variable; arktype: keeps its registry in a global variable; nanostores: sets a global variable; lit: sets global variables; regenerator-runtime: sets a global variable; react-router: sets window.__reactRouterVersion; react-dom: calls the React DevTools if they are there; semver: calls console.error, depending on the environment variable NODE_DEBUG; color-convert: sets a property on functions of another module; culori: fills a list in another module; solid-js: sets variables of other modules; debug: reads which names to log from the browser's storage or the environment; lodash.isequal: calls process.binding |
-| Not proven (13) | fp-ts: functions that behave differently for each number of arguments, with functions inside of what they get; ramda: calls methods that it looks up by name, on arguments without a type; effect: runs its own schemas and layers on import, through functions that are looked up by name; io-ts: what TypeScript writes for `export *` could read a getter; d3-interpolate: turns an argument into a number, which could be a color with a `toString`; decimal.js: creates numbers through a constructor that it makes with a function; @noble/hashes/sha2.js: writes to lists that it shares between calls; supports-color: calls a method on navigator.userAgentData, of which there is no type; marked: builds regular expressions with an object that returns itself; mutative: its iterators call functions that it looks up by name; qs: get-intrinsic looks up functions of JavaScript by name, and can create one from text; ky: creates a request to see what the browser supports; graphql: runs functions that it looks up by name in a list |
+| Not proven (13) | yup: property-expr has a class in the old style of JavaScript, for which TypeScript 7 has no types; fp-ts: functions that behave differently for each number of arguments, with functions inside of what they get; ramda: calls methods that it looks up by name, on arguments without a type; effect: runs its own schemas and layers on import, through functions that are looked up by name; io-ts: what TypeScript writes for `export *` could read a getter; d3-interpolate: turns an argument into a number, which could be a color with a `toString`; decimal.js: creates numbers through a constructor that it makes with a function; @noble/hashes/sha2.js: writes to lists that it shares between calls; marked: builds regular expressions with an object that returns itself; mutative: its iterators call functions that it looks up by name; qs: get-intrinsic looks up functions of JavaScript by name, and can create one from text; ky: creates a request to see what the browser supports; graphql: runs functions that it looks up by name in a list |
 
 We also really imported each package that passes in Node.js, and watched the clock, `Math.random`, the console, timers, `globalThis` and the built-in objects. Only tslib did something, because Node.js loads another file than the one that is checked, see below.
 
@@ -909,13 +990,14 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a [`.d.pts` file](#dpts-files), or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
-| `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown |
+| `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown. For `pure-program check`, the default is `300_000` |
 | `reactive.types` | `{}` | [Types of reactive values](#rules-about-effects), such as refs: `{ vue: ["Ref"] }` |
 | `reactive.functions` | `{}` | Functions that read a reactive value and do nothing else |
 | `mutable` | `{}` | [Types of objects that can change at any time](#react): `{ react: ["RefObject"] }` |
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
+| `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
 
 `configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`.
 
@@ -926,6 +1008,22 @@ The rules have options of their own, in the config of ESLint:
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
 | `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `effects` on a parameter](#functions-of-others), also [with JSX](#jsx) |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
+
+Each entry of `check` has:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `files` | All files | A pattern or a list of them, such as `src/**/*.test.ts`. The name of a folder stands for everything in it |
+| `ignores` | None | Files that the entry is not about, written in the same way |
+| `rules` | Required | [Rules by name](#checking-without-eslint), each with `true` or `false`. `allowed-effects` can also have a list of objects with `allow`, and optionally `functions`, a regular expression for their names, `wrappers`, such as `["memo"]` for `const Todo = memo(() => ...)`, and `message` |
+
+The command `pure-program check` takes folders and `tsconfig.json` files, and:
+
+| Argument | What it does |
+| --- | --- |
+| `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
+| `--json` | Prints the problems as JSON |
+| `--help` | Explains this |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
 

@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "lint": "eslint .",
-    "test": "node --test"
+    "test": "node --test",
+    "check": "pure-program check"
   },
   "dependencies": {
     "pure-parse": "1.1.0",
@@ -20,6 +21,7 @@
     "@typescript-eslint/parser": "catalog:",
     "@vitejs/plugin-react": "^6.4.0",
     "eslint": "catalog:",
+    "pure-program": "workspace:*",
     "typescript": "catalog:",
     "vite": "^8.4.5"
   }

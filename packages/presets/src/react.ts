@@ -88,3 +88,15 @@ export const react: PuritySettings = {
   jsx: "react/jsx-runtime",
   mutable: { react: ["MutableRefObject", "RefObject"] },
 };
+
+/**
+ * For the rule `allowed-effects`: what React requires of components and hooks. It goes by
+ * the name: a capital letter means a component, and `use` a hook. React's own plugin for ESLint does the same.
+ */
+export const componentsAndHooks = {
+  functions: /^(?:[A-Z]|use(?:[A-Z0-9]|$))/,
+  /** What can be around the function, as in `const Todo = memo(forwardRef(() => ...))`. */
+  wrappers: ["forwardRef", "memo", "observer"],
+  allow: DURING_RENDER,
+  message: "Components and hooks may use other hooks, but have no other effects while they render.",
+} as const;

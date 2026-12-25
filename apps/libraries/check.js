@@ -4,6 +4,8 @@
  * `results.json` has what is expected. `more.js` does the same for libraries that
  * are not installed with this repository.
  */
+// As the command does. This has to be the first import.
+import "@pure-program/typescript/seven";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";

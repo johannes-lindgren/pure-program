@@ -2,7 +2,7 @@
  * Finds out whether an error can leave a function. An error that a promise is
  * rejected with counts too: the type of a promise does not show that either.
  */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { builtinOf } from "./builtins.js";
 import { calleeOf, evaluate, isFunctionType, mayBeFunction, nameOf, type Target } from "./callees.js";
 import type { Context } from "./context.js";

@@ -1,5 +1,5 @@
 /** Keeps code that is too hard to follow from holding up the linter. */
-import type ts from "typescript";
+import type ts from "@pure-program/typescript";
 
 const DEFAULT_LIMIT = 10_000;
 

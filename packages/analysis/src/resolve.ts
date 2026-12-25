@@ -4,7 +4,7 @@
  * know the older fields of `package.json` that bundlers read before `main`.
  */
 import { dirname } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
 
 /** What the code runs on, and in which mode. */
@@ -49,7 +49,8 @@ const readPackage = (folder: string, options: ts.CompilerOptions, host: ts.Modul
 /** The folder of the package that a file is in. */
 const rootFolderOf = (fileName: string): string | undefined => /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/s.exec(fileName)?.[0];
 
-const scriptHosts = new WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionHost>();
+/** By how a host looks for files, because hosts are made anew for each program. */
+const scriptHosts = new WeakMap<ts.ModuleResolutionHost["fileExists"], { readFile: ts.ModuleResolutionHost["readFile"]; own: ts.ModuleResolutionHost }>();
 
 /**
  * TypeScript would apply `typesVersions` to the JavaScript too, and then not find
@@ -57,18 +58,17 @@ const scriptHosts = new WeakMap<ts.ModuleResolutionHost, ts.ModuleResolutionHost
  * even before the file that `main` names.
  */
 const forScripts = (host: ts.ModuleResolutionHost): ts.ModuleResolutionHost => {
-  let own = scriptHosts.get(host);
-  if (!own) {
-    own = {
-      ...host,
-      fileExists: (fileName) => !(/\.[cm]?tsx?$/.test(fileName) && rootFolderOf(fileName) !== undefined) && host.fileExists(fileName),
-      readFile: (fileName) => {
-        const text = host.readFile(fileName);
-        return fileName.endsWith("package.json") ? text?.replace(/"typesVersions"(?=\s*:)/, '"-"') : text;
-      },
-    };
-    scriptHosts.set(host, own);
-  }
+  const known = scriptHosts.get(host.fileExists);
+  if (known?.readFile === host.readFile) return known.own;
+  const own: ts.ModuleResolutionHost = {
+    ...host,
+    fileExists: (fileName) => !(/\.[cm]?tsx?$/.test(fileName) && rootFolderOf(fileName) !== undefined) && host.fileExists(fileName),
+    readFile: (fileName) => {
+      const text = host.readFile(fileName);
+      return fileName.endsWith("package.json") ? text?.replace(/"typesVersions"(?=\s*:)/, '"-"') : text;
+    },
+  };
+  scriptHosts.set(host.fileExists, { readFile: host.readFile, own });
   return own;
 };
 

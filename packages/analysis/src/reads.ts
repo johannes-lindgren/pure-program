@@ -1,7 +1,7 @@
 /** Finds out what code reads that can change over time. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { builtinIn, isAt } from "./builtins.js";
-import { calleeOf, changedIn, changedLater, changes, ownFiles } from "./callees.js";
+import { calleeOf, changedElsewhere, changedLater, changes, ownFiles } from "./callees.js";
 import type { Context } from "./context.js";
 import { importedIn, isPrimitive, referencesTo, type Run } from "./ownership.js";
 import { argumentsOf, assignmentTargets, bodyOf, isFromBrowser, isPropertyOrElement, isWithin, symbolOf, unwrap, addTo } from "./syntax.js";
@@ -73,12 +73,9 @@ const usesInOtherFiles = (context: Context): OtherFiles => {
   let known = others.get(program);
   if (!known) {
     const changed = new Set<ts.Node>();
-    const references = new Map<ts.Declaration, ts.Identifier[]>();
-    for (const file of ownFiles(program)) {
-      for (const declaration of changedIn(context, file)) if (declaration.getSourceFile() !== file) changed.add(declaration);
-      for (const [declaration, nodes] of importedIn(context, file)) addTo(references, declaration, ...nodes);
-    }
-    known = { changed, references };
+    const files = ownFiles(program);
+    for (const file of files) for (const declaration of changedElsewhere(context, file)) changed.add(declaration);
+    known = { changed, references: importedIn(context, files) };
     others.set(program, known);
   }
   return known;

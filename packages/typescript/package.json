@@ -1,0 +1,31 @@
+{
+  "name": "@pure-program/typescript",
+  "version": "0.0.0",
+  "description": "The parts of TypeScript that pure-program uses, from TypeScript 6 or 7",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/typescript"
+  },
+  "type": "module",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./seven": { "types": "./dist/seven.d.ts", "default": "./dist/seven.js" }
+  },
+  "files": ["dist", "index.js", "index.d.ts"],
+  "scripts": { "build": "tsc" },
+  "dependencies": {
+    "typescript7": "npm:typescript@~7.1.2"
+  },
+  "peerDependencies": {
+    "typescript": ">=5.9.0 <6.1.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": { "optional": true }
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,6 +1,7 @@
 /** Finds what the parameters of functions are called in the types of a library, so that a `.d.pts` file is easier to read. */
 import { resolve } from "node:path";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
+import { ownFilesOf } from "./program-files.js";
 import type { Names } from "./dpts.js";
 import { createFinder, parameterTypes, partsOf, signaturesOf } from "./shape.js";
 import { packageOf } from "./trust.js";
@@ -25,7 +26,7 @@ export const createNames = (paths: readonly string[], folders: readonly string[]
     [...files].map(([path, fileName]) => {
       const file = fileName === undefined ? undefined : program.getSourceFile(fileName);
       const packageName = file && packageOf(file.fileName);
-      const all = (): ts.SourceFile[] => program.getSourceFiles().filter(({ fileName, isDeclarationFile }) => isDeclarationFile && packageName !== undefined && packageOf(fileName) === packageName);
+      const all = (): ts.SourceFile[] => (packageName === undefined ? [] : ownFilesOf(program, (name) => packageOf(name) === packageName).filter(({ isDeclarationFile }) => isDeclarationFile));
       return [path, file && createFinder(checker, checker.getSymbolAtLocation(file), all)];
     }),
   );

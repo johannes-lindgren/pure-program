@@ -1,5 +1,5 @@
 /** What happens when a module is imported. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isJavaScript } from "./syntax.js";
 
 /** What an import leads to, other than a module that can be followed. */

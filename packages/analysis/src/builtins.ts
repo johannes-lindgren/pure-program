@@ -1,7 +1,7 @@
 /** Looks up what the functions of standard JavaScript and of browsers do. */
 import catalog from "@pure-program/builtins/catalog.json" with { type: "json" };
 import type { Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { initialValue, nameOf } from "./callees.js";
 import type { Context } from "./context.js";
 import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";

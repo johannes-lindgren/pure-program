@@ -8,6 +8,9 @@ import ts from "typescript";
 import { afterAll, expect } from "vitest";
 import { main } from "../src/cli.js";
 
+/** The checker of `pure-program check` runs in the place of ESLint. */
+const isChecker = process.env["CHECKER"] !== undefined;
+
 const folders: string[] = [];
 afterAll(() => {
   for (const folder of folders) rmSync(folder, { recursive: true });
@@ -78,7 +81,7 @@ export const createRepo = (files: Files) => {
         overrideConfigFile: true,
         overrideConfig: {
           files: ["**/*.ts"],
-          languageOptions: { parser, parserOptions: { programs: [programOf(join(root, folder, "tsconfig.json"))] } },
+          languageOptions: { parser, parserOptions: isChecker ? { project: "./tsconfig.json" } : { programs: [programOf(join(root, folder, "tsconfig.json"))] } },
           plugins: { "pure-program": plugin },
           rules,
           settings: { "pure-program": settings },

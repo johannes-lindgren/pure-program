@@ -5,7 +5,7 @@
  * code that could run one with that name.
  */
 import { createAnalyzer, isAction, type Effect } from "@pure-program/core";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import type { Context } from "./context.js";
 import { isTriggered } from "./triggers.js";
 import { createHost, type HiddenEffects } from "./typescript-host.js";

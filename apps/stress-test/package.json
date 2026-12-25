@@ -17,6 +17,7 @@
     "@pure-program/eslint-plugin": "workspace:*",
     "@types/react": "^19.3.4",
     "eslint": "catalog:",
+    "pure-program": "workspace:*",
     "typescript": "catalog:",
     "typescript-eslint": "^8.77.0"
   }

@@ -7,7 +7,7 @@
  * What is left has a tag that asks for the same, so the rules check it as in any
  * other file. Nothing here is taken on trust. Each line stays where it is.
  */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
 import { createReader, failAt, lookAlike, SATISFIES } from "./facts.js";
 

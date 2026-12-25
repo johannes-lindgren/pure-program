@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describeSource, madeWith, readSettings, targetOf, writeLines } from "@pure-program/analysis";
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 import { isRecord, readPackage, TIME_LIMIT, VERSION, type Print } from "./workspace.js";
 
 interface Declared {

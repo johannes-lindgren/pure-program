@@ -1,5 +1,5 @@
 /** Helpers to read a TypeScript syntax tree. */
-import ts from "typescript";
+import ts from "@pure-program/typescript";
 
 export type Call = ts.CallExpression | ts.NewExpression | ts.TaggedTemplateExpression;
 
