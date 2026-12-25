@@ -208,6 +208,11 @@ pub fn heritage<'a>(node: Node<'a>) -> impl Iterator<Item = Node<'a>> {
         .flat_map(|clause| clause.types().iter())
 }
 
+/// Whether a parameter has a type in the code, and not only the one that is expected.
+pub fn has_written_parameter(function: Node<'_>) -> bool {
+    parameters(function).any(|parameter| parameter.type_node().is_some())
+}
+
 /// The parameters without `this`, which only has a type.
 pub fn parameters<'a>(function: Node<'a>) -> impl Iterator<Item = Node<'a>> {
     function

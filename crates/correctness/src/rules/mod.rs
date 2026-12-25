@@ -3,6 +3,7 @@
 mod classes;
 mod conditions;
 pub mod enums;
+pub mod methods;
 mod operators;
 mod promises;
 mod type_guards;

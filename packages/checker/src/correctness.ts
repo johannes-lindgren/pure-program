@@ -26,6 +26,7 @@ export const CORRECTNESS_ERRORS = {
   "no-unsafe-enum-assignment": "Disallow assigning other values to an enum",
   "no-unsafe-enum-comparison": "Disallow comparing an enum with other values",
   "no-unsafe-function-type": "Disallow the type `Function`",
+  "no-unsafe-method": "Require that a method accepts everything that its type says, such as each `Animal` and not only a `Dog`",
   "no-unsafe-mutation": "Disallow passing a value as a wider type to code that changes it, such as `Dog[]` as `Animal[]`",
   "no-unsafe-spread": "Disallow hiding properties that a spread copies over others",
   "no-unsafe-type-guard": "Require that the code of a type guard, such as `value is User`, proves that type",

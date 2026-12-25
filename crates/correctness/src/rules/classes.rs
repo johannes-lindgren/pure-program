@@ -5,8 +5,8 @@ use rustc_hash::FxHashSet;
 
 use crate::check::Check;
 use crate::syntax::{
-    around, binary_operator, has_modifier, inside, is_access, is_ambient, is_function_value,
-    is_pattern, is_plain_assignment, logical_operator,
+    around, binary_operator, has_modifier, has_written_parameter, inside, is_access, is_ambient,
+    is_function_value, is_pattern, is_plain_assignment, logical_operator,
 };
 use crate::types::{all_parts, class_of, intersected, itself_or_base, literal_names};
 
@@ -179,7 +179,8 @@ impl<'a> Check<'_, 'a> {
             .into_iter()
             .map(inside)
             .filter(|&value| {
-                is_site(value) && {
+                let is_function = is_function_value(value) && has_written_parameter(value);
+                (is_site(value) || is_function) && {
                     let r#type = self.types.at(value);
                     r#type.has_flags(OBJECTS) && !r#type.has_flags(type_flags::PRIMITIVE)
                 }
@@ -191,6 +192,10 @@ impl<'a> Check<'_, 'a> {
             let Some(expected) = program.contextual_type(value) else {
                 continue;
             };
+            self.narrowed_methods(value, expected);
+            if is_function_value(value) {
+                continue;
+            }
             let is_object = value.is(K::ObjectLiteralExpression);
             let is_written = is_object || value.is(K::ArrayLiteralExpression);
             let from = self.types.at(value);

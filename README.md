@@ -567,9 +567,10 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
 | Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
 | Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
+| Methods that [accept too little](#methods-that-accept-too-little) | `no-unsafe-method` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking, those about wider types, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types, `no-unsafe-method`, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -651,6 +652,30 @@ Neither rule finds everything:
 - Spreads in functions that cannot be followed.
 - What a template passes to a component, as in Vue.
 - Places that are more than four steps inside of a value.
+
+### Methods that accept too little
+
+TypeScript checks that a function in a property accepts everything that its type says. For a method, it does not. `no-unsafe-method` does:
+
+```ts
+interface Handler { handle(animal: Animal): void }
+
+const handler: Handler = {
+  handle(dog: Dog) { dog.bark(); }, // Error: `handle` of `Handler` can get a value of the type `Animal`, but this only accepts `Dog`.
+};
+handler.handle(cat); // This would crash
+```
+
+The same goes for a class that `implements` or `extends` another type, for an interface that `extends` one, and for a value that gets the type later, as in `const handler: Handler = dogHandler` or `use(dogHandler)`. Values inside of other objects, lists, `Map`, `Set` and promises count too, and so do optional parameters: `set(name: string)` is an error where the type says `set(name?: string)`.
+
+TypeScript leaves this out so that a `Dog[]` can be an `Animal[]`, although its `push` only accepts dogs. That is still fine here, because [`no-unsafe-mutation`](#wider-types) reports the code that puts a cat in it. For your own types, such as a `Cage<Dog>` that is used as a `Cage<Animal>`, it is an error if they have a method such as `set(value: T)`. If the code only reads, give it a type without that method.
+
+It does not find everything:
+
+- Methods with a parameter of the type `this`, or of a type parameter of the method itself.
+- A type of a library that does not fit to another type of a library, since you cannot change those. `Box<Dog>` as `Box<Animal>` is still checked.
+- Constructors, and what a function passes to a callback.
+- What is more than four steps inside of a value. Of what its functions return, only the first 100 properties are compared.
 
 ### Options of TypeScript
 
