@@ -72,6 +72,7 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-method",
     UNSAFE_MUTATION,
     UNSAFE_NARROWING,
+    "no-unsafe-property-value",
     UNSAFE_SPREAD,
     "no-unsafe-type-guard",
     "no-unsafe-type-parameter",
