@@ -92,6 +92,9 @@ test("the messages", () => {
   const code = `${before.replace(/declare const data: any; $/, "")}// @ts-ignore\nexport const a = {} as User, b: any = text!, c = JSON.parse("").d;\nexport const e: User = JSON.parse("");`;
   expect(problemsIn(code, { correctness: true }).map(({ rule, message }) => `${rule}: ${message}`)).toMatchInlineSnapshot(`
     [
+      "no-declare: Nothing checks that what this declares exists. Import the real thing, or move this to a \`.d.ts\` file.",
+      "no-declare: Nothing checks that what this declares exists. Import the real thing, or move this to a \`.d.ts\` file.",
+      "no-declare: Nothing checks that what this declares exists. Import the real thing, or move this to a \`.d.ts\` file.",
       "no-ts-comment: \`@ts-ignore\` hides type errors. Fix the error instead.",
       "no-assertion: Nothing checks that this has the type \`User\`. Check it in code, or give the value the right type where it is made.",
       "no-any: \`any\` turns off type checking. Use \`unknown\` instead, or the real type.",
