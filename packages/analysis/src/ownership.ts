@@ -559,7 +559,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     if (run === reference.getSourceFile() && isOnlyExported(context, reference)) continue;
     const written = writtenBy(context, reference);
     if (written === "nothing") continue;
-    if (isLater(reference, at, run, declaration)) continue;
+    if (isLater(context, reference, at, run, declaration)) continue;
     if (written === "unknown") return undefined;
     for (const write of written) {
       // `delete box.items` can uncover what it inherits.
@@ -628,7 +628,7 @@ const ownersInPath = (question: Question, object: ts.Expression, at: ts.Node, ke
   const declaration = root && symbolOf(context.checker, root)?.valueDeclaration;
   if (!root || !path || !declaration || !ts.isVariableDeclaration(declaration) || !isWithin(declaration, run) || isInGenerator(declaration)) return undefined;
   let holders = valuesOf(context, root, declaration)?.map(unwrap);
-  const references = referencesTo(context, declaration).filter((reference) => !(run === reference.getSourceFile() && isOnlyExported(context, reference)) && !isLater(reference, at, run, declaration));
+  const references = referencesTo(context, declaration).filter((reference) => !(run === reference.getSourceFile() && isOnlyExported(context, reference)) && !isLater(context, reference, at, run, declaration));
   for (const [depth, name] of [...path, key].entries()) {
     if (!holders?.length) return undefined;
     const isLast = depth === path.length;
@@ -1284,21 +1284,36 @@ const usesThis = (declaration: ts.SignatureDeclaration): boolean => {
   return visit(declaration);
 };
 
+/** The call of a function that only runs once: `const styles = fill();` is the only use of it, and no part of a function or loop. */
+const onlyCallOf = (context: Context, node: ts.Node): ts.CallExpression | undefined => {
+  if (!ts.isFunctionDeclaration(node) || !node.name || isDeferred(node) || ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export || !ts.isSourceFile(node.parent)) return undefined;
+  const uses = referencesTo(context, node).filter((use) => use !== node.name);
+  const call = uses[0]?.parent;
+  if (uses.length !== 1 || !call || !ts.isCallExpression(call) || call.expression !== uses[0]) return undefined;
+  const isOnce = symbolOf(context.checker, node.name)?.declarations?.length === 1 && ts.findAncestor(call, (outer) => ts.isFunctionLike(outer) || ts.isClassLike(outer) || ts.isIterationStatement(outer, false)) === undefined;
+  return isOnce ? call : undefined;
+};
+
 /**
  * Whether a reference to a variable is only reached after some other code that
  * uses it. Every call of a function has its own variables, so no code around the
  * function that has the variable matters.
  */
-const isLater = (reference: ts.Node, at: ts.Node, run: Run, declaration: ts.Declaration): boolean => {
+const isLater = (context: Context, reference: ts.Node, at: ts.Node, run: Run, declaration: ts.Declaration): boolean => {
   if (reference.getStart() < at.end && !isPassedWith(reference, at)) return false;
   const isOutside = (node: ts.Node): boolean => node === run || (ts.isFunctionLike(node) && isWithin(declaration.parent, node));
   for (let node: ts.Node | undefined = at; node && !isOutside(node); node = node.parent) {
+    const call = onlyCallOf(context, node);
+    if (call) {
+      if (isWithin(reference, node)) continue;
+      return isLater(context, reference, call, run, declaration);
+    }
     // The next round comes back here.
     if ((ts.isIterationStatement(node, false) || (ts.isFunctionLike(node) && !callInPlace(node))) && isWithin(reference, node)) return false;
     if (ts.isFunctionLike(node) && !isRunInPlace(node)) return false;
   }
   // A function declaration can be called before its place in the file.
-  const container = ts.findAncestor(reference, (node) => isOutside(node) || ts.isFunctionDeclaration(node));
+  const container = ts.findAncestor(reference, (node) => isOutside(node) || (ts.isFunctionDeclaration(node) && !(isWithin(at, node) && onlyCallOf(context, node))));
   return container !== undefined && isOutside(container);
 };
 
