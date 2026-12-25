@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-/// The name of the error. It cannot be turned off.
+/// The name of the error.
 pub const OPTIONS: &str = "typescript-options";
 
 /// What `strict` turns on, unless it is turned off by itself.

@@ -1,6 +1,6 @@
 /** The checker is a program of its own, written in Rust. Only the config is read here, since that is JavaScript. */
 import { dirname } from "node:path";
-import { findConfig, readCheckConfig, readSettings } from "@pure-program/analysis";
+import { findConfig, readRunOptions, readSettings } from "@pure-program/analysis";
 import { slashed, type Config } from "./run.js";
 
 export { mayRunExternalCode } from "@pure-program/analysis";
@@ -13,7 +13,7 @@ export type { Allowed, CheckEntry, Rules } from "./rules.js";
 export const readConfig = (folder: string): Config | { error: string } => {
   try {
     const file = findConfig(folder);
-    return { settings: readSettings({}, folder), check: readCheckConfig(folder), folder: slashed(file === undefined ? folder : dirname(file)) };
+    return { settings: readSettings({}, folder), ...readRunOptions(folder), folder: slashed(file === undefined ? folder : dirname(file)) };
   } catch (error) {
     return { error: (error as Error).message };
   }

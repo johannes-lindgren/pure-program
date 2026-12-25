@@ -8,11 +8,20 @@ import { isRecord } from "./effects.js";
 import { DEFAULT_TARGET, targetOf, type Target } from "./resolve.js";
 import { combine, effectFilesIn, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
 
-export interface PureConfig extends PuritySettings {
-  /** Settings to start from, such as those for React. The ones in the file itself are added to these. */
-  extends?: readonly PuritySettings[];
+/** Settings, and what goes for the whole run. */
+export interface SharedConfig extends PuritySettings {
   /** Which rules `pure-program check` runs, and where. The ESLint plugin does not use it. */
   check?: unknown;
+  /**
+   * Whether TypeScript may run the packages that `contentMappers` in a `tsconfig.json` names.
+   * This file is code that runs too, so allowing it here is no more of a risk.
+   */
+  runExternalCode?: boolean;
+}
+
+export interface PureConfig extends SharedConfig {
+  /** Settings to start from, such as those for React. The ones in the file itself are added to these. */
+  extends?: readonly SharedConfig[];
 }
 
 const NAMES = ["pure-program.config.ts", "pure-program.config.js", "pure-program.config.mjs"];
@@ -33,10 +42,16 @@ interface Config {
   files: readonly string[];
 }
 
-/** Settings from the file, and what it says about the command. */
+/** What the file says about a whole run. */
+export interface RunOptions {
+  /** As it is written there, since the checker looks for mistakes in it. */
+  check?: unknown;
+  runExternalCode?: boolean | undefined;
+}
+
 interface ReadConfig {
   settings: ParsedSettings;
-  check: unknown;
+  run: RunOptions;
 }
 
 const NO_SETTINGS: ParsedSettings = {};
@@ -48,8 +63,7 @@ const CHECK_EVERY = 100;
 /** The settings in the file. An editor keeps the plugin running, so this notices when a file changes. */
 export const readConfigFile = (folder: string): ParsedSettings => read(folder)?.settings ?? NO_SETTINGS;
 
-/** What the config file says about `pure-program check`, as it is written there. */
-export const readCheckConfig = (folder: string): unknown => read(folder)?.check;
+export const readRunOptions = (folder: string): RunOptions => read(folder)?.run ?? {};
 
 const read = (folder: string): ReadConfig | undefined => {
   const fileName = findConfig(folder);
@@ -64,17 +78,35 @@ const read = (folder: string): ReadConfig | undefined => {
   const { value, files } = loadConfig(fileName);
   const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
   const settings = parseConfig(config.value, fileName);
-  const found = { config, changed: changesOf(config.files), checked: now, settings, check: isRecord(value) ? value.check : undefined };
+  const found = { config, changed: changesOf(config.files), checked: now, settings, run: runOptionsIn(value, fileName) };
   configs.set(fileName, found);
   return found;
 };
 
 export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
 
-/** The settings to start from, and then the own ones. */
-const partsOf = (value: unknown): unknown[] => {
-  const { extends: bases, check: _, ...own } = isRecord(value) ? value : {};
+/** What to start from, and then what is in the file itself. */
+const configsIn = (value: unknown): unknown[] => {
+  const { extends: bases, ...own } = isRecord(value) ? value : {};
   return [...(Array.isArray(bases) ? bases : []), own];
+};
+
+/** Only the settings of those. */
+const partsOf = (value: unknown): unknown[] =>
+  configsIn(value).map((config) => {
+    if (!isRecord(config)) return config;
+    const { check: _, runExternalCode: __, ...settings } = config;
+    return settings;
+  });
+
+/** The last entry of `check` that is about a file counts, so those of the file itself come last. */
+const runOptionsIn = (value: unknown, fileName: string): RunOptions => {
+  const configs = configsIn(value).filter(isRecord);
+  const checks = configs.flatMap(({ check }) => (check === undefined ? [] : [check]));
+  if (checks.length > 1 && !checks.every(Array.isArray)) throw new Error(`${fileName}: check must be a list, also in what it extends`);
+  const allowed = configs.map(({ runExternalCode }) => runExternalCode).filter((each) => each !== undefined);
+  if (!allowed.every((each) => typeof each === "boolean")) throw new Error(`${fileName}: runExternalCode must be true or false`);
+  return { check: checks.length > 1 ? checks.flat() : checks[0], runExternalCode: allowed.at(-1) };
 };
 
 const parseConfig = (value: unknown, fileName: string): ParsedSettings => {
