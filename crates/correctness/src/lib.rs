@@ -1,0 +1,126 @@
+//! Finds code that TypeScript accepts, but that is probably a mistake: a promise that
+//! nothing waits for, a condition that is always true, or a value whose type nothing checks.
+//!
+//! The errors are those of typescript-eslint's strict rules that are about what the code
+//! does, and not about its style. Where typescript-eslint has a rule for it, the error has
+//! the name of that rule. All of them are on or off together.
+
+mod check;
+mod rules;
+mod syntax;
+mod types;
+
+use pure_typescript::{File, Program};
+
+use crate::check::Check;
+use crate::rules::enums::KnownEnums;
+use crate::types::{Answers, Types};
+
+/// Something that is probably a mistake.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// One of [`NAMES`].
+    pub name: &'static str,
+    /// In UTF-16 code units, as TypeScript counts.
+    pub start: u32,
+    pub end: u32,
+    pub message: String,
+}
+
+/// The names of all errors.
+pub const NAMES: &[&str] = &[
+    "await-thenable",
+    "no-any",
+    "no-array-delete",
+    "no-assertion",
+    "no-base-to-string",
+    "no-confusing-void-expression",
+    "no-duplicate-enum-values",
+    "no-empty-object-type",
+    "no-floating-promises",
+    "no-for-in-array",
+    "no-generated-empty-object-type",
+    "no-implied-eval",
+    "no-invalid-void-type",
+    "no-misused-new",
+    "no-misused-promises",
+    "no-misused-spread",
+    "no-mixed-enums",
+    "no-non-null",
+    "no-ts-comment",
+    "no-unnecessary-condition",
+    "no-unsafe-any",
+    "no-unsafe-class-instance-assignment",
+    "no-unsafe-declaration-merging",
+    "no-unsafe-enum-assignment",
+    "no-unsafe-enum-comparison",
+    "no-unsafe-function-type",
+    "no-unsafe-type-parameter",
+    "no-unsafe-unary-minus",
+    "no-unused-expressions",
+    "no-useless-default-assignment",
+    "no-var",
+    "no-wrapper-object-types",
+    "only-throw-error",
+    "prefer-promise-reject-errors",
+    "related-getter-setter-pairs",
+    "restrict-plus-operands",
+    "restrict-template-expressions",
+    "return-await",
+    "unbound-method",
+    "use-unknown-in-catch-callback-variable",
+];
+
+/// Checks the files of one program. It remembers answers about types, so use the same one for all files.
+pub struct Correctness<'a> {
+    program: &'a Program<'a>,
+    answers: Answers<'a>,
+    enums: KnownEnums<'a>,
+    options: Options,
+}
+
+/// Settings of TypeScript that change what a type says.
+#[derive(Clone, Copy)]
+struct Options {
+    /// Whether a type says that a value can be `null` or `undefined`.
+    has_strict_null_checks: bool,
+    /// Whether `list[index]` can be `undefined`.
+    checks_indexes: bool,
+}
+
+impl<'a> Correctness<'a> {
+    pub fn new(program: &'a Program<'a>) -> Self {
+        let option = |name: &str| program.options().get(name)?.as_bool();
+        Self {
+            program,
+            answers: Answers::default(),
+            enums: KnownEnums::default(),
+            options: Options {
+                has_strict_null_checks: option("strictNullChecks")
+                    .or_else(|| option("strict"))
+                    .unwrap_or(true),
+                checks_indexes: option("noUncheckedIndexedAccess").unwrap_or(false),
+            },
+        }
+    }
+
+    /// What is wrong with the settings, if some mistakes cannot be found with them.
+    pub fn mistake_in_options(&self) -> Option<&'static str> {
+        (!self.options.has_strict_null_checks).then_some(
+            "The setting `strictNullChecks` of TypeScript is off, so types do not say what can be `null` or `undefined`. Turn on `strict`. Until then, conditions and defaults are not checked.",
+        )
+    }
+
+    /// The problems of a file, in the order of the code.
+    pub fn check(&self, file: &'a File) -> Vec<Problem> {
+        let types = Types {
+            program: self.program,
+            answers: &self.answers,
+        };
+        let check = Check::new(types, file, &self.enums, self.options);
+        check.run();
+        let mut problems = check.problems.into_inner();
+        problems.sort_by_key(|problem| (problem.start, problem.end, problem.name));
+        problems
+    }
+}

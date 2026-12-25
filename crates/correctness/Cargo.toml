@@ -1,0 +1,10 @@
+[package]
+name = "pure-correctness"
+description = "Finds code that TypeScript accepts, but that is probably a mistake"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+pure-typescript = { path = "../typescript" }
+regex = "1"
+rustc-hash = "2"

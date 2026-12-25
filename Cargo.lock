@@ -210,6 +210,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pure-correctness"
+version = "0.0.0"
+dependencies = [
+ "pure-typescript",
+ "regex",
+ "rustc-hash",
+]
+
+[[package]]
 name = "pure-typescript"
 version = "0.0.0"
 dependencies = [
