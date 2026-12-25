@@ -118,6 +118,9 @@ export const assignedVariables = (checker: ts.TypeChecker, file: ts.SourceFile):
       for (const target of assignmentTargets(node)) {
         const name = unwrap(target);
         const declaration = ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined;
+        // `var run = require("./run")` stands for what is in the other module, but it is that variable that changes.
+        const variable = ts.isIdentifier(name) ? checker.getSymbolAtLocation(name)?.declarations?.find((each) => ts.isVariableDeclaration(each) || ts.isBindingElement(each)) : undefined;
+        if (variable && variable !== declaration) assigned!.set(variable, "anything");
         if (!declaration) continue;
         const value = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && unwrap(node.left) === name ? unwrap(node.right) : undefined;
         const isNothing = value !== undefined && (isEmpty(value) || value.kind === ts.SyntaxKind.FalseKeyword) && assigned!.get(declaration) !== "anything";
