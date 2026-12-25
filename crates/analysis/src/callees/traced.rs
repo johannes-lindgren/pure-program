@@ -1,8 +1,8 @@
 //! Follows an object through the program, to find out whether something puts a
 //! function in it.
 
-use crate::syntax::{call_in_place};
 use crate::ownership::{Write, Written};
+use crate::syntax::call_in_place;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -15,8 +15,8 @@ use super::writes::{Copy, ReplacingWrite, writes_properties};
 use super::{Target, Value, changes_list, is_data_method};
 use crate::context::Context;
 use crate::syntax::{
-    arguments_of, assignment_targets, callee_of, is_called, is_indirect,
-    is_property_or_element, outermost, unwrap,
+    arguments_of, assignment_targets, callee_of, is_called, is_indirect, is_property_or_element,
+    outermost, unwrap,
 };
 
 /// A variable, the name of a property, and whether this is about a method of the standard library.
@@ -493,8 +493,7 @@ impl<'a> Context<'a> {
                 return false;
             };
             let key = target.argument_expression();
-            (symbol == Some(key.code())
-                || (!is_list_or_function && self.may_be_key(key, name)))
+            (symbol == Some(key.code()) || (!is_list_or_function && self.may_be_key(key, name)))
                 && is_put(write)
         };
         if writes.unnamed.iter().any(is_unnamed) {
@@ -531,7 +530,10 @@ impl<'a> Context<'a> {
             found.extend(functions.iter());
         }
         // A class can extend `Map` with a method that does not fit.
-        if let Some(base) = r#type.symbol().and_then(|symbol| symbol.value_declaration()) {
+        if let Some(base) = r#type
+            .symbol()
+            .and_then(|symbol| symbol.value_declaration())
+        {
             found.extend(self.overrides_in(base, name));
         }
         Some(found.into_iter().collect())
@@ -643,7 +645,10 @@ pub fn added_by(reference: Node) -> Option<Written> {
         return None;
     }
     let is_clear = call.outer().is(K::ExpressionStatement)
-        && !call.arguments().iter().any(|each| each.is(K::SpreadElement));
+        && !call
+            .arguments()
+            .iter()
+            .any(|each| each.is(K::SpreadElement));
     Some(Written::These(if is_clear {
         let arguments = call.arguments().iter();
         arguments.map(Write::of).collect()
@@ -665,9 +670,9 @@ pub fn is_only_asked(reference: Node) -> bool {
             parent.expression() == reference
                 && call.is(K::CallExpression)
                 && call.expression() == parent
-                && parent.name().is_some_and(|name| {
-                    is_data_method(name.text()) && !changes_list(name.text())
-                })
+                && parent
+                    .name()
+                    .is_some_and(|name| is_data_method(name.text()) && !changes_list(name.text()))
         }
         _ => false,
     }

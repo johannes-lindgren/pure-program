@@ -1,6 +1,6 @@
 //! What a function does with what was passed to it, or to a function around it.
 
-use crate::ownership::{object_of_call};
+use crate::ownership::object_of_call;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -263,7 +263,9 @@ impl<'a> Context<'a> {
             if result == Some(true) || uses.called.iter().any(|&other| key.has(other)) {
                 let mut found = Some(step);
                 while let Some(step) = found.map(|index| &steps[index]) {
-                    known.borrow_mut().insert((step.declaration, step.key), true);
+                    known
+                        .borrow_mut()
+                        .insert((step.declaration, step.key), true);
                     found = step.from;
                 }
                 return true;
@@ -415,9 +417,10 @@ impl<'a> Context<'a> {
                         .and_then(|symbol| symbol.value_declaration())
                         == Some(variable);
                 if is_it {
-                    is_only_raised &=
-                        matches!(node.kind(), K::PostfixUnaryExpression | K::PrefixUnaryExpression)
-                            && node.operator() == K::PlusPlusToken;
+                    is_only_raised &= matches!(
+                        node.kind(),
+                        K::PostfixUnaryExpression | K::PrefixUnaryExpression
+                    ) && node.operator() == K::PlusPlusToken;
                 }
             }
             Visit::Continue
@@ -534,8 +537,7 @@ pub fn is_run_in_place(node: Node) -> bool {
     }
     let parent = expression.outer();
     matches!(parent.kind(), K::CallExpression | K::NewExpression)
-        && (parent.expression() == expression
-            || parent.arguments().position(expression).is_some())
+        && (parent.expression() == expression || parent.arguments().position(expression).is_some())
 }
 
 /// Goes through a function to find what it uses.
@@ -628,10 +630,7 @@ impl<'a> Search<'a> {
                     if target.declaration != self.outermost
                         && is_within(target.declaration, self.outermost) =>
                 {
-                    self.more
-                        .functions
-                        .borrow_mut()
-                        .insert(target.declaration);
+                    self.more.functions.borrow_mut().insert(target.declaration);
                 }
                 _ => {}
             }

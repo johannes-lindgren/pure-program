@@ -160,10 +160,12 @@ impl<'a> Context<'a> {
             return true;
         }
         let may_hold = |member: Node<'a>| {
-            !matches!(member.kind(), K::PropertyAssignment | K::PropertyDeclaration)
-                || member
-                    .initializer()
-                    .is_some_and(|value| self.may_be_function(value) || self.may_describe(value))
+            !matches!(
+                member.kind(),
+                K::PropertyAssignment | K::PropertyDeclaration
+            ) || member
+                .initializer()
+                .is_some_and(|value| self.may_be_function(value) || self.may_describe(value))
         };
         let written = around.target;
         let is_other_write = |write: &ReplacingWrite<'a>| {
@@ -207,11 +209,8 @@ impl<'a> Context<'a> {
             let declaration = around.declaration;
             let is_function = declaration.is(K::FunctionDeclaration)
                 || declaration.outer().is(K::VariableDeclaration);
-            let home = self.home_of(written.unwrap_or(if is_function {
-                declaration
-            } else {
-                container
-            }));
+            let home =
+                self.home_of(written.unwrap_or(if is_function { declaration } else { container }));
             let is_override = |member: Node<'a>| {
                 let holder = member.outer();
                 is_class_like(holder) && extended_by(holder).is_some()

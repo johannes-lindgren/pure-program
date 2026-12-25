@@ -1,7 +1,7 @@
 //! What a file writes to the properties of objects, and whether an object can
 //! get other functions after it was created.
 
-use crate::ownership::{Written};
+use crate::ownership::Written;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -282,10 +282,7 @@ impl<'a> Context<'a> {
                 Written::Unknown if holds_data => return true,
                 Written::Unknown => is_shared = true,
                 Written::These(writes) => {
-                    if writes
-                        .iter()
-                        .any(|write| write.value.is_none_or(may_hold))
-                    {
+                    if writes.iter().any(|write| write.value.is_none_or(may_hold)) {
                         return true;
                     }
                 }
@@ -308,7 +305,11 @@ fn is_without_this_inside(object: Node) -> bool {
         let mut is_used = false;
         node.visit(&mut |node| {
             is_used |= matches!(node.kind(), K::ThisKeyword | K::SuperKeyword);
-            if is_used { Visit::Skip } else { Visit::Continue }
+            if is_used {
+                Visit::Skip
+            } else {
+                Visit::Continue
+            }
         });
         is_used
     };
@@ -328,8 +329,7 @@ fn is_without_this_inside(object: Node) -> bool {
             .map(unwrap);
         value.is_some_and(|value| {
             value.kind().is_literal_expression()
-                || (is_function_literal(value)
-                    && (value.is(K::ArrowFunction) || !uses_this(value)))
+                || (is_function_literal(value) && (value.is(K::ArrowFunction) || !uses_this(value)))
         })
     })
 }

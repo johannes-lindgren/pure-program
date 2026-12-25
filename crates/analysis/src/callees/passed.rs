@@ -1,12 +1,14 @@
 //! What a call passes, and what the function that is called does with that.
 
-use crate::ownership::{receiver_of};
-use super::{LazyReceivers};
+use super::LazyReceivers;
+use crate::ownership::receiver_of;
 use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Type};
 
-use super::{Binding, Environment, NamesCalled, ParameterKey, PassedMethod, Target, Targets, Value};
+use super::{
+    Binding, Environment, NamesCalled, ParameterKey, PassedMethod, Target, Targets, Value,
+};
 use super::{Bindings, DESCRIBED, FunctionTarget};
 use crate::context::Context;
 use crate::effects::{FunctionEffects, IsRun};
@@ -53,11 +55,7 @@ impl<'a> Context<'a> {
     /// What the parameters of a function are in one call, if functions that can be
     /// read are passed to it: `create` in `const create = (build) => build().add(1)`
     /// does more with some functions than with others.
-    pub fn environment_of(
-        self,
-        call: Node<'a>,
-        declaration: Node<'a>,
-    ) -> Option<Environment<'a>> {
+    pub fn environment_of(self, call: Node<'a>, declaration: Node<'a>) -> Option<Environment<'a>> {
         self.shared
             .callees
             .passed
@@ -131,8 +129,7 @@ impl<'a> Context<'a> {
                 .flat_map(|target| self.methods_passed(target, call, argument, index, &receivers))
                 .collect();
             // `f.apply(object, [a, b])` passes what is in the list.
-            if argument.is(K::SpreadElement) || (is_indirect(call) && !self.is_callable(argument))
-            {
+            if argument.is(K::SpreadElement) || (is_indirect(call) && !self.is_callable(argument)) {
                 return Passed {
                     argument,
                     methods,
@@ -188,8 +185,10 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
         receivers: &LazyReceivers<'a>,
     ) -> bool {
-        let is_known_and_received =
-            || self.is_known_function(argument, is_inside, env) && (receivers.get() != Receivers::Harmless);
+        let is_known_and_received = || {
+            self.is_known_function(argument, is_inside, env)
+                && (receivers.get() != Receivers::Harmless)
+        };
         let function = match target {
             Target::Pure if is_inside => return self.is_object_of_functions(argument),
             Target::Function(function) => function,
@@ -425,11 +424,9 @@ impl<'a> Context<'a> {
                 // For data without a type, it would only be a guess that there are functions in it.
                 let is_typed = || {
                     self.is_object_of_functions(data)
-                        || contents_of_type(self.type_at(data))
-                            .iter()
-                            .any(|&part| {
-                                self.is_function_type(part) || self.holds_functions(part, false)
-                            })
+                        || contents_of_type(self.type_at(data)).iter().any(|&part| {
+                            self.is_function_type(part) || self.holds_functions(part, false)
+                        })
                 };
                 if known.is_empty() {
                     if !is_typed() {

@@ -1,14 +1,14 @@
 //! Objects that JavaScript builds in place: compiled namespaces and enums, and
 //! what a CommonJS module exports.
 
-use crate::syntax::{call_in_place};
-use crate::ownership::{is_deferred};
+use crate::ownership::is_deferred;
+use crate::syntax::call_in_place;
 use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 
 use super::writes::ByName;
-use super::{Value, is_assigned_to, };
+use super::{Value, is_assigned_to};
 use crate::context::Context;
 use crate::syntax::{
     add_to, assignment_targets, function_around, is_function_literal, is_indirect, is_javascript,
@@ -27,7 +27,11 @@ fn uses_this(node: Node) -> bool {
     let mut is_used = false;
     node.visit(&mut |node| {
         is_used |= node.is(K::ThisKeyword);
-        if is_used { Visit::Skip } else { Visit::Continue }
+        if is_used {
+            Visit::Skip
+        } else {
+            Visit::Continue
+        }
     });
     is_used
 }
@@ -39,9 +43,7 @@ fn is_empty_object(node: Node) -> bool {
 
 /// Whether this is `node = ...`.
 fn is_plain_assignment(parent: Node, node: Node) -> bool {
-    parent.is(K::BinaryExpression)
-        && parent.left() == node
-        && parent.operator() == K::EqualsToken
+    parent.is(K::BinaryExpression) && parent.left() == node && parent.operator() == K::EqualsToken
 }
 
 /// The function in `(function (util) { ... })(util || (util = {}))`, for a use of the variable after it.
@@ -58,7 +60,11 @@ fn body_for<'a>(context: Context<'a>, reference: Node<'a>) -> Option<Node<'a>> {
         node = parent;
     }
     let call = node.parent()?;
-    if !call.is(K::CallExpression) || call.arguments().iter().any(|each| each.is(K::SpreadElement))
+    if !call.is(K::CallExpression)
+        || call
+            .arguments()
+            .iter()
+            .any(|each| each.is(K::SpreadElement))
     {
         return None;
     }
@@ -177,9 +183,13 @@ impl<'a> Context<'a> {
     fn is_without_this(self, value: Node<'a>) -> bool {
         let node = unwrap(value);
         if let Some(branches) = self.branches_of(node) {
-            return branches.into_iter().all(|branch| self.is_without_this(branch));
+            return branches
+                .into_iter()
+                .all(|branch| self.is_without_this(branch));
         }
-        if is_function_literal(node) || node.kind().is_literal_expression() || self.is_primitive(node)
+        if is_function_literal(node)
+            || node.kind().is_literal_expression()
+            || self.is_primitive(node)
         {
             return !uses_this(node);
         }
@@ -200,7 +210,10 @@ impl<'a> Context<'a> {
         if !is_plain_assignment(parent, access) {
             return !is_assigned_to(access);
         }
-        let Some(name) = access.name().filter(|_| self.is_without_this(parent.right())) else {
+        let Some(name) = access
+            .name()
+            .filter(|_| self.is_without_this(parent.right()))
+        else {
             return false;
         };
         add_to(found, name.text(), parent.right());
@@ -232,9 +245,8 @@ impl<'a> Context<'a> {
     fn namespace_members(self, variable: Node<'a>) -> Option<Members<'a>> {
         let initializer = variable.initializer();
         let is_clear = variable.name()?.is(K::Identifier)
-            && initializer.is_none_or(|value| {
-                is_empty_object(value) || self.gives_argument(value, variable)
-            });
+            && initializer
+                .is_none_or(|value| is_empty_object(value) || self.gives_argument(value, variable));
         if !is_clear {
             return None;
         }
@@ -413,11 +425,11 @@ impl<'a> Context<'a> {
 
     /// The value of `mod.exports` in what bundlers write: `var mod = { exports: {} }; mod.exports = create();`
     fn only_assigned(self, node: Node<'a>) -> Option<Node<'a>> {
-        let declaration = self
-            .declaration_named(unwrap(node.expression()))
-            .filter(|&declaration| {
-                declaration.is(K::VariableDeclaration) && self.keeps_initial_value(declaration)
-            })?;
+        let declaration =
+            self.declaration_named(unwrap(node.expression()))
+                .filter(|&declaration| {
+                    declaration.is(K::VariableDeclaration) && self.keeps_initial_value(declaration)
+                })?;
         let initial = unwrap(declaration.initializer()?);
         let is_empty = initial.is(K::ObjectLiteralExpression)
             && initial.properties().iter().all(|property| {

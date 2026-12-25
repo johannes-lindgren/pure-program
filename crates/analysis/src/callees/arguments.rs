@@ -17,9 +17,7 @@ fn has_in_function<'a>(declaration: Node<'a>, test: impl Fn(Node<'a>) -> bool) -
     let mut is_found = false;
     declaration.visit(&mut |node| {
         if is_found
-            || (node != declaration
-                && node.kind().is_function_like()
-                && !node.is(K::ArrowFunction))
+            || (node != declaration && node.kind().is_function_like() && !node.is(K::ArrowFunction))
         {
             return Visit::Skip;
         }
@@ -91,7 +89,9 @@ impl<'a> Context<'a> {
             return parameters
                 .filter(|&(position, _)| {
                     passed_at(call, position).is_none_or(|passed| {
-                        arguments.get(index).is_some_and(|each| passed.contains(each))
+                        arguments
+                            .get(index)
+                            .is_some_and(|each| passed.contains(each))
                     })
                 })
                 .map(|(_, parameter)| parameter)

@@ -12,7 +12,9 @@ use super::extended_by;
 use super::writes::ByName;
 use crate::context::Context;
 use crate::paths::installed_at;
-use crate::syntax::{add_to, is_class_like, is_javascript, is_object_element, unwrap, without_alias};
+use crate::syntax::{
+    add_to, is_class_like, is_javascript, is_object_element, unwrap, without_alias,
+};
 
 #[derive(Debug, Default)]
 pub struct Lookalikes<'a> {
@@ -109,9 +111,10 @@ impl<'a> Context<'a> {
 
     /// The same for a class that inherits the method.
     pub fn overrides_from(self, definition: Node<'a>, parent: Option<Node<'a>>) -> Vec<Node<'a>> {
-        let (Some(name), Some(parent)) =
-            (definition.name(), parent.filter(|&each| is_class_like(each)))
-        else {
+        let (Some(name), Some(parent)) = (
+            definition.name(),
+            parent.filter(|&each| is_class_like(each)),
+        ) else {
             return vec![];
         };
         let mut found: IndexSet<_, FxBuildHasher> =
@@ -286,9 +289,7 @@ impl<'a> Context<'a> {
             for &exported in symbol.iter().flat_map(|symbol| symbol.module_exports()) {
                 if let Some(declaration) = without_alias(exported).value_declaration() {
                     let value = match declaration.kind() {
-                        K::FunctionDeclaration if declaration.body().is_some() => {
-                            Some(declaration)
-                        }
+                        K::FunctionDeclaration if declaration.body().is_some() => Some(declaration),
                         K::VariableDeclaration => declaration.initializer(),
                         _ => None,
                     };

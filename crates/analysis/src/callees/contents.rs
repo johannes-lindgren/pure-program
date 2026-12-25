@@ -1,10 +1,9 @@
 //! The functions inside of objects and lists.
 
-use crate::ownership::{is_deferred, Written};
+use crate::ownership::{Written, is_deferred};
 use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
 
-use super::{
-    Environment, NamesCalled, Target, Targets, Value, is_accessor, };
+use super::{Environment, NamesCalled, Target, Targets, Value, is_accessor};
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
@@ -88,7 +87,11 @@ pub fn has_copy<'a>(file: Node<'a>, is_known: impl Fn(Node<'a>) -> bool) -> bool
     let mut is_found = false;
     file.visit(&mut |node| {
         is_found = is_found || is_copy(node);
-        if is_found { Visit::Skip } else { Visit::Continue }
+        if is_found {
+            Visit::Skip
+        } else {
+            Visit::Continue
+        }
     });
     is_found
 }
@@ -138,9 +141,10 @@ impl<'a> Context<'a> {
         }
         let value = field.initializer()?;
         // `new Box()` can give another object than one of this class.
-        let gives_other = declaration.members().iter().any(|member| {
-            member.is(K::Constructor) && !self.returned_by(member).is_empty()
-        });
+        let gives_other = declaration
+            .members()
+            .iter()
+            .any(|member| member.is(K::Constructor) && !self.returned_by(member).is_empty());
         if gives_other {
             return None;
         }
@@ -151,7 +155,11 @@ impl<'a> Context<'a> {
             }
         }
         // Only its own file is searched for the code of a package.
-        if files.len() > 1 && files.iter().any(|file| installed_at(&file.file_name).is_some()) {
+        if files.len() > 1
+            && files
+                .iter()
+                .any(|file| installed_at(&file.file_name).is_some())
+        {
             return None;
         }
         let is_set = files
@@ -529,7 +537,9 @@ impl<'a> Context<'a> {
         seen: &[Node<'a>],
     ) -> Option<Vec<Target<'a>>> {
         let declaration = self.direct_callee(call).filter(|&declaration| {
-            declaration.body().is_some() && !is_deferred(declaration) && !seen.contains(&declaration)
+            declaration.body().is_some()
+                && !is_deferred(declaration)
+                && !seen.contains(&declaration)
         })?;
         let own = self.context_of(declaration.file);
         let seen = [seen, &[declaration]].concat();

@@ -1,16 +1,16 @@
 //! Whether something really is a function of the standard library, as its type says.
 
-use crate::ownership::{is_deferred, Written, is_pattern_target};
+use crate::ownership::{Written, is_deferred, is_pattern_target};
 use std::borrow::Cow;
 
 use pure_typescript::{Node, SignatureKind, Symbol, SyntaxKind as K, type_flags};
 
 use super::writes::ReplacingWrite;
-use super::{Target, Value, extended_by, is_name_of_property, };
+use super::{Target, Value, extended_by, is_name_of_property};
 use crate::context::Context;
 use crate::syntax::{
-    find_ancestor, function_around, is_class_like, is_function_literal, is_indirect,
-    is_javascript, is_property_or_element, unwrap,
+    find_ancestor, function_around, is_class_like, is_function_literal, is_indirect, is_javascript,
+    is_property_or_element, unwrap,
 };
 
 /// Far more than normal code needs.
@@ -128,7 +128,14 @@ impl<'a> Context<'a> {
             {
                 return None;
             }
-            return Some(assigned.iter().flatten().copied().filter(is_object).collect());
+            return Some(
+                assigned
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .filter(is_object)
+                    .collect(),
+            );
         }
         if !is_property_or_element(node) {
             return Some(vec![]);
@@ -159,7 +166,12 @@ impl<'a> Context<'a> {
         let mut found = vec![];
         for &reference in self.references_to(variable).iter() {
             if let Written::These(writes) = self.written_by(reference) {
-                found.extend(writes.iter().filter_map(|write| write.value).filter(is_object));
+                found.extend(
+                    writes
+                        .iter()
+                        .filter_map(|write| write.value)
+                        .filter(is_object),
+                );
             }
         }
         Some(found)
@@ -175,9 +187,9 @@ impl<'a> Context<'a> {
         let writes = self.unclear_writes();
         let written = writes.by_name.get(name).into_iter().flatten();
         let is_own = |write: &&ReplacingWrite<'a>| {
-            write.target.is_some_and(|target| {
-                self.type_of(target.expression()).property(name) == property
-            })
+            write
+                .target
+                .is_some_and(|target| self.type_of(target.expression()).property(name) == property)
         };
         let (own, others): (Vec<_>, Vec<_>) = written.partition(is_own);
         let is_unclear = |write: &&ReplacingWrite<'a>| {
@@ -233,12 +245,17 @@ impl<'a> Context<'a> {
             return true;
         }
         !writes.copies.is_empty()
-            && writes.members.get(name).into_iter().flatten().any(|member| {
-                !member.is(K::PropertyAssignment)
-                    || member
-                        .initializer()
-                        .is_none_or(|value| self.is_object_put(value))
-            })
+            && writes
+                .members
+                .get(name)
+                .into_iter()
+                .flatten()
+                .any(|member| {
+                    !member.is(K::PropertyAssignment)
+                        || member
+                            .initializer()
+                            .is_none_or(|value| self.is_object_put(value))
+                })
     }
 
     pub fn may_hold_object(self, expression: Node<'a>) -> bool {

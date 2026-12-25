@@ -1,6 +1,6 @@
 //! Lists that never change, as bundlers write them.
 
-use crate::syntax::{call_in_place};
+use crate::syntax::call_in_place;
 use std::cell::RefCell;
 
 use indexmap::IndexMap;
@@ -24,10 +24,7 @@ fn uses_own_this(declaration: Node) -> bool {
     let mut is_used = false;
     declaration.visit(&mut |node| {
         let is_other = node != declaration
-            && matches!(
-                node.kind(),
-                K::FunctionDeclaration | K::FunctionExpression
-            );
+            && matches!(node.kind(), K::FunctionDeclaration | K::FunctionExpression);
         is_used = is_used
             || matches!(node.kind(), K::ThisKeyword | K::SuperKeyword)
             || (node.is(K::Identifier) && node.text() == "eval");
@@ -151,12 +148,7 @@ impl<'a> Context<'a> {
     /// Whether a list is only kept in a property that nothing reads. Bundlers write
     /// `load.m = items` in `(function (items) { function load(id) { items[id](load); } load.m = items; })([...])`.
     /// For that, all uses of `load` have to be clear, also in the functions of the list.
-    fn is_kept_unread(
-        self,
-        list: Node<'a>,
-        reference: Node<'a>,
-        functions: &[Node<'a>],
-    ) -> bool {
+    fn is_kept_unread(self, list: Node<'a>, reference: Node<'a>, functions: &[Node<'a>]) -> bool {
         let assignment = reference.outer();
         if !assignment.is(K::BinaryExpression)
             || assignment.right() != reference
@@ -348,7 +340,10 @@ impl<'a> HolderSearch<'a, '_> {
                 .symbol_of(item.expression())
                 .and_then(|symbol| symbol.value_declaration())
                 == Some(self.list);
-        let has_spread = call.arguments().iter().any(|each| each.is(K::SpreadElement));
+        let has_spread = call
+            .arguments()
+            .iter()
+            .any(|each| each.is(K::SpreadElement));
         let Some(position) = index.checked_sub(usize::from(is_call)) else {
             return false;
         };
@@ -361,9 +356,7 @@ impl<'a> HolderSearch<'a, '_> {
                         .iter()
                         .any(|parameter| parameter.dot_dot_dot_token().is_some())
                     && parameters.get(position).is_none_or(|parameter| {
-                        parameter
-                            .name()
-                            .is_some_and(|name| name.is(K::Identifier))
+                        parameter.name().is_some_and(|name| name.is(K::Identifier))
                             && parameter.initializer().is_none()
                             && self.are_uses_clear(parameter)
                     })

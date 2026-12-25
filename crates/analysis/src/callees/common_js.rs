@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 use pure_typescript::{File, Memory, Node, SyntaxKind as K, Visit, symbol_flags};
 use regex::Regex;
 
-use super::writes::ByName;
 use super::contents::has_copy;
+use super::writes::ByName;
 use super::{Environment, Target, Value};
 use crate::context::Context;
 use crate::syntax::{
@@ -157,9 +157,7 @@ impl<'a> Context<'a> {
         let is_own = |declaration: &Node<'a>| {
             matches!(
                 declaration.kind(),
-                K::SourceFile
-                    | K::BinaryExpression
-                    | K::PropertyAccessExpression
+                K::SourceFile | K::BinaryExpression | K::PropertyAccessExpression
             )
         };
         if node.text() == "exports" && declarations.iter().all(is_own) {
@@ -169,8 +167,7 @@ impl<'a> Context<'a> {
             .iter()
             .copied()
             .find(|declaration| declaration.is(K::VariableDeclaration))?;
-        let is_fixed =
-            variable.name()?.is(K::Identifier) && self.keeps_initial_value(variable);
+        let is_fixed = variable.name()?.is(K::Identifier) && self.keeps_initial_value(variable);
         self.required_module(variable.initializer().filter(|_| is_fixed)?)
     }
 
@@ -267,7 +264,8 @@ impl<'a> Context<'a> {
         };
         let variable = symbol.and_then(|symbol| {
             let mut declarations = symbol.declarations().iter().copied();
-            declarations.find(|each| matches!(each.kind(), K::VariableDeclaration | K::BindingElement))
+            declarations
+                .find(|each| matches!(each.kind(), K::VariableDeclaration | K::BindingElement))
         });
         if variable.is_some_and(|variable| self.is_assigned_variable(variable)) {
             return Some(Value::unresolved());
@@ -401,9 +399,7 @@ impl<'a> Context<'a> {
                 })
             }
             K::Parameter | K::PropertyAssignment => parent.name() == Some(node),
-            K::BinaryExpression => {
-                parent.right() == node && parent.operator() == K::InKeyword
-            }
+            K::BinaryExpression => parent.right() == node && parent.operator() == K::InKeyword,
             K::TypeOfExpression => true,
             K::CallExpression => {
                 let arguments = parent.arguments();

@@ -23,9 +23,7 @@ impl<'a> Context<'a> {
     /// Changes next to the declaration do not count: those are part of setting it up.
     pub fn changed_in(self, file: &'a File) -> Rc<Changed<'a>> {
         let known = &self.shared.callees.changed;
-        known.get(file.root(), || {
-            Rc::new(self.find_changes(file, &|_| true))
-        })
+        known.get(file.root(), || Rc::new(self.find_changes(file, &|_| true)))
     }
 
     /// The variables of other files that the code of this one changes.

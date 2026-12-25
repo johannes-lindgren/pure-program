@@ -206,10 +206,16 @@ impl<'a> Context<'a> {
                     .is_some_and(|name| name.is(K::Identifier) && name.text() == "key")
             })
         };
-        if !is_meant || !values.iter().any(|&each| self.hidden_name_in(each).is_some()) {
+        if !is_meant
+            || !values
+                .iter()
+                .any(|&each| self.hidden_name_in(each).is_some())
+        {
             return vec![];
         }
-        let called = values.into_iter().filter(|&value| self.may_be_called(value));
+        let called = values
+            .into_iter()
+            .filter(|&value| self.may_be_called(value));
         called.chain(methods).map(HiddenFunction::of).collect()
     }
 
@@ -265,9 +271,9 @@ impl<'a> Context<'a> {
     /// Whether a call can give an object a property with a name that it gets.
     fn calls_naming(self, call: Node<'a>) -> bool {
         self.callee_of(call, None).targets.iter().any(|target| {
-            target
-                .declaration()
-                .is_some_and(|declaration| self.context_of(declaration.file).gives_names(declaration))
+            target.declaration().is_some_and(|declaration| {
+                self.context_of(declaration.file).gives_names(declaration)
+            })
         })
     }
 

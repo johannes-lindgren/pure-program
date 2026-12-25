@@ -1,10 +1,10 @@
 //! What an object holds when it is created.
 
-use super::{is_deferred};
+use super::is_deferred;
 use pure_typescript::{Node, SyntaxKind as K, Type, type_flags};
 
 use super::Question;
-use crate::callees::{is_accessor, };
+use crate::callees::is_accessor;
 use crate::context::Context;
 use crate::syntax::{function_around, unwrap};
 
@@ -29,8 +29,7 @@ pub fn contents_of<'a>(value: Node<'a>, name: Option<&str>) -> Option<Vec<Node<'
         }
         K::NewExpression => {
             let class = value.expression();
-            let is_map =
-                class.is(K::Identifier) && matches!(class.text(), "Map" | "WeakMap");
+            let is_map = class.is(K::Identifier) && matches!(class.text(), "Map" | "WeakMap");
             (is_map && value.arguments().is_empty() && name.is_none()).then(Vec::new)
         }
         K::ObjectLiteralExpression => {
@@ -93,10 +92,7 @@ impl<'a> Question<'a, '_> {
             return None;
         };
         let declaration = target.declaration()?;
-        if !callee.captured.is_empty()
-            || declaration.body().is_none()
-            || is_deferred(declaration)
-        {
+        if !callee.captured.is_empty() || declaration.body().is_none() || is_deferred(declaration) {
             return None;
         }
         match self.context.returned_by(declaration)[..] {

@@ -7,8 +7,8 @@ use crate::callees::{Target, changes_list};
 use crate::context::Context;
 use crate::effects::Place;
 use crate::syntax::{
-    assignment_targets, is_class_like, is_indirect, is_property_or_element,
-    is_string_literal_like, unwrap,
+    assignment_targets, is_class_like, is_indirect, is_property_or_element, is_string_literal_like,
+    unwrap,
 };
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -112,9 +112,9 @@ fn described_properties(descriptions: Node) -> Option<Vec<Write>> {
     }
     let write_of = |property| {
         let property: Node = property;
-        let name = property
-            .name()
-            .filter(|name| property.is(K::PropertyAssignment) && !name.is(K::ComputedPropertyName))?;
+        let name = property.name().filter(|name| {
+            property.is(K::PropertyAssignment) && !name.is(K::ComputedPropertyName)
+        })?;
         Some(Write {
             name: Some(name.text()),
             ..described_value(property.initializer()?)?
@@ -128,7 +128,11 @@ fn uses_this(declaration: Node) -> bool {
     let mut is_used = false;
     declaration.visit(&mut |node| {
         is_used = is_used || matches!(node.kind(), K::ThisKeyword | K::SuperKeyword);
-        if is_used { Visit::Skip } else { Visit::Continue }
+        if is_used {
+            Visit::Skip
+        } else {
+            Visit::Continue
+        }
     });
     is_used
 }
@@ -140,9 +144,7 @@ fn is_harmless<'a>(node: Node<'a>, parent: Node<'a>) -> bool {
         // Its own declaration, and assignments, of which the values are known.
         K::VariableDeclaration => is_name(),
         K::BinaryExpression => match parent.operator() {
-            K::EqualsToken => {
-                parent.left() == node && parent.outer().is(K::ExpressionStatement)
-            }
+            K::EqualsToken => parent.left() == node && parent.outer().is(K::ExpressionStatement),
             K::EqualsEqualsToken
             | K::EqualsEqualsEqualsToken
             | K::ExclamationEqualsToken
@@ -368,8 +370,7 @@ impl<'a> Context<'a> {
 
     /// Whether a callback gets the list itself too, as in `list.map((item, index, list) => ...)`.
     fn gets_list(self, builtin: &Builtin, callback: Node<'a>) -> bool {
-        let is_reduce =
-            builtin.name.ends_with(".reduce") || builtin.name.ends_with(".reduceRight");
+        let is_reduce = builtin.name.ends_with(".reduce") || builtin.name.ends_with(".reduceRight");
         let position = if is_reduce { 3 } else { 2 };
         let signatures = self.type_at(callback).call_signatures();
         signatures.is_empty()

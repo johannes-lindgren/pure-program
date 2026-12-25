@@ -144,9 +144,7 @@ impl<'a> Context<'a> {
         }
         let parameter = self.symbol_of(node)?.value_declaration()?;
         // `for (const mode of ["math", "text"])`
-        if parameter.is(K::VariableDeclaration)
-            && parameter.outer().outer().is(K::ForOfStatement)
-        {
+        if parameter.is(K::VariableDeclaration) && parameter.outer().outer().is(K::ForOfStatement) {
             let list = unwrap(parameter.outer().outer().expression());
             if !list.is(K::ArrayLiteralExpression) || !is_const(parameter) {
                 return None;

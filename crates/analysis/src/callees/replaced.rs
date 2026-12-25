@@ -44,9 +44,9 @@ impl<'a> Context<'a> {
         parameter
             .and_then(|parameter| self.arguments_anywhere(parameter))
             .is_none_or(|passed| {
-                passed.into_iter().any(|argument| {
-                    self.may_be_object_in_javascript(argument, property, depth + 1)
-                })
+                passed
+                    .into_iter()
+                    .any(|argument| self.may_be_object_in_javascript(argument, property, depth + 1))
             })
     }
 
@@ -196,9 +196,9 @@ impl<'a> Context<'a> {
         }
         let is_other = |&member: &Node<'a>| {
             let is_data = member.is(K::PropertyAssignment)
-                && !member.initializer().is_some_and(|value| {
-                    self.may_be_function(value) || self.may_describe(value)
-                });
+                && !member
+                    .initializer()
+                    .is_some_and(|value| self.may_be_function(value) || self.may_describe(value));
             member != definition
                 && !is_within(definition, member)
                 && !property.declarations().contains(&member)
@@ -237,9 +237,9 @@ impl<'a> Context<'a> {
             .take_while(|&outer| !is_within(node, outer))
             .any(|outer| {
                 outer.parameters().iter().any(|parameter| {
-                    [false, true]
-                        .into_iter()
-                        .any(|is_inside| self.calls(definition, ParameterKey::of(parameter, is_inside)))
+                    [false, true].into_iter().any(|is_inside| {
+                        self.calls(definition, ParameterKey::of(parameter, is_inside))
+                    })
                 })
             })
     }

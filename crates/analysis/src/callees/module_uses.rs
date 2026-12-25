@@ -8,8 +8,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::is_assigned_to;
 use crate::context::Context;
 use crate::syntax::{
-    assignment_targets, is_call_of, is_class_like, is_empty, is_javascript,
-    is_property_or_element, is_string_literal_like, unwrap, without_alias,
+    assignment_targets, is_call_of, is_class_like, is_empty, is_javascript, is_property_or_element,
+    is_string_literal_like, unwrap, without_alias,
 };
 
 /// The modules are their files.
@@ -422,13 +422,11 @@ impl<'a> Context<'a> {
         });
         file.is_some_and(|file| {
             file.statements().iter().any(|statement| {
-                matches!(
-                    statement.kind(),
-                    K::ExportDeclaration | K::ExportAssignment
-                ) || statement
-                    .modifiers()
-                    .iter()
-                    .any(|modifier| modifier.is(K::ExportKeyword))
+                matches!(statement.kind(), K::ExportDeclaration | K::ExportAssignment)
+                    || statement
+                        .modifiers()
+                        .iter()
+                        .any(|modifier| modifier.is(K::ExportKeyword))
             })
         })
     }

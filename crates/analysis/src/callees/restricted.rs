@@ -249,7 +249,9 @@ fn is_intrinsic(element: Node) -> bool {
     let name = element.tag_name();
     name.is(K::JsxNamespacedName)
         || (name.is(K::Identifier)
-            && (name.text().starts_with(|first: char| first.is_ascii_lowercase())
+            && (name
+                .text()
+                .starts_with(|first: char| first.is_ascii_lowercase())
                 || name.text().contains('-')))
 }
 
@@ -316,11 +318,7 @@ impl<'a> Context<'a> {
     }
 
     /// Anything else than a function or a class is ignored here, since most functions take other values too.
-    fn given_as_argument(
-        self,
-        argument: Node<'a>,
-        env: Option<&Environment<'a>>,
-    ) -> Passable<'a> {
+    fn given_as_argument(self, argument: Node<'a>, env: Option<&Environment<'a>>) -> Passable<'a> {
         if self.is_callable(argument) || self.is_class(argument) {
             self.passable_from(argument, env, &[])
         } else {
@@ -400,12 +398,7 @@ impl<'a> Context<'a> {
     }
 
     /// The method with this name in the objects of a class. None if it does not have one.
-    fn member_of(
-        self,
-        declaration: Node<'a>,
-        name: &str,
-        rendered: &[Node<'a>],
-    ) -> Passable<'a> {
+    fn member_of(self, declaration: Node<'a>, name: &str, rendered: &[Node<'a>]) -> Passable<'a> {
         let own = self.context_of(declaration.file);
         if rendered.contains(&declaration) {
             return Passable::unclear();
@@ -495,8 +488,7 @@ impl<'a> Context<'a> {
     /// What runs to create an object with a class that is not defined in place, such as one that another class extends.
     pub fn constructor_of(self, expression: Node<'a>) -> Value<'a> {
         self.written_value(expression).unwrap_or_else(|| {
-            let declared =
-                self.declarations_of(self.type_at(expression), SignatureKind::Construct);
+            let declared = self.declarations_of(self.type_at(expression), SignatureKind::Construct);
             self.declared_values(expression, &declared)
         })
     }
@@ -536,10 +528,7 @@ impl<'a> Context<'a> {
         const UNCLEAR: u32 = type_flags::ANY | type_flags::UNKNOWN | type_flags::INSTANTIABLE;
         let r#type = returned.awaited().unwrap_or(returned);
         if r#type.is_union() {
-            return r#type
-                .types()
-                .iter()
-                .any(|&part| self.may_have(part, name));
+            return r#type.types().iter().any(|&part| self.may_have(part, name));
         }
         if r#type.has_flags(UNCLEAR) || name == "*" {
             return true;
@@ -623,7 +612,12 @@ impl<'a> Context<'a> {
             .iter()
             .flat_map(|symbol| symbol.declarations())
             .copied()
-            .filter(|each| !matches!(each.kind(), K::InterfaceDeclaration | K::TypeAliasDeclaration));
+            .filter(|each| {
+                !matches!(
+                    each.kind(),
+                    K::InterfaceDeclaration | K::TypeAliasDeclaration
+                )
+            });
         let (Some(declaration), None) = (declarations.next(), declarations.next()) else {
             return Passable::unclear();
         };
@@ -643,11 +637,7 @@ impl<'a> Context<'a> {
     }
 
     /// What JSX renders, as far as that is a function or a class. All that cannot be followed counts.
-    pub fn rendered_by(
-        self,
-        element: Node<'a>,
-        env: Option<&Environment<'a>>,
-    ) -> Passable<'a> {
+    pub fn rendered_by(self, element: Node<'a>, env: Option<&Environment<'a>>) -> Passable<'a> {
         if is_intrinsic(element) {
             Passable::nobody()
         } else {
@@ -728,10 +718,13 @@ impl<'a> Context<'a> {
             if elements.iter().any(|each| each.is(K::SpreadElement)) {
                 return None;
             }
-            let parts = elements.iter().enumerate().map(|(index, value)| ObjectPart {
-                name: Some(index.to_string().into()),
-                value,
-            });
+            let parts = elements
+                .iter()
+                .enumerate()
+                .map(|(index, value)| ObjectPart {
+                    name: Some(index.to_string().into()),
+                    value,
+                });
             return Some(parts.collect());
         }
         if !node.is(K::ObjectLiteralExpression) {

@@ -1,14 +1,14 @@
 //! Whether an object that gets a property can be the one that a method belongs to.
 
-use crate::syntax::{call_in_place};
-use crate::ownership::{receiver_of};
+use crate::ownership::receiver_of;
+use crate::syntax::call_in_place;
 use std::sync::LazyLock;
 
 use pure_typescript::{Node, Symbol, SyntaxKind as K, Type, Visit, modifier_flags, type_flags};
 use regex::Regex;
 
-use super::homes::{may_include, method_around};
 use super::extended_by;
+use super::homes::{may_include, method_around};
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, is_class_like, is_const, is_function_literal, is_javascript,
@@ -36,7 +36,11 @@ fn uses_this(node: Node) -> bool {
     let mut is_used = false;
     node.visit(&mut |node| {
         is_used |= node.is(K::ThisKeyword);
-        if is_used { Visit::Skip } else { Visit::Continue }
+        if is_used {
+            Visit::Skip
+        } else {
+            Visit::Continue
+        }
     });
     is_used
 }
@@ -252,8 +256,7 @@ impl<'a> Context<'a> {
             if parent == variable {
                 return true;
             }
-            let is_property =
-                parent.is(K::PropertyAccessExpression) && parent.name() == Some(name);
+            let is_property = parent.is(K::PropertyAccessExpression) && parent.name() == Some(name);
             let access = if is_property { parent } else { name };
             let symbol = self.symbol_of(access);
             if symbol.and_then(|symbol| symbol.value_declaration()) != Some(variable) {
@@ -392,8 +395,7 @@ impl<'a> Context<'a> {
                 }
                 continue;
             }
-            let is_property =
-                parent.is(K::PropertyAccessExpression) && parent.name() == Some(name);
+            let is_property = parent.is(K::PropertyAccessExpression) && parent.name() == Some(name);
             let access = if is_property { parent } else { name };
             let declaration = self
                 .symbol_of(access)
@@ -425,8 +427,10 @@ impl<'a> Context<'a> {
     /// The same for `box[key]` with a symbol, for which something else may be written: `other[key] = ...`.
     pub fn is_symbol_replaced(self, access: Node<'a>, definition: Node<'a>) -> bool {
         let key = access.argument_expression();
-        let constant_at =
-            |node: Node<'a>| self.declaration_at(node).filter(|&each| is_own_symbol(each));
+        let constant_at = |node: Node<'a>| {
+            self.declaration_at(node)
+                .filter(|&each| is_own_symbol(each))
+        };
         let own = constant_at(key);
         self.unclear_writes().unnamed.iter().any(|write| {
             let Some(target) = write

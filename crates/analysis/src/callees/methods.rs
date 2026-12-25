@@ -284,13 +284,7 @@ impl<'a> Search<'a, '_> {
         }
     }
 
-    fn visit_name(
-        &self,
-        r#type: Type<'a>,
-        name: &'a str,
-        object: Option<Node<'a>>,
-        is_part: bool,
-    ) {
+    fn visit_name(&self, r#type: Type<'a>, name: &'a str, object: Option<Node<'a>>, is_part: bool) {
         let context = self.context;
         let own = r#type.property(name);
         if let Some(method) = own {
@@ -318,8 +312,8 @@ impl<'a> Search<'a, '_> {
         let has_added = context.is_function_type(r#type)
             || (is_class_like(owner) && !r#type.construct_signatures().is_empty())
             || (is_absent && is_literal);
-        let is_meant = self.meant.has(CalledName::of(name))
-            || (self.meant.is_description() && is_literal);
+        let is_meant =
+            self.meant.has(CalledName::of(name)) || (self.meant.is_description() && is_literal);
         if has_added && is_meant && self.meant.is_meant_in(name, is_part) {
             self.add_all(context.functions_added_to(owner, name, is_absent));
         }
@@ -372,10 +366,16 @@ impl<'a> Search<'a, '_> {
                 for property in node.properties().iter() {
                     match property.kind() {
                         K::PropertyAssignment => {
-                            property.initializer().into_iter().for_each(|value| self.visit(value, true));
+                            property
+                                .initializer()
+                                .into_iter()
+                                .for_each(|value| self.visit(value, true));
                         }
                         K::ShorthandPropertyAssignment => {
-                            property.name().into_iter().for_each(|value| self.visit(value, true));
+                            property
+                                .name()
+                                .into_iter()
+                                .for_each(|value| self.visit(value, true));
                         }
                         K::SpreadAssignment => self.visit(property.expression(), is_part),
                         _ => {}
@@ -573,7 +573,13 @@ impl<'a> Context<'a> {
             }
         };
         let mut found = vec![];
-        for write in self.unclear_writes().by_name.get(name).into_iter().flatten() {
+        for write in self
+            .unclear_writes()
+            .by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+        {
             let is_other = write.value.is_none_or(|value| {
                 unwrap(value) != definition
                     && self.may_be_function(value)
@@ -623,7 +629,8 @@ impl<'a> Context<'a> {
 
     /// Whether an expression without a type is a function, and not an object that has functions.
     pub fn is_plain_function(self, node: Node<'a>, env: Option<&Environment<'a>>) -> bool {
-        if !is_property_or_element(node) && !matches!(node.kind(), K::Identifier | K::CallExpression)
+        if !is_property_or_element(node)
+            && !matches!(node.kind(), K::Identifier | K::CallExpression)
         {
             return false;
         }
@@ -661,7 +668,9 @@ impl<'a> Context<'a> {
         let writes = self.property_writes(declaration.file);
         let has = writes.all.iter().any(|write| {
             let node = unwrap(write.object);
-            if write.value.is_some_and(|value| !self.may_be_function(value))
+            if write
+                .value
+                .is_some_and(|value| !self.may_be_function(value))
                 || self.is_no_function(node)
             {
                 return false;

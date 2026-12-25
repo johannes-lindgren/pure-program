@@ -1,11 +1,11 @@
 //! Whose object the prototype of a function or class is.
 
-use super::{is_deferred, Written};
+use super::{Written, is_deferred};
 use pure_typescript::{Node, SyntaxKind as K, Visit};
 
 use super::fields::run_around;
 use super::{Owners, Question, created};
-use crate::callees::{Target, extended_by, };
+use crate::callees::{Target, extended_by};
 use crate::context::Context;
 use crate::syntax::{
     arguments_of, assignment_targets, is_class_like, is_function_literal, is_string_literal_like,

@@ -1,6 +1,6 @@
 //! Whether a value is a text, a number or a list of those, of which all methods are built in.
 
-use crate::ownership::{is_deferred};
+use crate::ownership::is_deferred;
 use std::cell::RefCell;
 
 use indexmap::IndexSet;
@@ -414,7 +414,11 @@ fn is_simple(node: Node) -> bool {
 }
 
 /// Whether nothing of a statement runs before a node in it. The target of an assignment is only written after.
-fn is_first<'a>(part: Node<'a>, node: Node<'a>, is_plain_target: &impl Fn(Node<'a>) -> bool) -> bool {
+fn is_first<'a>(
+    part: Node<'a>,
+    node: Node<'a>,
+    is_plain_target: &impl Fn(Node<'a>) -> bool,
+) -> bool {
     if part == node {
         return true;
     }

@@ -12,8 +12,8 @@ use crate::effects::Place;
 use crate::ownership::is_pattern_target;
 use crate::syntax::{
     arguments_of, assignment_targets, find_ancestor, is_async, is_class_like, is_empty,
-    is_indirect, is_javascript, is_property_or_element, is_string_literal_like, number_set, optional_expression,
-    outermost, unwrap,
+    is_indirect, is_javascript, is_property_or_element, is_string_literal_like, number_set,
+    optional_expression, outermost, unwrap,
 };
 
 const CONVERT: &[&str] = &["toString", "valueOf", "__@toPrimitive"];
@@ -308,8 +308,13 @@ impl<'a> Context<'a> {
             if places.is_empty() {
                 continue;
             }
-            let mut objects: Vec<_> = objects_at(call, places, None).into_iter().flatten().collect();
-            let rest = builtin.rest.filter(|&rest| places.contains(&Place::At(rest)));
+            let mut objects: Vec<_> = objects_at(call, places, None)
+                .into_iter()
+                .flatten()
+                .collect();
+            let rest = builtin
+                .rest
+                .filter(|&rest| places.contains(&Place::At(rest)));
             if let Some(rest) = rest {
                 objects.extend(arguments_of(call).into_iter().skip(rest + 1));
             }

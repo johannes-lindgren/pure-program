@@ -1,15 +1,13 @@
 //! What all calls of a function give it.
 
-use crate::syntax::{call_in_place};
-use super::{is_deferred};
+use super::is_deferred;
+use crate::syntax::call_in_place;
 use indexmap::IndexMap;
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use rustc_hash::FxBuildHasher;
 
 use crate::context::Context;
-use crate::syntax::{
-    assignment_targets, function_around, is_function_literal, unwrap,
-};
+use crate::syntax::{assignment_targets, function_around, is_function_literal, unwrap};
 
 /// Whether something else is put in this place, also by `[list[0]] = pair` or `delete`.
 fn is_replaced(place: Node) -> bool {
@@ -168,9 +166,8 @@ impl<'a> Context<'a> {
     fn variable_with(self, literal: Node<'a>) -> Option<Node<'a>> {
         let mut value = literal;
         if literal.outer().is(K::ReturnStatement) {
-            let maker = function_around(literal).filter(|&maker| {
-                !is_deferred(maker) && self.returned_by(maker).len() == 1
-            })?;
+            let maker = function_around(literal)
+                .filter(|&maker| !is_deferred(maker) && self.returned_by(maker).len() == 1)?;
             value = call_in_place(maker)?;
         }
         while value.outer().is(K::ParenthesizedExpression) {

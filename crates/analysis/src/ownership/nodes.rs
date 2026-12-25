@@ -1,13 +1,13 @@
 //! Whose object an expression is, by its syntax.
 
-use crate::syntax::{call_in_place};
+use super::is_pattern_target;
 use super::this::is_in_generator;
-use super::{is_pattern_target};
+use crate::syntax::call_in_place;
 use std::rc::Rc;
 
 use pure_typescript::{List, Node, SyntaxKind as K, Visit};
 
-use super::{Owners, Question, created, };
+use super::{Owners, Question, created};
 use crate::callees::{Given, is_loop_variable};
 use crate::context::Context;
 use crate::effects::ValueEffects;
@@ -36,9 +36,9 @@ fn is_plain_argument(argument: Node) -> bool {
         K::VoidExpression => is_plain_argument(node.expression()),
         K::ArrayLiteralExpression => node.elements().iter().all(is_plain_argument),
         K::ObjectLiteralExpression => node.properties().iter().all(|property| {
-            let is_fixed_name = property
-                .name()
-                .is_some_and(|name| !name.is(K::ComputedPropertyName) && name.text() != "__proto__");
+            let is_fixed_name = property.name().is_some_and(|name| {
+                !name.is(K::ComputedPropertyName) && name.text() != "__proto__"
+            });
             is_fixed_name
                 && match property.kind() {
                     K::ShorthandPropertyAssignment | K::MethodDeclaration => true,
@@ -157,7 +157,11 @@ impl<'a> Context<'a> {
                         let target = unwrap(target);
                         target.is(K::Identifier) && target.code() == node.text()
                     });
-                if is_found { Visit::Skip } else { Visit::Continue }
+                if is_found {
+                    Visit::Skip
+                } else {
+                    Visit::Continue
+                }
             });
             is_found
         };
@@ -208,8 +212,12 @@ impl<'a> Context<'a> {
     fn passed_by_wrapper(self, parameter: Node<'a>) -> Option<Vec<Node<'a>>> {
         let function = parameter.outer();
         let call = function.parent()?;
-        let has_spread =
-            |arguments: List<'a>, count: usize| arguments.iter().take(count).any(|each| each.is(K::SpreadElement));
+        let has_spread = |arguments: List<'a>, count: usize| {
+            arguments
+                .iter()
+                .take(count)
+                .any(|each| each.is(K::SpreadElement))
+        };
         if !is_function_literal(function)
             || parameter.dot_dot_dot_token().is_some()
             || !call.is(K::CallExpression)
@@ -350,9 +358,8 @@ impl<'a> Question<'a, '_> {
                 }
                 // `group` in `for (const [name, group] of Object.entries(styles))`
                 if let Some(styles) = context.object_of_entry(declaration) {
-                    return self.answer_once(declaration, || {
-                        self.owners_inside(styles, node, None)
-                    });
+                    return self
+                        .answer_once(declaration, || self.owners_inside(styles, node, None));
                 }
                 // `rest` in `const { name, ...rest } = item` is a new object.
                 let is_rest = declaration.dot_dot_dot_token().is_some()

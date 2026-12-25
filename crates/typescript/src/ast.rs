@@ -415,6 +415,42 @@ impl<'a> Node<'a> {
         self.start()..self.end()
     }
 
+    /// The comments before it that belong to it, with where they start. One on the same
+    /// line as what goes before only does if the node follows on that line.
+    pub fn comments_before(self) -> Vec<(u32, &'a str)> {
+        let (from, start) = (self.pos(), self.start());
+        let space = self.file.text.slice(from, start);
+        let mut found = vec![];
+        let mut position = from;
+        let mut is_same_line = from != 0;
+        let mut rest = space;
+        while !rest.is_empty() {
+            let length = if rest.starts_with("/*") {
+                rest[2..].find("*/").map_or(rest.len(), |end| end + 4)
+            } else if rest.starts_with("//") {
+                rest.find(['\n', '\r', '\u{2028}', '\u{2029}'])
+                    .unwrap_or(rest.len())
+            } else {
+                0
+            };
+            if length > 0 {
+                let (comment, after) = rest.split_at(length);
+                if !is_same_line || !after.contains('\n') {
+                    found.push((position, comment));
+                }
+                position += comment.encode_utf16().count() as u32;
+                rest = after;
+                continue;
+            }
+            let mut characters = rest.chars();
+            let character = characters.next().expect("it is not empty");
+            is_same_line &= !matches!(character, '\n' | '\r');
+            position += character.len_utf16() as u32;
+            rest = characters.as_str();
+        }
+        found
+    }
+
     /// The node around it. Only a file has none.
     pub fn parent(self) -> Option<Node<'a>> {
         (self.index != ROOT).then(|| self.file.node(self.raw().parent))

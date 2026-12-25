@@ -1,16 +1,14 @@
 //! Whose object a call gives.
 
-use crate::syntax::{call_in_place};
 use super::{is_deferred, object_of_call, receiver_of};
+use crate::syntax::call_in_place;
 use std::rc::Rc;
 
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::{Owners, Question, created};
 use crate::builtins::{Builtin, Returns, objects_at};
-use crate::callees::{
-    Target, gives_itself, gives_new, passed_at,
-    };
+use crate::callees::{Target, gives_itself, gives_new, passed_at};
 use crate::context::Context;
 use crate::effects::Place;
 use crate::syntax::{arguments_of, is_function_literal, is_indirect, unwrap};

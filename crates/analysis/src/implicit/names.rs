@@ -24,10 +24,8 @@ fn is_hidden_method(name: &str) -> bool {
 /// Whether this is `key` in `{ [key]: value }`, `box[key]` or `put(key)`.
 fn is_computed(name: Node) -> bool {
     let parent = name.outer();
-    matches!(
-        parent.kind(),
-        K::ComputedPropertyName | K::CallExpression
-    ) || (parent.is(K::ElementAccessExpression) && parent.argument_expression() == name)
+    matches!(parent.kind(), K::ComputedPropertyName | K::CallExpression)
+        || (parent.is(K::ElementAccessExpression) && parent.argument_expression() == name)
 }
 
 /// The expression in `[expression]`, or the name itself.
@@ -97,7 +95,8 @@ impl<'a> Context<'a> {
             if part.is_union() {
                 part.types().iter().all(|&each| is_other(each))
             } else if part.is_string_literal() {
-                part.text_value().is_some_and(|text| !is_hidden_method(text))
+                part.text_value()
+                    .is_some_and(|text| !is_hidden_method(text))
             } else {
                 part.has_flags(type_flags::NUMBER_LIKE)
             }

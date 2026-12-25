@@ -1,15 +1,15 @@
 //! What a variable or a property holds.
 
-use crate::syntax::{call_in_place};
+use crate::syntax::call_in_place;
 use pure_typescript::{Node, SyntaxKind as K, Visit, modifier_flags};
 
-use super::is_generic;
 use super::homes::method_around;
+use super::is_generic;
 use super::standard::symbol_name;
 use super::writes::ReplacingWrite;
 use super::{
-    Environment, ParameterTarget, Target, Value, changes_list, extended_by,
-    is_data_method, is_loop_variable,
+    Environment, ParameterTarget, Target, Value, changes_list, extended_by, is_data_method,
+    is_loop_variable,
 };
 use crate::context::Context;
 use crate::syntax::{
@@ -218,12 +218,15 @@ impl<'a> Context<'a> {
         let arguments = call.arguments();
         let passes_all = is_itself(callee)
             && arguments.len() == parameters.len()
-            && arguments.iter().zip(parameters.iter()).all(|(argument, parameter)| {
-                argument.is(K::Identifier)
-                    && parameter
-                        .name()
-                        .is_some_and(|name| name.text() == argument.text())
-            });
+            && arguments
+                .iter()
+                .zip(parameters.iter())
+                .all(|(argument, parameter)| {
+                    argument.is(K::Identifier)
+                        && parameter
+                            .name()
+                            .is_some_and(|name| name.text() == argument.text())
+                });
         // `return f.apply(this, arguments)`
         let is_applied = callee.is(K::PropertyAccessExpression)
             && is_itself(callee.expression())
@@ -556,8 +559,8 @@ impl<'a> Context<'a> {
         if let Some(started) = self.method_of_held(object, name) {
             return started;
         }
-        let is_passed = !functions.is_empty()
-            && functions.iter().all(|target| target.parameter().is_some());
+        let is_passed =
+            !functions.is_empty() && functions.iter().all(|target| target.parameter().is_some());
         if !is_passed {
             return Value::unresolved();
         }
@@ -652,9 +655,8 @@ fn is_old_library(file_name: &str) -> bool {
     let version = name
         .strip_prefix("lib.es")
         .and_then(|name| name.strip_suffix(".d.ts"));
-    version.is_some_and(|version| {
-        version == "5" || version == "2015" || version.starts_with("2015.")
-    })
+    version
+        .is_some_and(|version| version == "5" || version == "2015" || version.starts_with("2015."))
 }
 
 impl<'a> Value<'a> {

@@ -17,13 +17,17 @@ use crate::callees::{CalleeMemory, ProgramCallees};
 use crate::checker::CheckerMemory;
 use crate::effect_files::{EffectFiles, Problem, Written};
 use crate::effects::{Completed, FunctionEffects, ImportEffects, is_action};
+use crate::errors::ErrorMemory;
+use crate::escapes::EscapeMemory;
 use crate::implicit::ImplicitMemory;
 use crate::library_source::{LibraryMemory, Reference};
 use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
+use crate::reads::{OtherFiles, ReadMemory};
 use crate::resolve::{Target, library_options};
 use crate::scopes::ScopeMemory;
 use crate::syntax::{SyntaxMemory, is_class_like, unwrap, without_alias};
+use crate::tags::{ProgramTags, TagMemory};
 use crate::time_limit::TimeLimit;
 use crate::trust::{FunctionList, PackageNames, Settings};
 use crate::vue::{VueMemory, VueScripts, is_vue_file};
@@ -39,7 +43,9 @@ pub struct ContextData<'a> {
     is_library: bool,
     found: Found<'a>,
     pub callees: ProgramCallees<'a>,
+    pub other_files: OtherFiles<'a>,
     pub owners: ProgramOwners<'a>,
+    pub tags: ProgramTags,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -91,11 +97,15 @@ pub struct Shared<'a> {
     pub builtins: BuiltinMemory<'a>,
     pub callees: CalleeMemory<'a>,
     pub checker: CheckerMemory<'a>,
+    pub errors: ErrorMemory<'a>,
+    pub escapes: EscapeMemory<'a>,
     pub implicit: ImplicitMemory<'a>,
     pub libraries: LibraryMemory<'a>,
     pub owners: OwnerMemory<'a>,
+    pub reads: ReadMemory<'a>,
     pub scopes: ScopeMemory<'a>,
     pub syntax: SyntaxMemory<'a>,
+    pub tags: TagMemory<'a>,
     pub vue: VueMemory<'a>,
 }
 
@@ -136,11 +146,15 @@ impl<'a> Room<'a> {
             builtins: BuiltinMemory::default(),
             callees: CalleeMemory::default(),
             checker: CheckerMemory::default(),
+            errors: ErrorMemory::default(),
+            escapes: EscapeMemory::default(),
             implicit: ImplicitMemory::default(),
             libraries: LibraryMemory::default(),
             owners: OwnerMemory::default(),
+            reads: ReadMemory::default(),
             scopes: ScopeMemory::default(),
             syntax: SyntaxMemory::default(),
+            tags: TagMemory::default(),
             vue: VueMemory::with(scripts),
         });
         let shared: &'a Shared<'a> = shared;
@@ -158,7 +172,9 @@ impl<'a> Shared<'a> {
             is_library,
             found: Found::default(),
             callees: ProgramCallees::default(),
+            other_files: OtherFiles::default(),
             owners: ProgramOwners::default(),
+            tags: ProgramTags::default(),
         }))
     }
 

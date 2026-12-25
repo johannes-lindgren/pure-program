@@ -2,14 +2,12 @@
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 
+use super::is_arguments_element;
 use super::program_types::may_have;
 use super::writes::ReplacingWrite;
-use super::is_arguments_element;
 use super::{Environment, Target, Value, is_assigned_to, is_loop_variable};
 use crate::context::Context;
-use crate::syntax::{
-    find_ancestor, is_indirect, is_javascript, is_property_or_element, unwrap,
-};
+use crate::syntax::{find_ancestor, is_indirect, is_javascript, is_property_or_element, unwrap};
 
 #[derive(Default)]
 pub struct HeldMemory {
@@ -71,9 +69,8 @@ impl<'a> Context<'a> {
                 && !self.is_changed(parameter)
         };
         let parameters = run.parameters();
-        let is_clear = !parameters.is_empty()
-            && parameters.iter().all(is_plain)
-            && only_reads_arguments(run);
+        let is_clear =
+            !parameters.is_empty() && parameters.iter().all(is_plain) && only_reads_arguments(run);
         is_clear.then(|| parameters.iter().collect())
     }
 
@@ -215,7 +212,10 @@ impl<'a> Context<'a> {
         let own = self.context_of(call.file);
         let value = own.evaluate_result(call, env.filter(|_| own == self), Some(name));
         let is_known = !value.targets.is_empty()
-            && value.targets.iter().all(|target| target.function().is_some());
+            && value
+                .targets
+                .iter()
+                .all(|target| target.function().is_some());
         is_known.then_some(value)
     }
 
@@ -238,18 +238,21 @@ impl<'a> Context<'a> {
             let same = writes.by_name.get(name);
             same.is_some_and(|writes| writes.iter().any(is_function))
                 || writes.unnamed.iter().any(is_unnamed)
-                || writes.copies.iter().any(|copy| match (&copy.names, copy.target) {
-                    (Some(names), _) => names.contains(&name),
-                    (None, None) => true,
-                    (None, Some(target)) => {
-                        may_have_at(target)
-                            && copy.sources.as_ref().is_none_or(|sources| {
-                                sources
-                                    .iter()
-                                    .any(|&source| self.may_bring_function(source, name))
-                            })
-                    }
-                })
+                || writes
+                    .copies
+                    .iter()
+                    .any(|copy| match (&copy.names, copy.target) {
+                        (Some(names), _) => names.contains(&name),
+                        (None, None) => true,
+                        (None, Some(target)) => {
+                            may_have_at(target)
+                                && copy.sources.as_ref().is_none_or(|sources| {
+                                    sources
+                                        .iter()
+                                        .any(|&source| self.may_bring_function(source, name))
+                                })
+                        }
+                    })
         })
     }
 
@@ -266,8 +269,7 @@ impl<'a> Context<'a> {
             return None;
         }
         let (context, object) = self.object_from(expression, name, &[])?;
-        let is_rewritten =
-            self.is_rewritten(file, name) || context.is_rewritten(object.file, name);
+        let is_rewritten = self.is_rewritten(file, name) || context.is_rewritten(object.file, name);
         (!is_rewritten).then_some((context, object))
     }
 

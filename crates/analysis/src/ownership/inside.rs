@@ -133,9 +133,9 @@ impl<'a> Question<'a, '_> {
 
         // What every object has is not in what was put in this one.
         let is_shared = name.is_some_and(|name| !is_prototype_asked && is_inherited(name))
-            && made.iter().any(|&value| {
-                contents_of(value, name).is_none_or(|contents| contents.is_empty())
-            });
+            && made
+                .iter()
+                .any(|&value| contents_of(value, name).is_none_or(|contents| contents.is_empty()));
         if is_shared {
             return None;
         }

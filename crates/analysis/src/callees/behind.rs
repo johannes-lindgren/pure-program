@@ -1,6 +1,6 @@
 //! The functions in the object or list that an expression stands for or comes from.
 
-use crate::ownership::{is_deferred};
+use crate::ownership::is_deferred;
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::data::call_with;
@@ -96,7 +96,11 @@ impl<'a> Context<'a> {
     }
 
     /// The functions inside of something, or that it can be itself, as `list[0]`.
-    pub fn functions_behind(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Vec<Target<'a>> {
+    pub fn functions_behind(
+        self,
+        node: Node<'a>,
+        env: Option<&Environment<'a>>,
+    ) -> Vec<Target<'a>> {
         let given = self
             .given_for(node, env)
             .filter(|given| given.iter().any(|item| item.is_value()));
@@ -173,9 +177,9 @@ impl<'a> Context<'a> {
         let variable = self
             .symbol_of(node)
             .and_then(|symbol| symbol.value_declaration());
-        let Some(variable) = variable.filter(|&variable| {
-            variable.is(K::VariableDeclaration) || !self.is_changed(variable)
-        }) else {
+        let Some(variable) = variable
+            .filter(|&variable| variable.is(K::VariableDeclaration) || !self.is_changed(variable))
+        else {
             return unresolved();
         };
         // `[parse]` in `const [parse] = parsers` or `({ parse }) => ...`.
@@ -202,7 +206,8 @@ impl<'a> Context<'a> {
         let Some(initializer) = declaration.initializer().filter(|_| is_fixed) else {
             return unresolved();
         };
-        self.callees.evaluation
+        self.callees
+            .evaluation
             .during(initializer, || self.functions_inside(initializer, env))
             .map_or_else(unresolved, |targets| targets.to_vec())
     }
@@ -215,7 +220,11 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
     ) -> Option<Vec<Target<'a>>> {
         let callee = self.evaluate_callee(call, env);
-        let has_spread = || call.arguments().iter().any(|each| each.is(K::SpreadElement));
+        let has_spread = || {
+            call.arguments()
+                .iter()
+                .any(|each| each.is(K::SpreadElement))
+        };
         if callee.targets.is_empty()
             || !callee.captured.is_empty()
             || is_indirect(call)

@@ -1,10 +1,10 @@
 //! Whether code runs before or after other code.
 
-use crate::syntax::{call_in_place};
-use super::{is_deferred};
+use super::is_deferred;
+use crate::syntax::call_in_place;
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 
-use crate::callees::{is_run_in_place};
+use crate::callees::is_run_in_place;
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, is_class_like, is_first, is_iteration_statement, is_property_or_element,
@@ -102,8 +102,8 @@ impl<'a> Context<'a> {
             }
             let is_function = node.kind().is_function_like();
             // The next round comes back here.
-            let is_repeated = is_iteration_statement(node)
-                || (is_function && call_in_place(node).is_none());
+            let is_repeated =
+                is_iteration_statement(node) || (is_function && call_in_place(node).is_none());
             if is_repeated && is_within(reference, node) {
                 return false;
             }
@@ -130,8 +130,7 @@ impl<'a> Context<'a> {
         if !unwrap(value).is(K::BinaryExpression) || declaration.initializer() != Some(value) {
             return None;
         }
-        created_just_before(declaration, at)
-            .filter(|_| !self.runs_getter_before(at, declaration))
+        created_just_before(declaration, at).filter(|_| !self.runs_getter_before(at, declaration))
     }
 
     /// Whether something may have a getter that runs before this. Not for `items[id].call(entry, entry.items)`, if `items` is a list that is only read.

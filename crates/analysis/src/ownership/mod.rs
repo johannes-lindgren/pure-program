@@ -5,8 +5,8 @@
 //! It does not matter whether the object has been handed to others in between:
 //! whoever keeps it for later has a side effect of its own.
 
-use std::cell::{Cell, RefCell};
 use std::cell::OnceCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use indexmap::IndexSet;

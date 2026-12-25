@@ -90,7 +90,12 @@ impl<'a> Context<'a> {
             }
         }
         let assignments = self.assignments_in(file);
-        for assigned in assignments.variables.get(&declaration).into_iter().flatten() {
+        for assigned in assignments
+            .variables
+            .get(&declaration)
+            .into_iter()
+            .flatten()
+        {
             values.push((*assigned)?);
         }
         Some(values)
@@ -181,7 +186,10 @@ impl<'a> Context<'a> {
         for file in files {
             for nodes in self.identifiers_in(file).values() {
                 // `import { count as total }` has two names, of which the first is about the other file.
-                let mut imports = nodes.iter().copied().filter(|&node| is_name_of_import(node));
+                let mut imports = nodes
+                    .iter()
+                    .copied()
+                    .filter(|&node| is_name_of_import(node));
                 if imports.clone().next().is_none() {
                     continue;
                 }

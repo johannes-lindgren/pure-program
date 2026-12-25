@@ -7,8 +7,8 @@ use std::rc::Rc;
 use serde::Deserialize;
 
 use crate::ast::{File, Node};
-use crate::generated::SyntaxKind;
 use crate::channel::{Channel, Files};
+use crate::generated::SyntaxKind;
 use crate::program::{Memory, ResolvedModule, Store};
 
 /// Cheap to copy. The process ends with the last copy.
@@ -79,7 +79,8 @@ impl Session {
             Some(kind) => serde_json::json!({ "scriptKind": kind as u8 }),
             None => serde_json::json!({}),
         };
-        let question = serde_json::json!({ "fileName": file_name, "sourceText": text, "options": options });
+        let question =
+            serde_json::json!({ "fileName": file_name, "sourceText": text, "options": options });
         let answer = self.request("createSourceFile", &question.to_string())?;
         Ok(store.files.alloc(File::new(answer)?))
     }
@@ -121,7 +122,12 @@ impl Resolver {
     }
 
     /// Imports mean the same in all files of a folder. `mode` is one of [`import_mode`].
-    pub fn resolve(&self, specifier: &str, folder: &str, mode: Option<u32>) -> Option<ResolvedModule> {
+    pub fn resolve(
+        &self,
+        specifier: &str,
+        folder: &str,
+        mode: Option<u32>,
+    ) -> Option<ResolvedModule> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Answer {

@@ -253,12 +253,17 @@ impl<'a> DescribedCall<'a> {
     /// Whether what a callback gets depends on what was passed in this call.
     fn depends_on_call(&self, parameter: &ParameterEffects) -> bool {
         fn is_about(value: &ValueEffects) -> bool {
-            let has = |places: &Option<Vec<Place>>| places.as_ref().is_some_and(|all| !all.is_empty());
+            let has =
+                |places: &Option<Vec<Place>>| places.as_ref().is_some_and(|all| !all.is_empty());
             value.object().is_some_and(|value| {
                 value.param.is_some()
                     || has(&value.keeps)
                     || has(&value.keeps_inside)
-                    || value.inside.iter().flatten().any(|(_, part)| is_about(part))
+                    || value
+                        .inside
+                        .iter()
+                        .flatten()
+                        .any(|(_, part)| is_about(part))
             })
         }
         self.entry.passes_on.is_some()
@@ -343,8 +348,7 @@ impl<'a> DescribedCall<'a> {
         let around = declaration
             .parent()
             .and_then(|parent| find_ancestor(parent, |node| node.kind().is_function_like()));
-        let outer =
-            around.and_then(|around| environments.scoped_to(around, function.env.as_ref()));
+        let outer = around.and_then(|around| environments.scoped_to(around, function.env.as_ref()));
         Target::Function(super::FunctionTarget {
             env: Some(match outer {
                 Some(outer) => environments.joined(&outer, &env),
@@ -595,8 +599,7 @@ impl<'a> Context<'a> {
         let outer = if parent.is(K::ReturnStatement) {
             find_ancestor(parent, |node| node.kind().is_function_like())
         } else {
-            Some(parent)
-                .filter(|parent| parent.is(K::ArrowFunction) && parent.body() == Some(node))
+            Some(parent).filter(|parent| parent.is(K::ArrowFunction) && parent.body() == Some(node))
         };
         match outer {
             Some(outer) if is_function_literal(outer) || outer.is(K::MethodDeclaration) => self
@@ -955,8 +958,7 @@ impl<'a> Context<'a> {
                 continue;
             };
             let places = entry.passes_on_inside.as_deref().unwrap_or_default();
-            let index =
-                index.filter(|_| !self.is_passed_at(call, entry.rest, argument, places));
+            let index = index.filter(|_| !self.is_passed_at(call, entry.rest, argument, places));
             let parameter = index.map(|index| {
                 let parameter = entry.parameter_at(index).cloned();
                 parameter.unwrap_or_else(undescribed)
@@ -993,14 +995,18 @@ impl<'a> Context<'a> {
             None => true,
             Some(index) => {
                 places.contains(&Place::At(index))
-                    || rest
-                        .is_some_and(|rest| index > rest && places.contains(&Place::At(rest)))
+                    || rest.is_some_and(|rest| index > rest && places.contains(&Place::At(rest)))
             }
         }
     }
 
     /// Whether a function calls an argument, for one that cannot be read.
-    pub fn is_assumed_called(self, call: Node<'a>, target: &Target<'a>, argument: Node<'a>) -> bool {
+    pub fn is_assumed_called(
+        self,
+        call: Node<'a>,
+        target: &Target<'a>,
+        argument: Node<'a>,
+    ) -> bool {
         debug_assert!(is_call(call));
         let builtin = target
             .declaration()

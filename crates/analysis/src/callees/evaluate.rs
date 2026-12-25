@@ -1,7 +1,7 @@
 //! Finds the functions that an expression can evaluate to.
 
-use crate::ownership::{is_deferred};
-use super::{is_global_getter};
+use super::is_global_getter;
+use crate::ownership::is_deferred;
 use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -324,9 +324,11 @@ impl<'a> Context<'a> {
         };
         let writes = self.unclear_writes();
         let is_bound = writes.by_name.get(name).is_some_and(|writes| {
-            writes
-                .iter()
-                .any(|write| write.value.is_some_and(|value| self.is_bound_to_itself(value, name)))
+            writes.iter().any(|write| {
+                write
+                    .value
+                    .is_some_and(|value| self.is_bound_to_itself(value, name))
+            })
         });
         let may_have = |&source: &Node<'a>| {
             let r#type = self.type_at(source);
@@ -430,8 +432,7 @@ impl<'a> Context<'a> {
         {
             return Value::unresolved();
         }
-        let is_exact =
-            is_property_or_element(node) && self.is_exactly(node.expression(), holder);
+        let is_exact = is_property_or_element(node) && self.is_exactly(node.expression(), holder);
         let mut targets = vec![target_in(definition, env)];
         let overrides = if is_exact {
             self.inherited_overrides(definition)

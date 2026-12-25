@@ -65,8 +65,7 @@ impl<'a> Context<'a> {
         r#type.index_infos().iter().any(|info| is_held(info.value))
             || r#type.properties().iter().any(|property| {
                 let declarations = property.declarations();
-                let is_only_method =
-                    !declarations.is_empty() && declarations.iter().all(is_method);
+                let is_only_method = !declarations.is_empty() && declarations.iter().all(is_method);
                 !is_only_method && is_held(property.r#type())
             })
     }
@@ -96,7 +95,10 @@ impl<'a> Context<'a> {
                 .and_then(|whole| whole.symbol()?.value_declaration())
                 .filter(|&made| {
                     is_class_like(made)
-                        && !made.members().iter().any(|member| member.is(K::Constructor))
+                        && !made
+                            .members()
+                            .iter()
+                            .any(|member| member.is(K::Constructor))
                 })
                 .and_then(extended_by);
             if let Some(base) = base {

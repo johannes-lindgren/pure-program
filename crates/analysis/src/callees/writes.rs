@@ -73,12 +73,7 @@ pub struct UnclearWrites<'a> {
 pub fn writes_properties(name: &str) -> bool {
     matches!(
         name,
-        "assign"
-            | "create"
-            | "defineProperty"
-            | "defineProperties"
-            | "set"
-            | "setPrototypeOf"
+        "assign" | "create" | "defineProperty" | "defineProperties" | "set" | "setPrototypeOf"
     )
 }
 
@@ -174,7 +169,10 @@ impl<'a> Search<'a> {
             self.parents.extend(types.map(|each| each.expression()));
         }
         if node.is(K::ObjectLiteralExpression)
-            && node.properties().iter().any(|each| each.is(K::SpreadAssignment))
+            && node
+                .properties()
+                .iter()
+                .any(|each| each.is(K::SpreadAssignment))
         {
             self.found.spreads.push(node);
         }
@@ -394,10 +392,9 @@ impl<'a> Search<'a> {
                 return self.add_call(method, &arguments);
             }
             // `map.set` that is only passed on has nothing to do with this.
-            let is_of_object = (variable.is_some()
-                || node != expression
-                || context.is_of_object(expression))
-                && !matches!(parent.kind(), K::ImportSpecifier | K::ImportClause);
+            let is_of_object =
+                (variable.is_some() || node != expression || context.is_of_object(expression))
+                    && !matches!(parent.kind(), K::ImportSpecifier | K::ImportClause);
             if !is_of_object {
                 return;
             }

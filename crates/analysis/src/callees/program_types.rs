@@ -4,9 +4,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
-use pure_typescript::{
-    Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags, type_flags,
-};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags, type_flags};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::evaluate::is_open;
@@ -130,9 +128,7 @@ impl<'a> Context<'a> {
     /// of another object, or under a name that is computed.
     pub fn values_under(self, name: &str) -> Option<Rc<[Node<'a>]>> {
         let known = &self.data().callees.whole.values_under;
-        known.get(name.into(), || {
-            self.find_values_under(name).map(Into::into)
-        })
+        known.get(name.into(), || self.find_values_under(name).map(Into::into))
     }
 
     fn find_values_under(self, name: &str) -> Option<Vec<Node<'a>>> {
@@ -204,7 +200,10 @@ impl<'a> Context<'a> {
             (None, None) => false,
         };
         if !writes.copies.iter().all(is_other_copy)
-            || writes.base_expressions.iter().any(|&base| may_have_at(base))
+            || writes
+                .base_expressions
+                .iter()
+                .any(|&base| may_have_at(base))
         {
             return None;
         }
@@ -258,9 +257,8 @@ impl<'a> Context<'a> {
             return is_only_called(field);
         }
         let holder = field.parent();
-        let is_shared = |homes: &super::homes::Homes<'a>| {
-            homes.contains(&None) || homes.contains(&holder)
-        };
+        let is_shared =
+            |homes: &super::homes::Homes<'a>| homes.contains(&None) || homes.contains(&holder);
         if writes.has_unknown_prototype || is_shared(&writes.bases) || is_shared(&writes.lists) {
             return false;
         }
