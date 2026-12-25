@@ -8,6 +8,7 @@ import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isClass, i
 import { covers, parseList, resolveList, TAGS, type Requirement, type Tag, type WrittenList } from "./effect-list.js";
 import { builtinIn, effectsIn, isCallbackAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
+import { isCertainlyPromise } from "./errors.js";
 import { isPrimitive, ownersOf, type Run, type Source } from "./ownership.js";
 import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isIndirect, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -23,6 +24,8 @@ export interface Tagged extends Requirement {
 
 /** An argument that must be a function with this tag. */
 export interface RequiredTag extends Requirement {
+  /** It must be a promise that is never rejected, instead of a function. */
+  isPromise?: boolean;
   /** After `...list`, it is not clear what the argument is. */
   isClear: boolean;
   argument: ts.Expression;
@@ -130,8 +133,9 @@ export const taggedIn = (program: ts.Program, file: ts.SourceFile): Tagged[] => 
   const found: Tagged[] = [];
   const seen = new Set<number>();
   const visit = (node: ts.Node): void => {
-    const isCallback = ts.isParameter(node) && mayTakeFunction(checker, node);
-    const tags = isCallback || ts.isStatement(node) || ts.isClassElement(node) || ts.isObjectLiteralElement(node) || isFunctionLiteral(node) ? tagsBefore(node).filter(({ comment }) => !seen.has(comment)) : [];
+    const isFunction = ts.isParameter(node) && mayTakeFunction(checker, node);
+    const isCallback = isFunction || (ts.isParameter(node) && takesPromise(checker, node));
+    const tags = isCallback || ts.isStatement(node) || ts.isClassElement(node) || ts.isObjectLiteralElement(node) || isFunctionLiteral(node) ? tagsBefore(node).filter(({ comment, tag }) => !seen.has(comment) && (!isCallback || isFunction || isAboutPromise(tag))) : [];
     const checked = tags.length > 0 && !isCallback ? functionAt(checker, node) : undefined;
     if (isCallback || checked) {
       for (const tag of tags) found.push({ ...resolved(tag, () => parametersFor(checker, checked ?? node)), before: node, ...(checked && { checked }) });
@@ -147,6 +151,12 @@ const mayTakeFunction = (checker: ts.TypeChecker, parameter: ts.ParameterDeclara
   const passed = passedTo(checker, parameter);
   return (passed.flags & ts.TypeFlags.Any) !== 0 || isFunctionType(checker, checker.getApparentType(passed));
 };
+
+/** A tag on it asks for a promise that is never rejected. */
+const takesPromise = (checker: ts.TypeChecker, parameter: ts.ParameterDeclaration): boolean => isCertainlyPromise(checker, passedTo(checker, parameter));
+
+/** The other tags say nothing about whether a promise can be rejected. */
+const isAboutPromise = (tag: Tag): boolean => tag !== "noMutation" && tag !== "noEffect";
 
 /** The type of a value. For `...fs: Run[]`, it is that of each of them. */
 const passedTo = (checker: ts.TypeChecker, node: ts.Node): ts.Type => {
@@ -204,16 +214,24 @@ export const tagsRequiredBy = ({ program, checker }: Context, call: Call): Requi
     if (tags.length === 0) return [];
     const position = index - offset;
     const isAfterSpread = spread >= 0 && spread <= position;
+    const isPromiseTaken = takesPromise(checker, parameter);
     const passed = isAfterSpread ? [args[spread]!] : parameter.dotDotDotToken ? args.slice(position) : args.slice(position, position + 1);
     return passed.flatMap((argument) =>
       tags.flatMap((required): RequiredTag[] => {
         const isClear = !ts.isSpreadElement(argument);
+        const isPromise = isClear && isPromiseTaken && !isFunctionType(checker, checker.getTypeAtLocation(argument));
+        if (isPromise) return covers([required], NO_THROW) && !takenBefore(tags, required) ? [{ ...required, argument, isClear, isPromise }] : [];
         // `undefined` for a callback that can be left out.
         return isClear && !(checker.getTypeAtLocation(argument).flags & ts.TypeFlags.Any) && !isFunctionType(checker, checker.getTypeAtLocation(argument)) && !isClass(checker, argument) ? [] : [{ ...required, argument, isClear }];
       }),
     );
   });
 };
+
+const NO_THROW: Requirement = { tag: "noThrow" };
+
+/** More than one tag can ask for the same about a promise. */
+const takenBefore = (tags: readonly Requirement[], required: Requirement): boolean => tags.slice(0, tags.indexOf(required)).some((other) => covers([other], NO_THROW));
 
 const isThis = ({ name }: ts.ParameterDeclaration): boolean => ts.isIdentifier(name) && name.text === "this";
 

@@ -1,5 +1,5 @@
 /** Each of these is reported by the linter. The test has the whole list. */
-import { loadPrice, withRetry } from "./api.js";
+import { loadPrice, priceLabel, withRetry } from "./api.js";
 import { roundPrice, type Cart } from "./cart.js";
 import { total, type Line } from "./money.js";
 import { enqueue } from "./outbox.js";
@@ -49,4 +49,16 @@ export const misspelled = (): Promise<Response> => fetch("/");
 /** @effects mutates(line) */ // The parameter has another name.
 export const reset = (item: Line): void => {
   item.count = 0;
+};
+
+// Nothing handles it if the price cannot be loaded.
+export const label = (sku: string): Promise<string> => priceLabel(loadPrice(sku));
+
+/** @effects network */ // `try` does not wait for the promise.
+export const safePrice = (sku: string): Promise<string> | string => {
+  try {
+    return loadPrice(sku);
+  } catch {
+    return "";
+  }
 };

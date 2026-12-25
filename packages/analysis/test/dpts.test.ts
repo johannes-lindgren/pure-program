@@ -30,6 +30,13 @@ test.each<[string, object]>([
   [`produce(recipe: (draft: new, base: state) ⊨ { runs: "now" }, state)`, { produce: { params: { 0: { runs: "now", params: { 0: "new", 1: { param: 1 } } } } } }],
   [`memo(f: () ⊨ { runs: "now" } => ⊨ { runs: "later" })`, { memo: { params: { 0: { runs: "now", returns: { runs: "later" } } } } }],
   [`listen(handlers: {} ⊨ { runs: "later" }, more: { "on-end": () ⊨ { runs: "later" } })`, { listen: { params: { 0: { runs: "later", inside: {} }, 1: { inside: { "on-end": { runs: "later" } } } } } }],
+  // Promises.
+  [`load(id) ⊨ { effects: ["network"] } => Promise ⊨ { effects: ["throws"] }`, { load: { effects: ["network"], returns: { promise: { effects: ["throws"] } } } }],
+  [`show(user: Promise ⊨ { effects: [] })`, { show: { params: { 0: { promise: { effects: [] } } } } }],
+  [`open() => Promise ⊨ { effects: [] } & { stop: () ⊨ { effects: ["timer"] } }`, { open: { returns: { promise: { effects: [] }, inside: { stop: { effects: ["timer"] } } } } }],
+  [`copy(a) => Promise ⊨ { effects: [] } & a`, { copy: { returns: { promise: { effects: [] }, param: 0 } } }],
+  [`retry(f: () ⊨ { runs: "now", effects: [] } => Promise ⊨ { effects: [] })`, { retry: { params: { 0: { runs: "now", effects: [], returns: { promise: { effects: [] } } } } } }],
+  [`make() => () ⊨ { effects: [] } => Promise ⊨ { effects: ["throws"] }`, { make: { returns: { effects: [], returns: { promise: { effects: ["throws"] } } } } }],
   // Names.
   [`Dayjs.prototype.add() * () "#x"() generated() "a b.c"()`, { "Dayjs.prototype.add": {}, "*": {}, "#x": {}, generated: {}, "a b.c": {} }],
   [`f() ⊨ { effects: [], reviewed: "1.0.0" } generated f(g ⊨ { runs: "now" }) ⊨ { effects: ["unknown"] }`, { f: { effects: [], reviewed: "1.0.0", generated: { effects: ["unknown"], params: { 0: { runs: "now" } } } } }],
@@ -174,4 +181,12 @@ test("writing and reading gives the same again, for anything", () => {
     expect(read(text), text).toEqual(all);
     expect(writeDpts(read(text))).toBe(text);
   }
+});
+
+test("a promise has facts of its own", () => {
+  expect(functionsIn(`load() => Promise ⊨ { effects: [] } & new`)).toEqual({ load: { returns: { new: true, promise: { effects: [] } } } });
+  expect(() => functionsIn(`load() => Promise`)).toThrow("⊨");
+  expect(() => functionsIn(`load() => Promise ⊨ { effects: [] } & primitive`)).toThrow("A promise is not a primitive value");
+  expect(() => functionsIn(`load(Promise)`)).toThrow('A parameter cannot be called "Promise"');
+  expect(() => functionsIn(`load() => ⊨ { promise: { effects: [] } }`)).toThrow('"promise" does not go in the block');
 });

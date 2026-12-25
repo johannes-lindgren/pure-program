@@ -365,8 +365,6 @@ check("errors that are caught in a way that is not followed", {
     `() => { try { return keep(fail).run(); } catch { return 1; } }`,
     `() => { try { fail(); } finally { return 1; } }`,
     `() => { try { throw 1; } finally { return 1; } }`,
-    `async () => { const p = failLater(); try { return await p; } catch { return 1; } }`,
-    `async () => { try { const p = failLater(); return await p; } catch { return 1; } }`,
     `() => { try { const g = gen(); return g.next().value; } catch { return 1; } }`,
     `() => { try { using r = new Res(); } catch { return 1; } }`,
     `() => { try { return ({ get v() { return fail(); } }).v; } catch { return 1; } }`,
@@ -386,9 +384,9 @@ check("mistakes of which only running the code can tell", {
   ],
 });
 
-// Whoever makes a promise that is rejected answers for it, as for a callback that throws.
+// See promises.test.ts for more of these.
 check("promises that are passed to the function", {
-  pure: [
+  throws: [
     `async (p: Promise<number>) => await p`,
     `(p: Promise<number>) => p.then((n) => n + 1)`,
     `async (p: AsyncIterable<number>) => { for await (const n of p) { n; } }`,

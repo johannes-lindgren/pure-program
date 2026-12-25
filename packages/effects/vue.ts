@@ -5,7 +5,7 @@ export default {
   package: "vue",
   version: "3.5.48",
   checker: "0.0.0",
-  format: 7,
+  format: 8,
   productionOnly: true,
   platform: "browser",
   dependencies: {

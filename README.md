@@ -44,6 +44,8 @@ A tag only asks for a check. It never makes the checker believe something, and w
 
 In front of a parameter, a tag is about the function that is passed for it. Everyone who calls `computed` above has to pass a pure function, so `computed(() => Date.now())` is an error. A tag does nothing in front of a function type or a property of a type, so a type for pure functions cannot be shared: the tag has to be on each parameter.
 
+A parameter can also take a [promise](#promises). There, `@pure` and `@noThrow` say that it must never be rejected.
+
 TypeScript keeps these comments in `.d.ts` files, so this also works between packages, unless `removeComments` is on. It is an error to give `computed` to something of which the type does not have the tag, such as `[log].map(computed)`, because the function that it gets would not be checked. The same goes for `computed.call`. It is not noticed if `computed` is inside an object that gets another type.
 
 ### Listing effects
@@ -88,7 +90,7 @@ const withRetry = <T>(/** @effects network, throws */ request: () => Promise<T>)
 
 The app `apps/shop-example` uses all of these.
 
-The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has no function after it, and mistakes in a list.
+The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has nothing after it that it could be about, and mistakes in a list.
 
 ### `.pts` files
 
@@ -116,7 +118,7 @@ TypeScript, ESLint and your bundler only see that file, so nothing else has to k
 | `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
 | The same, for the type of a parameter that takes a function | The same tag in front of the parameter |
 
-As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. The notation is the same as in [`.d.pts` files](#dpts-files), which are about the code of others. Editors do not know these files, and there is no `.pts` file with JSX.
+As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. The notation is the same as in [`.d.pts` files](#dpts-files), which are about the code of others. For a parameter that takes a promise, use a tag here too. Editors do not know these files, and there is no `.pts` file with JSX.
 
 ### Functions of others
 
@@ -142,6 +144,7 @@ effects: {
 | `effects` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything, and what it does counts for whoever makes the call |
 | `params` | What the function gets from the library, by position |
 | `returns` | What the library does with a function that it returns. With `{ runs: "later" }`, it is only kept |
+| `promise` | For a [promise](#promises) instead of a function: `{ effects: [] }` if it must never be rejected |
 | `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
 
 Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own. Some examples:
@@ -176,6 +179,7 @@ So there are two sides, as with types: a return type says what you get, and the 
 | --- | --- |
 | `{ effects: [...] }` | A function, with the same fields as any other one |
 | `{ inside: { stop: ... } }` | An object or list, with what is in it by name or position. `"*"` stands for all others. For a promise, this is about what it resolves to |
+| `{ promise: { effects: ["throws"] } }` | A [promise](#promises) that can be rejected. With an empty list, it never is |
 | `{ param: 0 }` | The argument at this position, of the call that gives the value. So calling the result of `useCallback(f)` is the same as calling `f` |
 | `"new"` | An object that was created for this call, so that you may change it, such as the draft in `produce(state, (draft) => { draft.done = true; })`. Together with `inside`, it is `{ new: true, inside: { ... } }` |
 | `"primitive"` | A text, a number or the like |
@@ -186,7 +190,7 @@ If that does not tell either, it is unknown, and an unknown function could do an
 
 **It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
 
-The rule `allowed-effects` reports what goes beyond the `effects` of a parameter. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`.
+The rule `allowed-effects` reports what goes beyond the `effects` of a parameter. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`. For a `promise`, every argument that is or could be one is checked.
 
 A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only the `effects` of its parameters count: what the function does stays unknown, because any function could be given that type.
 
@@ -471,6 +475,48 @@ An error that is thrown in `catch` or `finally` does leave the function. In an `
 
 A function that you pass is followed too. If `attempt` only calls it inside `try`, `attempt(parse)` cannot throw. If it also calls it elsewhere, or keeps it for later, it can.
 
+#### Promises
+
+A function can throw right away, or return a promise that is rejected later. Those are two things, because `try` around a call only catches the first. Inside a function, both are followed:
+
+```ts
+/** @effects network */
+const loadName = async (id: string) => {
+  const user = loadUser(id); // Fine: nothing can go wrong before the `await`
+  try {
+    return (await user).name;
+  } catch {
+    return "Unknown";
+  }
+};
+```
+
+The first thing that happens with such a promise has to handle it, or nothing may wait for it when it is rejected. So after `const a = load(); const b = load();`, use `await Promise.all([a, b])` instead of `await a; await b`.
+
+In a tag, `throws` stands for both. A function with `@effects network` does not throw, and its promise is never rejected.
+
+A promise that comes from elsewhere, such as an argument or a property, can be rejected as far as anyone knows. A function that waits for it can throw, unless it catches that. To ask your callers for a promise that is never rejected, put a tag in front of the parameter:
+
+```ts
+const show = async (/** @pure */ user: Promise<User>) => { output.textContent = (await user).name; };
+
+show(loadUser("1")); // Error: it can be rejected
+show(loadUser("1").catch(() => nobody)); // Fine
+```
+
+For [functions of others](#functions-of-others), a promise has `effects` of its own. That list can only have `"throws"`:
+
+```ts
+// Does not throw, but the promise can be rejected
+loadUser: { effects: ["network"], returns: { promise: { effects: ["throws"] } } },
+// Needs a promise that is never rejected
+show: { effects: ["dom"], params: { 0: { promise: { effects: [] } } } },
+```
+
+Without `promise`, `"throws"` in the list of the function stands for both, and a list without it for neither.
+
+#### Errors that cannot happen
+
 Throwing is allowed where TypeScript has proven that the code never runs, because a value there has the type `never`:
 
 ```ts
@@ -484,6 +530,8 @@ switch (shape.kind) {
 ```
 
 A cast to `never` does not count as proof.
+
+#### Functions of JavaScript
 
 Many functions of JavaScript itself only throw for some values. Whether such a call counts depends on what the arguments show:
 
@@ -672,6 +720,8 @@ After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org
 | `f() => new`, `f() => primitive` | `returns: "new"`, `returns: "primitive"` |
 | `f(a, b) => b`, `f() => this` | `returns: { param: 1 }`, `returns: { param: "this" }` |
 | `f() => { stop: () ⊨ { ... } }` | `returns: { inside: { stop: ... } }` |
+| `f() => Promise ⊨ { effects: ["throws"] }` | `returns: { promise: { effects: ["throws"] } }`. What it resolves to comes after `&`: `Promise ⊨ { ... } & { stop: () ⊨ { ... } }` |
+| `f(user: Promise ⊨ { effects: [] })` | `params: { 0: { promise: { effects: [] } } }` |
 | `() & { cancel: () ⊨ { ... } } ⊨ { ... }` | A function with others `inside` |
 | `generated f() ⊨ { ... }` | `generated`, next to an entry for `f` that a person wrote |
 | `globals { Math.random() ⊨ { ... } }` | [`globals`](#effects) |
@@ -773,7 +823,7 @@ An entry is an object with these fields. [What you leave out](#functions-of-othe
 | --- | --- |
 | `effects` | [The list of everything that it does](#functions-of-others) besides returning a value, such as `["network", "throws", { mutates: 0 }]`. It is empty for a pure function |
 | `params` | [What it does with functions](#functions-of-others) that are passed to it |
-| `returns` | [What it returns](#functions-of-others): a function, an object with functions inside, or one of its arguments |
+| `returns` | [What it returns](#functions-of-others): a function, a promise, an object with functions inside, or one of its arguments |
 | `reviewed` | The version that you looked at |
 | `optional: true` | Not every version of the library has this function |
 
@@ -914,6 +964,7 @@ This is an ordinary ESLint rule with one more argument, which has:
 | `effectsBesides(node, allowed)` | The effects that are not in this list, each with its reason |
 | `namedEffects` | The names that effects have by default or in the settings, such as `react:hook` |
 | `restrictedIn(call)` | The functions that a call, or JSX, passes to where only some effects are [allowed](#functions-of-others) |
+| `promiseProblem(node)` | How a [promise](#promises) can be rejected. Undefined if it never is |
 | `reason(node, effect?)` | Why a function is not pure, or has this effect, as text for a message. Undefined if it is pure, or does not have it |
 | `explain(node, effect?)` | The same as data |
 | `importReason(statement)` | Why a statement at the top level of a module is not pure, as text for a message |

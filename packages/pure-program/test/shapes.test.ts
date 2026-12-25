@@ -17,6 +17,7 @@ const repo = createRepo({
       export declare const run: (f: () => void) => void;
       export declare const open: (f: (api: { release: () => void; name: string }, count: number) => void, ...others: (() => void)[]) => void;
       export declare const load: (options: { done?: () => void; retries: number } | undefined) => Promise<{ stop: () => void }>;
+      export declare const show: (user?: Promise<string>) => void;
       export declare const each: <T>(items: readonly T[], f: (item: T) => void) => void;
       export declare const pass: <T>(value: T) => T;
       export declare function mixed(text: string): string;
@@ -55,6 +56,7 @@ test.each<[Record<string, WrittenEffects>, string?]>([
   [{ open: now({ 0: { runs: "now", params: { 0: { inside: { release: PURE } }, 1: "primitive" } }, 3: { runs: "now" }, "*": { runs: "later" } }) }],
   [{ load: { ...PURE, params: { 0: { runs: "later", inside: { done: { runs: "later" }, "*": { runs: "later" } } } }, returns: { inside: { stop: PURE } } } }],
   [{ load: now({ 0: { runs: "later" } }) }],
+  [{ load: { ...PURE, returns: { promise: { effects: ["throws"] } } }, show: now({ 0: { promise: { effects: [] } } }), pass: now({ 0: { promise: { effects: [] } } }) }],
   [{ each: now({ 0: { runs: "later" }, 1: { runs: "now", params: { 0: PURE } } }) }],
   [{ pass: { ...PURE, params: { 0: { runs: "now", params: { 4: PURE } } }, returns: { param: 0 } } }],
   [{ mixed: now({ 1: { runs: "now" } }) }],
@@ -109,7 +111,13 @@ test.each<[Record<string, WrittenEffects>, message: string, key?: string]>([
 ])("rejects %j", async (functions, message, key) => expect(await mistakeIn(functions, key)).toContain(message), 60_000);
 
 test("what was made is not compared, but what a person changed in it is", async () => {
-  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 7, productionOnly: true, platform: "browser", dependencies: {} } as const;
+  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 8, productionOnly: true, platform: "browser", dependencies: {} } as const;
   expect(await mistakeIn({ hidden: { effects: [] } }, "shapes", made)).toBe(undefined);
   expect(await mistakeIn({ hidden: { effects: [], reviewed: "*" } }, "shapes", made)).toContain("does not exist");
 }, 60_000);
+
+test("facts about a promise only fit a promise", async () => {
+  expect(await mistakeIn({ act: { ...PURE, returns: { promise: { effects: [] } } } })).toContain("is about a promise, but the function does not return one");
+  expect(await mistakeIn({ act: now({ 0: { promise: { effects: [] } } }) })).toContain("is about a promise, but the parameter does not take one");
+  expect(await mistakeIn({ load: { ...PURE, returns: { promise: { effects: ["network"] } } } } as never)).toContain("For a promise, that is");
+});

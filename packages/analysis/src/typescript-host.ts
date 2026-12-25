@@ -52,7 +52,7 @@ import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js"
 import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
-import { cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayReject, type ErrorUnit } from "./errors.js";
+import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
 import { ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
@@ -91,10 +91,12 @@ export interface ProgramAnalysis {
   purityOfCall(call: Call): Purity;
   /** Why a function does not do what a tag such as `@noThrow` says, or undefined if it does. */
   explainTag(node: FunctionNode, required: Requirement): Explanation | undefined;
+  /** Why this promise can be rejected, or undefined if it never is. */
+  explainPromise(expression: ts.Expression): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
   /** What a call passes that may only have some effects, because the settings limit it, and what else it does. */
-  restrictedIn(call: RestrictingCall): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
+  restrictedIn(call: RestrictingCall): { argument: ts.Expression; promise?: "passed" | "returned"; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Requirement[];
   /** Everything that function does besides returning a value. */
@@ -211,13 +213,14 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     const { effects, isOutOfTime: isLate } = sitesOf(path.at(-1)!);
     const cause = effects.get(effect);
     const site = cause ?? sites.at(-1);
-    const problem = (effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined;
+    const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
+    const problem = isPromise ? `uses \`${codeOf(cause)}\`, a promise that can be rejected` : (effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined;
     return {
       effect,
       ...(problem !== undefined && { problem }),
       ...(imports.length > 0 && { imports }),
       calls: sites.filter((site) => !isImported(site)).map(codeOf),
-      ...(cause && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...(isPassed(cause) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
+      ...(cause && !isPromise && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...(isPassed(cause) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
       ...(site && { location: locationOf(site) }),
     };
   };
@@ -326,6 +329,31 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     return undefined;
   };
 
+  /** Why a promise can be rejected. A value of another type cannot. */
+  const explainPromise = (expression: ts.Expression): Explanation | undefined => {
+    const type = checker.getTypeAtLocation(expression);
+    if (!mayBePromise(checker, type) && (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable)) === 0) return undefined;
+    const id = idOf(unwrap(expression), { isThrowCaught: true });
+    const explanation = explain(id, "throws") ?? explain(id, "unknown");
+    return explanation ?? (mayBePromise(checker, type) ? undefined : about(expression, `is \`${codeOf(expression)}\`, of which the type does not tell whether it is a promise`, "unknown"));
+  };
+
+  /** Why functions throw right away, or why the promise that they return can be rejected. That is not told apart for each function without source. */
+  const explainPart = (node: FunctionNode, targets: readonly Target[], part: "throws" | "rejects"): Explanation | undefined => {
+    for (const target of targets) {
+      if (target.kind === "function" && bodyOf(target.declaration)) {
+        const id = idOf(target.declaration, { ...target, ...(part === "throws" ? { isPromiseCaught: true } : { isThrowCaught: true }) });
+        const explanation = explain(id, "throws") ?? (part === "rejects" ? explain(id, "unknown") : undefined);
+        if (explanation) return explanation;
+        continue;
+      }
+      if (target.kind === "function" && builtinOf(context, target.declaration)?.errors?.[part] === false) continue;
+      const explanation = explainTargets(node, [target], "throws") ?? (part === "rejects" ? explainTargets(node, [target], "unknown") : undefined);
+      if (explanation) return explanation;
+    }
+    return undefined;
+  };
+
   const limited = <T extends ts.Node, Rest extends unknown[], R>(answer: (node: T, ...rest: Rest) => R) =>
     (node: T, ...rest: Rest): R => withTimeLimit(node.getSourceFile(), context.settings.timeLimit, () => answer(node, ...rest));
 
@@ -365,12 +393,18 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     effectsOf: limited((node: FunctionNode) => [...new Set(targetsOf(node).flatMap((target) => effectsOf(target)))]),
     explain: limited((node: FunctionNode, effect: Effect) => explainFunction(node, effect)),
     explainTag: limited(explainTag),
+    explainPromise: limited(explainPromise),
     tagsRequiredBy: (call) => tagsRequiredBy(context, call),
     restrictedIn: limited((call: RestrictingCall) =>
-      (isJsx(call) ? restrictedInJsx(context, call) : restrictedIn(context, call)).map(({ argument, targets, created, allow }) => {
+      (isJsx(call) ? restrictedInJsx(context, call) : restrictedIn(context, call)).map(({ argument, targets, created, promise, isPromiseApart, allow }) => {
+        if (promise) {
+          const explanation = allow.includes("throws") ? undefined : targets.length > 0 ? explainPart(argument, targets, "rejects") : explainPromise(argument);
+          return { argument, promise: targets.length > 0 ? "returned" : "passed", allow, found: explanation ? [withEffect(explanation)] : [] };
+        }
         const id = created && idOf(created, { isCreation: true });
         const all = id === undefined ? targets.flatMap((target) => effectsOf(target)) : analyzer.effectsOf(id);
-        const effects = new Set(all.filter((effect) => !allow.includes(effect)));
+        const isRejectedOnly = isPromiseApart && all.includes("throws") && !explainPart(argument, targets, "throws");
+        const effects = new Set(all.filter((effect) => !allow.includes(effect) && !(isRejectedOnly && effect === "throws")));
         return { argument, allow, found: [...effects].map((effect) => ({ effect, explanation: id === undefined ? explainTargets(argument, targets, effect) : explain(id, effect) })) };
       }),
     ),
@@ -384,6 +418,11 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       return id === undefined ? [] : analyzer.effectsOf(id);
     }),
   };
+};
+
+const withEffect = (explanation: Explanation): { effect: Effect; explanation: Explanation } => {
+  const { effect } = explanation;
+  return { effect, explanation };
 };
 
 /** What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this. */
@@ -439,7 +478,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       declaration,
       isOnOwnObject: isOnOwnObject && !hasBody(declaration),
       cannotThrow: cannotThrow && !hasBody(declaration),
-      isThrowCaught: isThrowCaught && isFunction && !isPlainAsync(declaration),
+      isThrowCaught: isThrowCaught && ((isFunction && !isPlainAsync(declaration)) || isPromiseUnit(declaration)),
       isPromiseCaught: isPromiseCaught && isFunction,
       isExcepted: isExcepted && !hasBody(declaration),
       isCreated: isCreated && isVariable,
@@ -513,7 +552,13 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
  * Something that runs as a whole. For the core, these are all functions: a
  * module is a function that calls each of its statements.
  */
-type Unit = ts.SignatureDeclaration | ts.SourceFile | ts.Statement | ts.ClassExpression;
+type Unit = ts.SignatureDeclaration | ts.SourceFile | ts.Statement | ts.ClassExpression | ts.Expression;
+
+/** Whether this is about a promise that is passed to something, and not about a function. */
+const isPromiseUnit = (unit: Unit): unit is ts.Expression => ts.isExpression(unit) && !ts.isFunctionLike(unit) && !ts.isClassLike(unit);
+
+/** Where a promise is used that nothing is known about. */
+const foreignPromises = new WeakSet<ts.Node>();
 
 const hasBody = (unit: Unit): boolean => !ts.isFunctionLike(unit) || bodyOf(unit) !== undefined;
 
@@ -726,9 +771,17 @@ const factsOf = (
     return true;
   };
 
+  /** Whether this is a function that was passed to one around the unit, or that calls one. */
+  const isFromCaller = (target: Target, unit: ts.Expression): boolean => {
+    if (target.kind === "parameter") return !isWithin(target.declaration, unit) && !isTagged(context, target.declaration, { tag: "noThrow" }, true);
+    return target.kind === "function" && outerCallbackIn(context, target.declaration, { tag: "noThrow" }, unit) !== undefined;
+  };
+
   /** Assumes that what was passed to this function is pure, if the function that passes it reports it. */
   const addTarget = (target: Target, site: ts.Node, circumstances: Circumstances, use?: Use): void => {
     if (target.kind === "unresolved") addEffect("unknown", site);
+    // Nothing checks what a function that was passed does to this promise, unless its parameter has a tag.
+    if (isPromiseUnit(unit) && isFromCaller(target, unit) && !(use && (use.as === "callee" ? isRejectionCaught(context, use.call, errorUnit) : handledForCallback(context, use.call, site, undefined, errorUnit).rejects))) addEffect("unknown", site);
     // Unless it is called right here, there is no telling what it gets.
     if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && (!circumstances.isCalled || target.isBound)) addTriggers(triggersOfAnyCall(builtinOf(context, target.declaration)), site);
     if (target.kind === "parameter" && target.isInside && !target.isElement) {
@@ -953,6 +1006,12 @@ const factsOf = (
     if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, errorUnit)) addEffect("throws", node.expression);
     if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, errorUnit)) addEffect("throws", node);
     if (ts.isNewExpression(node) && !isRejectionCaught(context, node, errorUnit) && mayReject(context, node)) addEffect("throws", node);
+    if ((ts.isIdentifier(node) || isPropertyOrElement(node)) && isForeignPromise(context, node, errorUnit)) {
+      foreignPromises.add(node);
+      addEffect("throws", node);
+    }
+    const promise = isPromiseUnit(unit) && ts.isIdentifier(node) ? outerPromiseOf(context, node, errorUnit) : undefined;
+    if (promise) calls.set(idOf(promise, { isThrowCaught: true }), node);
     // Every name in it can be a property of the object, with a getter.
     if (ts.isWithStatement(node)) addEffect("unknown", node.expression);
     addImplicitCalls(node);

@@ -10,7 +10,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
-import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
 import { assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
@@ -359,6 +359,10 @@ export interface Restricted {
   targets: readonly Target[];
   /** The class that it is instead. Then this is about creating an object with it. */
   created?: ts.ClassLikeDeclaration;
+  /** For a promise instead of a function, or with functions in `targets`, for the promise that those return. */
+  promise?: PromiseEffects;
+  /** Whether something else is said about the promise that the functions return, so that `allow` is not about that. */
+  isPromiseApart?: boolean;
   allow: readonly Effect[];
 }
 
@@ -389,13 +393,15 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
     if (!hasLimitIn(parameter)) return;
     const functions = targets.map((target) => (run ? withGiven(run, target, parameter) : target));
     const { effects: allow, returns } = parameter;
+    if (parameter.promise) found.push({ argument, targets: [], promise: parameter.promise, allow: parameter.promise.effects });
     if (allow) {
-      found.push({ argument, targets: functions, allow });
+      found.push({ argument, targets: functions, allow, ...(returns?.promise && { isPromiseApart: true }) });
       for (const created of classes) found.push({ argument, targets: [], created, allow });
     }
+    if (returns?.promise && functions.length > 0) found.push({ argument, targets: functions, promise: returns.promise, allow: returns.promise.effects });
     if (returns && hasLimitIn(returns)) {
       const { inside } = returns;
-      visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined } as ParameterEffects);
+      visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined, promise: undefined } as ParameterEffects);
       // Calling a class with `new` gives an object with its methods.
       for (const [name, part] of Object.entries(inside ?? {})) {
         if (!hasLimitIn(part)) continue;
@@ -424,7 +430,7 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
     }
   };
   visit(argument, passed, parameter);
-  return found.filter(({ targets, created }) => targets.length > 0 || created);
+  return found.filter(({ targets, created, promise }) => targets.length > 0 || created || promise);
 };
 
 const UNCLEAR: Passable = { targets: UNRESOLVED.targets, classes: [] };
@@ -737,7 +743,8 @@ export const givenFor = (context: Context, expression: ts.Expression, env?: Envi
   if (ts.isCallExpression(node)) {
     const found = calleeOf(context, node, env).targets.map((target): Given => {
       const entry = entryOf(target);
-      return entry?.returns === undefined ? "undescribed" : { context, call: node, entry, env, given: entry.returns };
+      const given = entry && resultOf(entry);
+      return given === undefined ? "undescribed" : { context, call: node, entry: entry!, env, given };
     });
     return found.some(isOrigin) ? found : undefined;
   }
@@ -4372,7 +4379,7 @@ const evaluateResult = (context: Context, call: ts.CallExpression, env?: Environ
     if (!bodyOf(declaration)) {
       const described = effectsIn(declaration);
       if (described) {
-        const { returns } = described;
+        const returns = resultOf(described);
         return returns === undefined ? UNRESOLVED : merge(valueOfGiven({ context, call, entry: described, env, given: returns }, UNRESOLVED), { targets: [], captured: callee.captured });
       }
       const method = unwrap(call.expression);

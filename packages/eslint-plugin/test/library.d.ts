@@ -1,5 +1,6 @@
 // Packages for the tests of callbacks.
 declare module "library" {
+  export function remote(): Promise<number>;
   export function memo<T>(create: () => T, onError?: () => void): T;
   export function run(...parts: any[]): () => void;
   export class Lazy { constructor(create: () => number); }

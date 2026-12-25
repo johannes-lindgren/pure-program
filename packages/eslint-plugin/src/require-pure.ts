@@ -9,11 +9,13 @@ export const requirePure = createPurityRule({
     messages: {
       impure: "This function must be `@{{tag}}`, but it {{reason}}.",
       unknown: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
+      rejected: "This must be a promise that is never rejected, but it {{reason}}.",
+      maybeRejected: "This must be a promise that is never rejected, but that cannot be determined: it {{reason}}.",
       spread: "This must be a `@{{tag}}` function, but that cannot be determined for a list of arguments.",
       lost: "This function needs a `@{{tag}}` function, but nothing checks what it gets here. Call it directly, or add the tag to the type that is expected.",
       mistake: "{{mistake}}",
       misspelled: "There is no tag `@{{name}}`. Did you mean `@{{tag}}`?",
-      misplaced: "`@{{tag}}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function.",
+      misplaced: "`@{{tag}}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function. `@pure` and `@noThrow` can also go before one that takes a promise.",
     },
     schema: [],
   },
@@ -30,9 +32,15 @@ export const requirePure = createPurityRule({
       if (problem) context.report({ node, messageId: problem.isCertain ? "impure" : "unknown", data: { tag: labelOf(required), reason: problem.reason } });
     };
 
+    const checkPromise = (node: TSESTree.Node): void => {
+      const problem = purity.promiseProblem(node);
+      if (problem) context.report({ node, messageId: problem.isCertain ? "rejected" : "maybeRejected", data: { reason: problem.reason } });
+    };
+
     const checkCall = (node: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.TaggedTemplateExpression): void => {
-      for (const { argument, isClear, ...required } of purity.tagsRequiredBy(node)) {
-        if (isClear) checkTag(argument, required);
+      for (const { argument, isClear, isPromise, ...required } of purity.tagsRequiredBy(node)) {
+        if (isPromise) checkPromise(argument);
+        else if (isClear) checkTag(argument, required);
         else context.report({ node: argument, messageId: "spread", data: { tag: labelOf(required) } });
       }
     };
