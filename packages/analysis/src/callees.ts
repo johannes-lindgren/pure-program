@@ -12,7 +12,7 @@ import { isOutdated, startsEmpty } from "./checker.js";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
-import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
+import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, type HiddenFunction } from "./implicit.js";
 import { isPatternTarget, mayBeInherited, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
@@ -5293,6 +5293,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
       addCallbacks(valueOf(to).targets, node, object !== undefined);
     }
     for (const target of assignmentTargets(node).map(unwrap)) if (isPropertyOrElement(target)) addChanged(target.expression);
+    for (const iterator of iteratorsUsedIn(context, node)) addChanged(iterator);
     if (ts.isIdentifier(node) && node.text === "arguments") addArguments(node);
     ts.forEachChild(node, visit);
   };

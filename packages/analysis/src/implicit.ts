@@ -3,6 +3,7 @@ import ts from "typescript";
 import { builtinIn, objectsAt } from "./builtins.js";
 import { accessorsInside, calleeOf, classGivenBy, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
+import { isPatternTarget } from "./ownership.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
 import { argumentsOf, assignmentTargets, bodyOf, constantName, isAsync, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, numberSet } from "./syntax.js";
 
@@ -348,8 +349,10 @@ const accessorsOf = ({ checker }: Context, node: ts.PropertyAccessExpression | t
   let access: ts.Expression = node;
   while (ts.isExpression(access.parent) && unwrap(access.parent) === node) access = access.parent;
   const { parent } = access;
-  const isTarget = assignmentTargets(parent).some((target) => unwrap(target) === node);
-  const isReplaced = isTarget && ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  // `[box.size] = sizes`
+  const isInPattern = isPatternTarget(access);
+  const isTarget = isInPattern || assignmentTargets(parent).some((target) => unwrap(target) === node);
+  const isReplaced = isInPattern || (isTarget && ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken);
   return accessors
     .filter((accessor) => bodyOf(accessor) && (ts.isSetAccessor(accessor) ? isTarget : !isReplaced))
     .map((declaration) => ({ declaration, object: node.expression }));
@@ -396,6 +399,7 @@ const convertedIn = (node: ts.Node): readonly ts.Expression[] | undefined => {
   if (ts.isBinaryExpression(node)) return ARITHMETIC.test(ts.tokenToString(node.operatorToken.kind) ?? "") ? [node.left, node.right] : undefined;
   if (ts.isPrefixUnaryExpression(node)) return node.operator === ts.SyntaxKind.ExclamationToken ? undefined : [node.operand];
   if (ts.isElementAccessExpression(node)) return [node.argumentExpression];
+  if (ts.isComputedPropertyName(node)) return [node.expression];
   return undefined;
 };
 
@@ -415,13 +419,25 @@ const conversionsByBuiltin = (context: Context, call: ts.CallExpression | ts.New
   // `RegExp.prototype.test.call(object, text)` calls `object.exec`.
   const [borrower] = isIndirect(call) && builtin?.name.startsWith("RegExp.") ? argumentsOf(call) : [];
   if (borrower && context.checker.getTypeAtLocation(borrower).symbol?.name !== "RegExp") return [{ declaration: undefined, object: borrower }];
-  return Object.entries(CONVERSIONS).flatMap(([kind, names]) => {
+  return [...settersRunBy(context, call, builtin?.name), ...Object.entries(CONVERSIONS).flatMap(([kind, names]) => {
     // `set.union(other)` calls methods of `other`, which can be any object that has these.
     const places = kind === "asSet" ? (/^(Readonly)?Set\./.test(builtin?.name ?? "") ? implicit.getters : undefined) : implicit[kind as "convert"];
     if (!places) return [];
     const others = rest !== undefined && places.includes(rest) ? argumentsOf(call).slice(rest + 1) : [];
     return [...objectsAt(call, places), ...others].flatMap((object) => (object && !ts.isSpreadElement(object) ? conversionsOf(context, object, names) : []));
-  });
+  })];
+};
+
+/** The setters of `box` that `Object.assign(box, { size: 1 })` can run. */
+const settersRunBy = ({ checker }: Context, call: ts.CallExpression | ts.NewExpression, name = ""): ImplicitCall[] => {
+  if (!/^(ObjectConstructor\.assign|Reflect\.set)$/.test(name)) return [];
+  const [object] = objectsAt(call, [0]);
+  if (!object) return [];
+  return checker
+    .getPropertiesOfType(checker.getTypeAtLocation(object))
+    .flatMap(({ declarations = [] }) => declarations)
+    .filter((declaration): declaration is ts.SetAccessorDeclaration => ts.isSetAccessor(declaration) && bodyOf(declaration) !== undefined)
+    .map((declaration) => ({ declaration, object }));
 };
 
 const iteratedIn = (node: ts.Node): ts.Expression | undefined => {
@@ -429,6 +445,39 @@ const iteratedIn = (node: ts.Node): ts.Expression | undefined => {
   if (ts.isYieldExpression(node) && node.asteriskToken) return node.expression;
   if (ts.isVariableDeclaration(node) && ts.isArrayBindingPattern(node.name)) return node.initializer;
   return undefined;
+};
+
+/**
+ * The iterators that this uses up. `[...items]` leaves a list as it is, but after
+ * `[...list.values()]` with an iterator that has a name, nothing is left in it.
+ * That is a change like any other: the next one to read it gets something else.
+ */
+export const iteratorsUsedIn = (context: Context, node: ts.Node): readonly ts.Expression[] => {
+  const { checker } = context;
+  const isMeant = (object: ts.Expression | undefined): object is ts.Expression => object !== undefined && isIterator(checker, checker.getTypeAtLocation(unwrap(object)));
+  const iterated = iteratedIn(node) ?? (ts.isBinaryExpression(node) && ts.isArrayLiteralExpression(unwrap(node.left)) ? node.right : undefined);
+  if (iterated) return [iterated].filter(isMeant);
+  if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return [];
+  const passed = argumentsOf(node).filter(isMeant);
+  const { targets } = calleeOf(context, node);
+  return targets.flatMap((target) => {
+    if (target.kind !== "function") return [];
+    // In JavaScript, there may be no telling what a parameter is, so the function that gets the iterator counts.
+    if (bodyOf(target.declaration)) return passed;
+    const { implicit, rest } = builtinIn(context, node, target.declaration) ?? {};
+    return objectsAt(node, implicit?.iterate ?? [], rest).filter(isMeant);
+  });
+};
+
+/** What JavaScript calls on an iterator. */
+const ITERATOR_METHODS = /^(next|return|throw)$/;
+
+/** Whether this is an iterator that gives itself to `for`, as those of JavaScript do, and not a list or another object that creates one each time. */
+const isIterator = (checker: ts.TypeChecker, type: ts.Type): boolean => {
+  if (type.isUnion()) return type.types.some((part) => isIterator(checker, part));
+  if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return false;
+  const names = checker.getPropertiesOfType(type).map(({ escapedName }) => String(escapedName));
+  return [ITERATOR_METHODS, /^__@(iterator|asyncIterator)@/].every((method) => names.some((name) => method.test(name)));
 };
 
 const conversionsOf = ({ checker, program }: Context, expression: ts.Expression, names: readonly string[]): ImplicitCall[] => {

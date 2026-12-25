@@ -56,7 +56,7 @@ import { createContext, type Context } from "./context.js";
 import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
 import { mayReplaceThis, givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
-import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
+import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn } from "./implicit.js";
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
@@ -227,7 +227,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       ...(problem !== undefined && { problem }),
       ...(imports.length > 0 && { imports }),
       calls: sites.filter((site) => !isImported(site)).map(codeOf),
-      ...(cause && !isPromise && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...(isPassed(cause) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
+      ...(cause && !isPromise && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...((isPassed(cause) || isUsedUp(cause)) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
       ...(site && { location: locationOf(site) }),
     };
   };
@@ -450,6 +450,20 @@ const isImported = (node: ts.Node): boolean =>
     ts.isExportDeclaration(node.parent) ||
     ts.isExternalModuleReference(node.parent) ||
     requiredBy(node.parent) === node);
+
+/** What a function gets that runs without a call: `item` in `item instanceof Box`, and in `box.item = item` with a setter. */
+const valueGivenTo = (node: ts.Node): ts.Expression | undefined => {
+  if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword ? node.left : undefined;
+  const { parent } = node;
+  return ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken ? parent.right : undefined;
+};
+
+/** Whether this is an iterator that is used up here, as in `[...items]`. */
+const isUsedUp = (node: ts.Node): boolean =>
+  ((ts.isSpreadElement(node.parent) || ts.isForOfStatement(node.parent) || ts.isYieldExpression(node.parent)) && node.parent.expression === node) ||
+  (ts.isNewExpression(node.parent) && node.parent.arguments?.some((argument) => argument === node) === true) ||
+  (ts.isVariableDeclaration(node.parent) && node.parent.initializer === node) ||
+  (ts.isBinaryExpression(node.parent) && node.parent.right === node);
 
 const isPassed = (node: ts.Node): boolean =>
   ts.isCallExpression(node.parent) && !ts.isFunctionLike(node) && (node.parent.arguments.some((argument) => argument === node) || node.parent.expression === node);
@@ -877,7 +891,11 @@ const factsOf = (
       }
       if (!ts.isAwaitExpression(node) && callsGiven(called)) addEffect("unknown", site);
       const target: Target = { kind: "function", declaration: called, isCreated: false };
-      const mayChange = !changes(context.contextOf(called.getSourceFile()), called, called) || (object !== undefined && isOwn(object));
+      const calledContext = context.contextOf(called.getSourceFile());
+      const given = valueGivenTo(node);
+      const mayChange =
+        (!changes(calledContext, called, called) || (object !== undefined && isOwn(object))) &&
+        called.parameters.every((parameter) => !changes(calledContext, called, parameter) || (given !== undefined && isChangeable(given)));
       addTarget(target, isPropertyOrElement(node) ? node : site, { mayChange });
     }
   };
@@ -1056,6 +1074,7 @@ const factsOf = (
         isExport || (isPropertyOrElement(node) ? isOwn(node.expression) : isLocalVariable(checker, node, run) || isOwnReplacement(context, node));
       if (!isInside) addEffect("sideEffect", target);
     }
+    for (const iterator of iteratorsUsedIn(context, node)) if (!isChangeable(iterator)) addEffect("sideEffect", iterator);
     if (isHiddenLeftIn(context, node)) addEffect("unknown", node);
     if (isPropertyOrElement(node) && isReactive(context, node.expression)) addEffect("readsReactive", node);
     if (ts.isIdentifier(node) && readsMutable(context, node, run)) addEffect("readsMutable", isBrowserVariable(context, node) ? accessOf(node) : node);
