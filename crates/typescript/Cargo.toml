@@ -10,3 +10,15 @@ rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 typed-arena = "2"
+
+# Every version can change what these functions are and do, so an update has to be tested.
+tsrs_api = "=7.1.0"
+tsrs_api_codec = "=7.1.0"
+tsrs_ast = "=7.1.0"
+tsrs_checker = "=7.1.0"
+tsrs_compiler = "=7.1.0"
+tsrs_contentmapper = "=7.1.0"
+tsrs_core = "=7.1.0"
+tsrs_diagnostics = "=7.1.0"
+tsrs_tsoptions = "=7.1.0"
+tsrs_vfs = "=7.1.0"

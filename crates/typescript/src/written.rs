@@ -4,8 +4,8 @@
 //! package that the `tsconfig.json` names, gives it TypeScript instead, and says
 //! which parts of that come from where. The rest was added by the mapper.
 
-use std::cell::OnceCell;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use crate::ast::Node;
 use crate::text::Text;
@@ -18,7 +18,7 @@ pub struct Written {
     pub made_name: String,
     /// In the order of the made code, and never two for the same part of it.
     segments: Vec<Segment>,
-    line_starts: OnceCell<Vec<u32>>,
+    line_starts: OnceLock<Vec<u32>>,
 }
 
 /// Positions are in UTF-16 code units, as everywhere.
@@ -62,7 +62,7 @@ impl Written {
                 .iter()
                 .map(|numbers| segment(numbers))
                 .collect::<Result<_, _>>()?,
-            line_starts: OnceCell::new(),
+            line_starts: OnceLock::new(),
         })
     }
 

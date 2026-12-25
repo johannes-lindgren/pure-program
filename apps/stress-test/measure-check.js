@@ -3,13 +3,16 @@
  * each on its own: first with one core, and then with four. Each run is a new
  * process, and the tools take turns.
  *
- *     node measure-check.js [repetitions] [files]
+ *     node measure-check.js [repetitions] [files] [--eslint]
+ *
+ * ESLint takes most of the time, so it only runs if you ask for it.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import tseslint from "typescript-eslint";
 import { generate } from "./generate.js";
 
@@ -17,8 +20,9 @@ const require = createRequire(import.meta.url);
 const packageFolder = (name) => join(import.meta.dirname, "node_modules", name);
 const versionOf = (name) => require(join(packageFolder(name), "package.json")).version;
 
-const repetitions = Number(process.argv[2] ?? 3);
-const files = Number(process.argv[3] ?? 1000);
+const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { eslint: { type: "boolean", default: false } } });
+const repetitions = Number(positionals[0] ?? 3);
+const files = Number(positionals[1] ?? 1000);
 const { root, lines, problems } = generate(files, 1);
 
 // Each tool has to find these in every feature, so that a faster run cannot be one that skips files.
@@ -132,9 +136,9 @@ const setups = {
     finds: [ANY, PROMISE, PURITY],
   },
   "`pure-program check`, without purity": { prepare: withoutPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "`pure-program check --tsrs`, without purity": { prepare: withoutPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check --tsc`, without purity": { prepare: withoutPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
   "`pure-program check`": { prepare: withPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
-  "`pure-program check --tsrs`": { prepare: withPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check --tsc`": { prepare: withPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
 };
 
 /** Limits this process, and with it those that it starts. Returns whether that worked. */
@@ -149,7 +153,7 @@ const limitTo = (cores) => {
 
 const available = availableParallelism();
 const coreCounts = [1, 4].filter((cores) => cores <= available);
-const names = Object.keys(setups);
+const names = Object.keys(setups).filter((name) => options.eslint || !name.startsWith("ESLint"));
 const runs = new Map();
 
 for (const cores of coreCounts) {
