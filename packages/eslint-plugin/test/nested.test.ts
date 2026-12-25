@@ -229,39 +229,39 @@ new RuleTester({ languageOptions }).run("what a function returns", plugin.rules[
 } as never);
 
 const allowing = (functions: object, code: string) => ({ code: `import { ${names} } from "nested"; const log = () => console.log(1); ${code}`, settings: settings(functions) });
-const restricted = { allow: ["lock"] };
+const restricted = { effects: ["lock"] };
 
-new RuleTester({ languageOptions }).run("`allow` at any depth", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions }).run("`effects` of a parameter, at any depth", plugin.rules["allowed-effects"], {
   valid: [
     allowing(gives(lock, restricted), `withLock((release) => release());`),
     allowing(gives(lock, restricted), `const run = (release: () => void) => release(); withLock(run);`),
-    allowing(setup({ runs: "later", allow: [] }), `setup(() => () => {});`),
-    allowing(start({ done: { runs: "later", allow: [] }, ready: later }), `start({ done: () => {}, ready: log });`),
-    allowing(opens({ inside: { on: { effects: [], params: { 0: { runs: "later", allow: [] } } } } }), `open((api) => api.on(() => {}));`),
+    allowing(setup({ runs: "later", effects: [] }), `setup(() => () => {});`),
+    allowing(start({ done: { runs: "later", effects: [] }, ready: later }), `start({ done: () => {}, ready: log });`),
+    allowing(opens({ inside: { on: { effects: [], params: { 0: { runs: "later", effects: [] } } } } }), `open((api) => api.on(() => {}));`),
   ],
   invalid: [
     { ...allowing(gives(loud, restricted), `withLock((release) => release());`), errors: [{ messageId: "impure" }] },
     { ...allowing(gives(loud, restricted), `const run = (release: () => void) => release(); withLock(run);`), errors: [{ messageId: "impure" }] },
-    { ...allowing(setup({ runs: "later", allow: [] }), `setup(() => log);`), errors: [{ messageId: "impure" }] },
-    { ...allowing(setup({ runs: "later", allow: [] }), `const create = () => log; setup(create);`), errors: [{ messageId: "impure" }] },
-    { ...allowing(start({ done: { runs: "later", allow: [] } }), `start({ done: log });`), errors: [{ messageId: "impure" }] },
-    { ...allowing(start({ done: { runs: "later", allow: [] } }), `start({ done() { log(); } });`), errors: [{ messageId: "impure" }] },
-    { ...allowing(start({ done: { runs: "later", allow: [] } }), `const all = { done: log }; start(all);`), errors: [{ messageId: "impure" }] },
-    { ...allowing(start({ steps: { runs: "later", inside: { first: { runs: "later", allow: [] } } } }), `start({ steps: { first: log } });`), errors: [{ messageId: "impure" }] },
-    { ...allowing(opens({ inside: { on: { effects: [], params: { 0: { runs: "later", allow: [] } } } } }), `open((api) => api.on(log));`), errors: [{ messageId: "impure" }] },
+    { ...allowing(setup({ runs: "later", effects: [] }), `setup(() => log);`), errors: [{ messageId: "impure" }] },
+    { ...allowing(setup({ runs: "later", effects: [] }), `const create = () => log; setup(create);`), errors: [{ messageId: "impure" }] },
+    { ...allowing(start({ done: { runs: "later", effects: [] } }), `start({ done: log });`), errors: [{ messageId: "impure" }] },
+    { ...allowing(start({ done: { runs: "later", effects: [] } }), `start({ done() { log(); } });`), errors: [{ messageId: "impure" }] },
+    { ...allowing(start({ done: { runs: "later", effects: [] } }), `const all = { done: log }; start(all);`), errors: [{ messageId: "impure" }] },
+    { ...allowing(start({ steps: { runs: "later", inside: { first: { runs: "later", effects: [] } } } }), `start({ steps: { first: log } });`), errors: [{ messageId: "impure" }] },
+    { ...allowing(opens({ inside: { on: { effects: [], params: { 0: { runs: "later", effects: [] } } } } }), `open((api) => api.on(log));`), errors: [{ messageId: "impure" }] },
   ],
 } as never);
 
-new RuleTester({ languageOptions }).run("`allow` for what a callback calls, by name", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions }).run("`effects` of a parameter for what a callback calls, by name", plugin.rules["allowed-effects"], {
   valid: [],
-  invalid: [fails("it cannot be checked there", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: { runs: "later", allow: [] } } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`)],
+  invalid: [fails("it cannot be checked there", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: { runs: "later", effects: [] } } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`)],
 } as never);
 
 /** The examples in the README. */
 const examples = {
   transaction: {
     effects: ["lock"],
-    params: { 0: { runs: "now", params: { 0: { inside: { query: { effects: ["lock"], params: { 1: { runs: "now", allow: [] } } } } } } } },
+    params: { 0: { runs: "now", params: { 0: { inside: { query: { effects: ["lock"], params: { 1: { runs: "now", effects: [] } } } } } } } },
   },
   watch: { effects: ["lock"], params: { 0: later }, returns: { inside: { stop: lock } } },
 };

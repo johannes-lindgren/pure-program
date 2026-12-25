@@ -30,6 +30,7 @@ import {
   laterValue,
   nameOf,
   givenToCallbacks,
+  evaluate,
   listChangedBy,
   mayBeFunction,
   passedBy,
@@ -52,7 +53,7 @@ import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js"
 import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
-import { cannotRun, isErrorCaught, isErrorOfCallbackCaught, isErrorOfCalleeCaught } from "./errors.js";
+import { cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
 import { ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
@@ -93,7 +94,7 @@ export interface ProgramAnalysis {
   explainTag(node: FunctionNode, required: Requirement): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
-  /** What a call passes that may only have some effects, because the settings have `allow` for it, and what else it does. */
+  /** What a call passes that may only have some effects, because the settings limit it, and what else it does. */
   restrictedIn(call: RestrictingCall): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Requirement[];
@@ -431,7 +432,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   const functions: Variant[] = [];
   const sites = new Map<number, Sites>();
 
-  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, mayChangeThis = false, isCreation = false, run, env } = {}) => {
+  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isThrowCaught = false, isPromiseCaught = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, mayChangeThis = false, isCreation = false, run, env } = {}) => {
     // These only matter to some functions. The others are analyzed once.
     const isFunction = ts.isFunctionLike(declaration) && hasBody(declaration);
     const isVariable = isFunction && callsInside(context.contextOf(declaration.getSourceFile()), declaration);
@@ -439,6 +440,8 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       declaration,
       isOnOwnObject: isOnOwnObject && !hasBody(declaration),
       cannotThrow: cannotThrow && !hasBody(declaration),
+      isThrowCaught: isThrowCaught && isFunction && !isPlainAsync(declaration),
+      isPromiseCaught: isPromiseCaught && isFunction,
       isExcepted: isExcepted && !hasBody(declaration),
       isCreated: isCreated && isVariable,
       isCalled: isCalled && isVariable,
@@ -450,7 +453,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       ...(env && isFunction && { env }),
     };
     const { isOnOwnObject: isOwn, isExcepted: d, isCreated: a, isCalled: b, mayChange: c } = variant;
-    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.mayChangeThis, variant.isCreation, variant.cannotThrow, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
+    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.mayChangeThis, variant.isCreation, variant.cannotThrow, variant.isThrowCaught, variant.isPromiseCaught, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
     const known = ids.get(declaration) ?? new Map<string, number>();
     ids.set(declaration, known);
     let id = known.get(key);
@@ -523,6 +526,10 @@ interface Circumstances {
   isOnOwnObject?: boolean;
   /** For functions without source: `JSON.parse` can throw, but not for every argument. */
   cannotThrow?: boolean;
+  /** For functions with source: whether errors that leave it are caught. Those of promises that nothing waits for are not. */
+  isThrowCaught?: boolean;
+  /** Whether it is handled if the promise that it returns is rejected. */
+  isPromiseCaught?: boolean;
   /** For functions without source: `new Date()` reads the clock, and `new Date(0)` does not. */
   isExcepted?: boolean;
   /** Whether the functions inside objects that were passed to the functions around it are reported by their callers. */
@@ -549,6 +556,8 @@ interface Variant extends Required<Omit<Circumstances, "run" | "env">> {
   run?: Run;
 }
 
+const isSameTarget = (a: Target, b: Target): boolean => a === b || (a.kind === "function" && b.kind === "function" && a.declaration === b.declaration);
+
 /** Whether a function, or one that it calls itself, does something that is unknown or a side effect. */
 type IsUnclear = (id: number) => boolean;
 
@@ -558,6 +567,8 @@ type IdOf = (declaration: Unit, circumstances?: Circumstances) => number;
 interface Use {
   call: Call;
   as: "callee" | "callback";
+  /** For a function that is kept by the one that is called, or passed: which functions those can be. */
+  holders?: readonly Target[];
 }
 
 /** Where in a function the facts about it were found, to explain them. */
@@ -599,7 +610,7 @@ const factsOf = (
   context: Context,
   idOf: IdOf,
   isUnclear: IsUnclear,
-  { declaration: unit, isOnOwnObject, cannotThrow, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, isCreation, run: outerRun, env }: Variant,
+  { declaration: unit, isOnOwnObject, cannotThrow, isThrowCaught, isPromiseCaught, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, isCreation, run: outerRun, env }: Variant,
   isHiddenApart: boolean,
 ): { facts: FunctionFacts } & Sites => {
   const { program, checker } = context;
@@ -622,6 +633,7 @@ const factsOf = (
     return { facts, calls: new Map(), effects: new Map() };
   }
 
+  let errorUnit: ErrorUnit = { node: unit, throws: isThrowCaught, rejects: isPromiseCaught };
   let calls = new Map<number, ts.Node>();
   /** The callees of which all errors are caught. */
   let caught = new Set<number>();
@@ -674,11 +686,17 @@ const factsOf = (
     if (!effects.has(effect)) effects.set(effect, site);
   };
 
-  /** Whether nothing notices when a function throws that is used in this way. */
-  const isCaught = (called: ts.SignatureDeclaration, site: ts.Node, use: Use | undefined): boolean => {
-    if (!use) return isErrorCaught(context, site, unit);
-    if (!ts.isTaggedTemplateExpression(use.call) && cannotRun(context, use.call)) return true;
-    return (use.as === "callee" ? isErrorOfCalleeCaught : isErrorOfCallbackCaught)(context, use.call, called, unit);
+  /** What happens to the errors of a function that is used in this way. */
+  const handledFor = (called: ts.SignatureDeclaration, site: ts.Node, use: Use | undefined): Pick<ErrorUnit, "throws" | "rejects"> => {
+    if (!use) {
+      // `await` calls `then` later, and rejects its promise with the error.
+      if (ts.isMethodDeclaration(called) && called.name.getText() === "then") return { throws: ts.isExpression(site) && isRejectionCaught(context, site, errorUnit), rejects: false };
+      return { throws: isErrorCaught(context, site, errorUnit), rejects: ts.isGetAccessor(called) && isPropertyOrElement(site) && isRejectionCaught(context, site, errorUnit) };
+    }
+    if (!ts.isTaggedTemplateExpression(use.call) && cannotRun(context, use.call)) return { throws: true, rejects: true };
+    const { call, as, holders } = use;
+    if (!holders) return as === "callee" ? handledForCallee(context, call, called, errorUnit) : handledForCallback(context, call, site, called, errorUnit);
+    return handledForKept(context, holders, as === "callee" ? handledForCallee(context, call, undefined, errorUnit) : handledForCallback(context, call, site, undefined, errorUnit));
   };
 
   /**
@@ -702,7 +720,8 @@ const factsOf = (
     const [target] = targets;
     if (captured.length === 0 || env || targets.length !== 1 || target?.kind !== "function" || !target.env || target.isBound || !bodyOf(target.declaration)) return false;
     const isPart = isWithin(target.declaration, run) && !isDeferred(target.declaration);
-    const id = idOf(target.declaration, { isCalled: true, env: target.env, ...(isPart && { run }) });
+    const handled = handledFor(target.declaration, call, { call, as: "callee" });
+    const id = idOf(target.declaration, { isCalled: true, env: target.env, isThrowCaught: handled.throws, isPromiseCaught: handled.rejects, ...(isPart && { run }) });
     if (isUnclear(id)) return false;
     calls.set(id, call);
     return true;
@@ -729,10 +748,11 @@ const factsOf = (
     // A function that is defined in this one gets what this one gets.
     const isShared = isCreated && isCalled;
     const isPart = isWithin(target.declaration, run) && !isDeferred(target.declaration);
-    const all: Circumstances = { ...circumstances, isCreated: target.isCreated || isShared, ...(given && { env: given }), ...(isPart && run !== target.declaration && { run }) };
+    const handled = handledFor(target.declaration, site, use);
+    const all: Circumstances = { ...circumstances, isThrowCaught: handled.throws, isPromiseCaught: handled.rejects, isCreated: target.isCreated || isShared, ...(given && { env: given }), ...(isPart && run !== target.declaration && { run }) };
     const id = specificId(target.declaration, all, use) ?? idOf(target.declaration, all);
     if (calls.has(id) && !caught.has(id)) return;
-    if (isCaught(target.declaration, site, use)) caught.add(id);
+    if (!bodyOf(target.declaration) && (use ? isHandledFor(context, use.call, target.declaration, handled) : handled.throws)) caught.add(id);
     else if (caught.delete(id)) calls.set(id, site);
     if (!calls.has(id)) calls.set(id, site);
   };
@@ -828,7 +848,7 @@ const factsOf = (
       calls.set(idOf(constructor, { mayChange }), site);
       return;
     }
-    for (const member of created.members) if (isInitializedField(member)) visitOnce(member.initializer);
+    for (const member of created.members) if (isInitializedField(member)) visitField(member, false);
     const base = extendedBy(created);
     if (!base) return;
     const found = classOf(checker, base);
@@ -850,10 +870,14 @@ const factsOf = (
     run = current;
   };
 
-  const visitOnce = (node: ts.Node): void => {
-    if (visited.has(node)) return;
-    visited.add(node);
-    visit(node);
+  /** For a class without a constructor. An object can be created in more than one place, and errors may only be caught in some. */
+  const visitField = (field: ts.PropertyDeclaration & { initializer: ts.Expression }, isCaught: boolean): void => {
+    if (visited.has(field) || (isCaught && visited.has(field.initializer))) return;
+    visited.add(isCaught ? field.initializer : field);
+    const outer = errorUnit;
+    errorUnit = { node: field, throws: isCaught, rejects: false };
+    visit(field.initializer);
+    errorUnit = outer;
   };
 
   const visit = (node: ts.Node): void => {
@@ -885,7 +909,7 @@ const factsOf = (
       const created = ts.isNewExpression(node) ? node.expression : node.kind === ts.SyntaxKind.CallExpression && callee.kind === ts.SyntaxKind.SuperKeyword ? extendedBy(ts.findAncestor(node, ts.isClassLike)) : undefined;
       const fields = created && fieldsWithoutConstructor(checker, created);
       if (isFunctionLiteral(literal)) visitFunction(literal);
-      else if (fields) for (const { initializer } of fields) visitOnce(initializer);
+      else if (fields) for (const field of fields) visitField(field, isErrorCaught(context, node, errorUnit));
       else {
         for (const target of value.targets) {
           const mayChange =
@@ -902,7 +926,7 @@ const factsOf = (
         }
         // What it keeps was looked at together with it, if that was possible.
         const isSeen = isKnownWithKept(value, node) ? isOnlyCalledBy(context, value.targets[0]!) : () => false;
-        addCallees(value.captured.filter((target) => !isSeen(target)), callee, {}, { call: node, as: "callee" });
+        addCallees(value.captured.filter((target) => !isSeen(target)), callee, {}, { call: node, as: "callee", holders: value.targets });
       }
 
       const { react, reactive } = context.settings;
@@ -920,16 +944,20 @@ const factsOf = (
           if (target.kind === "function" && usesWhatItGets(context.contextOf(target.declaration.getSourceFile()), target.declaration)) addTarget(target, argument, {}, asCallback);
           else addTarget(target, argument, { isCalled: true, isOnOwnObject: mayChange, mayChange }, asCallback);
         }
+        const { targets: holders } = evaluate(context, argument);
+        /** `run(arrayOf(isText))` also runs `isText`, but not by itself. */
+        const useOf = (target: Target): Use => (holders.length === 0 || holders.some((holder) => isSameTarget(holder, target)) ? asCallback : { ...asCallback, holders });
         for (const target of insideRun(context, node, value, passed, given)) addTarget(target, argument, {}, asCallback);
         if (!isCalled) continue;
         const literal = unwrap(argument);
         const functions = functionsRun(context, node, value, passed, given);
         if (isFunctionLiteral(literal)) visitFunction(literal);
-        addCallees(functions.filter((target) => target.kind !== "function" || target.declaration !== literal), argument, {}, asCallback);
+        for (const target of functions) if (target.kind !== "function" || target.declaration !== literal) addCallees([target], argument, {}, useOf(target));
       }
     }
-    if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node.expression);
-    if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, unit)) addEffect("throws", node);
+    if (ts.isThrowStatement(node) && !cannotRun(context, node) && !isErrorCaught(context, node, errorUnit)) addEffect("throws", node.expression);
+    if (ts.isBinaryExpression(node) && canDivisionThrow(checker, node) && !isErrorCaught(context, node, errorUnit)) addEffect("throws", node);
+    if (ts.isNewExpression(node) && !isRejectionCaught(context, node, errorUnit) && mayReject(context, node)) addEffect("throws", node);
     // Every name in it can be a property of the object, with a getter.
     if (ts.isWithStatement(node)) addEffect("unknown", node.expression);
     addImplicitCalls(node);

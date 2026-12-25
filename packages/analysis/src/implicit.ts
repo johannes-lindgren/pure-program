@@ -4,7 +4,7 @@ import { builtinIn, objectsAt } from "./builtins.js";
 import { accessorsInside, calleeOf, classGivenBy, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
-import { argumentsOf, assignmentTargets, bodyOf, constantName, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
+import { argumentsOf, assignmentTargets, bodyOf, constantName, isAsync, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
 
 export interface ImplicitCall {
   /** Undefined if it is not known which function runs. */
@@ -14,6 +14,19 @@ export interface ImplicitCall {
 }
 
 export const implicitCallsIn = (context: Context, node: ts.Node): ImplicitCall[] => {
+  const result = resultIn(node);
+  return result ? [...conversionsIn(context, node), ...conversionsOf(context, result, ["then"])] : conversionsIn(context, node);
+};
+
+/** What an `async` function returns here. It waits for that. */
+const resultIn = (node: ts.Node): ts.Expression | undefined => {
+  if (ts.isArrowFunction(node.parent) && node.parent.body === node) return ts.isBlock(node) || !isAsync(node.parent) ? undefined : (node as ts.Expression);
+  if (!ts.isReturnStatement(node) || !node.expression) return undefined;
+  const around = ts.findAncestor(node, ts.isFunctionLike);
+  return around && isAsync(around) ? node.expression : undefined;
+};
+
+const conversionsIn = (context: Context, node: ts.Node): ImplicitCall[] => {
   if (isPropertyOrElement(node)) return accessorsOf(context, node);
   if (ts.isBindingElement(node)) return gettersIn(context, node);
   if (ts.isShorthandPropertyAssignment(node) || ts.isPropertyAssignment(node)) return [];

@@ -97,7 +97,7 @@ Instead of a tag, you can write the same after the parameters of a function, in 
 ```
 export function load(id: string) ⊨ { effects: ["network", "throws"] }: Promise<User> { ... }
 
-export const computed = <T>(getter: () ⊨ { allow: [] } => T) => { ... };
+export const computed = <T>(getter: () ⊨ { effects: [] } => T) => { ... };
 ```
 
 `pure-program strip src` writes ordinary TypeScript next to each of these files. `load.pts` becomes `load.ts`, with tags in place of the facts:
@@ -114,7 +114,7 @@ TypeScript, ESLint and your bundler only see that file, so nothing else has to k
 | --- | --- |
 | `⊨ { effects: [] }`, for a function | `@pure` |
 | `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
-| `⊨ { allow: [] }`, for the type of a parameter that takes a function | `@pure` in front of the parameter |
+| The same, for the type of a parameter that takes a function | The same tag in front of the parameter |
 
 As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. The notation is the same as in [`.d.pts` files](#dpts-files), which are about the code of others. Editors do not know these files, and there is no `.pts` file with JSX.
 
@@ -126,7 +126,7 @@ A function of a library cannot get a tag, so the config says what it does with t
 effects: {
   react: {
     functions: {
-      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", allow: [], returns: { runs: "later" } } } },
+      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", effects: [], returns: { runs: "later" } } } },
       useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
     },
   },
@@ -139,7 +139,7 @@ effects: {
 | --- | --- |
 | `runs: "now"` | The function can run during the call, so the call does what it does. This is also so for a callback that is not described |
 | `runs: "later"` | It can only run after the call, if at all. So `useEffect(() => { document.title = "a"; })` has no side effect by itself |
-| `allow` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything |
+| `effects` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything, and what it does counts for whoever makes the call |
 | `params` | What the function gets from the library, by position |
 | `returns` | What the library does with a function that it returns. With `{ runs: "later" }`, it is only kept |
 | `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
@@ -154,7 +154,7 @@ withLock: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: ["l
 transaction: {
   effects: ["database"],
   params: {
-    0: { runs: "now", params: { 0: { inside: { query: { effects: ["database"], params: { 1: { runs: "now", allow: [] } } } } } } },
+    0: { runs: "now", params: { 0: { inside: { query: { effects: ["database"], params: { 1: { runs: "now", effects: [] } } } } } } },
   },
 },
 
@@ -170,7 +170,7 @@ insert: { effects: ["database", "throws", { mutates: "this" }, { escapes: 0 }] }
 
 If your code creates an object and passes it to a function that keeps it outside, the object is not only yours any more. Changing it after that is a side effect.
 
-So there are two sides. What the library gives has `effects`, which say what it does. What you give has `runs` and `allow`, which say what happens to it and what it may do. A value that a library gives is one of these:
+So there are two sides, as with types: a return type says what you get, and the type of a parameter says what you have to pass. For what the library gives, `effects` say what it does. For what you give, they say what it may do at most, and `runs` says when it runs. A value that a library gives is one of these:
 
 | Value | Meaning |
 | --- | --- |
@@ -186,9 +186,9 @@ If that does not tell either, it is unknown, and an unknown function could do an
 
 **It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
 
-The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`.
+The rule `allowed-effects` reports what goes beyond the `effects` of a parameter. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`.
 
-A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only `allow` counts: what the function does stays unknown, because any function could be given that type.
+A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only the `effects` of its parameters count: what the function does stays unknown, because any function could be given that type.
 
 ### Allowing some effects
 
@@ -310,7 +310,7 @@ For what is rendered, the list is in the settings:
 
 ```js
 effects: {
-  "react/jsx-runtime": { functions: { jsx: { params: { 0: { allow: ["react:hook", "readsReactive", "log"] } } } } },
+  "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } },
 },
 ```
 
@@ -346,8 +346,8 @@ effects: {
         params: {
           0: {
             runs: "later",
-            allow: ["react:hook", "readsReactive"],
-            returns: { runs: "later", inside: { render: { runs: "later", allow: ["react:hook", "readsReactive"] } } },
+            effects: ["react:hook", "readsReactive"],
+            returns: { runs: "later", inside: { render: { runs: "later", effects: ["react:hook", "readsReactive"] } } },
           },
           "*": { runs: "later" },
         },
@@ -361,11 +361,11 @@ So the rule `allowed-effects` reports `<Profile />` if `Profile` has other effec
 
 - **Tags of HTML**, such as `<div>`, and variables that hold a text are ignored.
 - **`memo`, `forwardRef` and context** are followed, because the settings say what they return.
-- **`lazy`** has the same `allow` for what its `import()` gives. So that component is checked where `lazy` is called.
-- **Classes** are called with `new`. `allow` is then about creating the object, and `inside` of `returns` is about its methods. This works for every function with `allow`. A class in `memo` cannot be followed.
+- **`lazy`** has the same `effects` for what its `import()` gives. So that component is checked where `lazy` is called.
+- **Classes** are called with `new`. `effects` are then about creating the object, and `inside` of `returns` is about its methods. This works for every parameter with `effects`. A class in `memo` cannot be followed.
 - **A component that is a parameter** is an error, unless the parameter has [a tag](#tags): `const withBorder = (/** @effects react:hook */ Inner: ComponentType) => ...`. The rule `require-pure` then checks what is passed for it. There is no tag for a component inside of props.
 - **A component of a package** is an error until `effects` says what it does. To accept all of them: `"my-ui-library": { functions: { "*": { effects: [] } } }`.
-- In JSX, `allow` only works for what is rendered, and not for props.
+- In JSX, `effects` of a parameter only work for what is rendered, and not for props.
 
 ### Pure modules
 
@@ -467,7 +467,9 @@ const parse = (text: string) => { // Pure: the return type has all results
 };
 ```
 
-An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`.
+An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`. That also goes for promises that a called function starts: if `save` starts one and drops it, `try { save(); } catch {}` does not make up for that.
+
+A function that you pass is followed too. If `attempt` only calls it inside `try`, `attempt(parse)` cannot throw. If it also calls it elsewhere, or keeps it for later, it can.
 
 Throwing is allowed where TypeScript has proven that the code never runs, because a value there has the type `never`:
 
@@ -524,6 +526,7 @@ The checker is made to fail safely: code that it cannot follow is an error, not 
 - **Proxies** that come from elsewhere, for the same reason, and getters in packages, because type declarations do not show them. For a proxy that your code creates, the functions in its handler count there.
 - **Wrong types**: a cast such as `item as unknown as Other`, or a package with wrong declarations.
 - **Changes to JavaScript itself**, such as another `Array.prototype.map`, made by code that is not checked.
+- **Errors that no type tells of**: reading a property of `undefined` under a wrong type, changing a frozen object, or a function that calls itself forever.
 - **What you take on trust** in `effects`.
 - **Data of the type `any` or `unknown`** that has functions in it, if a list of it is given to a function that calls them.
 
@@ -864,7 +867,7 @@ The rules have options of their own, in the config of ESLint:
 | Rule | Option | Default | What it does |
 | --- | --- | --- | --- |
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
-| `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `allow`](#functions-of-others), also [with JSX](#jsx) |
+| `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `effects` on a parameter](#functions-of-others), also [with JSX](#jsx) |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.

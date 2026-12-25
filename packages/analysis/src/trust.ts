@@ -5,7 +5,7 @@ import ts from "typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { changesOf, readConfigFile, rootOf } from "./config.js";
 import { readDpts } from "./dpts.js";
-import { hasAllowIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
+import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
@@ -106,7 +106,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
-  for (const effect of parametersIn(settings).flatMap(({ allow = [] }) => allow)) {
+  for (const effect of parametersIn(settings).flatMap(({ effects = [] }) => effects)) {
     if (!isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
   }
   known.set(all, { cwd, file, changed, settings });
@@ -127,12 +127,15 @@ const merge = (first: unknown, second: unknown): unknown => {
   return Object.fromEntries([...keys].map((key) => [key, merge(first[key], second[key])]));
 };
 
-/** All names that effects have: those of the built-ins, and those in the settings. */
-export const namesIn = ({ effects = [], globals = {} }: ParsedSettings): ReadonlySet<string> => {
+/** All names that effects have: those of the built-ins, and those in the settings. What a callback may do does not add a name. */
+export const namesIn = (settings: ParsedSettings): ReadonlySet<string> => {
+  const { effects = [], globals = {} } = settings;
+  const limits = new Set<unknown>(parametersIn(settings));
   const names = new Set<string>(Object.values(DEFAULT_NAMES));
   const visit = (value: unknown): void => {
     if (!isRecord(value)) return;
     for (const [key, item] of Object.entries(value)) {
+      if (key === "effects" && limits.has(value)) continue;
       if (key === "effects" && Array.isArray(item)) for (const effect of (item as DeclaredEffect[]).filter((effect): effect is Effect => typeof effect === "string" && isNamed(effect))) names.add(effect);
       else visit(item);
     }
@@ -172,14 +175,14 @@ const withInner = (parameter: ParameterEffects): readonly ParameterEffects[] => 
 ];
 
 /** Whether some callback may only have some effects. */
-export const hasAllow = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ allow }) => allow !== undefined);
+export const hasLimit = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ effects }) => effects !== undefined);
 
 /** Whether that goes for functions that are inside of something that is passed. */
-export const hasAllowInside = (settings: ParsedSettings): boolean => {
+export const hasLimitInside = (settings: ParsedSettings): boolean => {
   const all = parametersIn(settings);
   // What a function returns is not something that a call passes.
   const returned = new Set(all.flatMap(({ returns }) => (returns ? withInner(returns) : [])));
-  return all.some((parameter) => !returned.has(parameter) && Object.values(parameter.inside ?? {}).some(hasAllowIn));
+  return all.some((parameter) => !returned.has(parameter) && Object.values(parameter.inside ?? {}).some(hasLimitIn));
 };
 
 const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);
