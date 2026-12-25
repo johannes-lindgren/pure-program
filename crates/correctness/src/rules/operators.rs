@@ -5,7 +5,7 @@ use pure_typescript::{Node, SyntaxKind as K, Type, object_flags, symbol_flags, t
 use crate::check::Check;
 use crate::syntax::{inside, is_access, is_function_value, is_pattern, shown};
 use crate::types::{
-    ANYTHING, HasText, any_has, constrained, is_text, itself_or_base, some_part,
+    ANYTHING, HasText, MOST_INSIDE, any_has, constrained, is_text, itself_or_base, some_part,
     well_known_property,
 };
 
@@ -60,7 +60,10 @@ fn has_text_of_its_own(r#type: Type<'_>) -> bool {
 
 /// `seen` are the lists around it, which can contain themselves.
 fn text_of<'a>(r#type: Type<'a>, seen: &[Type<'a>]) -> HasText {
-    if seen.contains(&r#type) || r#type.has_flags(type_flags::PRIMITIVE | ANYTHING) {
+    if seen.len() > MOST_INSIDE
+        || seen.contains(&r#type)
+        || r#type.has_flags(type_flags::PRIMITIVE | ANYTHING)
+    {
         return HasText::Always;
     }
     if r#type.is_type_parameter() {

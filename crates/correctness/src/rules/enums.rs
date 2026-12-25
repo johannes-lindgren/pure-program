@@ -12,7 +12,9 @@ use crate::syntax::{
     binary_operator, declared_name, function_around, heritage, inside, is_ambient, is_async,
     is_bitwise_assignment, is_comparison, is_pattern, is_plain_assignment, logical_operator,
 };
-use crate::types::{ANYTHING, Parameters, Types, constrained, is_number_like, is_string_like};
+use crate::types::{
+    ANYTHING, MOST_INSIDE, Parameters, Types, constrained, is_number_like, is_string_like,
+};
 
 const ASSIGNED: &str = "no-unsafe-enum-assignment";
 
@@ -231,10 +233,14 @@ impl<'a> Check<'_, 'a> {
 
     // What follows is about values that get a type with an enum.
 
-    fn is_generic(&self, r#type: Type<'a>) -> bool {
+    /// Also `true` for a type that never ends.
+    fn is_generic(&self, r#type: Type<'a>, depth: usize) -> bool {
         let known = &self.enums.are_generic;
         if let Some(found) = known.known(&r#type) {
             return found;
+        }
+        if depth > MOST_INSIDE {
+            return true;
         }
         known.know(r#type, false);
         let found = r#type.has_flags(type_flags::INSTANTIABLE)
@@ -243,7 +249,7 @@ impl<'a> Check<'_, 'a> {
                 .iter()
                 .chain(r#type.alias_arguments())
                 .chain(arguments_of(r#type))
-                .any(|&part| self.is_generic(part));
+                .any(|&part| self.is_generic(part, depth + 1));
         known.know(r#type, found);
         found
     }
@@ -308,7 +314,7 @@ impl<'a> Check<'_, 'a> {
         {
             return true;
         }
-        let is_generic = self.is_generic(from) || self.is_generic(to);
+        let is_generic = self.is_generic(from, 0) || self.is_generic(to, 0);
         if is_generic && is_in_generic {
             return false;
         }
