@@ -1,1 +1,0 @@
-const state = { n: 0 }; state.n = 1; export const next = () => ++state.n;

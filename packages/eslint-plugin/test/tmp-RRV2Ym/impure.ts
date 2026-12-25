@@ -1,1 +1,0 @@
-export const started = Date.now(); export interface Options { n: number }

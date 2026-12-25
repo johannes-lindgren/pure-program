@@ -1,1 +1,0 @@
-declare module "*.css" { const names: Record<string, string>; export default names; } declare module "*.svg" { const url: string; export default url; } declare module "node:fs" { export function readFileSync(path: string): string; }

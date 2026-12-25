@@ -1,1 +1,0 @@
-export const memo = <T extends object, R>(f: (x: T) => R) => { const known = new WeakMap<T, R>(); return (x: T): R => { known.set(x, f(x)); return known.get(x)!; }; }; export const other = () => console.log(1); export const nested = () => { const memo = () => console.log(2); memo(); };
