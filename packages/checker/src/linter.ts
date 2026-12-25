@@ -43,17 +43,26 @@ interface Project {
   lastUse: number;
 }
 
+/** What is checked, and whether TypeScript may start the content mappers that it names. */
+interface Place {
+  tsconfig: string;
+  runsExternalCode: boolean;
+}
+
 /** Milliseconds. A linter that runs once asks all the time. After a break, files can have changed. */
 const BREAK = 10_000;
 
 const RULES = { "allowed-effects": false, "pure-modules": false, "require-pure": false };
 
-const run = (tsconfig: string, file?: { name: string; text: string }): Result => {
+/** What TypeScript says is about its own command. */
+const NO_EXTERNAL_CODE = "The `tsconfig.json` names content mappers, which are packages with code that TypeScript has to run. Allow that with `runExternalCode: true` in `settings[\"pure-program\"]` of the config of ESLint";
+
+const run = ({ tsconfig, runsExternalCode }: Place, file?: { name: string; text: string }): Result => {
   const folder = dirname(tsconfig);
   const only = file && { texts: { [file.name]: file.text }, files: [file.name] };
   const config = { settings: { root: folder }, check: [{ rules: RULES }], folder };
-  const { code, output } = runChecker([tsconfig], { folder, config, isForLinter: true, ...only }, "pipe");
-  if (code === 2) throw new Error(output.trim());
+  const { code, output } = runChecker([tsconfig], { folder, config, isForLinter: true, runsExternalCode, ...only }, "pipe");
+  if (code === 2) throw new Error(!runsExternalCode && output.includes("--runExternalCode") ? NO_EXTERNAL_CODE : output.trim());
   return JSON.parse(output) as Result;
 };
 
@@ -84,16 +93,16 @@ const isFirst = (folder: string): boolean => {
  * With `--concurrency`, ESLint runs in threads that know nothing of each other.
  * One of them checks the project, and leaves the result for the others in a file.
  */
-const shared = (tsconfig: string): Result => {
+const shared = (place: Place): Result => {
   const start = Math.floor(Date.now() - process.uptime() * 1000);
   const user = process.getuid?.() ?? 0;
   const folder = join(tmpdir(), `pure-program-${user}-${process.pid}`);
   isFirst(folder);
   // Another user must not be able to say that all is well.
   const { uid, mtimeMs } = statSync(folder);
-  if (process.getuid !== undefined && uid !== user) return run(tsconfig);
+  if (process.getuid !== undefined && uid !== user) return run(place);
   // An earlier process with this number may have been stopped before it could clean up.
-  const key = createHash("sha256").update(tsconfig).digest("hex").slice(0, 16);
+  const key = createHash("sha256").update(JSON.stringify(place)).digest("hex").slice(0, 16);
   if (mtimeMs < start - 1000) {
     rmSync(folder, { recursive: true, force: true });
     isFirst(folder);
@@ -116,7 +125,7 @@ const shared = (tsconfig: string): Result => {
       try {
         // It may have come just before.
         if (exists(result)) break;
-        const found = run(tsconfig);
+        const found = run(place);
         writeFileSync(`${result}.new`, JSON.stringify(found), { mode: 0o600 });
         renameSync(`${result}.new`, result);
         return found;
@@ -139,7 +148,7 @@ const isSaved = (fileName: string, text: string): boolean => {
   }
 };
 
-const fromWhole = (project: Project, tsconfig: string, name: string): LinterProblem[] | undefined => {
+const fromWhole = (project: Project, place: Place, name: string): LinterProblem[] | undefined => {
   if (project.whole?.given.has(name) || (project.whole === undefined && project.first === name)) {
     project.isRepeated = true;
     project.whole = undefined;
@@ -151,24 +160,25 @@ const fromWhole = (project: Project, tsconfig: string, name: string): LinterProb
       project.first = name;
       return undefined;
     }
-    project.whole = { byFile: sorted(isMainThread ? run(tsconfig) : shared(tsconfig)), given: new Set(project.first === undefined ? [] : [project.first]) };
+    project.whole = { byFile: sorted(isMainThread ? run(place) : shared(place)), given: new Set(project.first === undefined ? [] : [project.first]) };
   }
   project.whole.given.add(name);
   return project.whole.byFile.get(name);
 };
 
 /** Without an answer, the file is in no project. */
-export const correctnessOf = (fileName: string, text: string, tsconfigFile: string): readonly LinterProblem[] | undefined => {
+export const correctnessOf = (fileName: string, text: string, tsconfigFile: string, runsExternalCode = false): readonly LinterProblem[] | undefined => {
   const name = slashed(fileName);
-  const tsconfig = slashed(tsconfigFile);
-  let project = projects.get(tsconfig);
+  const place = { tsconfig: slashed(tsconfigFile), runsExternalCode };
+  const key = JSON.stringify(place);
+  let project = projects.get(key);
   if (project === undefined || (!project.isRepeated && Date.now() - project.lastUse > BREAK)) {
     project = { isRepeated: false, lastUse: 0 };
-    projects.set(tsconfig, project);
+    projects.set(key, project);
   }
   // While someone types, or ESLint fixes a file, the rest is as it was.
-  if (!isSaved(fileName, text)) return sorted(run(tsconfig, { name, text })).get(name);
-  const found = fromWhole(project, tsconfig, name) ?? sorted(run(tsconfig, { name, text })).get(name);
+  if (!isSaved(fileName, text)) return sorted(run(place, { name, text })).get(name);
+  const found = fromWhole(project, place, name) ?? sorted(run(place, { name, text })).get(name);
   project.lastUse = Date.now();
   return found;
 };

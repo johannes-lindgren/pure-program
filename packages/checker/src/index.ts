@@ -4,6 +4,7 @@ import { findConfig, readCheckConfig, readSettings } from "@pure-program/analysi
 import { slashed, type Config } from "./run.js";
 
 export { CORRECTNESS_ERRORS, type CorrectnessError } from "./correctness.js";
+export { mayRunExternalCode } from "@pure-program/analysis";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { runChecker, type Config, type Input } from "./run.js";
 export type { Allowed, CheckEntry, Rules } from "./rules.js";

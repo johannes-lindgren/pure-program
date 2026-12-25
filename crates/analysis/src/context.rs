@@ -22,6 +22,7 @@ use crate::errors::ErrorMemory;
 use crate::escapes::EscapeMemory;
 use crate::implicit::ImplicitMemory;
 use crate::library_source::{LibraryMemory, Reference};
+use crate::mapped::MappedMemory;
 use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
 use crate::reads::{OtherFiles, ReadMemory};
@@ -32,7 +33,6 @@ use crate::tags::{ProgramTags, TagMemory};
 use crate::time_limit::TimeLimit;
 use crate::together::Worker;
 use crate::trust::{FunctionList, PackageNames, Settings};
-use crate::vue::{VueMemory, VueScripts, is_vue_file};
 
 /// What is needed to find out which function is called. It is cheap to copy.
 #[derive(Clone, Copy)]
@@ -111,7 +111,7 @@ pub struct Shared<'a> {
     pub scopes: ScopeMemory<'a>,
     pub syntax: SyntaxMemory<'a>,
     pub tags: TagMemory<'a>,
-    pub vue: VueMemory<'a>,
+    pub mapped: MappedMemory,
 }
 
 /// Keeps what an analysis needs. It has to live longer than the contexts.
@@ -126,7 +126,6 @@ impl<'a> Room<'a> {
         session: &Session,
         program: &'a Program<'a>,
         settings: Settings,
-        scripts: VueScripts,
         worker: Worker,
     ) -> Result<Context<'a>, String> {
         let target = Target {
@@ -163,7 +162,7 @@ impl<'a> Room<'a> {
             scopes: ScopeMemory::default(),
             syntax: SyntaxMemory::default(),
             tags: TagMemory::default(),
-            vue: VueMemory::with(scripts),
+            mapped: MappedMemory::default(),
         });
         let shared: &'a Shared<'a> = shared;
         Ok(*shared
@@ -294,12 +293,8 @@ impl<'a> Context<'a> {
         if self.is_library {
             return self.program.file(&self.script_of(text, from_file)?);
         }
-        if is_vue_file(text) {
-            let file_name = self.resolve_vue_file(text, from_file)?;
-            let script = ["ts", "tsx"]
-                .iter()
-                .find_map(|extension| self.program.file(&format!("{file_name}.{extension}")));
-            return Some(script.unwrap_or_else(|| self.read_vue_file(&file_name)));
+        if let Some(file) = self.find_mapped(specifier) {
+            return Some(file);
         }
         let file = self
             .resolve_import(text, from_file)

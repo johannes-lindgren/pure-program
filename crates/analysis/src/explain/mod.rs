@@ -58,7 +58,7 @@ pub struct Location {
 
 impl Location {
     fn of(node: Node) -> Self {
-        let (line, column) = node.file.line_and_column(node.start());
+        let (line, column) = node.file.written_line_and_column(node);
         Self {
             file_name: node.file.file_name.clone(),
             line,

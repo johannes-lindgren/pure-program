@@ -24,6 +24,8 @@ export interface Input {
   files?: readonly string[];
   /** Gives no type errors, but also which files were checked. */
   isForLinter?: boolean;
+  /** Whether TypeScript may start the content mappers that a `tsconfig.json` names, which runs code of packages. */
+  runsExternalCode?: boolean;
 }
 
 export const slashed = (path: string): string => path.replaceAll("\\", "/");

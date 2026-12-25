@@ -1,7 +1,7 @@
 /** Code that TypeScript accepts, but that is probably a mistake. The checker of `pure-program check` finds it, with a TypeScript of its own. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CORRECTNESS_ERRORS, correctnessOf, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
+import { CORRECTNESS_ERRORS, correctnessOf, mayRunExternalCode, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
 import type { TSESLint } from "@typescript-eslint/utils";
 
 type RuleName = CorrectnessError | typeof TYPESCRIPT_OPTIONS;
@@ -39,11 +39,11 @@ const known = new WeakMap<object, Found>();
 
 const find = (context: Context): Found => {
   const { physicalFilename, sourceCode } = context;
-  // A file with only types has no code, and the command leaves it out too.
-  if (!/\.(?:[cm]?ts|tsx|vue)$/.test(physicalFilename) || /\.d\.(?:[^.]+\.)?[cm]?ts$/.test(physicalFilename)) return { problems: [] };
+  // Without types, everything would be `any`. A file with only types has no code, and the command leaves it out too.
+  if (/\.[cm]?jsx?$/.test(physicalFilename) || /\.d\.(?:[^.]+\.)?[cm]?ts$/.test(physicalFilename)) return { problems: [] };
   try {
     const project = projectOf(context);
-    const problems = project === undefined ? undefined : correctnessOf(physicalFilename, sourceCode.text, project);
+    const problems = project === undefined ? undefined : correctnessOf(physicalFilename, sourceCode.text, project, mayRunExternalCode(context.settings));
     return problems === undefined ? { problems: [], failure: NO_PROJECT } : { problems };
   } catch (error) {
     return { problems: [], failure: `The correctness of this file could not be checked. ${(error as Error).message}` };

@@ -29,7 +29,8 @@ impl Text {
         &self.text
     }
 
-    pub(crate) fn byte(&self, position: u32) -> usize {
+    /// The byte at which a position is.
+    pub fn byte(&self, position: u32) -> usize {
         match &self.offsets {
             None => (position as usize).min(self.text.len()),
             Some(offsets) => offsets

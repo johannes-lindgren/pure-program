@@ -36,10 +36,11 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    /// Starts TypeScript. Relative paths are from `folder`.
+    /// Starts TypeScript. Relative paths are from `folder`. It only starts content mappers, which are packages, if it `runs_external_code`.
     pub fn start(
         executable: &Path,
         folder: &str,
+        runs_external_code: bool,
         files: Option<Box<dyn Files>>,
     ) -> Result<Self, String> {
         let mut command = Command::new(executable);
@@ -54,6 +55,9 @@ impl Channel {
         if std::env::var_os("GOGC").is_none() {
             // TypeScript runs on Go, which spends a sixth of the time on taking memory back otherwise.
             command.env("GOGC", "300");
+        }
+        if runs_external_code {
+            command.arg("--runExternalCode");
         }
         if files.is_some() {
             command.arg("--callbacks=writeFile:noop,removeFile:noop,readFile,fileExists");

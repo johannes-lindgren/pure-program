@@ -17,7 +17,10 @@ export default [
       },
     },
     plugins: { example: rules, "pure-program": purity },
-    ...purity.configs.vue,
+    settings: {
+      // `@vue/content-mapper` makes TypeScript from .vue files, for the rules about correctness.
+      "pure-program": { ...purity.configs.vue.settings["pure-program"], runExternalCode: true },
+    },
     rules: {
       ...purity.configs.vue.rules,
       "example/pure-computed": "error",

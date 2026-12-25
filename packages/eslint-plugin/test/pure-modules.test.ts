@@ -128,7 +128,8 @@ test("accepts listed imports, also in other files", async () => {
   expect(await lint(code, { effects: { "*.css": { import: { effects: [] } }, closed: { import: { effects: [] } } } })).toHaveLength(1);
 });
 
-test("reads the scripts of Vue files", async () => {
+// `pure-program check` leaves these to content mappers.
+test.runIf(process.env["CHECKER"] === undefined)("reads the scripts of Vue files", async () => {
   const code = ["Setup", "Options", "Impure", "Styled", "Missing"].map((name) => `import ${name} from "./${name}.vue";`).join("\n");
   const names = "\nexport const components = { Setup, Options, Impure, Styled, Missing };";
   expect(await lint(code + names)).toEqual([

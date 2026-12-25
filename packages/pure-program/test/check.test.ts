@@ -98,59 +98,6 @@ test("ESLint takes a config with `check` too", async () => {
   expect(await repo.lint("src/a.ts")).toEqual([]);
 }, 60_000);
 
-const vue = library("vue", "3.5.0", {
-  "index.js": `export const ref = (value) => ({ value });`,
-  "index.d.ts": `export interface DefineComponent<A = {}, B = {}, C = any> { new (): { $props: A; $data: B; other: C } }\nexport declare const ref: <T>(value: T) => { value: T };\ndeclare global { const defineProps: <T>() => T }`,
-});
-
-test.runIf(isChecker)("reads the scripts of .vue files", async () => {
-  const files: Files = {
-    ...vue,
-    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] }, include: ["src"] },
-    ...library("buttons", "1.0.0", { "Button.vue": `<script setup>\nconsole.log(1);\n</script>\n` }),
-    "package.json": { name: "app", dependencies: { vue: "3.5.0", buttons: "1.0.0" } },
-    "pure-program.config.ts": `export default { effects: { vue: { import: { effects: [] } } }, check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
-    "src/main.ts": `import App from "./App.vue";\nimport { limit } from "./Both.vue";\nimport Button from "buttons/Button.vue";\nexport const all = [App, Button];\nexport const text: string = limit;\n`,
-    // The setup runs for each component, and its types depend on the template.
-    "src/App.vue": `<template>\n  <p>{{ name }} as string</p>\n</template>\n\n<script setup lang="ts">\nimport Both from "./Both.vue";\nconst props = defineProps<{ name?: string }>();\nconsole.log(props.name!);\nconst wrong: number = "";\n/** @pure */\nconst now = () => Date.now();\n// pure-program-ignore no-any: a reason\nlet other: any;\n</script>\n`,
-    "src/Both.vue": `<script lang="ts">\nexport const limit = 1;\nconsole.log(limit);\nexport default { name: "Both" };\n</script>\n<script setup lang="ts">\nconsole.log(2);\n</script>\n`,
-    "src/Loose.vue": `<script setup lang="ts">\nlet other: any;\n</script>\n`,
-    "src/Script.vue": `<script>\nimport "./main";\nconst data = JSON.parse("");\nconsole.log(data.name);\nexport default {};\n</script>\n`,
-    "src/View.vue": `<script setup lang="tsx">\nconst size = [1][0]!;\n</script>\n`,
-    "src/Empty.vue": `<template><p /></template>\n`,
-  };
-  const expected = [
-    "src/App.vue:6:1 Importing this module must not have side effects, but this imports `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/App.vue:8:13 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`. [no-non-null]",
-    "src/App.vue:11:13 This function must be `@pure`, but it calls `Date.now` (src/App.vue:11). [require-pure]",
-    "src/Both.vue:3:1 Importing this module must not have side effects, but this calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/Script.vue:2:1 Importing this module must not have side effects, but this imports `./main` → `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/Script.vue:4:1 Importing this module must not have side effects, but this calls `console.log` (src/Script.vue:4). [pure-modules]",
-    "src/View.vue:2:14 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`. [no-non-null]",
-    "src/main.ts:1:1 Importing this module must not have side effects, but this imports `./App.vue` → `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/main.ts:2:1 Importing this module must not have side effects, but this imports `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/main.ts:5:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
-    "",
-    "10 problems in 7 files",
-  ];
-  expect((await run(files, "--workers", "0")).lines).toEqual(expected);
-  expect((await run(files, "--workers", "2")).lines).toEqual(expected);
-}, 60_000);
-
-test.runIf(isChecker)("finds .vue files next to the project, and leaves out those that nobody wrote", async () => {
-  const { lines } = await run(
-    {
-      ...vue,
-      ".git/HEAD": "",
-      "app/tsconfig.json": { compilerOptions: { strict: true, ...OPTIONS, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] } },
-      "app/a.ts": `import { size } from "../shared/Box.vue";\nexport const a: string = size;\n`,
-      "shared/Box.vue": `<script lang="ts">\nexport const size = 1;\n</script>\n`,
-    },
-    "app",
-  );
-  expect(lines).toEqual(["app/a.ts:2:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]", "", "1 problem in 1 file"]);
-}, 60_000);
-
 // TypeScript 7.1.2 itself crashes on such a file.
 test.runIf(isChecker)("reads files that start with a long number", async () => {
   const code = "/** @pure */ export const f = () => Date.now();\n";

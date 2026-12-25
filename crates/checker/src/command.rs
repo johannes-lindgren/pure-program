@@ -5,26 +5,31 @@ use std::path::Path;
 use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
-use pure_analysis::{folder_of, join, relative};
+use pure_analysis::{ContentMappers, folder_of, join, relative};
 use serde_json::{Value, json};
 
-use crate::project::{Input, ProjectResult, check_project, read_input};
+use crate::project::{Input, ProjectResult, TYPES, check_project, read_input};
 use crate::rule::Problem;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--workers <number>] [--json]
+                          [--runExternalCode]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
 
   --workers <number>  How many threads to use besides the first one. By default,
                       that depends on the project and the computer.
-  --json              Prints the problems as JSON."#;
+  --json              Prints the problems as JSON.
+  --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
+                      tsconfig.json, which read files such as .vue. The same as
+                      for tsc."#;
 
 #[derive(Default)]
 struct Options {
     paths: Vec<String>,
     workers: Option<usize>,
     is_json: bool,
+    runs_external_code: bool,
     is_help: bool,
 }
 
@@ -39,6 +44,7 @@ fn read_options(args: &[String]) -> Result<Options, String> {
         match (name, value) {
             ("--help" | "-h", None) => options.is_help = true,
             ("--json", None) => options.is_json = true,
+            ("--runExternalCode", None) => options.runs_external_code = true,
             ("--workers", value) => {
                 let value = value
                     .or_else(|| rest.next())
@@ -153,6 +159,70 @@ fn text_of(problem: &Problem, folder: &str) -> String {
     }
 }
 
+/// The input, with what an argument adds to it.
+fn with_external_code(input: &str) -> Result<String, String> {
+    let mut input: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
+    input["runsExternalCode"] = Value::Bool(true);
+    Ok(input.to_string())
+}
+
+fn add_files_with(extension: &str, folder: &Path, found: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() && name != "node_modules" && !name.starts_with('.') => {
+                add_files_with(extension, &entry.path(), found);
+            }
+            Ok(kind) if kind.is_file() && name.ends_with(extension) => {
+                found.push(entry.path().to_string_lossy().replace('\\', "/"));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Files that nothing read, although the settings say what reads them. `checked` are those that were.
+fn unread_files<'f>(
+    mappers: &ContentMappers,
+    folders: impl Iterator<Item = &'f str> + Clone,
+    checked: &IndexSet<String>,
+) -> Vec<Problem> {
+    let mut problems = vec![];
+    for (package, extension) in mappers
+        .iter()
+        .flat_map(|(package, mapper)| mapper.extensions.iter().map(move |each| (package, each)))
+    {
+        // If it reads some of them, the project can choose which.
+        if checked.iter().any(|name| name.ends_with(extension)) {
+            continue;
+        }
+        let mut files = vec![];
+        for folder in folders.clone() {
+            add_files_with(extension, Path::new(folder), &mut files);
+        }
+        files.sort();
+        files.dedup();
+        let Some(first) = files.first() else {
+            continue;
+        };
+        let others = match files.len() - 1 {
+            0 => String::new(),
+            others => format!(" The same goes for {}.", count(others, "other file")),
+        };
+        problems.push(Problem {
+            rule: TYPES.to_owned(),
+            message: format!("Nothing reads this file, so nothing checks it. Install {package}, add `\"contentMappers\": [{{ \"package\": \"{package}\" }}]` to the tsconfig.json, and use --runExternalCode.{others}"),
+            file_name: first.clone(),
+            start: 0,
+            end: 0,
+            library: None,
+            line: 1,
+            column: 1,
+        });
+    }
+    problems
+}
+
 fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i32, String> {
     let options = read_options(args)?;
     if options.is_help {
@@ -160,6 +230,11 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         return Ok(0);
     }
     let start = Instant::now();
+    let input = &if options.runs_external_code {
+        with_external_code(input)?
+    } else {
+        input.to_owned()
+    };
     let own = read_input(input)?;
     let folder = &own.folder;
     let mut configs = IndexSet::new();
@@ -190,6 +265,28 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
                 problem.message.clone(),
             );
             problems.insert(key, problem);
+        }
+    }
+    if own.files.is_none() && !own.is_for_linter {
+        let mappers = &own.config.settings.content_mappers;
+        let with_problem: IndexSet<_> = problems
+            .values()
+            .map(|problem: &Problem| problem.file_name.clone())
+            .collect();
+        for problem in unread_files(mappers, configs.iter().map(|name| folder_of(name)), &files) {
+            // If its content mapper failed, TypeScript already said so.
+            if with_problem.contains(&problem.file_name) {
+                continue;
+            }
+            problems.insert(
+                (
+                    problem.file_name.clone(),
+                    0,
+                    TYPES.to_owned(),
+                    String::new(),
+                ),
+                problem,
+            );
         }
     }
     let all = once_per_library(problems.into_values().collect());

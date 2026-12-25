@@ -24,8 +24,11 @@
     "@pure-program/eslint-plugin": "workspace:*",
     "@types/node": "catalog:",
     "@typescript-eslint/parser": "catalog:",
+    "@typescript/native": "npm:typescript@~7.1.2",
+    "@vue/content-mapper": "4.0.0-alpha.19",
     "eslint": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "vue": "catalog:"
   }
 }

@@ -7,7 +7,7 @@ import { ESLint } from "eslint";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+    execFile("pnpm", ["exec", "pure-program", "check", "--runExternalCode", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
   });
 
 const lint = async (overrideConfig = {}) => {
@@ -32,6 +32,8 @@ test("reports each mistake, and nothing else", async () => {
     `${start} calls \`props.names.sort\` (src/Mistakes.vue:27).`,
     `${start} assigns to \`clicks\` (src/Mistakes.vue:31).`,
     `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
+    "WrongTemplate.vue: Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
+    "WrongTemplate.vue: `letter.toUppercase` has the type `any`, so nothing checks that calling it works.",
   ]);
 });
 
@@ -61,14 +63,33 @@ run(log);
   ]);
 });
 
-test("`pure-program check` finds the same in modules, and knows the types in .vue files", async () => {
+test("checks nothing in ESLint if it may not run the content mapper", async () => {
+  const problems = await lint({ settings: { "pure-program": { runExternalCode: false } } });
+  assert.ok(problems.some((problem) => problem.includes("The correctness of this file could not be checked. The `tsconfig.json` names content mappers")));
+});
+
+test("`pure-program check` finds the same in modules, and mistakes in templates", async () => {
+  const problems = await check();
   assert.deepEqual(
-    (await check()).map(({ fileName, message }) => `${basename(fileName)}: ${message}`),
+    problems.filter(({ rule }) => rule === "pure-modules").map(({ fileName, message }) => `${basename(fileName)}: ${message}`),
     [
       `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3).`,
       `Banner.vue: ${importing} imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
+    ],
+  );
+  assert.deepEqual(
+    problems.filter(({ rule }) => rule !== "pure-modules").map(({ fileName, line, column, message }) => `${basename(fileName)}:${line}:${column} ${/\((TS\d+)\)$/.exec(message)?.[1] ?? message}`),
+    [
+      "WrongTemplate.vue:13:11 TS2322",
+      "WrongTemplate.vue:14:4 TS2345",
+      "WrongTemplate.vue:15:9 TS2339",
+      "WrongTemplate.vue:16:9 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
+      "WrongTemplate.vue:17:9 TS18048",
+      "WrongTemplate.vue:18:49 `letter.toUppercase` has the type `any`, so nothing checks that calling it works.",
+      "WrongTemplate.vue:18:56 TS2551",
+      "WrongTemplate.vue:19:4 TS2345",
     ],
   );
 });

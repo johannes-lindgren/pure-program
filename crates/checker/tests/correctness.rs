@@ -123,29 +123,3 @@ fn needs_options_of_typescript() {
     ];
     assert_eq!(run("references", &files, &Value::Null), (0, vec![]));
 }
-
-#[test]
-fn needs_types_in_vue_files() {
-    let script = "\nconst data = JSON.parse('');\nconst name = data.name;\n</script>\n";
-    let (typed, untyped) = (
-        format!("<script setup lang=\"ts\">{script}"),
-        format!("<script setup>{script}"),
-    );
-    let files = [
-        ("tsconfig.json", STRICT),
-        ("Typed.vue", typed.as_str()),
-        ("Untyped.vue", untyped.as_str()),
-        (
-            "node_modules/vue/package.json",
-            r#"{ "name": "vue", "version": "3.5.0", "types": "index.d.ts" }"#,
-        ),
-        (
-            "node_modules/vue/index.d.ts",
-            "export interface DefineComponent<A = {}, B = {}, C = any> { new (): { $props: A; $data: B; other: C } }",
-        ),
-    ];
-    assert_eq!(
-        run("vue", &files, &Value::Null).1,
-        ["Typed.vue:3 no-unsafe-any"]
-    );
-}

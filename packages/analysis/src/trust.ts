@@ -70,6 +70,23 @@ export interface PuritySettings {
    * for Node.js. With `"browser"`, the ones that bundlers such as Vite take count.
    */
   platform?: Platform;
+  /**
+   * What the content mappers in your `tsconfig.json` do not tell, by package.
+   * They make TypeScript from other files, such as those of a framework, so that
+   * `pure-program check` can read them.
+   */
+  contentMappers?: Readonly<Record<string, ContentMapper>>;
+}
+
+export interface ContentMapper {
+  /** The files that need it, such as `.vue`. If there are some that nothing reads, that is an error. */
+  extensions?: readonly string[];
+  /**
+   * Finds the code in a file that does not run when the file is imported, but each
+   * time that it is used. If the expression has a group, only the first group is
+   * that code. Without this, all code counts as running on import.
+   */
+  notOnImport?: RegExp;
 }
 
 /** Settings from every source together, with full paths. */
@@ -98,7 +115,8 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const last = known.get(all);
   const changed = changesOf(effectFilesIn(all["pure-program"], cwd));
   if (last?.cwd === cwd && last.file === file && last.changed === changed) return last.settings;
-  const own = parseSettings(all["pure-program"], `settings["pure-program"]`, cwd);
+  const { value } = splitLinterSettings(all);
+  const own = parseSettings(value, `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
@@ -107,6 +125,21 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   }
   known.set(all, { cwd, file, changed, settings });
   return settings;
+};
+
+/** What only means something in the config of ESLint, and the rest. The command has an option for it. */
+const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: unknown; runExternalCode: unknown } => {
+  const settings = all["pure-program"];
+  if (!isRecord(settings)) return { value: settings, runExternalCode: undefined };
+  const { runExternalCode, ...value } = settings;
+  return { value, runExternalCode };
+};
+
+/** Whether ESLint may let TypeScript start the content mappers of the project, which runs code of packages. */
+export const mayRunExternalCode = (all: Readonly<Record<string, unknown>>): boolean => {
+  const { runExternalCode = false } = splitLinterSettings(all);
+  if (typeof runExternalCode !== "boolean") throw new Error('settings["pure-program"].runExternalCode must be true or false');
+  return runExternalCode;
 };
 
 /** Adds settings to others. What a person wrote about a library goes before what was made, wherever it comes from, so `effects` stay apart. */
@@ -118,7 +151,7 @@ export const combine = ({ effects: first = [], ...others }: ParsedSettings, { ef
 /** Combines settings as ESLint does: a list replaces another one, but objects are added together. */
 const merge = (first: unknown, second: unknown): unknown => {
   if (second === undefined) return first;
-  if (!isRecord(first) || !isRecord(second)) return second;
+  if (!isRecord(first) || !isRecord(second) || isRegExp(second)) return second;
   const keys = new Set([...Object.keys(first), ...Object.keys(second)]);
   return Object.fromEntries([...keys].map((key) => [key, merge(first[key], second[key])]));
 };
@@ -248,7 +281,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   };
 
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, platform, ...others } = value;
+  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, platform, contentMappers, ...others } = value;
   rejectOthers(others, "");
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
@@ -266,6 +299,15 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   if (productionOnly !== undefined && typeof productionOnly !== "boolean") fail(".productionOnly must be true or false");
   if (platform !== undefined && platform !== "browser" && platform !== "node") fail('.platform must be "browser" or "node"');
   if (timeLimit !== undefined && !(typeof timeLimit === "number" && timeLimit >= 0)) fail(".timeLimit must be a number of milliseconds");
+  if (contentMappers !== undefined && !isRecord(contentMappers)) fail(".contentMappers must be an object with the names of packages");
+  for (const [name, mapper] of Object.entries((contentMappers ?? {}) as Record<string, unknown>)) {
+    const where = `.contentMappers["${name}"]`;
+    if (!isRecord(mapper)) return fail(`${where} must be an object`);
+    const { extensions, notOnImport, ...otherFacts } = mapper;
+    rejectOthers(otherFacts, where);
+    if (extensions !== undefined && !(isStringArray(extensions) && extensions.every((extension) => /^\.\w/.test(extension)))) fail(`${where}.extensions must be a list such as [".vue"]`);
+    if (notOnImport !== undefined && !isRegExp(notOnImport)) fail(`${where}.notOnImport must be a regular expression`);
+  }
   const parsed: Record<keyof ParsedSettings, unknown> = {
     effects: effects === undefined ? undefined : layers.map(({ libraries }) => libraries),
     globals: layers.map(({ globals }) => globals).reduce(merge, undefined),
@@ -279,6 +321,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     timeLimit,
     productionOnly,
     platform,
+    contentMappers,
   };
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));
 };
@@ -291,6 +334,9 @@ const isFile = (key: string, folder: string): boolean => {
   if (!key.includes("/") || !/\.[cm]?[jt]sx?$/.test(key) || /^@[^/]+\/[^/]+$/.test(key)) return false;
   return key.startsWith(".") || /\.[cm]?tsx?$/.test(key) || existsSync(resolve(folder, key.split("/")[0]!));
 };
+
+/** The config runs in another context, which has a `RegExp` of its own. */
+const isRegExp = (value: unknown): boolean => Object.prototype.toString.call(value) === "[object RegExp]";
 
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");

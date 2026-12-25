@@ -3,14 +3,17 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use pure_analysis::{Analysis, Context, Room, Settings, VueScript, Worker, vue_scripts};
+use pure_analysis::{
+    Analysis, Context, Room, Settings, Worker, folder_of, has_other_extension, join,
+};
 use pure_correctness::Correctness;
-use pure_typescript::{Diagnostic, Program, Session, Store, find_executable, spawn_deep};
+use pure_typescript::{
+    Diagnostic, File, Node, Program, Session, Store, Written, find_executable, spawn_deep,
+};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -19,11 +22,11 @@ use crate::check::check_file;
 use crate::config::Selector;
 use crate::options::{OPTIONS, mistake_in};
 use crate::purity::Purity;
-use crate::rule::{Problem, Rule};
+use crate::rule::Problem;
 use crate::rules::correctness::CORRECTNESS;
 
 /// The name in the place of a rule, for errors of TypeScript itself.
-const TYPES: &str = "types";
+pub const TYPES: &str = "types";
 
 /// Milliseconds for each file. An editor has to answer soon, but a command has to
 /// give the same answer on a slow machine as on a fast one.
@@ -53,6 +56,8 @@ pub struct Input {
     pub files: Option<Vec<String>>,
     /// Whether a linter asks, which tells itself what is wrong where. It gets no type errors, and all files that were checked.
     pub is_for_linter: bool,
+    /// Whether TypeScript may start the content mappers that a `tsconfig.json` names. That runs code of packages.
+    pub runs_external_code: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -75,7 +80,12 @@ impl Input {
     pub fn start_typescript(&self) -> Result<Session, String> {
         let executable = find_executable(Path::new(&self.typescript))
             .ok_or("TypeScript 7 is not installed for this computer")?;
-        Session::start(&executable, &self.folder)
+        let start = if self.runs_external_code {
+            Session::start_with_external_code
+        } else {
+            Session::start
+        };
+        start(&executable, &self.folder)
     }
 }
 
@@ -100,9 +110,7 @@ fn with_project<Answer>(
     let session = input.start_typescript()?;
     let store = Store::default();
     let room = Room::default();
-    let (scripts, mut texts) = vue_scripts(config_file, &input.texts);
-    texts.extend(input.texts);
-    let program = Program::open(&store, &session, config_file, texts)?;
+    let program = Program::open(&store, &session, config_file, input.texts)?;
     let Config {
         mut settings,
         check,
@@ -113,7 +121,7 @@ fn with_project<Answer>(
         return Err(error);
     }
     settings.time_limit.get_or_insert(TIME_LIMIT);
-    let context = room.context(&store, &session, program, settings, scripts, worker.clone())?;
+    let context = room.context(&store, &session, program, settings, worker.clone())?;
     context.check_shapes()?;
     let purity = Purity::new(Analysis::new(context), &input.folder);
     let selector = Selector::new(check.as_ref(), &folder, &purity.named_effects)?;
@@ -128,19 +136,45 @@ fn with_project<Answer>(
     work(&project)
 }
 
-impl Project<'_> {
-    fn rules_for(&self, file_name: &str) -> Rc<[Rc<dyn Rule>]> {
-        let rules = self
-            .selector
-            .rules_for(self.context.written_name(file_name));
-        let script = self.context.vue_script(file_name);
-        if script.is_none_or(|script| script.is_typescript) {
-            return rules;
-        }
-        // Without types, everything would be `any`.
-        rules
+/// Changes places in made code to those in the file that somebody wrote.
+fn to_written(problem: &mut Problem, file: &File, written: &Written) {
+    if let Some(place) = written.place(problem.start..problem.end) {
+        (problem.line, problem.column) = written.line_and_column(place.start);
+        (problem.start, problem.end) = (place.start, place.end);
+        return;
+    }
+    // Rules leave out what only is about the added code. Whatever is left must not get lost.
+    let code = file.text.slice(problem.start, problem.end);
+    let Written { mapper, .. } = written;
+    problem.message = format!("In code that {mapper} added, `{code}`: {}", problem.message);
+    (problem.line, problem.column) = (1, 1);
+    (problem.start, problem.end) = (0, 0);
+}
+
+impl<'a> Project<'a> {
+    fn mapped_file(&self, file_name: &str) -> Option<&'a File> {
+        let file = has_other_extension(file_name).then(|| self.program.file(file_name))?;
+        file.filter(|file| file.written.is_some())
+    }
+
+    /// The files to check: those that the project names, and what it imports from content mappers.
+    /// Otherwise nothing would tell that `"include": ["src/*.ts"]` leaves those out.
+    fn files_to_check(&self) -> Vec<String> {
+        let named = self.program.file_names();
+        let is_checked = |name: &&String| {
+            if !has_other_extension(name) {
+                return is_code(name);
+            }
+            self.mapped_file(name).is_some_and(|file| {
+                named.contains(name) || !self.program.metadata(file).is_from_external_library
+            })
+        };
+        let others = self.program.all_file_names().iter();
+        let others = others.filter(|name| has_other_extension(name) && !named.contains(name));
+        named
             .iter()
-            .filter(|rule| rule.name() != CORRECTNESS)
+            .chain(others)
+            .filter(is_checked)
             .cloned()
             .collect()
     }
@@ -149,20 +183,42 @@ impl Project<'_> {
         let Some(file) = self.program.file(file_name) else {
             return Ok(vec![]);
         };
-        let rules = self.rules_for(file_name);
+        let mut rules = self.selector.rules_for(file_name);
+        // In JavaScript, nobody wrote types, so everything would be `any`.
+        if !is_code(file.code_name()) {
+            let without_types = rules.iter().filter(|rule| rule.name() != CORRECTNESS);
+            rules = without_types.cloned().collect();
+        }
         let mut problems = check_file(file, &self.purity, &self.correctness, &rules)?;
-        if let Some(VueScript {
-            file_name, text, ..
-        }) = self.context.vue_script(file_name)
-        {
-            // The last line is ours: it stands for the component.
-            let end = text.encode_utf16().count() as u32;
-            problems.retain(|problem| problem.start < end);
+        problems.extend(self.unread_imports(file));
+        if let Some(written) = &file.written {
             for problem in &mut problems {
-                problem.file_name.clone_from(file_name);
+                to_written(problem, file, written);
             }
         }
         Ok(problems)
+    }
+
+    /// Imports of files that nothing reads, although a declaration such as `declare module "*.vue"` hides that.
+    fn unread_imports(&self, file: &'a File) -> Vec<Problem> {
+        let unread = file.imports().filter(|&specifier| {
+            let path = specifier.text();
+            let is_relative = path.starts_with('.');
+            has_other_extension(path)
+                && path.contains('/')
+                && !path.contains(':')
+                && self.context.is_unknown_import(specifier)
+                && self.program.resolved_module(specifier).is_none()
+                && (!is_relative || Path::new(&join(folder_of(&file.file_name), path)).is_file())
+        });
+        let to_problem = |specifier: Node| {
+            let path = specifier.text();
+            let message = format!(
+                "Nothing reads `{path}`, so nothing checks it. Add a content mapper for such files to `contentMappers` in the tsconfig.json, or say in `effects` what importing it does."
+            );
+            Problem::new(TYPES, message, file, specifier.into())
+        };
+        unread.map(to_problem).collect()
     }
 
     /// Takes files until there are none left. `taken` is about each part of them.
@@ -182,26 +238,6 @@ impl Project<'_> {
         Ok(problems)
     }
 
-    /// Types depend on the template too, so `vue-tsc` has to check these.
-    fn is_about_vue(&self, diagnostic: &Diagnostic) -> bool {
-        let Some(name) = &diagnostic.file_name else {
-            return false;
-        };
-        if self.context.vue_script(name).is_some() {
-            return true;
-        }
-        // A package can have `.vue` files too, which are read without types.
-        let Some(file) = self.program.file(name) else {
-            return false;
-        };
-        let text = file.text.slice(diagnostic.pos, diagnostic.end).trim();
-        let path = text
-            .strip_prefix(['"', '\''])
-            .and_then(|text| text.strip_suffix(['"', '\'']));
-        path.filter(|path| path.ends_with(".vue"))
-            .is_some_and(|path| self.context.resolve_vue_file(path, name).is_some())
-    }
-
     /// Options of TypeScript that the project needs.
     fn mistake_in_options(&self, config_file: &str) -> Option<Problem> {
         let message = mistake_in(self.program.options().as_object()?)?;
@@ -217,14 +253,25 @@ impl Project<'_> {
         })
     }
 
+    /// A linter hears nothing of type errors. Without this, a file for which a content mapper fails would seem to be fine.
+    fn check_mappers(&self) -> Result<(), String> {
+        let errors = self.program.setup_diagnostics().into_iter();
+        let mut texts = errors.map(|error| error.text);
+        let is_about_mapper = |text: &String| text.to_lowercase().contains("content mapper");
+        texts.find(is_about_mapper).map_or(Ok(()), Err)
+    }
+
     fn type_errors(&self) -> Vec<Problem> {
-        let mut errors = self.program.diagnostics();
-        errors.retain(|error| !self.is_about_vue(error));
+        let errors = self.program.diagnostics();
         let to_problem = |error: Diagnostic| {
             let name = error.file_name.as_deref();
             let file = name.and_then(|name| self.program.file(name));
             let first_line = (1, error.pos as usize + 1);
-            let (line, column) = file.map_or(first_line, |file| file.line_and_column(error.pos));
+            // TypeScript already gives the place in the file that somebody wrote.
+            let (line, column) = file.map_or(first_line, |file| match &file.written {
+                Some(written) => written.line_and_column(error.pos),
+                None => file.line_and_column(error.pos),
+            });
             Problem {
                 rule: TYPES.to_owned(),
                 message: format!("{} (TS{})", error.text, error.code),
@@ -278,16 +325,9 @@ pub fn check_project(
     without_panic(|| {
         with_project(input, config_file, worker.clone(), |project| {
             let own = read_input(input)?;
-            let written = |name: &str| project.context.written_name(name).to_owned();
-            let mut names: Vec<String> = project
-                .program
-                .file_names()
-                .iter()
-                .filter(|name| is_code(name))
-                .cloned()
-                .collect();
+            let mut names = project.files_to_check();
             if let Some(files) = &own.files {
-                names.retain(|name| files.contains(&written(name)));
+                names.retain(|name| files.contains(name));
             }
             let others = workers.unwrap_or_else(|| {
                 let processors = thread::available_parallelism().map_or(1, usize::from);
@@ -319,6 +359,8 @@ pub fn check_project(
                 let mut problems = vec![];
                 if is_whole && !own.is_for_linter {
                     problems = project.type_errors();
+                } else if own.is_for_linter {
+                    project.check_mappers()?;
                 }
                 // Without files, it only refers to other projects.
                 if (is_whole || own.is_for_linter) && !names.is_empty() {
@@ -333,7 +375,7 @@ pub fn check_project(
             problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
             Ok(ProjectResult {
                 problems,
-                files: names.iter().map(|name| written(name)).collect(),
+                files: names,
             })
         })
     })
