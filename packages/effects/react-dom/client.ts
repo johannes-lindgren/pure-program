@@ -15,7 +15,7 @@ export default {
   import: { effects: ["dom", "log", "random", "readsMutable", "sideEffect", "throws", "time", "unknown"] },
   commonJs: true,
   functions: {
-    createRoot: { effects: ["readsMutable", "sideEffect", "throws", "unknown", { mutates: 0 }, { escapes: 0 }, { escapes: 1 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
-    hydrateRoot: { effects: ["readsMutable", "sideEffect", "throws", "time", "timer", "unknown", { mutates: 0 }, { mutates: 1 }, { escapes: 0 }, { escapes: 1 }, { escapes: 2 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
+    createRoot: { effects: ["readsMutable", "sideEffect", "throws", "unknown", { mutates: 0 }, { escapes: 1 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
+    hydrateRoot: { effects: ["readsMutable", "sideEffect", "throws", "time", "timer", "unknown", { mutates: 0 }, { escapes: 0 }, { escapes: 1 }, { escapes: 2 }], params: { 0: { runs: "now" }, "*": { runs: "later" } }, passesOn: [0], passesOnInside: [0], returns: "new" },
   },
 } satisfies LibraryEffects;

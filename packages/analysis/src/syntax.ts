@@ -326,3 +326,10 @@ export const isCalled = (method: ts.Expression): boolean => {
   const { parent } = node;
   return (ts.isCallExpression(parent) && parent.expression === node) || (ts.isTaggedTemplateExpression(parent) && parent.tag === node);
 };
+
+/** Adds to the list under a key. Copying the list each time would take forever for a package with thousands of files. */
+export const addTo = <K, T>(map: Map<K, T[]>, key: K, ...items: readonly T[]): void => {
+  const list = map.get(key);
+  if (list) for (const item of items) list.push(item);
+  else map.set(key, [...items]);
+};

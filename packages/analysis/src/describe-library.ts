@@ -10,7 +10,7 @@ import { escapingFrom } from "./escapes.js";
 import { libraryOptions, loadLibrary } from "./library-source.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
 import { DEFAULT_TARGET } from "./resolve.js";
-import { isAsync, argumentsOf, bodyOf, isIndirect, isStandardLibrary, isWithin, returnedBy, type Call } from "./syntax.js";
+import { isAsync, argumentsOf, bodyOf, isIndirect, isStandardLibrary, isWithin, returnedBy, type Call, addTo } from "./syntax.js";
 import { isGenerator, mayReturnPromise } from "./errors.js";
 import { canThrow } from "./throws.js";
 import { isOutOfTime, withTimeLimit } from "./time-limit.js";
@@ -284,7 +284,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     const { checker } = context;
     const isMeant = (expression: ts.Expression): boolean => mayBeFunction(checker, expression) && evaluate(context, expression).targets.some((target) => target.kind === "parameter" && target.declaration === parameter && !target.isInside);
     const found = new Map<string, ValueEffects[]>();
-    const add = (place: string, ...values: ValueEffects[]): void => void found.set(place, [...(found.get(place) ?? []), ...values]);
+    const add = (place: string, ...values: ValueEffects[]): void => addTo(found, place, ...values);
 
     const visitCall = (call: Call): void => {
       const { targets } = calleeOf(context, call);

@@ -6,6 +6,7 @@
 import ts from "typescript";
 import { objectsAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
+import { isOutdated } from "./checker.js";
 import { isPrimitive } from "./ownership.js";
 import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call, numberSet } from "./syntax.js";
 
@@ -76,7 +77,9 @@ export const symbolNameOf = (checker: ts.TypeChecker, node: ts.Expression): stri
 };
 
 /** Whether it cannot have hidden functions of its own: a text, or a list of those. */
-const isPlain = ({ checker }: Context, expression: ts.Expression): boolean => {
+const isPlain = (context: Context, expression: ts.Expression): boolean => {
+  const { checker } = context;
+  if (isOutdated(context, expression)) return false;
   if (isPrimitive(checker, expression)) return true;
   const type = checker.getTypeAtLocation(unwrap(expression));
   const isPlainType = (type: ts.Type): boolean => {
