@@ -32,7 +32,7 @@ import {
 } from "./syntax.js";
 
 /** The function that is called, or the module that is imported. */
-export type Run = ts.SignatureDeclaration | ts.SourceFile;
+export type Run = ts.SignatureDeclaration | ts.SourceFile | ts.ClassLikeDeclaration;
 
 /** Where a function can get an object from: a parameter, or `this`, for which the function itself stands. */
 export type Source = ts.ParameterDeclaration | ts.SignatureDeclaration;

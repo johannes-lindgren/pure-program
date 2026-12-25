@@ -357,6 +357,8 @@ export interface Restricted {
   argument: ts.Expression;
   /** The functions that it can be. */
   targets: readonly Target[];
+  /** The class that it is instead. Then this is about creating an object with it. */
+  created?: ts.ClassLikeDeclaration;
   allow: readonly Effect[];
 }
 
@@ -364,38 +366,248 @@ export interface Restricted {
 export const restrictedIn = (context: Context, call: ts.CallExpression | ts.NewExpression, env?: Environment): Restricted[] => {
   const written = [context.findWritten(call.expression), context.findWrittenByType(call.expression)];
   const entries = new Set([...written, ...calleeOf(context, call, env).targets.map(entryOf)].filter((entry) => entry !== undefined));
-  const found: Restricted[] = [];
-  for (const entry of entries) {
-    const visit = (argument: ts.Expression, functions: readonly Target[], parameter: ParameterEffects): void => {
-      if (!hasAllowIn(parameter)) return;
-      const run = { context, call, entry, env };
-      if (parameter.allow) found.push({ argument, targets: functions.map((target) => withGiven(run, target, parameter)), allow: parameter.allow });
-      const { returns } = parameter;
-      if (returns && hasAllowIn(returns)) visit(argument, functions.flatMap((target) => returnedFrom(run, withGiven(run, target, parameter), argument)), returns);
-      if (parameter.inside) visitInside(argument, parameter);
-    };
-    const visitInside = (argument: ts.Expression, parameter: ParameterEffects): void => {
-      const parts = partsOf(context, argument);
-      if (!parts) {
-        const targets = functionsInside(context, argument, env);
-        // It is not clear which of these it is about, so it is about all of them.
-        if (targets.length > 0) for (const part of Object.values(parameter.inside!)) visit(argument, targets, { ...part, inside: undefined } as ParameterEffects);
-        return;
-      }
-      for (const { name, value } of parts) {
-        const part = partOf(parameter, name);
-        if (!part || !hasAllowIn(part)) continue;
-        if (!ts.isExpression(value)) visit(argument, value.name && ts.isAccessor(value) ? UNRESOLVED.targets : valueOf(value).targets, part);
-        else visit(value, isCallable(context.checker, value) ? functionsOf(context, value, env) : [], part);
-      }
-    };
-    argumentsOf(call).forEach((argument) => {
+  return [...entries].flatMap((entry) =>
+    argumentsOf(call).flatMap((argument) => {
       const index = positionOf(call, argument);
       const parameter = index === undefined ? undefined : parameterAt(entry, index);
-      if (parameter) visit(argument, isCallable(context.checker, argument) ? functionsOf(context, argument, env) : [], parameter);
-    });
+      if (!parameter || !hasAllowIn(parameter)) return [];
+      return restrictedBy(context, argument, givenAsArgument(context, argument, env), parameter, { context, call, entry, env });
+    }),
+  );
+};
+
+/** What can be given to code that only allows some effects. */
+interface Passable {
+  targets: readonly Target[];
+  classes: readonly ts.ClassLikeDeclaration[];
+}
+
+/** Without a call, there is nothing that says what the functions get. That is so for JSX. */
+const restrictedBy = (context: Context, argument: ts.Expression, passed: Passable, parameter: ParameterEffects, run?: DescribedCall): Restricted[] => {
+  const found: Restricted[] = [];
+  const visit = (argument: ts.Expression, { targets, classes }: Passable, parameter: ParameterEffects): void => {
+    if (!hasAllowIn(parameter)) return;
+    const functions = targets.map((target) => (run ? withGiven(run, target, parameter) : target));
+    const { allow, returns } = parameter;
+    if (allow) {
+      found.push({ argument, targets: functions, allow });
+      for (const created of classes) found.push({ argument, targets: [], created, allow });
+    }
+    if (returns && hasAllowIn(returns)) {
+      const { inside } = returns;
+      visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined } as ParameterEffects);
+      // Calling a class with `new` gives an object with its methods.
+      for (const [name, part] of Object.entries(inside ?? {})) {
+        if (!hasAllowIn(part)) continue;
+        for (const target of functions) visit(argument, insideReturned(context, target, argument, name), part);
+        for (const declaration of classes) visit(argument, memberOf(context, declaration, name), part);
+      }
+    }
+    if (!parameter.inside) return;
+    if (classes.length > 0 && Object.values(parameter.inside).some(hasAllowIn)) visit(argument, UNCLEAR, { ...Object.values(parameter.inside).find(hasAllowIn), inside: undefined } as ParameterEffects);
+    if (classes.length === 0) visitInside(argument, parameter);
+  };
+  const visitInside = (argument: ts.Expression, parameter: ParameterEffects): void => {
+    const env = run?.env;
+    const parts = partsOf(context, argument);
+    if (!parts) {
+      const targets = functionsInside(context, argument, env);
+      // It is not clear which of these it is about, so it is about all of them.
+      if (targets.length > 0) for (const part of Object.values(parameter.inside!)) visit(argument, { targets, classes: [] }, { ...part, inside: undefined } as ParameterEffects);
+      return;
+    }
+    for (const { name, value } of parts) {
+      const part = partOf(parameter, name);
+      if (!part || !hasAllowIn(part)) continue;
+      if (!ts.isExpression(value)) visit(argument, { targets: value.name && ts.isAccessor(value) ? UNRESOLVED.targets : valueOf(value).targets, classes: [] }, part);
+      else visit(value, givenAsArgument(context, value, env), part);
+    }
+  };
+  visit(argument, passed, parameter);
+  return found.filter(({ targets, created }) => targets.length > 0 || created);
+};
+
+const UNCLEAR: Passable = { targets: UNRESOLVED.targets, classes: [] };
+const NOBODY: Passable = { targets: [], classes: [] };
+
+const together = (all: readonly Passable[]): Passable => ({ targets: all.flatMap(({ targets }) => targets), classes: [...new Set(all.flatMap(({ classes }) => classes))] });
+
+/** Anything else than a function or a class is ignored here, since most functions take other values too. */
+const givenAsArgument = (context: Context, argument: ts.Expression, env?: Environment): Passable =>
+  isCallable(context.checker, argument) || isClass(context.checker, argument) ? passableFrom(context, argument, env) : NOBODY;
+
+/** Whether an expression is a class, which can only be called with `new`. */
+export const isClass = (checker: ts.TypeChecker, expression: ts.Expression): boolean => isClassType(checker, checker.getTypeAtLocation(expression));
+
+const isClassType = (checker: ts.TypeChecker, type: ts.Type): boolean =>
+  type.isUnion() ? type.types.some((part) => isClassType(checker, part)) : checker.getSignaturesOfType(type, ts.SignatureKind.Construct).length > 0 && checker.getSignaturesOfType(type, ts.SignatureKind.Call).length === 0;
+
+const isText = (type: ts.Type): boolean => (type.isUnion() ? type.types.every(isText) : (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null)) !== 0);
+
+/** The functions and classes that an expression can be. A text is neither. All else is unknown. */
+const passableFrom = (context: Context, expression: ts.Expression, env?: Environment, seen: readonly ts.Node[] = []): Passable => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  if (isText(checker.getTypeAtLocation(node))) return NOBODY;
+  if (seen.includes(node)) return UNCLEAR;
+  const next = (part: ts.Expression): Passable => passableFrom(context.contextOf(part.getSourceFile()), part, env, [...seen, node]);
+  if (!isWritten(context, node)) {
+    const branches = branchesOf(context, node);
+    if (branches) return together(branches.map(next));
+    const declaration = ts.isClassExpression(node) ? node : ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+    // `const Tag = isLink ? Link : "span"`
+    const value = declaration && ts.isVariableDeclaration(declaration) ? initialValue(checker, declaration) : declaration && ts.isExportAssignment(declaration) ? declaration.expression : undefined;
+    if (value && !isFunctionLiteral(unwrap(value)) && !ts.isCallExpression(unwrap(value))) return next(value);
+    if (declaration && ts.isClassLike(declaration)) return declaration.getSourceFile().isDeclarationFile || isAssignedVariable(checker, declaration) ? UNCLEAR : { targets: [], classes: [declaration] };
   }
-  return found.filter(({ targets }) => targets.length > 0);
+  const targets = functionsOf(context, node, env);
+  // A class that came along another way.
+  const classes = targets.flatMap((target) => (target.kind === "function" && ts.isConstructorDeclaration(target.declaration) ? [target.declaration.parent] : []));
+  return { targets: targets.filter((target) => !(target.kind === "function" && ts.isConstructorDeclaration(target.declaration))), classes };
+};
+
+/** Whether a person said what a function or class does. That is then about all of a class. */
+const isWritten = (context: Context, node: ts.Expression): boolean => context.findWritten(node) !== undefined;
+
+/** The method with this name in the objects of a class. None if it does not have one. */
+const memberOf = (context: Context, declaration: ts.ClassLikeDeclaration, name: string, rendered: readonly ts.ClassLikeDeclaration[] = []): Passable => {
+  const own = context.contextOf(declaration.getSourceFile());
+  if (rendered.includes(declaration)) return UNCLEAR;
+  const chain = [...rendered, declaration];
+  if (name === "*" || declaration.members.some((member) => member.name && ts.isComputedPropertyName(member.name))) return UNCLEAR;
+  // Something else can be put in its place.
+  if (unclearWritesIn(own).byName.get(name)?.some(({ target }) => !target || mayBeOf(own, target.expression, chain[0]!))) return UNCLEAR;
+  const isStatic = (member: ts.ClassElement): boolean => ts.canHaveModifiers(member) && ts.getModifiers(member)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword) === true;
+  const member = declaration.members.findLast((member) => member.name !== undefined && !ts.isComputedPropertyName(member.name) && member.name.text === name && !isStatic(member) && (!ts.isMethodDeclaration(member) || member.body !== undefined));
+  if (member) {
+    if (ts.isMethodDeclaration(member)) return { targets: valueOf(member).targets, classes: [] };
+    return ts.isPropertyDeclaration(member) && member.initializer ? passableFrom(own, member.initializer) : UNCLEAR;
+  }
+  const base = extendedBy(declaration);
+  if (!base) return NOBODY;
+  const { classes } = passableFrom(own, base);
+  // What a library has there is a part of what its entry says about creating an object.
+  return classes.length > 0 ? together(classes.map((found) => memberOf(own, found, name, chain))) : NOBODY;
+};
+
+/** Whether an object can be one of this class, or the prototype of those. */
+const mayBeOf = (context: Context, object: ts.Expression, declaration: ts.ClassLikeDeclaration): boolean => {
+  const { checker } = context;
+  const type = checker.getTypeAtLocation(object);
+  const other = type.symbol?.valueDeclaration;
+  const isOrExtends = (each: ts.ClassLikeDeclaration, seen: readonly ts.Node[] = []): boolean => {
+    if (each === other) return true;
+    const base = extendedBy(each);
+    const found = base && !seen.includes(each) ? classOf(checker, base) : undefined;
+    return found !== undefined && isOrExtends(found, [...seen, each]);
+  };
+  return other && ts.isClassLike(other) && !other.getSourceFile().isDeclarationFile ? isOrExtends(declaration) : checker.isTypeAssignableTo(checker.getTypeAtLocation(declaration), type);
+};
+
+export const extendedBy = (declaration: ts.ClassLikeDeclaration | undefined): ts.Expression | undefined =>
+  declaration?.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+
+/** What runs to create an object with a class that is not defined in place, such as one that another class extends. */
+export const constructorOf = (context: Context, expression: ts.Expression): Value =>
+  writtenValue(context, expression) ?? declaredValue(context, expression, declarationOf(context.checker.getSignaturesOfType(context.checker.getTypeAtLocation(expression), ts.SignatureKind.Construct)[0]));
+
+/** What has this name in the object that a function returns, or in what its promise resolves to. */
+const insideReturned = (context: Context, target: Target, argument: ts.Expression, name: string): Passable => {
+  if (target.kind !== "function" || !bodyOf(target.declaration) || target.isBound) {
+    const type = context.checker.getTypeAtLocation(argument);
+    const signatures = (type.isUnion() ? type.types : [type]).flatMap((part) => context.checker.getSignaturesOfType(part, ts.SignatureKind.Call));
+    return signatures.length > 0 && signatures.every((signature) => !mayHave(context.checker, signature.getReturnType(), name)) ? NOBODY : UNCLEAR;
+  }
+  const own = context.contextOf(target.declaration.getSourceFile());
+  if ("asteriskToken" in target.declaration && target.declaration.asteriskToken) return UNCLEAR;
+  return together(returnedBy(target.declaration).map((value) => insideValue(own, value, name, target.env)));
+};
+
+const awaited = (checker: ts.TypeChecker, type: ts.Type): ts.Type => checker.getAwaitedType(type) ?? type;
+
+/** Whether a value of this type can have a function with this name inside. */
+const mayHave = (checker: ts.TypeChecker, returned: ts.Type, name: string): boolean => {
+  const type = awaited(checker, returned);
+  if (type.isUnion()) return type.types.some((part) => mayHave(checker, part, name));
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable)) return true;
+  const property = name === "*" ? undefined : checker.getPropertyOfType(type, name);
+  if (!property) return name === "*" || (type.getStringIndexType() !== undefined && (type.flags & ts.TypeFlags.Object) !== 0);
+  const value = checker.getTypeOfSymbol(property);
+  return (value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable)) !== 0 || isFunctionType(checker, value) || isClassType(checker, value);
+};
+
+const insideValue = (context: Context, value: ts.Expression, name: string, env?: Environment): Passable => {
+  const { checker } = context;
+  const node = unwrap(value);
+  if (!mayHave(checker, checker.getTypeAtLocation(node), name)) return NOBODY;
+  if (ts.isAwaitExpression(node)) return insideValue(context, node.expression, name, env);
+  const branches = branchesOf(context, node);
+  if (branches) return together(branches.map((branch) => insideValue(context, branch, name, env)));
+  const parts = partsOf(context, node);
+  if (parts) {
+    const same = parts.filter((part) => part.name === undefined || part.name === name);
+    const [part] = same;
+    return same.length === 1 && part!.name !== undefined && ts.isExpression(part!.value) ? passableFrom(context, part!.value, env) : same.length === 1 && ts.isMethodDeclaration(part!.value) ? { targets: valueOf(part!.value).targets, classes: [] } : UNCLEAR;
+  }
+  if (!ts.isCallExpression(node)) return UNCLEAR;
+  if (node.expression.kind === ts.SyntaxKind.ImportKeyword) return exportOf(context, node.arguments[0], name);
+  // `import("./pages").then((pages) => ({ default: pages.Home }))`
+  const method = unwrap(node.expression);
+  const [callback, ...others] = node.arguments;
+  if (!ts.isPropertyAccessExpression(method) || method.name.text !== "then" || !callback || others.length > 0 || !isImportCall(unwrap(method.expression))) return UNCLEAR;
+  const literal = unwrap(callback);
+  return isFunctionLiteral(literal) && !literal.asteriskToken ? together(returnedBy(literal).map((returned) => insideValue(context, returned, name, env))) : UNCLEAR;
+};
+
+const isImportCall = (node: ts.Expression): boolean => ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword;
+
+/** What a module exports under a name. */
+const exportOf = ({ checker, contextOf }: Context, specifier: ts.Expression | undefined, name: string): Passable => {
+  const module = specifier && ts.isStringLiteralLike(specifier) ? checker.getSymbolAtLocation(specifier) : undefined;
+  const exported = module && checker.getExportsOfModule(module).find((symbol) => symbol.name === name);
+  const symbol = exported && exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+  const [declaration, ...others] = symbol?.declarations?.filter((each) => !ts.isInterfaceDeclaration(each) && !ts.isTypeAliasDeclaration(each)) ?? [];
+  if (!declaration || others.length > 0 || declaration.getSourceFile().isDeclarationFile || isAssignedVariable(checker, declaration)) return UNCLEAR;
+  if (ts.isClassLike(declaration)) return { targets: [], classes: [declaration] };
+  if (ts.isFunctionDeclaration(declaration)) return { targets: valueOf(declaration).targets, classes: [] };
+  const value = initialValue(checker, declaration);
+  return value ? passableFrom(contextOf(value.getSourceFile()), value) : UNCLEAR;
+};
+
+/** The parts of JSX that say what is rendered: `<Profile>` and `<Profile />`. */
+export type JsxElement = ts.JsxOpeningLikeElement;
+
+/** Whether this is a name such as `div`, that stands for itself. */
+const isIntrinsic = ({ tagName }: JsxElement): boolean => ts.isJsxNamespacedName(tagName) || (ts.isIdentifier(tagName) && /^[a-z]|-/.test(tagName.text));
+
+/** What JSX renders, as far as that is a function or a class. All that cannot be followed counts. */
+export const renderedBy = (context: Context, element: JsxElement, env?: Environment): Passable =>
+  isIntrinsic(element) ? NOBODY : passableFrom(context, element.tagName as ts.Expression, env);
+
+/** The same as `restrictedIn`, for the call that JSX stands for. */
+export const restrictedInJsx = (context: Context, element: JsxElement, env?: Environment): Restricted[] => {
+  const entry = context.findJsx(element);
+  const parameter = entry && parameterAt(entry, 0);
+  if (entry && Object.entries(entry.params ?? {}).some(([key, other]) => key !== "0" && hasAllowIn(other as ParameterEffects))) {
+    throw new Error(`The entry for \`jsx\` of \`${context.settings.jsx}\` in \`effects\` of the config has \`allow\` for another parameter than \`0\`. In JSX, that is only checked for what is rendered`);
+  }
+  if (!parameter || !hasAllowIn(parameter)) return [];
+  return restrictedBy(context, element.tagName as ts.Expression, renderedBy(context, element, env), parameter);
+};
+
+/** Functions in what an element passes on, such as its event handlers and its children. */
+export const functionsInProps = (context: Context, element: JsxElement, env?: Environment): readonly Target[] => {
+  const functionsIn = (expression: ts.Expression): readonly Target[] => (isCallable(context.checker, expression) ? functionsOf(context, expression, env) : functionsInside(context, expression, env));
+  const inAttribute = (attribute: ts.JsxAttributeLike): readonly Target[] => {
+    if (ts.isJsxSpreadAttribute(attribute)) return functionsIn(attribute.expression);
+    const { initializer } = attribute;
+    return initializer && ts.isJsxExpression(initializer) && initializer.expression ? functionsIn(initializer.expression) : [];
+  };
+  const children = ts.isJsxElement(element.parent) ? element.parent.children : [];
+  return [
+    ...element.attributes.properties.flatMap(inAttribute),
+    ...children.flatMap((child) => (ts.isJsxExpression(child) && child.expression ? functionsIn(child.expression) : [])),
+  ];
 };
 
 /** What is written in an object or list, with its names. Undefined if there can be more. */
@@ -597,7 +809,7 @@ const valueOfGiven = (item: Given, otherwise: Value): Value => {
   if ("passed" in item) return { targets: item.passed, captured: [] };
   const { given, call, context, env } = item;
   if (typeof given !== "object") return UNRESOLVED;
-  const functionsAt = (places: readonly (Place | "*")[] | undefined): readonly Target[] => argumentsGiven(item, places).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBeFunction(context.checker, argument) ? functionsOf(context, argument, env) : []));
+  const functionsAt = (places: readonly (Place | "*")[] | undefined): readonly Target[] => argumentsGiven(item, places).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBeFunction(context.checker, argument) ? functionsOf(context, argument, env) : isClass(context.checker, argument) ? UNRESOLVED.targets : []));
   if (isFunctionValue(given)) {
     const insides = argumentsGiven(item, given.keepsInside).flatMap((argument) => (argument ? functionsInside(context, argument, env) : UNRESOLVED.targets));
     return { targets: valueOf(declarationFor(given, call.getSourceFile())).targets, captured: unique([...functionsAt(given.keeps), ...insides]) };
@@ -734,9 +946,9 @@ const withGiven = (run: DescribedCall, target: Target, parameter: ParameterEffec
 };
 
 /** The functions that a callback returns. */
-const returnedFrom = (run: DescribedCall, target: Target, argument: ts.Expression): readonly Target[] => {
+const returnedFrom = (from: Context, target: Target, argument: ts.Expression): readonly Target[] => {
   if (target.kind !== "function" || !bodyOf(target.declaration) || target.isBound) {
-    const { checker } = run.context;
+    const { checker } = from;
     const signatures = checker.getTypeAtLocation(argument).getCallSignatures();
     const mayReturn = signatures.length === 0 || signatures.some((signature) => {
       const type = checker.getReturnTypeOfSignature(signature);
@@ -745,7 +957,7 @@ const returnedFrom = (run: DescribedCall, target: Target, argument: ts.Expressio
     return mayReturn ? UNRESOLVED.targets : [];
   }
   const { declaration } = target;
-  const context = run.context.contextOf(declaration.getSourceFile());
+  const context = from.contextOf(declaration.getSourceFile());
   if (!returnedBy(declaration).some((value) => mayBeFunction(context.checker, value))) return [];
   if ("asteriskToken" in declaration && declaration.asteriskToken) return UNRESOLVED.targets;
   return returnedBy(declaration)
@@ -783,7 +995,7 @@ const runWith = (run: DescribedCall, functions: readonly Target[], parameter: Pa
     if (found.kind === "function" && parameter === UNDESCRIBED && seen.includes(found.declaration)) return [];
     const target = withGiven(run, found, parameter);
     const all = found.kind === "function" ? [...seen, found.declaration] : seen;
-    return [target, ...givenToUnread(run, target, parameter, argument), ...(returns?.runs === "now" ? runWith(run, returnedFrom(run, target, argument), returns, argument, all) : [])];
+    return [target, ...givenToUnread(run, target, parameter, argument), ...(returns?.runs === "now" ? runWith(run, returnedFrom(run.context, target, argument), returns, argument, all) : [])];
   });
 };
 
@@ -4294,6 +4506,9 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
     return declaredValue(context, call.expression, declarationOf(checker.getResolvedSignature(call)));
   }
   const expression = ts.isTaggedTemplateExpression(call) ? call.tag : call.expression;
+  // `super()`, for a class of a library.
+  const base = expression.kind === ts.SyntaxKind.SuperKeyword ? extendedBy(ts.findAncestor(call, ts.isClassLike)) : undefined;
+  if (base && (writtenValue(context, base) || classOf(checker, base)?.getSourceFile().isDeclarationFile !== false)) return constructorOf(context, base);
   if (isGlobalGetter(expression)) return { targets: [{ kind: "pure" }], captured: [] };
   const value = evaluate(context, expression, env);
   const [target] = value.targets;
