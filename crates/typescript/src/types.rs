@@ -15,6 +15,7 @@ use tsrs_core::stringutil::encode_js_string;
 use crate::ast::Node;
 use crate::generated::{object_flags, type_flags};
 use crate::program::{Program, parse, quote};
+use crate::stack::check_depth;
 use crate::symbols::Symbol;
 use crate::tsrs::{literal, text_of};
 use crate::wire::{IndexInfoResponse, SignatureResponse, SymbolId, TypeResponse};
@@ -427,6 +428,7 @@ impl<'a> Type<'a> {
 
     /// The parts of a union or an intersection.
     pub fn types(self) -> &'a [Type<'a>] {
+        check_depth();
         self.0.types.get_or_init(|| {
             if self.is_union_or_intersection() {
                 self.direct_list(|_, raw| raw.types())
@@ -468,6 +470,7 @@ impl<'a> Type<'a> {
     }
 
     pub fn arguments(self) -> &'a [Type<'a>] {
+        check_depth();
         self.0.arguments.get_or_init(|| {
             if self.is_reference() || self.is_tuple() {
                 self.direct_list(Checker::get_type_arguments_exported)

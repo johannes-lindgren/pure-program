@@ -149,6 +149,72 @@ fn accepts_declare_only_in_declaration_files() {
     assert_eq!(run("declare-ignored", &files, &Value::Null), (0, vec![]));
 }
 
+/// Uses values of the type `Deep` in many ways.
+const USES: &str = r#"
+/** @pure */ export const flat = (value: Deep): unknown => { if (Array.isArray(value)) return value.map((each) => flat(each)); return value; };
+export const add = (values: Deep[], value: Deep): void => { values.push(value); };
+export const copy = (values: Deep[]) => { const result = [...values]; result.push(...values); result.sort(); return result; };
+export const text = (value: Deep) => `${value}` + String(value) + JSON.stringify(value);
+export const wide = (value: Deep): unknown[] => { const all: unknown[] = [value]; add([value], value); return all; };
+export const spread = (value: { a: Deep }) => ({ ...value, a: 1 });
+export const is = (value: unknown): value is Deep => typeof value === "string";
+export const narrow = (box: { a: Deep | undefined }, f: () => void) => { if (box.a !== undefined) { f(); return box.a; } return undefined; };
+export const assign = (box: { a: Deep; b: Deep }, key: "a" | "b", value: Deep) => { box[key] = value; Object.assign(box, { a: value }); return { ...box, [key]: value }; };
+export const claim = (value: Deep) => { const a: Deep = lib.get("/"); lib.pick<Deep>("/"); lib.wait<Deep>("/"); const b: Deep = lib.getDeep("/"); return [a, b, value]; };
+export const wait = async (value: Deep) => { const a = await value; void Promise.reject(value); if (a) return a; throw value; };
+const start: Deep[] = []; export const list = [start, start].concat([start]); for (const each of list) add(each, each[0]!);
+enum Kind { One, Two }
+class Point { x = 1; }
+interface Holder { kind: Kind; point: Point; all: Deep }
+export const hold = (all: Deep, holder: { kind: Kind; point: Point; all: Deep[] }): Holder => { const found: Holder = { ...holder, all }; return found; };
+"#;
+
+#[test]
+fn does_not_stop_at_types_that_contain_themselves() {
+    let types = [
+        "type Deep = string | readonly Deep[];",
+        "type Deep = string | number | null | Deep[];",
+        "type Deep = string | [Deep, Deep];",
+        "type Deep = string | boolean | Deep[] | { [key: string]: Deep };",
+        "type Deep = { value: string; next?: Deep; all: Deep[] };",
+        "type Deep = (() => Deep) | string;",
+        "type Deep = string | Promise<Deep>;",
+        "type Deep = string | Map<string, Deep>;",
+        // Each is another type than the one around it.
+        "type Lists<T> = T | readonly Lists<T[]>[]; type Deep = Lists<string>;",
+        "type Pairs<T> = T | [Pairs<T[]>, Pairs<T[]>]; type Deep = Pairs<string>;",
+        "interface Box<T> { value: T; next: Box<T[]> } type Deep = Box<string>;",
+    ];
+    let options = json!({ "strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true, "noImplicitReturns": true, "noImplicitOverride": true, "noFallthroughCasesInSwitch": true, "allowUnreachableCode": false, "allowUnusedLabels": false });
+    let mut settings = json!({ "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "types": [], "skipLibCheck": true });
+    for (name, value) in options.as_object().expect("it is an object") {
+        settings[name] = value.clone();
+    }
+    let config = json!({ "compilerOptions": settings, "include": ["src"] }).to_string();
+    let check = json!([{ "rules": { "pure-modules": true } }]);
+    for (index, r#type) in types.iter().enumerate() {
+        let library = format!(
+            "{} export declare function get<T>(url: string): T; export declare function getDeep<T = Deep>(url: string): T; export declare function pick<T>(url: string): {{ a: T }}; export declare function wait<T>(url: string): Promise<T>;",
+            r#type
+        );
+        let code = format!("import * as lib from \"lib\";\n{type}\n{USES}");
+        let files = [
+            ("tsconfig.json", config.as_str()),
+            (
+                "node_modules/lib/package.json",
+                r#"{ "name": "lib", "version": "1.0.0", "types": "index.d.ts" }"#,
+            ),
+            ("node_modules/lib/index.d.ts", &library),
+            ("src/a.ts", &code),
+        ];
+        let name = format!("deep-{index}");
+        let (code, found) = run(&name, &files, &check);
+        assert_eq!(code, 1, "{type}\n{found:#?}");
+        let official = run_with(&name, &files, &check, &["--tsc"]);
+        assert_eq!((code, found), official, "{type}");
+    }
+}
+
 #[test]
 fn needs_options_of_typescript() {
     let files = [

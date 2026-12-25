@@ -389,23 +389,37 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// Whether a value of this type has no functions or objects with methods of their own. A type
+    /// can contain itself, as in `type Data = string | Data[]`.
     pub fn is_data_type(self, r#type: Type<'a>) -> bool {
-        const DATA: u32 = type_flags::STRING_LIKE
-            | type_flags::NUMBER_LIKE
-            | type_flags::BIG_INT_LIKE
-            | type_flags::BOOLEAN_LIKE
-            | type_flags::UNDEFINED
-            | type_flags::NULL;
-        if r#type.is_union() {
-            return r#type.types().iter().all(|&part| self.is_data_type(part));
-        }
-        r#type.has_flags(DATA)
-            || ((r#type.is_array() || r#type.is_tuple())
-                && r#type
-                    .arguments()
-                    .iter()
-                    .all(|&part| self.is_data_type(part)))
+        is_data_inside(r#type, &mut vec![])
     }
+}
+
+/// `around` are the lists that it is in.
+fn is_data_inside<'a>(r#type: Type<'a>, around: &mut Vec<Type<'a>>) -> bool {
+    const DATA: u32 = type_flags::STRING_LIKE
+        | type_flags::NUMBER_LIKE
+        | type_flags::BIG_INT_LIKE
+        | type_flags::BOOLEAN_LIKE
+        | type_flags::UNDEFINED
+        | type_flags::NULL;
+    if r#type.is_union() {
+        let mut parts = r#type.types().iter();
+        return parts.all(|&part| is_data_inside(part, around));
+    }
+    if r#type.has_flags(DATA) || around.contains(&r#type) {
+        return true;
+    }
+    // Some types never end, as in `type Lists<T> = T | Lists<T[]>[]`.
+    if !(r#type.is_array() || r#type.is_tuple()) || around.len() > 8 {
+        return false;
+    }
+    around.push(r#type);
+    let mut parts = r#type.arguments().iter();
+    let is_data = parts.all(|&part| is_data_inside(part, around));
+    around.pop();
+    is_data
 }
 
 /// Whether this runs nothing.
