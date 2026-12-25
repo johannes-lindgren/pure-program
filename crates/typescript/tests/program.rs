@@ -180,3 +180,12 @@ fn finds_comments() {
         );
     });
 }
+
+#[test]
+fn has_the_statements_of_a_file() {
+    let files = [("a.ts", "let a;\nlet b;"), ("empty.ts", "// nothing")];
+    with_files(&files, |program| {
+        let count = |name| file(program, name).root().statements().len();
+        assert_eq!((count("a.ts"), count("empty.ts")), (2, 0));
+    });
+}

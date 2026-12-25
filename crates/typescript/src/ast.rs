@@ -600,6 +600,10 @@ impl<'a> Node<'a> {
             ..
         } = *self.raw();
         let order = kind?.parts().iter().position(|&each| each == part)?;
+        if self.is(SyntaxKind::SourceFile) {
+            // Its data is about something else, and it always has both parts.
+            return self.slots().nth(order);
+        }
         // The bits say which parts are there.
         if !has_children || data >> 30 != 0 || data & 1 << order == 0 {
             return None;
