@@ -1,7 +1,7 @@
 /** Finds functions that run without a call in the code: getters, setters and conversions such as `toString`. */
 import ts from "typescript";
 import { builtinIn, objectsAt } from "./builtins.js";
-import { accessorsInside, calleeOf, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
+import { accessorsInside, calleeOf, classGivenBy, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
 import { argumentsOf, assignmentTargets, bodyOf, constantName, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
@@ -40,22 +40,28 @@ const HIDDEN_METHODS = /^(next|return|then|throw|toJSON|toLocaleString|toString|
 export const hiddenFunctionsIn = (context: Context, node: ts.Node): HiddenFunction[] =>
   hiddenIn(context, node).filter(({ value, isAccessor }) => !value || isAccessor || ts.isFunctionLike(value) || mayBeCalled(context, value));
 
+const membersOf = (context: Context, type: ts.Type): HiddenFunction[] =>
+  context.checker
+    .getPropertiesOfType(type)
+    .flatMap(({ declarations = [] }) => declarations)
+    .filter((member) => ts.isClassElement(member) && !isStandardLibrary(context.program, member))
+    .flatMap((member) => hiddenFunctionOf(context, member as ts.ClassElement));
+
 /** Most values that are put in an object under a computed name are not functions. JavaScript does not tell for all of them. */
 const mayBeCalled = ({ checker }: Context, value: ts.Expression): boolean =>
   isJavaScript(value.getSourceFile()) ? isCallable(checker, value) : mayBeFunction(checker, value);
 
 const hiddenIn = (context: Context, node: ts.Node): HiddenFunction[] => {
+  // `Object.create(Box.prototype)` gives such an object too.
+  const given = classGivenBy(context.checker, node);
+  if (given) return membersOf(context, context.checker.getTypeAtLocation(given));
   if (ts.isObjectLiteralExpression(node)) return [...node.properties.flatMap((property) => hiddenFunctionOf(context, property)), ...namedInList(context, node)];
   if (ts.isArrayLiteralExpression(node)) return namedInList(context, node);
   if (ts.isClassLike(node)) return node.members.filter((member) => isStatic(member)).flatMap((member) => hiddenFunctionOf(context, member));
   if (ts.isNewExpression(node)) {
     const proxied = trapsIn(context, node);
     if (proxied) return proxied;
-    return context.checker
-      .getPropertiesOfType(context.checker.getTypeAtLocation(node))
-      .flatMap(({ declarations = [] }) => declarations)
-      .filter((member) => ts.isClassElement(member) && !isStandardLibrary(context.program, member))
-      .flatMap((member) => hiddenFunctionOf(context, member as ts.ClassElement));
+    return membersOf(context, context.checker.getTypeAtLocation(node));
   }
   // `box.toString = f`
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
@@ -94,6 +100,12 @@ const namedInList = (context: Context, list: ts.ObjectLiteralExpression | ts.Arr
   ]);
 };
 
+/** Whether an argument is a function, or describes a property that is one: `{ value: f }`. */
+const hasFunction = ({ checker }: Context, argument: ts.Expression): boolean => {
+  const node = unwrap(argument);
+  return isCallable(checker, node) || (ts.isObjectLiteralExpression(node) && node.properties.some((property) => ts.isPropertyAssignment(property) && isCallable(checker, property.initializer)));
+};
+
 /** The function in `put(object, "toString", f)` or `Object.defineProperty(object, "toString", { value: f })`. */
 const namedInCall = (context: Context, node: ts.Node): HiddenFunction[] => {
   if (!ts.isCallExpression(node) || node.arguments.length < 2) return [];
@@ -102,7 +114,7 @@ const namedInCall = (context: Context, node: ts.Node): HiddenFunction[] => {
   if (/\bassign$/.test(node.expression.getText()) && context.checker.getTypeAtLocation(node.arguments[0]!).symbol?.name === "RegExp") names.push("exec");
   if (names.length === 0 || !calleeOf(context, node).targets.some((target) => target.kind === "function" && givesNames(context, target.declaration))) return [];
   return node.arguments.flatMap((argument) => {
-    const targets = [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)].filter(({ kind }) => kind !== "unresolved");
+    const targets = [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)].filter(({ kind }) => kind !== "unresolved" || hasFunction(context, argument));
     return targets.length === 0 ? [] : names.map((name) => ({ site: argument, value: undefined, targets, isAccessor: true, name }));
   });
 };
