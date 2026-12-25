@@ -13,7 +13,7 @@ import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, is
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
-import { isPatternTarget, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
+import { isPatternTarget, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
 import { hiddenNameOf } from "./triggers.js";
@@ -2011,12 +2011,40 @@ const isBoundToItself = (value: ts.Expression, name: string): boolean => {
   return method !== undefined && ts.isPropertyAccessExpression(method) && method.name.text === name && method.expression.kind === ts.SyntaxKind.ThisKeyword;
 };
 
+/**
+ * Whether `this` is an object of another class than the one with this method.
+ * An object is of two classes only if one of them extends the other. But a
+ * method can also be called on any other object: `box.run.call(other)`.
+ */
+const isThisOfOtherClass = (context: Context, node: ts.Expression, method: ts.Declaration): boolean => {
+  const { checker } = context;
+  const around = methodAround(node);
+  const own = around?.declaration.parent;
+  const other = method.parent;
+  if (!around || !own || !ts.isClassLike(own) || !ts.isClassLike(other) || own === other || ts.getCombinedModifierFlags(around.declaration as ts.Declaration) & ts.ModifierFlags.Static) return false;
+  const { bases, hasUnknownPrototype, lists, taken } = unclearWritesIn(context);
+  if ((taken.get(around.name) ?? []).length > 0 || mayInclude(bases, own) || mayInclude(lists, own) || (hasUnknownPrototype && isPassedAsValue(context, own))) return false;
+  const chainOf = (start: ts.ClassLikeDeclaration): readonly ts.Node[] | undefined => {
+    const chain: ts.ClassLikeDeclaration[] = [start];
+    for (;;) {
+      const base = chain.at(-1)!.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+      if (!base) return chain;
+      const next = ts.isIdentifier(base) ? symbolOf(checker, base)?.valueDeclaration : undefined;
+      if (!next || !ts.isClassDeclaration(next) || chain.includes(next) || isAssignedVariable(context.contextOf(next.getSourceFile()).checker, next)) return undefined;
+      chain.push(next);
+    }
+  };
+  const [ownChain, otherChain] = [chainOf(own), chainOf(other)];
+  return ownChain !== undefined && otherChain !== undefined && !ownChain.includes(other) && !otherChain.includes(own) && !mayReplaceThis(context.contextOf(own.getSourceFile()), own);
+};
+
 /** Whether an object cannot be the one with this property: the prototype of another class, or an object that is created there. */
 const isOtherObject = (context: Context, object: ts.Expression, { valueDeclaration, declarations = [] }: ts.Symbol): boolean => {
   const { checker } = context;
   const node = unwrap(object);
   const declarationAt = (name: ts.Expression): ts.Declaration | undefined => (ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined);
   if (!valueDeclaration) return false;
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return isThisOfOtherClass(context, node, valueDeclaration);
   if (ts.isPropertyAccessExpression(node) && node.name.text === "prototype") {
     const owner = declarationAt(unwrap(node.expression));
     // A class has the methods of the one that it extends too.
@@ -2420,6 +2448,14 @@ const mayBeObjectInJavaScript = (context: Context, object: ts.Expression | undef
   return !passed || passed.some((argument) => mayBeObjectInJavaScript(context, argument, property, depth + 1));
 };
 
+/** `Box.create` for a static method of `Box`. So `other.create = Box.create` does not give `Box` another one. */
+const isMethodOfClass = ({ checker }: Context, value: ts.Expression, definition: ts.SignatureDeclaration): boolean => {
+  const node = unwrap(value);
+  const owner = ts.isPropertyAccessExpression(node) ? unwrap(node.expression) : undefined;
+  if (!owner || !ts.isIdentifier(owner) || !ts.isClassDeclaration(definition.parent) || symbolOf(checker, node as ts.PropertyAccessExpression)?.valueDeclaration !== definition) return false;
+  return symbolOf(checker, owner)?.valueDeclaration === definition.parent && !isAssignedVariable(checker, definition.parent);
+};
+
 /** The same if it happens through another name of the object, of which TypeScript often does not know the type. */
 const isReplacedElsewhere = (context: Context, expression: ts.Expression, definition: ts.SignatureDeclaration): boolean => {
   const { checker } = context;
@@ -2447,6 +2483,7 @@ const isReplacedElsewhere = (context: Context, expression: ts.Expression, defini
     target !== undefined && ts.isElementAccessExpression(target) && (checker.getTypeAtLocation(target.argumentExpression).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)) !== 0;
   if (unnamed.some((write) => write.value && isCallable(checker, write.value) && !isKeyOfList(write) && mayBeIt(write.target!.expression))) return true;
   const isReplacement = ({ target, value }: ReplacingWrite): boolean => {
+    if (value && isMethodOfClass(context, value, definition)) return false;
     if (value && (unwrap(value) === definition || !mayBeFunction(checker, value) || isBoundToItself(value, name))) return false;
     if (!target) return true;
     if (!mayBeIt(target.expression)) return false;
@@ -3549,9 +3586,22 @@ const namespaceOf = ({ checker }: Context, parameter: ts.ParameterDeclaration): 
 
 const isEmptyObject = (node: ts.Expression): boolean => ts.isObjectLiteralExpression(unwrap(node)) && (unwrap(node) as ts.ObjectLiteralExpression).properties.length === 0;
 
+/** Whether a variable gets what is passed, as in `var Level = ((Level) => { ...; return Level; })(Level || {})`. */
+const givesArgument = ({ checker }: Context, variable: ts.VariableDeclaration): boolean => {
+  const call = variable.initializer && unwrap(variable.initializer);
+  if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return false;
+  const body = unwrap(call.expression);
+  const argument = unwrap(call.arguments[0]!);
+  if (!isFunctionLiteral(body) || callInPlace(body) !== call || body.parameters.length !== 1 || isDeferred(body)) return false;
+  if (!ts.isBinaryExpression(argument) || argument.operatorToken.kind !== ts.SyntaxKind.BarBarToken || !isEmptyObject(argument.right)) return false;
+  const isIt = (node: ts.Expression, declaration: ts.Declaration): boolean => ts.isIdentifier(unwrap(node)) && symbolOf(checker, unwrap(node) as ts.Identifier)?.valueDeclaration === declaration;
+  const returned = returnedBy(body);
+  return isIt(argument.left, variable) && returned.length === 1 && isIt(returned[0]!, body.parameters[0]!);
+};
+
 /** Everything that is put in a namespace, or undefined if something else is done with its object. */
 const membersOf = (context: Context, variable: ts.VariableDeclaration): Members | undefined => {
-  if (!ts.isIdentifier(variable.name) || (variable.initializer && !isEmptyObject(variable.initializer))) return undefined;
+  if (!ts.isIdentifier(variable.name) || (variable.initializer && !isEmptyObject(variable.initializer) && !givesArgument(context, variable))) return undefined;
   const found = new Map<string, ts.Expression[]>();
   const usesThis = (node: ts.Node): boolean => node.kind === ts.SyntaxKind.ThisKeyword || (ts.forEachChild(node, usesThis) ?? false);
 
@@ -3578,6 +3628,19 @@ const membersOf = (context: Context, variable: ts.VariableDeclaration): Members 
     return !isAssignedTo(access);
   };
 
+  /** The same for `Level[Level["Low"] = 0] = "Low"`, which is how an enum is compiled. */
+  const addMember = (reference: ts.Identifier): boolean => {
+    const access = reference.parent;
+    if (!ts.isElementAccessExpression(access) || access.expression !== reference) return false;
+    const { parent } = access;
+    if (!ts.isBinaryExpression(parent) || parent.left !== access || parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isLiteralExpression(parent.right)) return false;
+    const key = unwrap(access.argumentExpression);
+    if (ts.isStringLiteralLike(key)) addTo(found, key.text, parent.right);
+    // A number is not the name of anything that is asked for here.
+    else return ts.isBinaryExpression(key) && ts.isNumericLiteral(key.right) && key.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    return true;
+  };
+
   /** The function in `(function (util) { ... })(util || (util = {}))`, for a use of the variable after it. */
   const bodyFor = (reference: ts.Identifier): ts.ParameterDeclaration | undefined => {
     let node: ts.Expression = reference;
@@ -3600,7 +3663,8 @@ const membersOf = (context: Context, variable: ts.VariableDeclaration): Members 
     if (reference.parent === variable || ts.isExportSpecifier(reference.parent)) continue;
     if (addProperty(reference)) continue;
     const parameter = bodyFor(reference);
-    if (!parameter || !referencesTo(context, parameter).every((inner) => inner.parent === parameter || addProperty(inner))) return undefined;
+    if (!parameter || !referencesTo(context, parameter).every((inner) => inner.parent === parameter || ts.isReturnStatement(inner.parent) || addProperty(inner) || addMember(inner))) return undefined;
+    if (returnedBy(parameter.parent).length > 0 && variable.initializer !== undefined && unwrap(variable.initializer) !== callInPlace(parameter.parent)) return undefined;
   }
   // `util || (util = {})` has two uses of the variable.
   return new Map([...found].map(([name, values]) => [name, [...new Set(values)]]));

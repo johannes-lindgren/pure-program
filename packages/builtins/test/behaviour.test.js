@@ -20,7 +20,7 @@ const NOT_VISIBLE = {
   "Function.prototype.bind": ["shares"],
   "Iterator.prototype[Symbol.dispose]": ["mutates"],
   "Proxy.revocable": ["shares", "later"],
-  "new FinalizationRegistry": ["shares", "later"],
+  "new FinalizationRegistry": ["shares"],
   "new Proxy": ["shares", "later", "returns"],
 };
 
