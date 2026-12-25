@@ -109,6 +109,45 @@ fn loses<'a>(from: Type<'a>, to: Type<'a>, depth: u32) -> bool {
         })
 }
 
+/// Where a promise may be given instead of its value, such as after `return` in an
+/// async function, the value of the promise counts.
+fn loses_inside_promise<'a>(from: Type<'a>, to: Type<'a>) -> bool {
+    let is_named = |r#type: Type<'a>, names: &[&str]| {
+        r#type
+            .symbol()
+            .is_some_and(|symbol| names.contains(&symbol.name()))
+    };
+    let ([value], true) = (
+        arguments_of(from),
+        is_named(from, &["Promise", "PromiseLike"]),
+    ) else {
+        return false;
+    };
+    let members = to.members();
+    !members
+        .iter()
+        .any(|member| member.target() == from.target())
+        && members
+            .iter()
+            .filter(|member| is_named(**member, &["PromiseLike"]))
+            .any(|member| {
+                arguments_of(*member)
+                    .first()
+                    .is_some_and(|&expected| loses(*value, expected, 0))
+            })
+}
+
+/// Whether `await` gets this value. Then the result of the `await` is looked at instead.
+fn is_awaited(node: Node<'_>) -> bool {
+    let parent = node.outer();
+    match parent.kind() {
+        K::AwaitExpression => true,
+        K::ParenthesizedExpression => is_awaited(parent),
+        K::ConditionalExpression => parent.condition() != node && is_awaited(parent),
+        _ => false,
+    }
+}
+
 impl<'a> Check<'_, 'a> {
     fn is_any(&self, node: Node<'a>) -> bool {
         self.types.at(node).is_any()
@@ -143,7 +182,8 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn any_value(&self, node: Node<'a>) {
-        if !is_value(node) {
+        // For `await JSON.parse(text)`, that is already reported at `JSON.parse(text)`.
+        if !is_value(node) || node.is(K::AwaitExpression) && self.is_any(node.expression()) {
             return;
         }
         let r#type = self.types.at(node);
@@ -153,10 +193,9 @@ impl<'a> Check<'_, 'a> {
         let Some(expected) = self.expected_at(node) else {
             return;
         };
-        if !loses(r#type, expected, 0)
-            || self.is_reported(node)
-            || self.is_empty_collection(node, r#type)
-        {
+        let is_lost = loses(r#type, expected, 0)
+            || !is_awaited(node) && loses_inside_promise(r#type, expected);
+        if !is_lost || self.is_reported(node) || self.is_empty_collection(node, r#type) {
             return;
         }
         self.report(
