@@ -12,7 +12,7 @@ use crate::syntax::{
 };
 use crate::trust::name_of_declaration;
 
-type ByName<'a> = IndexMap<&'a str, Vec<Node<'a>>, FxBuildHasher>;
+pub type ByName<'a> = IndexMap<&'a str, Vec<Node<'a>>, FxBuildHasher>;
 
 #[derive(Default)]
 pub struct Assignments<'a> {
@@ -138,7 +138,7 @@ impl<'a> Context<'a> {
         !self.has_assignments(declaration)
     }
 
-    fn identifiers_in(self, file: &'a File) -> Rc<ByName<'a>> {
+    pub fn identifiers_in(self, file: &'a File) -> Rc<ByName<'a>> {
         self.reference_memory().identifiers.get(file.root(), || {
             let mut by_name = ByName::default();
             file.root().visit(&mut |node| {

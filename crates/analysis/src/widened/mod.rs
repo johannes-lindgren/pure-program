@@ -5,8 +5,8 @@
 //! animals puts it in the dogs, and who spreads the object copies the hidden properties.
 //! So this follows where a value goes from the place at which it gets a wider type.
 
-mod follow;
-mod places;
+pub(crate) mod follow;
+pub(crate) mod places;
 mod sources;
 
 use std::rc::Rc;

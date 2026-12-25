@@ -2,8 +2,8 @@
 
 use indexmap::IndexSet;
 use pure_analysis::{
-    Analysis, EFFECTS, Explanation, Missing, PromiseFrom, RequiredTag, Requirement, Tagged,
-    Widened, code_of, effect_name, is_action, mistake_in,
+    Analysis, EFFECTS, Explanation, Missing, NarrowedFile, PromiseFrom, RequiredTag, Requirement,
+    Tagged, Widened, code_of, effect_name, is_action, mistake_in,
 };
 use pure_core::Effect;
 use pure_typescript::{File, Node, SyntaxKind as K};
@@ -226,6 +226,15 @@ impl<'a> Purity<'a> {
     /// What goes wrong because of the wider types that a call, JSX or a variable gives to values.
     pub fn widened_in(&self, node: Node<'a>) -> Vec<Widened<'a>> {
         self.analysis.widened_in(node)
+    }
+
+    /// The uses of values that a call has changed since they were checked.
+    pub fn narrowed_in(
+        &self,
+        file: &'a File,
+        conditions: &[std::ops::Range<u32>],
+    ) -> NarrowedFile<'a> {
+        self.analysis.narrowed_in(file, conditions)
     }
 
     /// Some code and where it is, for a message about other code.

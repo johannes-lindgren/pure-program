@@ -512,6 +512,13 @@ impl<'a> Program<'a> {
         ])
     }
 
+    /// The type errors of one file.
+    pub fn type_errors_in(&self, file: &File) -> Vec<Diagnostic> {
+        let method = "getSemanticDiagnostics";
+        let files = format!(r#","files":[{}]"#, quote(&file.file_name));
+        parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, &files)).unwrap_or_default()
+    }
+
     fn diagnostics_from(&self, methods: &[&str]) -> Vec<Diagnostic> {
         methods
             .iter()
