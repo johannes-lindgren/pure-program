@@ -22,20 +22,20 @@ export interface ParameterEffects {
    * call does. With `"later"`, it can only run after that, if at all. If nothing
    * says when, it is now.
    */
-  runs?: "now" | "later";
+  runs?: "now" | "later" | undefined;
   /**
    * The only effects that it may have, now or later, for the rule `allowed-effects`.
    * With an empty list, it has to be pure. Without a list, it can do anything.
    */
   effects?: readonly Effect[];
   /** For a promise instead of a function: the most that it may do. */
-  promise?: PromiseEffects;
+  promise?: PromiseEffects | undefined;
   /** What it gets, by position. `"*"` stands for all others. A function that it gets is unknown if it is not described. */
   params?: Positions<ValueEffects>;
   /** What the library does with a function that it returns. If nothing is known about that, it runs too. */
   returns?: ParameterEffects;
   /** What the library does with functions inside of it, by name. `"*"` stands for all others. Without this, they run when it does. */
-  inside?: Readonly<Record<string, ParameterEffects>>;
+  inside?: Readonly<Record<string, ParameterEffects>> | undefined;
 }
 
 export interface Positions<Item> {

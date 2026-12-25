@@ -665,6 +665,9 @@ importers:
 
   packages/eslint-plugin:
     dependencies:
+      '@pure-program/checker':
+        specifier: workspace:*
+        version: link:../checker
       '@pure-program/eslint-utils':
         specifier: workspace:*
         version: link:../eslint-utils
@@ -678,9 +681,6 @@ importers:
       '@pure-program/analysis':
         specifier: workspace:*
         version: link:../analysis
-      '@pure-program/checker':
-        specifier: workspace:*
-        version: link:../checker
       '@pure-program/typescript':
         specifier: workspace:*
         version: link:../typescript

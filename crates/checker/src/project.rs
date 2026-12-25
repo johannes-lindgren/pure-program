@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::check::check_file;
 use crate::config::Selector;
+use crate::options::{OPTIONS, mistake_in};
 use crate::purity::Purity;
 use crate::rule::{Problem, Rule};
 use crate::rules::correctness::CORRECTNESS;
@@ -50,6 +51,8 @@ pub struct Input {
     pub texts: BTreeMap<String, String>,
     /// Only these files, and no type errors.
     pub files: Option<Vec<String>>,
+    /// Whether a linter asks, which tells itself what is wrong where. It gets no type errors, and all files that were checked.
+    pub is_for_linter: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -97,7 +100,7 @@ fn with_project<Answer>(
     let session = input.start_typescript()?;
     let store = Store::default();
     let room = Room::default();
-    let (scripts, mut texts) = vue_scripts(config_file);
+    let (scripts, mut texts) = vue_scripts(config_file, &input.texts);
     texts.extend(input.texts);
     let program = Program::open(&store, &session, config_file, texts)?;
     let Config {
@@ -199,17 +202,13 @@ impl Project<'_> {
             .is_some_and(|path| self.context.resolve_vue_file(path, name).is_some())
     }
 
-    /// Settings of TypeScript with which some mistakes cannot be found.
-    fn mistake_in_options(&self, names: &[String]) -> Option<Problem> {
-        let message = self.correctness.mistake_in_options()?;
-        let is_checked = |name: &String| {
-            let rules = self.rules_for(name);
-            rules.iter().any(|rule| rule.name() == CORRECTNESS)
-        };
-        names.iter().any(is_checked).then(|| Problem {
-            rule: CORRECTNESS.to_owned(),
-            message: message.to_owned(),
-            file_name: String::new(),
+    /// Options of TypeScript that the project needs.
+    fn mistake_in_options(&self, config_file: &str) -> Option<Problem> {
+        let message = mistake_in(self.program.options().as_object()?)?;
+        Some(Problem {
+            rule: OPTIONS.to_owned(),
+            message,
+            file_name: config_file.to_owned(),
             start: 0,
             end: 0,
             library: None,
@@ -262,8 +261,8 @@ fn without_panic<Answer>(work: impl FnOnce() -> Result<Answer, String>) -> Resul
 
 pub struct ProjectResult {
     pub problems: Vec<Problem>,
-    /// How many files were checked.
-    pub files: usize,
+    /// The files that were checked.
+    pub files: Vec<String>,
 }
 
 /// `workers` is how many threads to use, besides this one.
@@ -279,10 +278,17 @@ pub fn check_project(
     without_panic(|| {
         with_project(input, config_file, worker.clone(), |project| {
             let own = read_input(input)?;
-            let names = own.files.clone().unwrap_or_else(|| {
-                let names = project.program.file_names().iter();
-                names.filter(|name| is_code(name)).cloned().collect()
-            });
+            let written = |name: &str| project.context.written_name(name).to_owned();
+            let mut names: Vec<String> = project
+                .program
+                .file_names()
+                .iter()
+                .filter(|name| is_code(name))
+                .cloned()
+                .collect();
+            if let Some(files) = &own.files {
+                names.retain(|name| files.contains(&written(name)));
+            }
             let others = workers.unwrap_or_else(|| {
                 let processors = thread::available_parallelism().map_or(1, usize::from);
                 let fitting = processors.min((own.memory / MEMORY) as usize);
@@ -309,13 +315,15 @@ pub fn check_project(
                 let running: Vec<_> = running
                     .collect::<Result<_, _>>()
                     .map_err(|error| format!("a thread did not start: {error}"))?;
-                let mut problems = if own.files.is_none() {
-                    let mut problems = project.type_errors();
-                    problems.extend(project.mistake_in_options(&names));
-                    problems
-                } else {
-                    vec![]
-                };
+                let is_whole = own.files.is_none();
+                let mut problems = vec![];
+                if is_whole && !own.is_for_linter {
+                    problems = project.type_errors();
+                }
+                // Without files, it only refers to other projects.
+                if (is_whole || own.is_for_linter) && !names.is_empty() {
+                    problems.extend(project.mistake_in_options(config_file));
+                }
                 problems.extend(project.take_files(&taken, &names)?);
                 for thread in running {
                     problems.extend(thread.join().map_err(|_| "a thread stopped")??);
@@ -325,7 +333,7 @@ pub fn check_project(
             problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
             Ok(ProjectResult {
                 problems,
-                files: names.len(),
+                files: names.iter().map(|name| written(name)).collect(),
             })
         })
     })

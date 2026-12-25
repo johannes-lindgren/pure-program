@@ -1,14 +1,17 @@
 //! Code that TypeScript accepts, but that is probably a mistake. Each kind of mistake is an error
-//! with a name of its own, and all of them are on or off together.
+//! with a name of its own, which the config can turn off.
 
-use pure_correctness::{NAMES, Problem};
+use pure_correctness::Problem;
 
 use crate::rule::{Checked, FileContext, Range, Rule};
 
-/// The name in the config.
+/// The name in the config that stands for all of the errors.
 pub const CORRECTNESS: &str = "correctness";
 
-pub struct Correctness;
+pub struct Correctness {
+    /// Those that are on.
+    pub errors: Vec<&'static str>,
+}
 
 impl Rule for Correctness {
     fn name(&self) -> &'static str {
@@ -16,7 +19,7 @@ impl Rule for Correctness {
     }
 
     fn errors(&self) -> Vec<&'static str> {
-        NAMES.to_vec()
+        self.errors.clone()
     }
 
     fn check_file(&self, context: &FileContext) -> Checked {
@@ -27,7 +30,9 @@ impl Rule for Correctness {
                 end,
                 message,
             } = problem;
-            context.report_error(name, Range { start, end }, message);
+            if self.errors.contains(&name) {
+                context.report_error(name, Range { start, end }, message);
+            }
         }
         Ok(())
     }

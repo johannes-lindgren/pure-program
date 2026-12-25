@@ -19,6 +19,7 @@ export default [
     plugins: { example: rules, "pure-program": purity },
     ...purity.configs.vue,
     rules: {
+      ...purity.configs.vue.rules,
       "example/pure-computed": "error",
       "pure-program/pure-modules": "error",
     },

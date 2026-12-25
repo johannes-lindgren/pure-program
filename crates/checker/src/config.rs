@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::relative;
+use pure_correctness::NAMES;
 use serde_json::{Map, Value};
 
 use crate::glob::Matcher;
@@ -28,8 +29,8 @@ struct KnownRule {
     create: Create,
 }
 
-/// To add a rule, write it in `rules/`, and add it here.
-const RULES: [KnownRule; 4] = [
+/// To add a rule, write it in `rules/`, and add it here. The errors of `correctness` are not in this list.
+const RULES: [KnownRule; 3] = [
     KnownRule {
         name: "allowed-effects",
         is_on: true,
@@ -51,11 +52,6 @@ const RULES: [KnownRule; 4] = [
         is_on: true,
         create: |options, _| without_options(options, Rc::new(RequirePure)),
     },
-    KnownRule {
-        name: CORRECTNESS,
-        is_on: true,
-        create: |options, _| without_options(options, Rc::new(Correctness)),
-    },
 ];
 
 fn without_options(options: Option<&Value>, rule: Rc<dyn Rule>) -> Result<Rc<dyn Rule>, String> {
@@ -65,14 +61,10 @@ fn without_options(options: Option<&Value>, rule: Rc<dyn Rule>) -> Result<Rc<dyn
     }
 }
 
-fn rule_names() -> impl Iterator<Item = &'static str> {
-    RULES.iter().map(|rule| rule.name)
-}
-
-/// The names that a comment may use.
+/// The names in the config and in comments.
 pub fn error_names() -> impl Iterator<Item = &'static str> {
-    let names = rule_names().filter(|&name| name != CORRECTNESS);
-    names.chain(pure_correctness::NAMES.iter().copied())
+    let names = RULES.iter().map(|rule| rule.name);
+    names.chain(NAMES.iter().copied())
 }
 
 /// By the index of the rule. `None` for one that is turned off.
@@ -82,6 +74,8 @@ struct Entry {
     wanted: Matcher,
     ignored: Matcher,
     rules: Chosen,
+    /// Which errors of `correctness` are on or off.
+    errors: HashMap<&'static str, bool>,
 }
 
 fn patterns_in(value: Option<&Value>, place: &str) -> Result<Option<Vec<String>>, String> {
@@ -99,33 +93,58 @@ fn patterns_in(value: Option<&Value>, place: &str) -> Result<Option<Vec<String>>
 }
 
 fn read_rule(
-    name: &str,
+    index: usize,
     options: &Value,
     names: &Names,
 ) -> Result<(usize, Option<Rc<dyn Rule>>), String> {
-    let index = RULES
-        .iter()
-        .position(|rule| rule.name == name)
-        .ok_or_else(|| {
-            if pure_correctness::NAMES.contains(&name) {
-                return format!(
-                    ": \"{name}\" is an error of the rule \"{CORRECTNESS}\", which is on or off as a whole. To accept one place, write a comment there: // pure-program-ignore {name}: why this is safe"
-                );
-            }
-            let known: Vec<_> = rule_names().collect();
-            format!(
-                ": there is no rule \"{name}\". These exist: {}",
-                known.join(", ")
-            )
-        })?;
     let options = match options {
         Value::Bool(false) => return Ok((index, None)),
         Value::Bool(true) => None,
         options => Some(options),
     };
     let rule = (RULES[index].create)(options, names);
-    let rule = rule.map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
-    Ok((index, Some(rule)))
+    Ok((index, Some(rule?)))
+}
+
+/// `correctness` stands for all of its errors, and the name of one counts more than that.
+fn read_errors(rules: &Map<String, Value>) -> Result<HashMap<&'static str, bool>, String> {
+    let is_on = |name: &str| {
+        let value = rules.get(name).map(|value| {
+            let value = value.as_bool();
+            value.ok_or_else(|| format!(", \"{name}\": it must be true or false"))
+        });
+        value.transpose()
+    };
+    let all = is_on(CORRECTNESS)?;
+    let mut errors = HashMap::new();
+    for &name in NAMES {
+        if let Some(is_on) = is_on(name)?.or(all) {
+            errors.insert(name, is_on);
+        }
+    }
+    Ok(errors)
+}
+
+/// The rules in an entry, and which errors of `correctness` it turns on or off.
+fn read_rules(
+    rules: &Map<String, Value>,
+    names: &Names,
+) -> Result<(Chosen, HashMap<&'static str, bool>), String> {
+    let mut chosen = Chosen::new();
+    for (name, options) in rules {
+        if let Some(index) = RULES.iter().position(|rule| rule.name == name) {
+            let (index, rule) = read_rule(index, options, names)
+                .map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
+            chosen.insert(index, rule);
+        } else if name != CORRECTNESS && !NAMES.contains(&name.as_str()) {
+            let known: Vec<_> = error_names().chain([CORRECTNESS]).collect();
+            let known = known.join(", ");
+            return Err(format!(
+                ": there is no rule \"{name}\". These exist: {known}"
+            ));
+        }
+    }
+    Ok((chosen, read_errors(rules)?))
 }
 
 fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String> {
@@ -138,12 +157,7 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
     if let Some(other) = entry.keys().find(|key| !known.contains(&key.as_str())) {
         return Err(format!("{place} has no option \"{other}\""));
     }
-    let rules = rules
-        .iter()
-        .map(|(name, options)| read_rule(name, options, names));
-    let rules = rules
-        .collect::<Result<_, _>>()
-        .map_err(|error| format!("{place}{error}"))?;
+    let (rules, errors) = read_rules(rules, names).map_err(|error| format!("{place}{error}"))?;
     let matcher = |name: &str, default: &[&str]| {
         let place = format!("{place}.{name}");
         let patterns = patterns_in(entry.get(name), &place)?;
@@ -154,6 +168,7 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
         wanted: matcher("files", &["**"])?,
         ignored: matcher("ignores", &[])?,
         rules,
+        errors,
     })
 }
 
@@ -206,13 +221,22 @@ impl Selector {
             .iter()
             .zip(&about)
             .filter(|(_, is_about)| **is_about);
-        let chosen: Vec<_> = entries.map(|(entry, _)| &entry.rules).collect();
-        let rules: Rc<[_]> = (0..RULES.len())
+        let entries: Vec<_> = entries.map(|(entry, _)| entry).rev().collect();
+        let mut rules: Vec<Rc<dyn Rule>> = (0..RULES.len())
             .filter_map(|index| {
-                let own = chosen.iter().rev().find_map(|rules| rules.get(&index));
+                let own = entries.iter().find_map(|entry| entry.rules.get(&index));
                 own.or_else(|| self.defaults.get(&index))?.clone()
             })
             .collect();
+        let is_on = |name: &str| {
+            let own = entries.iter().find_map(|entry| entry.errors.get(name));
+            own.copied().unwrap_or(true)
+        };
+        let errors: Vec<_> = NAMES.iter().copied().filter(|name| is_on(name)).collect();
+        if !errors.is_empty() {
+            rules.push(Rc::new(Correctness { errors }));
+        }
+        let rules: Active = rules.into();
         self.known.borrow_mut().insert(about, rules.clone());
         rules
     }

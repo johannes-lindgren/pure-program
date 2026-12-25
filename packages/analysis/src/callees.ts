@@ -422,7 +422,7 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
     if (returns?.promise && functions.length > 0) found.push({ argument, targets: functions, promise: returns.promise, allow: returns.promise.effects });
     if (returns && hasLimitIn(returns)) {
       const { inside } = returns;
-      visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined, promise: undefined } as ParameterEffects);
+      visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined, promise: undefined });
       // Calling a class with `new` gives an object with its methods.
       for (const [name, part] of Object.entries(inside ?? {})) {
         if (!hasLimitIn(part)) continue;
@@ -431,7 +431,7 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
       }
     }
     if (!parameter.inside) return;
-    if (classes.length > 0 && Object.values(parameter.inside).some(hasLimitIn)) visit(argument, UNCLEAR, { ...Object.values(parameter.inside).find(hasLimitIn), inside: undefined } as ParameterEffects);
+    if (classes.length > 0 && Object.values(parameter.inside).some(hasLimitIn)) visit(argument, UNCLEAR, { ...Object.values(parameter.inside).find(hasLimitIn), inside: undefined });
     if (classes.length === 0) visitInside(argument, parameter);
   };
   const visitInside = (argument: ts.Expression, parameter: ParameterEffects): void => {
@@ -440,7 +440,7 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
     if (!parts) {
       const targets = functionsInside(context, argument, env);
       // It is not clear which of these it is about, so it is about all of them.
-      if (targets.length > 0) for (const part of Object.values(parameter.inside!)) visit(argument, { targets, classes: [] }, { ...part, inside: undefined } as ParameterEffects);
+      if (targets.length > 0) for (const part of Object.values(parameter.inside!)) visit(argument, { targets, classes: [] }, { ...part, inside: undefined });
       return;
     }
     for (const { name, value } of parts) {

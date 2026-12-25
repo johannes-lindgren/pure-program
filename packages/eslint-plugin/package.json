@@ -23,6 +23,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@pure-program/checker": "workspace:*",
     "@pure-program/eslint-utils": "workspace:*",
     "@pure-program/presets": "workspace:*",
     "@typescript-eslint/utils": "^8.77.0"
@@ -34,7 +35,6 @@
   },
   "devDependencies": {
     "@pure-program/analysis": "workspace:*",
-    "@pure-program/checker": "workspace:*",
     "@pure-program/typescript": "workspace:*",
     "@types/node": "catalog:",
     "@types/react": "^19.3.4",

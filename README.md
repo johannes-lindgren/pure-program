@@ -264,7 +264,7 @@ export default [
 ];
 ```
 
-This turns on `allowed-effects`, for three things. The first is what is passed to `useMemo`, `useReducer`, `useState` and state setters, which has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
+This turns on the rules about [correctness](#correctness), and `allowed-effects`, for three things. The first is what is passed to `useMemo`, `useReducer`, `useState` and state setters, which has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
 
 ```ts
 useMemo(() => todos.sort(), [todos]); // Error: changes `todos`
@@ -443,7 +443,8 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
-| `correctness` | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
+| `no-any`, `no-floating-promises` and 38 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
+| `typescript-options` | Always | [Options of TypeScript](#options-of-typescript) that the project needs |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
@@ -455,7 +456,7 @@ export default defineConfig({
   check: [
     { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
     { files: "src/main.tsx", rules: { "pure-modules": false } },
-    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { correctness: false } },
+    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-any": false, "no-non-null": false } },
   ],
 });
 ```
@@ -479,13 +480,35 @@ const user = data as User;
 
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
-**Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type.
+**Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
 **Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
 
 ### Correctness
 
-These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. You turn them on or off together, with `correctness`. Each kind of mistake is an error with a name of its own, which a comment can accept in one place.
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. Each is a rule of its own, and all of them are on. The command and the ESLint plugin have the same ones.
+
+In `pure-program.config.ts`, turn one off with its name, or all of them with `correctness`. A name counts more than `correctness` in the same entry:
+
+```ts
+{ files: "src/old", rules: { "no-any": false } },
+{ files: "scripts", rules: { correctness: false, "no-floating-promises": true } },
+```
+
+In ESLint, `configs.react` and `configs.vue` turn them on, and so does `configs.correctness`, which has nothing else:
+
+```js
+export default [
+  {
+    files: ["src/**/*.ts"],
+    languageOptions: { parser },
+    plugins: { "pure-program": purity },
+    rules: { ...purity.configs.correctness.rules, "pure-program/no-any": "off" },
+  },
+];
+```
+
+If you have rules with these names from typescript-eslint, turn those off, or you get each error twice. In ESLint, these rules run in the checker of the command, with its own TypeScript 7.1. So typed linting does not have to be set up for them, and they are [much faster](#correctness-in-eslint). They do not run on Alpine Linux or with Yarn Plug'n'Play yet, where one error in each file says so.
 
 | About | Errors |
 | --- | --- |
@@ -507,7 +530,26 @@ Except for those that turn off type checking and `no-var`, the names are those o
 - `only-throw-error` accepts to throw what a `catch` got, and `restrict-template-expressions` accepts numbers.
 - `return-await` is only about places where it changes which errors are handled.
 
-Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`. The setting `strictNullChecks` of TypeScript has to be on, which it is with `strict`. Without it, one error says so, because `no-unnecessary-condition` and `no-useless-default-assignment` cannot work.
+Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`.
+
+### Options of TypeScript
+
+Some mistakes are only found with the right options in `tsconfig.json`. A project without them gets the error `typescript-options`, which lists all that are missing. The command always checks this. In ESLint, it is a rule, which reports it in each file.
+
+| Option | Why |
+| --- | --- |
+| `"strict": true`, with everything that it turns on | Without it, `null` and `any` are accepted almost everywhere |
+| `"noUncheckedIndexedAccess": true` | `list[0]` can be `undefined` |
+| `"exactOptionalPropertyTypes": true` | For `{ name?: string }`, `{ name: undefined }` is something else than `{}`, such as when it is spread over another object |
+| `"noImplicitReturns": true` | A function that returns a value in one branch can forget it in another |
+| `"noImplicitOverride": true` | A method can replace one of its parent class by accident, or stop doing so when that gets another name |
+| `"noFallthroughCasesInSwitch": true` | A forgotten `break` runs the next `case` too |
+| `"allowUnreachableCode": false` | Code after a `return` never runs. If this is not set, only editors show it |
+| `"allowUnusedLabels": false` | `{ a: 1 }` can be a block with a label instead of an object |
+
+Three others are on by default, and may not be turned off: `noUncheckedSideEffectImports`, `forceConsistentCasingInFileNames`, and type checking itself, with `noCheck`.
+
+Not required are options that are only about style (`noUnusedLocals`, `noUnusedParameters` and `noPropertyAccessFromIndexSignature`), about how code is built (`isolatedDeclarations`, `verbatimModuleSyntax` and `erasableSyntaxOnly`), and `skipLibCheck`, which is about the types of libraries.
 
 ## What counts as pure
 
@@ -679,7 +721,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | Path | What it is |
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
-| `crates/correctness` | The rule `correctness`, in Rust, on the types of TypeScript 7.1 |
+| `crates/correctness` | The rules about [correctness](#correctness), in Rust, on the types of TypeScript 7.1 |
 | `crates/typescript` | Syntax, types and symbols from the official TypeScript 7.1, which runs next to it |
 | `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
 | `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
@@ -692,7 +734,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `allowed-effects` and `pure-modules` |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `allowed-effects`, `pure-modules`, and those about [correctness](#correctness) |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
@@ -757,9 +799,21 @@ Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-te
 | `pure-program check`, which replaces the first and the third | 10.8 | 10.5–11.1 |
 | `pure-program check --workers 0`, on one thread | 32.1 | 31.6–32.2 |
 
-So the command takes about a tenth of the 106 s that `tsc` and ESLint take together. All rules were on, also [`correctness`](#correctness), and it finds the same problems of pure-program. The rules of typescript-eslint in this test are those of `recommendedTypeChecked`. The command has most of these and some stricter ones, so the work is similar, but not the same.
+So the command takes about a tenth of the 106 s that `tsc` and ESLint take together. All rules were on, also those about [correctness](#correctness), and it finds the same problems of pure-program. The rules of typescript-eslint in this test are those of `recommendedTypeChecked`. The command has most of these and some stricter ones, so the work is similar, but not the same.
 
 Measure it again with `pnpm benchmark`. It stops if one of them finds another number of problems than there are in the app. Run nothing else meanwhile: the same machine was a quarter faster at another time.
+
+### Correctness in ESLint
+
+The rules about [correctness](#correctness) check all files at once when ESLint asks for the second one. If a file is linted again, as in an editor, only that one is checked. These are the seconds for ESLint on the same app, on another machine and in one run, so only compare them with each other:
+
+| Rules | 1,000 files | 4 threads | One file |
+| --- | ---: | ---: | ---: |
+| None, only the parser | 6.6 | | 0.6 |
+| `configs.correctness` | 11.0 | 7.9 | 0.9 |
+| `strictTypeChecked` of typescript-eslint | 57.4 | 27.1 | 3.3 |
+
+The last one has about 70 rules, also about style, so the work is not the same.
 
 ## Effect files
 
@@ -1034,7 +1088,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
 | `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
 
-`configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`.
+`configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`, and turn on the rules about [correctness](#correctness).
 
 The rules have options of their own, in the config of ESLint:
 
