@@ -425,7 +425,7 @@ This rule is about what importing a module changes. So unlike in other pure func
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a seventh of the time](#next-to-other-tools). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a thirtieth of the time](#next-to-other-tools). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -994,19 +994,19 @@ These are times for `tsc`, Oxlint, ESLint and `pure-program check`, each on its 
 
 | Tool | Types | Unsafe code | Purity | 1 core | 4 cores |
 | --- | --- | --- | --- | ---: | ---: |
-| `tsc` 6 | Yes | | | 19.0 s | 12.6 s |
-| `tsc` 7.1 | Yes | | | 2.8 s | 0.8 s |
-| Oxlint, rules without types | | Partly | | 0.2 s | 0.1 s |
-| Oxlint, type-aware, with tsgolint | | Yes | | 4.3 s | 1.3 s |
-| Oxlint, type-aware, with tsrs | | Yes | | 1.4 s | 0.6 s |
-| Oxlint, type-aware and `--type-check`, with tsgolint | Yes | Yes | | 7.0 s | 1.7 s |
-| Oxlint, type-aware and `--type-check`, with tsrs | Yes | Yes | | 2.1 s | 0.6 s |
-| ESLint, type-aware | | Yes | | 53.3 s | 24.7 s |
-| ESLint, type-aware, and our plugin | | Yes | Yes | 99.4 s | 58.8 s |
-| `pure-program check`, without purity | Yes | Yes | | 9.9 s | 3.7 s |
-| `pure-program check` | Yes | Yes | Yes | 25.0 s | 9.5 s |
+| `tsc` 6 | Yes | | | 14.5 s | 10.1 s |
+| `tsc` 7.1 | Yes | | | 1.9 s | 0.7 s |
+| Oxlint, rules without types | | Partly | | 0.1 s | 0.1 s |
+| Oxlint, type-aware, with tsgolint | | Yes | | 3.7 s | 1.1 s |
+| Oxlint, type-aware, with tsrs | | Yes | | 1.2 s | 0.5 s |
+| Oxlint, type-aware and `--type-check`, with tsgolint | Yes | Yes | | 4.3 s | 1.5 s |
+| Oxlint, type-aware and `--type-check`, with tsrs | Yes | Yes | | 1.1 s | 0.5 s |
+| ESLint, type-aware | | Yes | | 43.9 s | 21.0 s |
+| ESLint, type-aware, and our plugin | | Yes | Yes | 80.6 s | 62.5 s |
+| `pure-program check`, without purity | Yes | Yes | | 2.3 s | 1.4 s |
+| `pure-program check` | Yes | Yes | Yes | 6.4 s | 2.2 s |
 
-So with four cores, the command takes about a seventh of the 71 s that `tsc` 6 and ESLint with our plugin take together. Without purity, Oxlint does similar work in less time than our command: half as long with tsgolint, and a sixth with tsrs.
+So with four cores, the command takes about a thirtieth of the 73 s that `tsc` 6 and ESLint with our plugin take together. Without purity, it takes about as long as Oxlint with tsgolint, and two to three times as long as Oxlint with tsrs, which it uses itself.
 
 What each of them ran:
 
@@ -1018,20 +1018,20 @@ What each of them ran:
 
 The versions were TypeScript 6.0.3 and 7.1.2, Oxlint 1.99.0, tsgolint 7.1.2000, tsrs 7.1.0, ESLint 10.17.0 and typescript-eslint 8.77.0.
 
-Measure it again with `pnpm benchmark`, which takes about 20 minutes. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 45% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
+Measure it again with `pnpm benchmark`, which takes about 5 minutes, or 15 with `pnpm benchmark --eslint`. Without that, it leaves out ESLint. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 50% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
 
-### With tsrs
+### tsrs and the official TypeScript
 
-`pure-program check` on the same app, with TypeScript 7.1.2 and with `--tsrs` (tsrs 7.1.0). These are medians of 5 runs in seconds, on another machine than the table above, so only compare them with each other:
+The same runs of `pure-program check`, with [tsrs](#checking-without-eslint), and with the official TypeScript 7.1.2 (`--tsc`):
 
 | | 1 core | 4 cores |
 | --- | ---: | ---: |
-| Without purity | 11.6 | 4.4 |
-| Without purity, `--tsrs` | 7.8 | 3.3 |
-| All rules | 17.4 | 6.6 |
-| All rules, `--tsrs` | 10.5 | 4.5 |
+| Without purity | 2.3 s | 1.4 s |
+| Without purity, `--tsc` | 15.6 s | 6.2 s |
+| All rules | 6.4 s | 2.2 s |
+| All rules, `--tsc` | 19.5 s | 8.4 s |
 
-Both gave exactly the same output in each run. With four cores, single runs with tsrs took between 2.7 and 6.1 s without purity, so its times vary more.
+tsrs is a part of the program, so all threads share one project, and the rules read types from memory. The official TypeScript is another process, one for each thread, which has to be asked about each thing.
 
 ### Correctness in ESLint
 
@@ -1449,7 +1449,7 @@ pnpm build            # The programs in Rust, then the TypeScript packages
 pnpm test             # after a build
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
-pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 20 minutes. Run nothing else meanwhile
+pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 5 minutes, or 15 with ESLint (`--eslint`). Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
