@@ -1,5 +1,6 @@
 /** Looks up what the functions of standard JavaScript and of browsers do. */
 import catalog from "@pure-program/builtins/catalog.json" with { type: "json" };
+import platform from "@pure-program/builtins/platform.json" with { type: "json" };
 import type { Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { initialValue, nameOf } from "./callees.js";
@@ -67,40 +68,7 @@ const named = (entry: Omit<Builtin, "name">): Omit<Builtin, "name"> => {
 const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>).map(([name, entry]) => [name, named(entry)]));
 
 /** What browsers and Node.js add to JavaScript. Both declare some of these. */
-const LISTED: Record<string, Omit<Builtin, "name">> = {
-  ...Object.fromEntries(
-    [
-      ...["Storage.clear", "Storage.getItem", "Storage.removeItem", "Storage.setItem"].map((name) => [name, DEFAULT_NAMES.storage] as const),
-      ...["alert", "confirm", "prompt"].map((name) => [name, DEFAULT_NAMES.dom] as const),
-      ...["clearInterval", "clearTimeout", "queueMicrotask", "requestAnimationFrame", "setInterval", "setTimeout"].map((name) => [name, DEFAULT_NAMES.timer] as const),
-      ["Performance.now", DEFAULT_NAMES.time] as const,
-    ].map(([name, effect]) => [name, { effects: [effect] }]),
-  ),
-  ...Object.fromEntries(["AbortController", "Headers", "TextDecoder", "TextEncoder", "URL", "URLSearchParams"].map((name) => [`new ${name}`, { effects: [], returns: "new", throws: "when what it gets is not valid" }])),
-  // Writing to what these give is not fine: setting the `src` of an image loads it.
-  ...Object.fromEntries(["Document.createComment", "Document.createDocumentFragment", "Document.createRange", "Document.createTextNode", "Document.createTreeWalker", "DOMImplementation.createHTMLDocument", "DOMImplementation.hasFeature", "new EventTarget", "new MessageChannel"].map((name) => [name, { effects: [] }])),
-  ...Object.fromEntries(["CSS.escape", "CSS.supports", "FormData.has", "Headers.get", "Headers.has", "URLSearchParams.get", "URLSearchParams.has", "URLSearchParams.toString", "URL.canParse", "URL.toJSON", "URL.toString"].map((name) => [name, { effects: [], returns: "primitive" }])),
-  ...Object.fromEntries(["TextEncoder.encode", "URLSearchParams.getAll"].map((name) => [name, { effects: [], returns: "new" }])),
-  ...Object.fromEntries(["FormData", "Headers", "URLSearchParams"].flatMap((name) => ["entries", "keys", "values", "[Symbol.iterator]"].map((method) => [`${name}.${method}`, { effects: [], returns: "new" }]))),
-  ...Object.fromEntries(["FormData.append", "FormData.delete", "FormData.set", "Headers.append", "Headers.delete", "Headers.set", "URLSearchParams.append", "URLSearchParams.delete", "URLSearchParams.set", "URLSearchParams.sort"].map((name) => [name, { effects: [], mutates: ["this"], throws: "when what it gets is not valid" }])),
-  // It can remember the start of a character for the next call.
-  "TextDecoder.decode": { effects: [], mutates: ["this"], returns: "primitive", throws: "when what it gets is not valid" },
-  ...Object.fromEntries(["new Blob", "new CustomEvent", "new DOMParser", "new Event", "new File", "new FormData", "new Request", "new Response", "new WebAssembly.Module", "new XMLSerializer", "WebAssembly.validate"].map((name) => [name, { effects: [], throws: "when what it gets is not valid" }])),
-  ...Object.fromEntries(["Element.closest", "Element.getAttribute", "Element.hasAttribute", "Element.matches", "Node.contains", "ParentNode.querySelector", "ParentNode.querySelectorAll", "getComputedStyle", "matchMedia"].map((name) => [name, { effects: ["readsMutable"] }])),
-  "Document.createElement": { effects: ["unknown"], unless: [{ when: "argument 0 is the name of an element of HTML", effects: [] }] },
-  // Nothing in a document made this way runs or is loaded.
-  "DOMParser.parseFromString": { effects: [], throws: "when what it gets is not valid" },
-  "new ReadableStream": { effects: ["unknown"], unless: [{ when: "there is no argument 0", effects: [], returns: "new" }] },
-  // What it runs at once can only reach what it is given.
-  "new WebAssembly.Instance": { implicit: {}, effects: ["unknown"], throws: "when what it gets is not valid", unless: [{ when: "argument 1 is empty", effects: [] }] },
-  "NonElementParentNode.getElementById": { effects: ["readsMutable"] },
-  atob: { effects: [], returns: "primitive", throws: "when it is not valid" },
-  btoa: { effects: [], returns: "primitive", throws: "when it is not valid" },
-  fetch: { effects: [DEFAULT_NAMES.network], throws: "when there is no connection, as a promise that is rejected" },
-  // The rest of a response comes in while it is read.
-  ...Object.fromEntries(["arrayBuffer", "blob", "bytes", "formData", "json", "text"].map((name) => [`Body.${name}`, { effects: [DEFAULT_NAMES.network], throws: "when the connection fails or it is not valid, as a promise that is rejected" }])),
-  structuredClone: { effects: [], returns: "new", throws: "when there is a function in it" },
-};
+const LISTED = platform as unknown as Record<string, Omit<Builtin, "name">>;
 
 /** They can turn what they get into text, and read its properties. */
 const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };

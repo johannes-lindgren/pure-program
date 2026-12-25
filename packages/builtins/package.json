@@ -9,8 +9,8 @@
     "directory": "packages/builtins"
   },
   "type": "module",
-  "exports": { "./catalog.json": "./catalog.json" },
-  "files": ["catalog.json"],
+  "exports": { "./catalog.json": "./catalog.json", "./platform.json": "./platform.json" },
+  "files": ["catalog.json", "platform.json"],
   "scripts": {
     "test": "node --test test/names.test.js",
     "test:behaviour": "node --test test/behaviour.test.js"

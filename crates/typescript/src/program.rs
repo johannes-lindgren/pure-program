@@ -124,6 +124,9 @@ pub struct Diagnostic {
 pub struct Resolution {
     pub module_name: String,
     pub containing_directory: String,
+    /// For `import` or `require`, if those lead to different files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_mode: Option<u32>,
     pub result: ResolutionResult,
 }
 

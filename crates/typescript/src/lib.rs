@@ -26,7 +26,7 @@ pub use program::{
     Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,
     ResolvedModule, Store,
 };
-pub use session::{Resolver, ScriptKind, Session};
+pub use session::{Resolver, ScriptKind, Session, import_mode};
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;
 pub use text::Text;

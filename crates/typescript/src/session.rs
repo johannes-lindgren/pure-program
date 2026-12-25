@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use serde::Deserialize;
 
-use crate::ast::File;
+use crate::ast::{File, Node};
+use crate::generated::SyntaxKind;
 use crate::channel::{Channel, Files};
 use crate::program::{Memory, ResolvedModule, Store};
 
@@ -66,25 +67,42 @@ impl Session {
         self.0.count.get()
     }
 
-    /// Reads code that is not part of a program, so it has no types.
+    /// Reads code that is not part of a program, so it has no types. Without a `kind`, the name of the file tells how to read it.
     pub fn parse<'a>(
         &self,
         store: &'a Store<'a>,
         file_name: &str,
         text: &str,
-        kind: ScriptKind,
+        kind: Option<ScriptKind>,
     ) -> Result<&'a File, String> {
-        let question = serde_json::json!({ "fileName": file_name, "sourceText": text, "options": { "scriptKind": kind as u8 } });
+        let options = match kind {
+            Some(kind) => serde_json::json!({ "scriptKind": kind as u8 }),
+            None => serde_json::json!({}),
+        };
+        let question = serde_json::json!({ "fileName": file_name, "sourceText": text, "options": options });
         let answer = self.request("createSourceFile", &question.to_string())?;
         Ok(store.files.alloc(File::new(answer)?))
     }
+}
+
+/// The resolution mode of an import: `import` and `require` can lead to different files.
+pub fn import_mode(specifier: Node) -> u32 {
+    const COMMON_JS: u32 = 1;
+    const ES_NEXT: u32 = 99;
+    let parent = specifier.outer();
+    let is_require = match parent.kind() {
+        SyntaxKind::CallExpression => !parent.expression().is(SyntaxKind::ImportKeyword),
+        SyntaxKind::ExternalModuleReference => true,
+        _ => false,
+    };
+    if is_require { COMMON_JS } else { ES_NEXT }
 }
 
 /// Finds the files that imports lead to.
 pub struct Resolver {
     session: Session,
     id: u64,
-    known: Memory<(String, String), Option<ResolvedModule>>,
+    known: Memory<(String, String, Option<u32>), Option<ResolvedModule>>,
 }
 
 impl Resolver {
@@ -102,15 +120,15 @@ impl Resolver {
         })
     }
 
-    /// Imports mean the same in all files of a folder.
-    pub fn resolve(&self, specifier: &str, folder: &str) -> Option<ResolvedModule> {
+    /// Imports mean the same in all files of a folder. `mode` is one of [`import_mode`].
+    pub fn resolve(&self, specifier: &str, folder: &str, mode: Option<u32>) -> Option<ResolvedModule> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Answer {
             resolved_module: Option<ResolvedModule>,
         }
-        self.known.get((folder.to_owned(), specifier.to_owned()), || {
-            let question = serde_json::json!({ "resolver": self.id, "moduleName": specifier, "containingDirectory": folder });
+        self.known.get((folder.to_owned(), specifier.to_owned(), mode), || {
+            let question = serde_json::json!({ "resolver": self.id, "moduleName": specifier, "containingDirectory": folder, "resolutionMode": mode });
             let answer = self.session.request("resolveModuleName", &question.to_string()).unwrap_or_else(|error| panic!("{error}"));
             serde_json::from_slice::<Answer>(&answer).unwrap_or_else(|error| panic!("{error}")).resolved_module
         })
