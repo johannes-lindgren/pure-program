@@ -1,4 +1,4 @@
-import type { PureConfig as Settings } from "@pure-program/analysis";
+import type { SharedConfig as Settings } from "@pure-program/analysis";
 import type { CheckEntry } from "@pure-program/checker";
 
 export { componentsAndHooks, react, vue } from "@pure-program/presets";
@@ -6,12 +6,21 @@ export { withChanges } from "@pure-program/analysis/effects";
 export type { DeclaredEffect, Effects, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, ObjectEffects, ParameterEffects, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
 export type { Allowed, CheckEntry, Rules } from "@pure-program/checker";
 
-export interface PureConfig extends Settings {
+/** A config that others can start from. */
+export interface SharedConfig extends Settings {
   /**
    * Which rules `pure-program check` runs, and on which files. For each rule, the
    * last entry that is about a file counts. Without this, all rules run except `pure-modules`.
    */
   check?: readonly CheckEntry[];
+}
+
+export interface PureConfig extends SharedConfig {
+  /**
+   * What to start from, such as `react`, or a config that several projects share. What is
+   * in the config itself is added to these. For `check`, that means that its entries come last.
+   */
+  extends?: readonly SharedConfig[];
 }
 
 /** For `pure-program.config.ts`. It only helps the editor to complete and check the settings. */

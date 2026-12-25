@@ -97,6 +97,21 @@ test.runIf(isChecker).each<[name: string, files: Files, args: string[], message:
   expect(code).toBe(2);
 }, 60_000);
 
+test.runIf(isChecker)("starts from the rules of a shared config", async () => {
+  const errors = async (config: string) => {
+    const { lines } = await run({
+      "tsconfig.json": { compilerOptions: { strict: true, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] }, include: ["src"] },
+      "src/a.ts": "export const a: any = 1;\nexport const b = a!;\n",
+      "shared.ts": `export const shared = { check: [{ rules: { "no-any": false, "no-non-null": false, "no-unnecessary-condition": false, "typescript-options": false } }] };`,
+      "pure-program.config.ts": `import { shared } from "./shared";\nexport default ${config};`,
+    });
+    return lines.flatMap((line) => /\[(.*)\]$/.exec(line)?.[1] ?? []);
+  };
+  expect(await errors("{ extends: [shared] }")).toEqual([]);
+  expect(await errors(`{ extends: [shared], check: [{ rules: { "no-any": true } }] }`)).toEqual(["no-any"]);
+  expect(await errors(`{ extends: [shared, { check: [{ rules: { "typescript-options": true } }] }] }`)).toEqual(["typescript-options"]);
+}, 60_000);
+
 test("ESLint takes a config with `check` too", async () => {
   const repo = createRepo({ "src/a.ts": "", "pure-program.config.ts": `export default { check: [{ rules: { correctness: true } }] };` });
   expect(await repo.lint("src/a.ts")).toEqual([]);

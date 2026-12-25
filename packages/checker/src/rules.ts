@@ -27,6 +27,8 @@ export interface Rules extends Partial<Record<CorrectnessError, boolean>> {
   "require-pure"?: boolean;
   /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. This stands for all errors about that. One with an entry of its own goes by that. */
   correctness?: boolean;
+  /** The project must have the options of TypeScript without which it accepts code that can fail. `files` is about its `tsconfig.json`. */
+  "typescript-options"?: boolean;
 }
 
 export interface CheckEntry {

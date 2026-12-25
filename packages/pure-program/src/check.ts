@@ -8,7 +8,7 @@ export const check = (args: readonly string[], folder: string, print?: (text: st
     const config = readConfig(folder);
     // The checker starts a TypeScript of its own.
     closeAll();
-    const { code, output } = runChecker(args, { folder, config }, print ? "pipe" : "inherit");
+    const { code, output } = runChecker(args, { folder, config, runsExternalCode: "runExternalCode" in config && config.runExternalCode === true }, print ? "pipe" : "inherit");
     print?.(output.replace(/\n$/, ""));
     return code;
   } catch (error) {
