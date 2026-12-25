@@ -495,7 +495,7 @@ impl<'a> Node<'a> {
         std::str::from_utf8(strings.string(data, index)).unwrap_or("\u{fffd}")
     }
 
-    /// The operator of `-a` and `a++`.
+    /// The operator of `-a`, `a++` and `a + b`.
     pub fn operator(self) -> SyntaxKind {
         let value = self.raw().data >> 24;
         match self.kind() {
@@ -509,6 +509,7 @@ impl<'a> Node<'a> {
             },
             SyntaxKind::PostfixUnaryExpression if value & 1 == 1 => SyntaxKind::MinusMinusToken,
             SyntaxKind::PostfixUnaryExpression => SyntaxKind::PlusPlusToken,
+            SyntaxKind::BinaryExpression => self.operator_token().kind(),
             kind => panic!("{kind:?} has no operator"),
         }
     }

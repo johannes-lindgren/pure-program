@@ -219,8 +219,13 @@ impl<'a> Context<'a> {
     where
         'a: 'n,
     {
-        let script = self.shared.vue.scripts.get(file_name);
-        script.map_or(file_name, |script| &script.file_name)
+        self.vue_script(file_name)
+            .map_or(file_name, |script| &script.file_name)
+    }
+
+    /// What a file was made of, if TypeScript got it as a file of its own.
+    pub fn vue_script(self, file_name: &str) -> Option<&'a VueScript> {
+        self.shared.vue.scripts.get(file_name)
     }
 
     /// Finds the file for `import Button from "./Button.vue"`, also with an alias from the tsconfig.

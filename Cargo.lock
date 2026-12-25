@@ -203,6 +203,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pure-checker"
+version = "0.0.0"
+dependencies = [
+ "indexmap",
+ "pure-analysis",
+ "pure-core",
+ "pure-typescript",
+ "regex",
+ "regress",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pure-core"
 version = "0.0.0"
 dependencies = [
