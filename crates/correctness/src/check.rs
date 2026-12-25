@@ -6,6 +6,7 @@ use pure_typescript::{File, Node, SyntaxKind as K, Visit};
 use rustc_hash::FxHashSet;
 
 use crate::rules::enums::KnownEnums;
+use crate::rules::methods::KnownMethods;
 use crate::syntax::is_assignment;
 use crate::types::Types;
 use crate::{Options, Problem};
@@ -14,6 +15,7 @@ pub struct Check<'c, 'a> {
     pub types: Types<'c, 'a>,
     pub file: &'a File,
     pub enums: &'c KnownEnums<'a>,
+    pub methods: &'c KnownMethods<'a>,
     pub options: Options,
     pub problems: RefCell<Vec<Problem>>,
     /// Values with an error, whose parts need none of their own.
@@ -27,12 +29,14 @@ impl<'c, 'a> Check<'c, 'a> {
         types: Types<'c, 'a>,
         file: &'a File,
         enums: &'c KnownEnums<'a>,
+        methods: &'c KnownMethods<'a>,
         options: Options,
     ) -> Self {
         Self {
             types,
             file,
             enums,
+            methods,
             options,
             problems: RefCell::default(),
             reported_values: RefCell::default(),
@@ -190,6 +194,7 @@ impl<'c, 'a> Check<'c, 'a> {
             K::ClassDeclaration | K::ClassExpression | K::InterfaceDeclaration => {
                 self.merged_class(node);
                 self.misused_promise_in_members(node);
+                self.narrowed_members(node);
                 self.getters_and_setters(node);
                 self.misnamed_constructor(node);
                 self.empty_interface(node);

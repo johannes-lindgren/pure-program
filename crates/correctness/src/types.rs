@@ -1,8 +1,8 @@
 //! Questions about types that several rules ask.
 
 use pure_typescript::{
-    Literal, Memory, Node, Program, Symbol, SyntaxKind as K, Type, object_flags, symbol_flags,
-    type_flags,
+    Literal, Memory, Node, Program, Signature, Symbol, SyntaxKind as K, Type, object_flags,
+    symbol_flags, type_flags,
 };
 use rustc_hash::FxHashSet;
 
@@ -121,6 +121,64 @@ pub fn is_rest(parameter: Symbol<'_>) -> bool {
     parameter.declarations().first().is_some_and(|declaration| {
         declaration.is(K::Parameter) && declaration.dot_dot_dot_token().is_some()
     })
+}
+
+/// The parameters that are left for the next arguments.
+pub struct Parameters<'a> {
+    types: Vec<Type<'a>>,
+    rest: Rest<'a>,
+    next: usize,
+    pub are_places_known: bool,
+}
+
+enum Rest<'a> {
+    None,
+    Each(Type<'a>),
+    Tuple(&'a [Type<'a>]),
+}
+
+impl<'a> Parameters<'a> {
+    pub fn new(signature: Signature<'a>) -> Self {
+        let mut types = Vec::new();
+        let mut rest = Rest::None;
+        for &parameter in signature.parameters() {
+            let r#type = parameter.r#type();
+            if is_rest(parameter) {
+                let list = constrained(r#type);
+                rest = if list.is_tuple() {
+                    Rest::Tuple(list.arguments())
+                } else {
+                    Rest::Each(list.number_index_type().unwrap_or(list))
+                };
+                break;
+            }
+            types.push(r#type);
+        }
+        Self {
+            types,
+            rest,
+            next: 0,
+            are_places_known: true,
+        }
+    }
+
+    pub fn next(&mut self) -> Option<Type<'a>> {
+        let position = self.next;
+        self.next += 1;
+        if let Some(&found) = self.types.get(position).filter(|_| self.are_places_known) {
+            return Some(found);
+        }
+        match self.rest {
+            Rest::None => None,
+            Rest::Each(each) => Some(each),
+            Rest::Tuple(parts) => position
+                .checked_sub(self.types.len())
+                .filter(|_| self.are_places_known)
+                .and_then(|place| parts.get(place))
+                .or(parts.last())
+                .copied(),
+        }
+    }
 }
 
 /// The type of `value[Symbol.name]`.

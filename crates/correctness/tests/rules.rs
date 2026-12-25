@@ -743,6 +743,317 @@ const RULES: &[(&str, &[Case])] = &[
     ),
 ];
 
+/// Types and values that the code of [`METHODS`] can use.
+const BEFORE_METHODS: &str = "interface Animal { name: string } interface Dog extends Animal { bark(): void } interface Handler { handle(animal: Animal): void } interface DogHandler { handle(dog: Dog): void } interface Cage<T> { get(): T; set(value: T): void } class Box<T> { constructor(readonly value: T) {} } declare const cat: Animal; declare const dog: Dog; declare const handler: Handler; declare const dogHandler: DogHandler; declare function use(handler: Handler): void; ";
+
+const METHODS: &[(&str, &[Case])] = &[(
+    "no-unsafe-method",
+    &[
+        (
+            "const h: Handler = { handle(dog: Dog) { dog.bark(); } }; h.handle(cat);",
+            &["dog: Dog"],
+        ),
+        (
+            "const h: Handler = { handle: (dog: Dog) => dog.bark() };",
+            &["dog: Dog"],
+        ),
+        (
+            "const h: Handler = { handle: function (dog: Dog) { dog.bark(); } };",
+            &["dog: Dog"],
+        ),
+        (
+            "const h = { handle(dog: Dog) { dog.bark(); } }; const i: Handler = h;",
+            &["h"],
+        ),
+        ("const h: Handler = dogHandler;", &["dogHandler"]),
+        ("const h: Handler = (dogHandler);", &["dogHandler"]),
+        ("let h: Handler; h = dogHandler;", &["dogHandler"]),
+        ("use(dogHandler);", &["dogHandler"]),
+        ("use({ handle(dog: Dog) { dog.bark(); } });", &["dog: Dog"]),
+        ("new Box<Handler>(dogHandler);", &["dogHandler"]),
+        ("const f = (): Handler => dogHandler;", &["dogHandler"]),
+        (
+            "const f = (): Handler => { return { handle(dog: Dog) {} }; };",
+            &["dog: Dog"],
+        ),
+        (
+            "const f = async (): Promise<Handler> => dogHandler;",
+            &["dogHandler"],
+        ),
+        (
+            "const f: () => Handler = () => dogHandler;",
+            &["dogHandler"],
+        ),
+        (
+            "declare const f: () => DogHandler; const g: () => Handler = f;",
+            &["f"],
+        ),
+        ("const f = (h: Handler = dogHandler) => h;", &["dogHandler"]),
+        (
+            "const a: Handler[] = [handler, dogHandler];",
+            &["dogHandler"],
+        ),
+        (
+            "declare const d: DogHandler[]; const a: readonly Handler[] = d;",
+            &["d"],
+        ),
+        (
+            "declare const d: DogHandler[]; const a: Handler[] = [...d];",
+            &["...d"],
+        ),
+        (
+            "declare const d: Map<string, DogHandler>; const a: ReadonlyMap<string, Handler> = d;",
+            &["d"],
+        ),
+        (
+            "declare const d: Promise<DogHandler>; const a: Promise<Handler> = d;",
+            &["d"],
+        ),
+        (
+            "declare const d: Set<DogHandler>; const a: Iterable<Handler> = d;",
+            &["d"],
+        ),
+        (
+            "const a: { inner: Handler } = { inner: dogHandler };",
+            &["dogHandler"],
+        ),
+        (
+            "const inner = dogHandler; const a: { inner: Handler } = { inner };",
+            &["inner"],
+        ),
+        (
+            "const a: { inner: Handler } = { inner: { handle(dog: Dog) {} } };",
+            &["dog: Dog"],
+        ),
+        (
+            "declare const d: { inner: DogHandler }; const a: { inner: Handler } = d;",
+            &["d"],
+        ),
+        (
+            "const a: Handler = { ...dogHandler };",
+            &["{ ...dogHandler }"],
+        ),
+        (
+            "declare const d: Record<string, DogHandler>; const a: Record<string, Handler> = d;",
+            &["d"],
+        ),
+        (
+            "const a: Record<string, Handler> = { b: { handle(dog: Dog) {} } };",
+            &["dog: Dog"],
+        ),
+        (
+            "const a: Handler | undefined = dogHandler;",
+            &["dogHandler"],
+        ),
+        (
+            "const a: Handler | string | { b: 1 } = dogHandler;",
+            &["dogHandler"],
+        ),
+        ("const a: Partial<Handler> = dogHandler;", &["dogHandler"]),
+        (
+            "const a: Handler & { b: number } = { b: 1, handle(dog: Dog) {} };",
+            &["dog: Dog"],
+        ),
+        (
+            "const a = { handle(dog: Dog) {} } satisfies Handler;",
+            &["dog: Dog"],
+        ),
+        ("const a = dogHandler as Handler;", &["dogHandler"]),
+        (
+            "declare const isIt: boolean; const a: Handler = isIt ? handler : dogHandler;",
+            &["dogHandler"],
+        ),
+        ("handler.handle = (dog: Dog) => dog.bark();", &["dog: Dog"]),
+        (
+            "class A implements Handler { handle(dog: Dog) { dog.bark(); } }",
+            &["dog: Dog"],
+        ),
+        (
+            "const a = class implements Handler { handle(dog: Dog) { dog.bark(); } };",
+            &["dog: Dog"],
+        ),
+        (
+            "class A implements Handler { handle = (dog: Dog) => { dog.bark(); }; }",
+            &["dog: Dog"],
+        ),
+        (
+            "class A implements Handler { handle(dog: Dog) {} } const h: Handler = new A();",
+            &["dog: Dog"],
+        ),
+        (
+            "class A { handle(dog: Dog) {} } const h: Handler = new A();",
+            &["new A()"],
+        ),
+        (
+            "class A { handle(dog: Dog) {} } class B extends A implements Handler {}",
+            &["Handler"],
+        ),
+        (
+            "class A { handle(animal: Animal) {} } class B extends A { override handle(dog: Dog) {} }",
+            &["dog: Dog"],
+        ),
+        (
+            "class A { protected handle(animal: Animal) {} } class B extends A { protected override handle(dog: Dog) {} }",
+            &["dog: Dog"],
+        ),
+        (
+            "abstract class A<T> { abstract handle(value: T): void } class B extends A<Animal> { handle(dog: Dog) {} }",
+            &["dog: Dog"],
+        ),
+        (
+            "interface A extends Handler { handle(dog: Dog): void }",
+            &["dog: Dog"],
+        ),
+        (
+            "interface A extends Handler { handle(dog: Dog): void } declare const a: A; const h: Handler = a;",
+            &["dog: Dog"],
+        ),
+        (
+            "interface Two { set(name: string, value: string | number): void } const a: Two = { set(name: string, value: string) {} };",
+            &["value: string"],
+        ),
+        (
+            "interface Maybe { set(name?: string): void } const a: Maybe = { set(name: string) {} };",
+            &["name: string"],
+        ),
+        (
+            "interface All { log(...values: unknown[]): void } const a: All = { log(...values: string[]) {} };",
+            &["...values: string[]"],
+        ),
+        (
+            "interface All { log(...values: (string | number)[]): void } const a: All = { log(first: string) {} };",
+            &["first: string"],
+        ),
+        (
+            r#"interface Over { on(name: "a", value: Animal): void; on(name: "b", value: Dog): void } const a: Over = { on(name: string, value: Dog) {} };"#,
+            &["value: Dog"],
+        ),
+        (
+            "declare const d: Cage<Dog>; const a: Cage<Animal> = d;",
+            &["d"],
+        ),
+        (
+            "const proxy = new Proxy({}, { get(target, name: string) { return name.length; } });",
+            &["name: string"],
+        ),
+        (
+            "interface List { push(value: Animal): void } declare const dogs: Dog[]; const a: List = dogs;",
+            &["dogs"],
+        ),
+        (
+            r#"interface Hack { on: { method(animal: Animal): void }["method"] } const a: Hack = { on: (dog: Dog) => {} };"#,
+            &["dog: Dog"],
+        ),
+        (
+            "const a: Handler = { handle(animal: Animal) {} }; const b: Handler = { handle(animal) {} };",
+            &[],
+        ),
+        (
+            "const a: Handler = { handle() {} }; const b: Handler = { handle: () => {} };",
+            &[],
+        ),
+        (
+            "const a: Handler = { handle(animal: { name: string }) {} }; const b: Handler = { handle(animal: unknown) {} };",
+            &[],
+        ),
+        ("const a: Handler = { handle(animal: any) {} };", &[]),
+        ("const a: Handler | DogHandler = dogHandler;", &[]),
+        ("const a: DogHandler = handler;", &[]),
+        (
+            "const a: Handler = { handle(animal: Animal, more?: number) {} };",
+            &[],
+        ),
+        (
+            r#"interface Maybe { set(name?: string): void } const a: Maybe = { set(name = "a") {} }; const b: Maybe = { set(name?: string) {} }; const c: Maybe = { set(name: string = "b") {} };"#,
+            &[],
+        ),
+        (
+            "interface Mapper { map<T>(list: T[], f: (each: T) => T): T[] } const a: Mapper = { map: <U,>(list: U[], f: (each: U) => U) => list.map(f) };",
+            &[],
+        ),
+        (
+            r#"interface Over { on(name: "a", value: Animal): void; on(name: "b", value: Dog): void } const a: Over = { on(name: string, value: Animal) {} };"#,
+            &[],
+        ),
+        (
+            r#"interface Over { on(name: "a", value: Animal): void; on(name: "b", value: Dog): void } declare const d: { on(name: "b", value: Dog): void; on(name: "a", value: Animal): void }; const a: Over = d;"#,
+            &[],
+        ),
+        (
+            "interface Each { each(f: (dog: Dog) => void): void } const a: Each = { each(f: (dog: Dog) => void) {} };",
+            &[],
+        ),
+        (
+            "class A { is(other: this) { return other === this; } } class B extends A { b = 1; } const a: A = new B();",
+            &[],
+        ),
+        (
+            "declare const dogs: Dog[]; const a: Animal[] = dogs; const b: readonly Animal[] = dogs; const c: Iterable<Animal> = dogs;",
+            &[],
+        ),
+        (
+            "declare const d: Map<string, Dog>; const a: ReadonlyMap<string, Animal> = d; const p: Promise<Animal> = Promise.resolve(dog);",
+            &[],
+        ),
+        (
+            "class A<T> implements Iterable<T> { constructor(readonly list: T[]) {} [Symbol.iterator]() { return this.list[Symbol.iterator](); } }",
+            &[],
+        ),
+        (
+            "class A<T> { constructor(readonly value: T) {} set(value: T) {} } class B<T> extends A<T> { override set(value: T) {} } const a: A<Dog> = new B(dog);",
+            &[],
+        ),
+        (
+            "class A extends Error { constructor(readonly code: number) { super(); } } const e: Error = new A(1);",
+            &[],
+        ),
+        (
+            "interface Tree { add(child: Tree): Tree; parent: Tree | undefined } interface Named extends Tree { name: string } declare const n: Named; const t: Tree = n;",
+            &[],
+        ),
+        (
+            "interface All { [name: string]: { on(value: Animal): void }[\"on\"]; dog: { on(value: Dog): void }[\"on\"] } const a: All = { dog: (value: Dog) => {} };",
+            &[],
+        ),
+        (
+            r#"interface Watcher<T> { next(value: T): void } class Stream<T> { constructor(readonly first: T) {} watch(watcher: Watcher<T>) { watcher.next(this.first); } } const a: Stream<Animal> = new Stream<Dog>(dog);"#,
+            &[],
+        ),
+        (
+            r#"interface Store<T> { get(): T; replace(next: { reduce(value: T): T }): void } declare const d: Store<Dog>; const a: Store<Animal> = d;"#,
+            &["d"],
+        ),
+        (
+            r#"declare const both: Handler | DogHandler; const a = both as Handler;"#,
+            &["both"],
+        ),
+        (
+            r#"declare const both: Handler | string; const a = both as DogHandler & string;"#,
+            &[],
+        ),
+        (
+            r#"class A<T> { set(value: T, more: Animal) {} } class B<T> extends A<T> { override set(value: T, more: Dog) {} } const a: A<Dog> = new B<Dog>();"#,
+            &["more: Dog"],
+        ),
+        (
+            r#"class B<T> extends Array<T> { list(value: T) {} } const a: Animal[] = new B<Dog>();"#,
+            &[],
+        ),
+        (
+            "class Flow<T> { constructor(readonly first: T) {} step: { call(value: { next(value: T): void }): void } | undefined; lift<R>(step: { call(value: { next(value: R): void }): void }): Flow<R> { const flow: Flow<R> = new Flow<any>(1); flow.step = step; return flow; } } const a: Flow<Animal> = new Flow<Dog>(dog);",
+            &[],
+        ),
+        (
+            "interface Part { is(other: Part): boolean } class One implements Part { size = 1; is(other: One) { return other === this; } } class Two implements Part { one = new One(); is(other: Part) { return other === this; } } interface Whole { one: Part } class Three implements Whole { one = new One(); }",
+            &["other: One"],
+        ),
+        (
+            "class A { constructor(animal: Animal) {} } class B extends A { constructor(dog: Dog) { super(dog); } } const a: A = new B(dog);",
+            &[],
+        ),
+    ],
+)];
+
 /// Types and values that the code of [`GUARDS`] can use.
 const BEFORE_GUARDS: &str = r#"interface User { name: string; age?: number } type Circle = { kind: "circle"; radius: number }; type Square = { kind: "square"; side: number }; type Shape = Circle | Square; const TAGS = ["a", "b"] as const; type Tag = (typeof TAGS)[number]; declare const TAG_LIST: readonly string[]; type Email = string & { readonly __brand: "email" }; declare function isOther(value: unknown): value is bigint; declare function isUser(value: unknown): value is User; "#;
 
@@ -1060,6 +1371,11 @@ fn finds_mistakes() {
 }
 
 #[test]
+fn finds_methods_that_accept_too_little() {
+    check_all(METHODS, BEFORE_METHODS, &json!({}));
+}
+
+#[test]
 fn finds_code_that_is_not_checked() {
     check_all(UNSAFE, BEFORE_UNSAFE, &json!({}));
 }
@@ -1070,6 +1386,7 @@ fn tests_all_errors() {
         .iter()
         .chain(UNSAFE)
         .chain(GUARDS)
+        .chain(METHODS)
         .map(|(name, _)| *name)
         // The tests of these are in `crates/checker/tests/widened.rs`.
         .chain([UNSAFE_MUTATION, UNSAFE_SPREAD])
