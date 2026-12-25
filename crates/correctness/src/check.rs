@@ -108,6 +108,7 @@ impl<'c, 'a> Check<'c, 'a> {
                 self.unnecessary_condition_in_call(node);
                 self.unnecessary_optional_chain(node);
                 self.enum_arguments(node);
+                self.assigned_properties(node);
             }
             K::NewExpression => {
                 self.any_use(node);
@@ -181,6 +182,7 @@ impl<'c, 'a> Check<'c, 'a> {
             K::ObjectLiteralExpression => {
                 self.unbound_methods_in_pattern(node);
                 self.enum_properties(node);
+                self.computed_keys(node);
             }
             K::ArrayLiteralExpression => self.enum_elements(node),
             K::JsxAttribute => {
