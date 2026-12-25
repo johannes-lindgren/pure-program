@@ -9,8 +9,8 @@ import { covers, parseList, resolveList, TAGS, type Requirement, type Tag, type 
 import { builtinIn, effectsIn, isCallbackAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isCertainlyPromise } from "./errors.js";
-import { isPrimitive, ownersOf, type Run, type Source } from "./ownership.js";
-import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isIndirect, isPropertyOrElement, isWithin, keepsInitialValue, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
+import { isPrimitive, ownersOf, type Run, type Source, isDeferred } from "./ownership.js";
+import { argumentsOf, assignmentTargets, bodyOf, isFunctionLiteral, isIndirect, isPropertyOrElement, isWithin, keepsInitialValue, returnedBy, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
 
 /** A tag in a comment that starts with two asterisks. */
 export interface Tagged extends Requirement {
@@ -429,6 +429,8 @@ const mayReplacePart = (context: Context, declaration: ts.SignatureDeclaration, 
       if (ts.isIdentifier(place)) return isParameter(place);
       if (ts.isDeleteExpression(node)) return false;
       if (names && ts.isPropertyAccessExpression(place) && !names.includes(place.name.text)) return false;
+      // `sum += item` always puts a text or a number there.
+      if (ts.isBinaryExpression(node) && !/^(\|\||&&|\?\?)?=$/.test(node.operatorToken.getText())) return false;
       return !isPrimitive(checker, place) || (ts.isBinaryExpression(node) && !isPrimitive(checker, node.right));
     });
     if (isStored) return true;
@@ -436,6 +438,48 @@ const mayReplacePart = (context: Context, declaration: ts.SignatureDeclaration, 
     return ts.forEachChild(node, visit) ?? false;
   };
   return visit(declaration);
+};
+
+/** Whether a function can only give what is passed to it, with nothing else put inside of that. */
+export const givesBackArgument = (context: Context, declaration: ts.SignatureDeclaration): boolean =>
+  !isDeferred(declaration) &&
+  returnedBy(declaration).every((value) => {
+    const node = unwrap(value);
+    const parameter = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+    return parameter !== undefined && ts.isParameter(parameter) && parameter.parent === declaration && !parameter.initializer;
+  }) &&
+  keepsArguments(context, declaration);
+
+/** Every name that lists, objects, maps, sets, functions, texts and the like get from the language. */
+const INHERITED: ReadonlySet<string> = new Set(
+  [Object, Array, Function, Map, Set, String, Number, Boolean, BigInt, Symbol, RegExp].flatMap(({ prototype }) => Object.getOwnPropertyNames(prototype)).concat("prototype", "__proto__"),
+);
+
+const inheriting = new WeakMap<ts.SignatureDeclaration, boolean>();
+
+/**
+ * Whether a function may use something that every object inherits, other than
+ * to call it: `list.constructor` and `list.push` are not inside of a new list,
+ * and neither is `list[key]`, unless the key is a number.
+ */
+export const mayUseInherited = ({ checker }: Context, declaration: ts.SignatureDeclaration): boolean => {
+  const known = inheriting.get(declaration);
+  if (known !== undefined) return known;
+  const isInherited = (name: ts.PropertyName | ts.BindingName): boolean =>
+    ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? INHERITED.has(name.text) : !ts.isNumericLiteral(name);
+  const isNumber = (key: ts.Expression): boolean =>
+    ts.isNumericLiteral(key) || (isPrimitive(checker, key) && (checker.getTypeAtLocation(key).flags & ts.TypeFlags.NumberLike) !== 0);
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isPropertyAccessExpression(node) && INHERITED.has(node.name.text) && node.name.text !== "length") {
+      if (/^(constructor|prototype|__proto__)$/.test(node.name.text) || !ts.isCallExpression(node.parent) || node.parent.expression !== node) return true;
+    }
+    if (ts.isElementAccessExpression(node) && !isNumber(unwrap(node.argumentExpression))) return true;
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken && isInherited(node.propertyName ?? node.name)) return true;
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  const result = visit(declaration);
+  inheriting.set(declaration, result);
+  return result;
 };
 
 /** Whether an object that a function changes is inside one of its arguments. */

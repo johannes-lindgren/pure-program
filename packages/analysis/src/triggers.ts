@@ -7,8 +7,9 @@ import ts from "typescript";
 import { objectsAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isOutdated } from "./checker.js";
-import { isPrimitive } from "./ownership.js";
-import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call, numberSet } from "./syntax.js";
+import { directCallee } from "./callees.js";
+import { isDeferred, isPrimitive } from "./ownership.js";
+import { accessedName, assignmentTargets, bodyOf, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call, numberSet, returnedBy } from "./syntax.js";
 
 /** Stands for all hidden functions, where it is not known what runs. */
 export const ANY = "*";
@@ -80,7 +81,7 @@ export const symbolNameOf = (checker: ts.TypeChecker, node: ts.Expression): stri
 const isPlain = (context: Context, expression: ts.Expression): boolean => {
   const { checker } = context;
   if (isOutdated(context, expression)) return false;
-  if (isPrimitive(checker, expression)) return true;
+  if (isPrimitive(checker, expression) || isNewBytes(context, expression) || givesPrimitive(context, expression)) return true;
   const type = checker.getTypeAtLocation(unwrap(expression));
   const isPlainType = (type: ts.Type): boolean => {
     if (type.isUnion()) return type.types.every(isPlainType);
@@ -89,6 +90,28 @@ const isPlain = (context: Context, expression: ts.Expression): boolean => {
     return (checker.isArrayType(type) || checker.isTupleType(type)) && checker.getTypeArguments(type as ts.TypeReference).every(isPlainType);
   };
   return isPlainType(type);
+};
+
+/** `new Uint8Array([1, 2])`, which only holds numbers. */
+const isNewBytes = (context: Context, expression: ts.Expression): boolean => isNewOf(context, expression, /^(Big)?(Int|Uint|Float)\d+(Clamped)?Array$/);
+
+/** Whether this is `new` with a class of the language that has such a name. */
+export const isNewOf = ({ checker, program }: Context, expression: ts.Expression, names: RegExp): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || !names.test(node.expression.text)) return false;
+  const declarations = checker.getSymbolAtLocation(node.expression)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => isStandardLibrary(program, declaration));
+};
+
+/** Whether this is a sum, or a call of a function that returns one. `+` gives a text or a number, whatever it gets. */
+const givesPrimitive = (context: Context, expression: ts.Expression, depth = 0): boolean => {
+  const node = unwrap(expression);
+  if (isPrimitive(context.checker, node)) return true;
+  if (ts.isBinaryExpression(node)) return node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  const callee = ts.isCallExpression(node) && depth < 3 ? directCallee(context, node) : undefined;
+  if (!callee || !bodyOf(callee) || isDeferred(callee)) return false;
+  const returned = returnedBy(callee);
+  return returned.length > 0 && returned.every((value) => givesPrimitive(context.contextOf(callee.getSourceFile()), value, depth + 1));
 };
 
 /** An object without getters that is written in place, such as `{ get: f }` for `Object.defineProperty`. */
