@@ -11,14 +11,18 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use crate::context::Context;
 use crate::effect_files::{fits, package_name_of};
 use crate::effects::{
-    FunctionEffects, Inside, Moment, ParameterEffects, Place, Positions, ValueEffects,
+    FunctionEffects, Inside, LibraryEffects, Moment, ParameterEffects, Place, Positions,
+    ValueEffects,
 };
 use crate::errors::may_be_promise;
 use crate::syntax::is_javascript;
+use crate::trust::Versions;
 
 /// What a person wrote for an import path. What was made comes from the code, which can have more than its types tell.
 struct Written<'s> {
     key: &'s str,
+    versions: &'s Versions,
+    library: &'s Rc<LibraryEffects>,
     functions: Vec<(&'s str, &'s FunctionEffects)>,
 }
 
@@ -39,8 +43,14 @@ impl<'a> Context<'a> {
             }
             let imports = imports.get_or_insert_with(|| self.modules_imported());
             let mut checked = FxHashSet::default();
-            for (&specifier, &module) in imports.iter() {
+            for (&specifier, &(module, from_file)) in imports.iter() {
                 if !fits(without_node(written.key), without_node(specifier)) {
+                    continue;
+                }
+                // The types are those of one version.
+                let files = &self.shared.effect_files;
+                let installed = files.installed(written.versions, specifier, from_file);
+                if !Rc::ptr_eq(&installed, written.library) {
                     continue;
                 }
                 let file = module.declarations().first().map(|first| first.file.root());
@@ -67,7 +77,7 @@ impl<'a> Context<'a> {
     fn written_entries(self) -> Vec<Written<'a>> {
         let mut removed = FxHashSet::default();
         let mut found = vec![];
-        for (key, library) in self
+        for (key, versions) in self
             .settings()
             .effects
             .iter()
@@ -77,21 +87,28 @@ impl<'a> Context<'a> {
             if removed.contains(key.as_str()) {
                 continue;
             }
-            let Some(library) = library else {
+            let Some(versions) = versions else {
                 removed.insert(key.as_str());
                 continue;
             };
-            let functions: Vec<_> = library
-                .functions
-                .iter()
-                .flatten()
-                .filter(|(name, entry)| {
-                    *name != "*" && (!library.is_made() || entry.reviewed.is_some())
-                })
-                .map(|(name, entry)| (name.as_str(), &**entry))
-                .collect();
-            if !functions.is_empty() {
-                found.push(Written { key, functions });
+            for library in versions.iter() {
+                let functions: Vec<_> = library
+                    .functions
+                    .iter()
+                    .flatten()
+                    .filter(|(name, entry)| {
+                        *name != "*" && (!library.is_made() || entry.reviewed.is_some())
+                    })
+                    .map(|(name, entry)| (name.as_str(), &**entry))
+                    .collect();
+                if !functions.is_empty() {
+                    found.push(Written {
+                        key,
+                        versions,
+                        library,
+                        functions,
+                    });
+                }
             }
         }
         found
@@ -124,8 +141,8 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    /// The modules with types that the project imports.
-    fn modules_imported(self) -> IndexMap<&'a str, Symbol<'a>, FxBuildHasher> {
+    /// The modules with types that the project imports, each with a file that does.
+    fn modules_imported(self) -> IndexMap<&'a str, (Symbol<'a>, &'a str), FxBuildHasher> {
         let mut found = IndexMap::default();
         for &file in self.program.code_files() {
             if self.program.metadata(file).is_from_external_library {
@@ -151,7 +168,7 @@ impl<'a> Context<'a> {
                     first.is_some_and(|first| !is_javascript(first.file))
                 });
                 if let Some(module) = module {
-                    found.insert(specifier.text(), module);
+                    found.insert(specifier.text(), (module, file.file_name.as_str()));
                 }
             }
         }

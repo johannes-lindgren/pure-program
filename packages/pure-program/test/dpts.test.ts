@@ -59,10 +59,10 @@ describe("a file", () => {
     await expect(problems(`load({});`, "box.d.pts")).rejects.toThrow(message);
   }, 60_000);
 
-  test("has to exist, and to be a .d.pts file", async () => {
+  test("has to exist, and to be a .json or .d.pts file", async () => {
     await expect(problems("", "other.d.pts")).rejects.toThrow(`names the file "other.d.pts", which does not exist`);
-    await expect(problems("", "package.json")).rejects.toThrow("only a .d.pts file can be named");
-    await expect(problems("", [3])).rejects.toThrow("or name a .d.pts file");
+    await expect(problems("", "src/main.ts")).rejects.toThrow("only a .json or .d.pts file can be named");
+    await expect(problems("", [3])).rejects.toThrow("or name a .json or .d.pts file");
   }, 60_000);
 });
 
@@ -102,7 +102,7 @@ describe("convert", () => {
     repo.write({ "src/main.ts": code });
     expect(await repo.lint("src/main.ts")).toEqual([]);
 
-    expect(repo.run(["convert", "effects/index.ts"])).toEqual({ code: 0, output: "Wrote effects/index.d.pts" });
+    expect(repo.run(["convert", "effects/index.json"])).toEqual({ code: 0, output: "Wrote effects/index.d.pts" });
     const text = repo.read("effects/index.d.pts");
     expect(text).toContain("load(id");
     expect(text).toContain("withLock(run: (release");

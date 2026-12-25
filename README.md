@@ -880,8 +880,8 @@ pnpm pure-program generate dayjs --out packages/effects
 ```
 
 ```
-packages/effects/dayjs.ts        What the functions of dayjs do
-packages/effects/index.ts        All libraries, by import path
+packages/effects/index.json      What the functions of each library do, by import path
+packages/effects/index.d.ts      Its types
 packages/effects/package.json    An ordinary package, `@repo/effects`
 ```
 
@@ -894,25 +894,37 @@ import { defineConfig } from "pure-program";
 export default defineConfig({ effects });
 ```
 
-In a repository with one package, use `--out effects`, and import `./effects/index.js`. The command then finds the folder through the config, so it does not need `--out` again:
+In a repository with one package, use `--out effects`, and name the file instead, from the folder of the config:
+
+```ts
+export default defineConfig({ effects: "./effects/index.json" });
+```
+
+The command then finds the folder through the config, so it does not need `--out` again:
 
 ```sh
 pnpm pure-program generate dayjs        # One library, or an import path such as react-dom/client
-pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no file or an old one
+pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no entry or an old one
 ```
 
-Commit the files. Nothing depends on how they are made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library. It can also come from JSON, or from npm. A mistake in it is an error.
+`--all` looks at the packages in `pnpm-workspace.yaml`, or under `workspaces` in `package.json`, and at the root. For each of them, it takes what the code imports and `dependencies` lists. So one run fills the file for the whole repository.
+
+Commit the files. The JSON names a [JSON Schema](https://json-schema.org), which comes with `pure-program`, so that an editor explains the fields and marks mistakes. Nothing depends on how the file is made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library, or the path of a JSON file. A mistake in it is an error.
+
+In the config of ESLint itself, which Node.js runs, the import needs `import effects from "@repo/effects" with { type: "json" }`.
 
 **Old JavaScript.** The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as below or in a [`.d.pts` file](#dpts-files).
 
 **Yarn Plug'n'Play.** TypeScript 7 cannot find packages in it [yet](https://github.com/microsoft/TypeScript/issues/63769), so `generate` and `check` need `nodeLinker: node-modules`. The ESLint plugin works with both, also with files that were made with the other setting.
 
-**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
+**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest.
+
+**Several versions.** If packages of the repository have different versions of a library, its entry is a list with one declaration for each version. The one that is installed where the import is counts. The same goes for one version that is installed twice, with other versions of what it uses. A package can also have files of its own: run the command in its folder with `--out effects`, and name them in a config there.
 
 **Corrections.** If the file has a function as unknown and you know better, say so [in the config](#what-you-take-on-trust). You can also change the entry itself, and add the version that you looked at:
 
-```ts
-format: { effects: [], reviewed: "1.11.13" },
+```json
+"format": { "effects": [], "reviewed": "1.11.13" }
 ```
 
 The command keeps those entries, and writes what it found next to them, under `generated`. That is used for what your entry leaves out. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
@@ -960,11 +972,11 @@ A file only counts if your config names it. One that is inside of a library is i
 To convert existing files, which gives parameters the names that they have in the types of the library, or to convert them back:
 
 ```sh
-pnpm pure-program convert packages/effects/index.ts   # Writes packages/effects/index.d.pts
-pnpm pure-program convert my-library.d.pts            # Writes my-library.json
+pnpm pure-program convert packages/effects/index.json   # Writes packages/effects/index.d.pts
+pnpm pure-program convert my-library.d.pts              # Writes my-library.json
 ```
 
-`pure-program generate` still writes TypeScript.
+Several versions of a library are blocks with the same path, each with its own `version`: `module "x" ⊨ { version: "1.0.0" } { ... }`.
 
 ### Packages in your repository
 
@@ -1064,6 +1076,7 @@ These also mean something in `effects`:
 | `"*"` instead of the name of a function | All others |
 | `"*.css"`, `"react-dom/*"` | Every import that fits |
 | `false` for a library | Takes back what came before, such as from `extends` |
+| A list for a library | [Several versions](#libraries-from-npm), each with its `version` |
 | `globals` | [Functions of JavaScript and the browser](#effects), and not a library |
 
 A field that is misspelled is an error, and so is an entry that [does not fit the types](#functions-of-others) of the library, so neither can make a function pure by accident.
@@ -1176,9 +1189,9 @@ The command `pure-program generate` needs to know what to describe:
 | Argument | What it does |
 | --- | --- |
 | A path, such as `.` | Writes the files that the [`exports` of that package](#packages-in-your-repository) name |
-| Names, such as `dayjs react-dom/client` | Writes a file for each of these [libraries](#libraries-from-npm) |
+| Names, such as `dayjs react-dom/client` | Writes an entry for each of these [libraries](#libraries-from-npm) |
 | `--all` | Writes one for each library that your code uses, and renews what is out of date |
-| `--out <folder>` | Where the files for libraries go, if the config does not import them yet |
+| `--out <folder>` | Where the file for libraries goes, if the config does not use it yet |
 | `--help` | Explains this |
 
 ## Writing your own rules

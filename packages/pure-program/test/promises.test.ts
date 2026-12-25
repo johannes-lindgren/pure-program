@@ -1,5 +1,5 @@
 /** Whether `pure-program generate` tells a function that throws from one that returns a promise that is rejected. */
-import { loadConfig, type LibraryEffects } from "@pure-program/analysis";
+import type { LibraryEffects } from "@pure-program/analysis";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
@@ -31,7 +31,7 @@ const repo = createRepo({
 
 describe("generate", () => {
   repo.generate("later");
-  const { later } = loadConfig(join(repo.root, "effects/index.ts")).value as Record<"later", LibraryEffects>;
+  const { later } = repo.json("effects/index.json") as Record<"later", LibraryEffects>;
   test.each(functions)("%s: %s", (name, _, effects, returns) => {
     const entry = later.functions![name]!;
     expect(entry.effects).toEqual(effects);

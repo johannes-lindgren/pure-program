@@ -64,21 +64,27 @@ pub struct Reactive {
     pub functions: Option<FunctionList>,
 }
 
+/// The declarations of a library, with one for each version of it that a repository has.
+pub type Versions = Rc<[Rc<LibraryEffects>]>;
+
 /// Declarations by import path. `None` takes back what came before.
 #[derive(Clone, Debug, Default)]
-pub struct Libraries(pub IndexMap<String, Option<Rc<LibraryEffects>>>);
+pub struct Libraries(pub IndexMap<String, Option<Versions>>);
 
 impl<'de> Deserialize<'de> for Libraries {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let all = IndexMap::<String, Value>::deserialize(deserializer)?;
         let libraries = all.into_iter().map(|(key, value)| {
-            let library = match value {
-                Value::Bool(false) => None,
-                value => Some(Rc::new(
-                    LibraryEffects::deserialize(value).map_err(serde::de::Error::custom)?,
-                )),
+            let versions = match value {
+                Value::Bool(false) => return Ok((key, None)),
+                Value::Array(versions) => versions,
+                library => vec![library],
             };
-            Ok((key, library))
+            let versions = versions
+                .into_iter()
+                .map(|version| LibraryEffects::deserialize(version).map(Rc::new));
+            let versions = versions.collect::<Result<_, _>>();
+            Ok((key, Some(versions.map_err(serde::de::Error::custom)?)))
         });
         libraries.collect::<Result<_, _>>().map(Self)
     }
@@ -117,7 +123,8 @@ impl Settings {
     fn parameters(&self) -> Vec<Rc<ParameterEffects>> {
         let mut found = vec![];
         for library in self.effects.iter().flat_map(|layer| layer.0.values()) {
-            for entry in library.iter().flat_map(|library| &library.functions) {
+            let versions = library.iter().flat_map(|versions| versions.iter());
+            for entry in versions.flat_map(|library| &library.functions) {
                 for entry in entry.values() {
                     add_parameters(entry, &mut found);
                 }
@@ -168,7 +175,7 @@ impl Settings {
             }
         };
         for library in self.effects.iter().flat_map(|layer| layer.0.values()) {
-            for library in library.iter() {
+            for library in library.iter().flat_map(|versions| versions.iter()) {
                 if let Some(import) = &library.import {
                     let effects: Vec<_> = import
                         .effects

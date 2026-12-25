@@ -3,9 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": "./index.ts",
-  "imports": {
-    "#*": "./*.ts"
+  "exports": {
+    "types": "./index.d.ts",
+    "default": "./index.json"
   },
   "devDependencies": {
     "pure-program": "workspace:*"
