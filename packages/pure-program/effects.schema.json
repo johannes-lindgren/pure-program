@@ -1,0 +1,561 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Effects of libraries, by import path",
+  "description": "What the functions of libraries do besides returning a value. `pure-program generate` writes such a file.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "globals": {
+      "description": "What functions of JavaScript and the platform do, by name, such as `Math.random`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "effects": {
+            "$ref": "#/definitions/effects"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "effects"
+        ]
+      }
+    }
+  },
+  "additionalProperties": {
+    "anyOf": [
+      {
+        "description": "Takes back what came before.",
+        "const": false
+      },
+      {
+        "$ref": "#/definitions/library"
+      },
+      {
+        "description": "Several versions of one library. The one that is installed counts.",
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/library"
+            },
+            {
+              "required": [
+                "version"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "definitions": {
+    "place": {
+      "description": "The position of an argument, starting with 0, or \"this\".",
+      "anyOf": [
+        {
+          "const": "this"
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        }
+      ]
+    },
+    "name": {
+      "description": "The name of an effect. You can make up others than those that are suggested.",
+      "anyOf": [
+        {
+          "description": "It changes something outside the function.",
+          "const": "sideEffect"
+        },
+        {
+          "description": "It can end with an error, or return a promise that does.",
+          "const": "throws"
+        },
+        {
+          "description": "It reads something outside the function that can change.",
+          "const": "readsMutable"
+        },
+        {
+          "description": "It reads a value of which changes are tracked, such as a `Ref` in Vue.",
+          "const": "readsReactive"
+        },
+        {
+          "description": "It could do anything.",
+          "const": "unknown"
+        },
+        {
+          "type": "string",
+          "pattern": "^[^\\s,()]+$",
+          "not": {
+            "enum": [
+              "mutates",
+              "escapes"
+            ]
+          }
+        }
+      ]
+    },
+    "effects": {
+      "description": "Everything that it does besides returning a value. The list is complete, so it is empty for a pure function.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/name"
+          },
+          {
+            "description": "It changes this argument.",
+            "type": "object",
+            "properties": {
+              "mutates": {
+                "$ref": "#/definitions/place"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "mutates"
+            ]
+          },
+          {
+            "description": "Something keeps this argument after the call.",
+            "type": "object",
+            "properties": {
+              "escapes": {
+                "$ref": "#/definitions/place"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "escapes"
+            ]
+          }
+        ]
+      }
+    },
+    "promise": {
+      "description": "It is a promise. With [\"throws\"], it can be rejected. With an empty list, it never is.",
+      "type": "object",
+      "properties": {
+        "effects": {
+          "type": "array",
+          "items": {
+            "const": "throws"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "effects"
+      ]
+    },
+    "parameter": {
+      "description": "What happens to a function that is passed, or to those inside of an object that is.",
+      "type": "object",
+      "properties": {
+        "runs": {
+          "description": "Whether it can run during the call, or only after that.",
+          "enum": [
+            "now",
+            "later"
+          ]
+        },
+        "effects": {
+          "description": "The only effects that it may have. With an empty list, it has to be pure.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "promise": {
+          "$ref": "#/definitions/promise"
+        },
+        "params": {
+          "description": "What it gets, by position. \"*\" stands for all others.",
+          "type": "object",
+          "patternProperties": {
+            "^(\\*|0|[1-9][0-9]*)$": {
+              "$ref": "#/definitions/value"
+            }
+          },
+          "additionalProperties": false
+        },
+        "returns": {
+          "description": "What the library does with a function that it returns.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/parameter"
+            }
+          ]
+        },
+        "inside": {
+          "description": "What the library does with functions inside of it, by name. \"*\" stands for all others.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/parameter"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "value": {
+      "description": "A value that a library gives.",
+      "anyOf": [
+        {
+          "description": "Something that was created in the call.",
+          "const": "new"
+        },
+        {
+          "description": "A text, a number or the like.",
+          "const": "primitive"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "effects": {
+              "$ref": "#/definitions/effects"
+            },
+            "params": {
+              "description": "What it does with functions that are passed to it, by position. \"*\" stands for all others. One that is not described runs now.",
+              "type": "object",
+              "patternProperties": {
+                "^(\\*|0|[1-9][0-9]*)$": {
+                  "$ref": "#/definitions/parameter"
+                }
+              },
+              "additionalProperties": false
+            },
+            "passesOn": {
+              "description": "The arguments that it passes on to a function that is passed to it, which can call them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/place"
+              }
+            },
+            "passesOnInside": {
+              "description": "The same as passesOn, for functions inside of the arguments.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/place"
+              }
+            },
+            "rest": {
+              "description": "The position of the parameter that takes all further arguments.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "returns": {
+              "description": "What it returns. Without this, that is not known.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/value"
+                }
+              ]
+            },
+            "param": {
+              "description": "It is the argument at this position, or a part of it.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/place"
+                }
+              ]
+            },
+            "new": {
+              "description": "It was created in the call, so whoever gets it may change it.",
+              "const": true
+            },
+            "promise": {
+              "$ref": "#/definitions/promise"
+            },
+            "inside": {
+              "description": "The values inside of it, by name. \"*\" stands for all others. For a promise, those of what it resolves to.",
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/definitions/value"
+              }
+            },
+            "keeps": {
+              "description": "For a function: the arguments of the function that gave it which it can call. \"*\" stands for all of them.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "const": "*"
+                  },
+                  {
+                    "$ref": "#/definitions/place"
+                  }
+                ]
+              }
+            },
+            "keepsInside": {
+              "description": "The same as keeps, for functions inside of those arguments.",
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "const": "*"
+                  },
+                  {
+                    "$ref": "#/definitions/place"
+                  }
+                ]
+              }
+            },
+            "optional": {
+              "description": "Whether the library can be without it, for a declaration that several versions share.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "required": [
+                "effects"
+              ]
+            },
+            {
+              "required": [
+                "params"
+              ]
+            },
+            {
+              "required": [
+                "passesOn"
+              ]
+            },
+            {
+              "required": [
+                "passesOnInside"
+              ]
+            },
+            {
+              "required": [
+                "rest"
+              ]
+            },
+            {
+              "required": [
+                "returns"
+              ]
+            },
+            {
+              "required": [
+                "param"
+              ]
+            },
+            {
+              "required": [
+                "new"
+              ]
+            },
+            {
+              "required": [
+                "promise"
+              ]
+            },
+            {
+              "required": [
+                "inside"
+              ]
+            },
+            {
+              "required": [
+                "keeps"
+              ]
+            },
+            {
+              "required": [
+                "keepsInside"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "function": {
+      "type": "object",
+      "properties": {
+        "effects": {
+          "$ref": "#/definitions/effects"
+        },
+        "params": {
+          "description": "What it does with functions that are passed to it, by position. \"*\" stands for all others. One that is not described runs now.",
+          "type": "object",
+          "patternProperties": {
+            "^(\\*|0|[1-9][0-9]*)$": {
+              "$ref": "#/definitions/parameter"
+            }
+          },
+          "additionalProperties": false
+        },
+        "passesOn": {
+          "description": "The arguments that it passes on to a function that is passed to it, which can call them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/place"
+          }
+        },
+        "passesOnInside": {
+          "description": "The same as passesOn, for functions inside of the arguments.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/place"
+          }
+        },
+        "rest": {
+          "description": "The position of the parameter that takes all further arguments.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "returns": {
+          "description": "What it returns. Without this, that is not known.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/value"
+            }
+          ]
+        },
+        "reviewed": {
+          "description": "The version of the library that a person checked this entry for. It does not count for other versions. With \"*\", it does. `pure-program generate` writes over an entry without this.",
+          "type": "string"
+        },
+        "optional": {
+          "description": "Not every version of the library has this function.",
+          "type": "boolean"
+        },
+        "generated": {
+          "description": "What `pure-program generate` found for the same function. It is used for what the entry leaves out.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/function"
+            },
+            {
+              "required": [
+                "effects"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "library": {
+      "description": "What one import path of a library does.",
+      "type": "object",
+      "properties": {
+        "import": {
+          "description": "What importing it does.",
+          "type": "object",
+          "properties": {
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/name"
+              }
+            },
+            "hidden": {
+              "description": "Functions with an effect that JavaScript calls by itself, such as a getter.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "reviewed": {
+              "description": "The version that a person checked this for, or \"*\".",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "effects"
+          ]
+        },
+        "commonJs": {
+          "description": "For a CommonJS module, `x.default.f` can stand for `x.f`.",
+          "type": "boolean"
+        },
+        "functions": {
+          "description": "By name, such as `add`, `vec3.add`, or for a method, `Duration.add`. \"*\" stands for all others.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/function"
+          }
+        },
+        "package": {
+          "type": "string"
+        },
+        "version": {
+          "description": "The version of the library.",
+          "type": "string"
+        },
+        "checker": {
+          "description": "The version of pure-program that generated this.",
+          "type": "string"
+        },
+        "format": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "productionOnly": {
+          "description": "The setting with which this was generated.",
+          "type": "boolean"
+        },
+        "platform": {
+          "description": "The setting with which this was generated.",
+          "enum": [
+            "browser",
+            "node"
+          ]
+        },
+        "dependencies": {
+          "description": "The versions of other packages that it uses.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "description": "The files that were read.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "digest": {
+                "type": "string"
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "digest",
+              "names"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false,
+      "dependencies": {
+        "checker": [
+          "package",
+          "version",
+          "productionOnly",
+          "platform",
+          "dependencies",
+          "files",
+          "import",
+          "functions",
+          "format"
+        ]
+      }
+    }
+  }
+}

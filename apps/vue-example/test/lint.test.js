@@ -7,7 +7,7 @@ import { ESLint } from "eslint";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+    execFile("pnpm", ["exec", "pure-program", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
 
 const lint = async (overrideConfig = {}) => {
@@ -63,7 +63,7 @@ run(log);
 
 test("`pure-program check` finds the same in modules, and knows the types in .vue files", async () => {
   assert.deepEqual(
-    (await check()).map(({ fileName, message }) => `${basename(fileName)}: ${message}`),
+    (await check()).map(({ message, locations: [{ physicalLocation }] }) => `${basename(physicalLocation.artifactLocation.uri)}: ${message.text}`),
     [
       `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3).`,

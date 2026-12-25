@@ -34,23 +34,31 @@ fn check(name: &str, rule: &str, before: &str, cases: &[Case]) {
         },
     });
     let mut lines = String::new();
-    let code = pure_checker::run(&["--json".to_owned()], &input.to_string(), &mut |line| {
-        lines.push_str(line);
-    });
+    let code = pure_checker::run(
+        &["--format=sarif".to_owned()],
+        &input.to_string(),
+        &mut |line| {
+            lines.push_str(line);
+        },
+    );
     fs::remove_dir_all(folder).expect("it can be removed");
     assert_ne!(code, 2, "{lines}");
-    let problems: Vec<Value> = serde_json::from_str(&lines).expect("it is JSON");
+    let found: Value = serde_json::from_str(&lines).expect("it is JSON");
+    let problems = found["runs"][0]["results"].as_array().expect("it has some");
+    let place_of = |problem: &Value| problem["locations"][0]["physicalLocation"].clone();
+    let line_of = |problem: &Value| place_of(problem)["region"]["startLine"].clone();
     let first = before.lines().count() + 1;
     let mut wrong = vec![];
     for (index, (name, code)) in cases.iter().enumerate() {
         let is_here = |problem: &&Value| {
-            let file = problem["fileName"].as_str().unwrap_or_default();
-            file.ends_with(&format!("/{}", file_of(index)))
+            let place = place_of(problem);
+            let file = place["artifactLocation"]["uri"].as_str();
+            file.is_some_and(|file| file.ends_with(&format!("/{}", file_of(index))))
         };
         let here: Vec<_> = problems.iter().filter(is_here).collect();
         let mut found: Vec<_> = here
             .iter()
-            .map(|problem| problem["line"].as_u64().unwrap_or_default() as usize)
+            .map(|problem| line_of(problem).as_u64().unwrap_or_default() as usize)
             .collect();
         found.dedup();
         let expected: Vec<_> = code
@@ -59,13 +67,15 @@ fn check(name: &str, rule: &str, before: &str, cases: &[Case]) {
             .filter(|(_, line)| line.trim_end().ends_with("// error"))
             .map(|(index, _)| index + first)
             .collect();
-        if found != expected || here.iter().any(|problem| problem["rule"] != rule) {
+        if found != expected || here.iter().any(|problem| problem["ruleId"] != rule) {
             let messages: Vec<_> = here
                 .iter()
                 .map(|problem| {
                     format!(
                         "  {}: {} {}",
-                        problem["line"], problem["rule"], problem["message"]
+                        line_of(problem),
+                        problem["ruleId"],
+                        problem["message"]["text"]
                     )
                 })
                 .collect();
@@ -742,6 +752,13 @@ run(dogs, () => {});"#,
 
 /// Ordinary code.
 const FINE: &[Case] = &[
+    (
+        "a place that is accepted with a comment",
+        r#"
+const add = (animals: Animal[]) => { animals.push(tom) };
+// pure-program-ignore no-unsafe-mutation: this list may have cats.
+add(dogs);"#,
+    ),
     (
         "a symbol that the own type does not show",
         r#"

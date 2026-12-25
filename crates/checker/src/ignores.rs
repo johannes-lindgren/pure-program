@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use pure_correctness::hides_errors;
 use pure_typescript::{Comment, File};
 use regress::Regex;
 
@@ -54,6 +55,34 @@ fn read_ignore<'a>(file: &'a File, comment: Comment<'a>) -> Option<Ignore<'a>> {
             .collect(),
         line: found.group(1).is_none().then_some(line),
     })
+}
+
+/// For `--no-ignores`: a comment that turns off errors has no effect here, and is an error itself.
+pub fn forbidden(file: &File, mut problems: Vec<Problem>) -> Vec<Problem> {
+    for comment in file.comments() {
+        let hides = hides_errors(comment.text).map(|name| format!("@{name}"));
+        let ignores = || {
+            IGNORE
+                .find(comment.text)
+                .map(|_| "pure-program-ignore".to_owned())
+        };
+        let Some(name) = hides.or_else(ignores) else {
+            continue;
+        };
+        // This would say the same.
+        problems.retain(|problem| {
+            (problem.rule.as_str(), problem.start) != ("no-ts-comment", comment.start)
+        });
+        let place = Range {
+            start: comment.start,
+            end: comment.end,
+        };
+        let message = format!(
+            "`{name}` turns off errors, which `--no-ignores` does not allow. Fix the error instead."
+        );
+        problems.push(Problem::new(IGNORES, message, file, place));
+    }
+    problems
 }
 
 /// Leaves out what comments ignore, and adds what is wrong with those comments.

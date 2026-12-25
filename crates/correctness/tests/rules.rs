@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use pure_correctness::{Correctness, NAMES, Problem};
+use pure_correctness::{Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_SPREAD};
 use pure_typescript::{Program, Session, Store, find_executable};
 use serde_json::{Value, json};
 
@@ -65,8 +65,16 @@ fn check_all(rules: &[(&str, &[Case])], before: &str, options: &Value) {
         .zip(&found)
         .filter_map(|((name, code, expected), problems)| {
             let actual = places(code, problems, name);
-            (actual != *expected)
-                .then(|| format!("{name}: {code}\n  expected {expected:?}\n  found    {actual:?}"))
+            let messages: Vec<&str> = problems
+                .iter()
+                .filter(|problem| problem.name == *name)
+                .map(|problem| problem.message.as_str())
+                .collect();
+            (actual != *expected).then(|| {
+                format!(
+                    "{name}: {code}\n  expected {expected:?}\n  found    {actual:?}\n  {messages:?}"
+                )
+            })
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
@@ -454,6 +462,8 @@ const RULES: &[(&str, &[Case])] = &[
                 &["/**\n * @ts-ignore\n */"],
             ),
             ("// @ts-check\nexport const a = 1;", &[]),
+            ("// @ts-ignored", &["// @ts-ignored"]),
+            ("// @TS-nocheck", &["// @TS-nocheck"]),
             ("export const a = '// @ts-ignore';", &[]),
             ("// Do not use @ts-ignore here\nexport const a = 1;", &[]),
         ],
@@ -733,6 +743,317 @@ const RULES: &[(&str, &[Case])] = &[
     ),
 ];
 
+/// Types and values that the code of [`GUARDS`] can use.
+const BEFORE_GUARDS: &str = r#"interface User { name: string; age?: number } type Circle = { kind: "circle"; radius: number }; type Square = { kind: "square"; side: number }; type Shape = Circle | Square; const TAGS = ["a", "b"] as const; type Tag = (typeof TAGS)[number]; declare const TAG_LIST: readonly string[]; type Email = string & { readonly __brand: "email" }; declare function isOther(value: unknown): value is bigint; declare function isUser(value: unknown): value is User; "#;
+
+const GUARDS: &[(&str, &[Case])] = &[(
+    "no-unsafe-type-guard",
+    &[
+        (
+            r#"export const f = (x: unknown): x is string => typeof x === "string";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => typeof x === "object" && x !== null && "name" in x && typeof x.name === "string" && (!("age" in x) || typeof x.age === "number");"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => { if (typeof x !== "object" || x === null) return false; if (!("name" in x) || typeof x.name !== "string") return false; if ("age" in x && typeof x.age !== "number") return false; return true; };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => { if (typeof x !== "object" || x === null) return false; const y = x as Partial<User>; return typeof y.name === "string" && (y.age === undefined || typeof y.age === "number"); };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => { if (typeof x !== "object" || x === null) return false; const { name, age } = x as Partial<User>; return typeof name === "string" && (age === undefined || typeof age === "number"); };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: any): x is { name: string } => x !== null && typeof x === "object" && typeof x.name === "string";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: any): x is { name: string } => typeof x?.name === "string";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is { name: string } => typeof (x as any)?.name === "string";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is { a: { b: string } } => typeof x === "object" && x !== null && "a" in x && typeof x.a === "object" && x.a !== null && "b" in x.a && typeof x.a.b === "string";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string[] => Array.isArray(x) && x.every((y) => typeof y === "string");"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is unknown[] => Array.isArray(x);"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: string): x is "a" | "b" => x === "a" || x === "b";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: string): x is Tag => (TAGS as readonly string[]).includes(x);"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: string): x is "a" | "b" => { switch (x) { case "a": case "b": return true; default: return false; } };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: string | undefined): x is string => x !== undefined;"#,
+            &[],
+        ),
+        (
+            r#"export const f = <T,>(x: T | undefined): x is T => x !== undefined;"#,
+            &[],
+        ),
+        (
+            r#"export const f = <T,>(x: T | null | undefined): x is T => x !== null && x !== undefined;"#,
+            &[],
+        ),
+        (
+            r#"export const f = <T,>(x: T): x is NonNullable<T> => x !== null && x !== undefined;"#,
+            &[],
+        ),
+        (
+            r#"export const f = <T,>(x: T): x is NonNullable<T> => x != null;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: Shape): x is Circle => x.kind === "circle";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: Shape): x is Circle => "radius" in x;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is Date => x instanceof Date;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: Date | string): x is Date => { if (typeof x === "string") { return false; } else { return true; } };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string | number => ["string", "number"].length === 2 ? typeof x === "string" || typeof x === "number" : typeof x === "string" || typeof x === "number";"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is Shape => typeof x === "object" && x !== null && "kind" in x && (x.kind === "circle" && "radius" in x && typeof x.radius === "number" || x.kind === "square" && "side" in x && typeof x.side === "number");"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x is string => { if (typeof x !== "string") throw new Error("a"); };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x => { if (!x) throw new Error("a"); };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: boolean): asserts x => { if (x) return; throw new Error("a"); };"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is bigint => isOther(x);"#,
+            &[],
+        ),
+        (r#"export const f = (x: unknown): boolean => true;"#, &[]),
+        (
+            r#"export const f = (x: unknown): x is unknown => true;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => { try { if (!isUser(x)) return false; } catch { return false; } return true; };"#,
+            &["x is User"],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => true;"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => typeof x === "number";"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => typeof x === "object" && x !== null && "name" in x;"#,
+            &[r#"x is User"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => typeof x === "object" && x !== null && "name" in x && typeof x.name === "string";"#,
+            &[r#"x is User"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is User => (x as User).name !== undefined;"#,
+            &[r#"x is User"#],
+        ),
+        (
+            r#"export const f = (x: any): x is User => x.name;"#,
+            &[r#"x is User"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string[] => Array.isArray(x);"#,
+            &[r#"x is string[]"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => typeof x === "string" && x.length > 0;"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: string | undefined): x is string => !!x;"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: string | undefined): x is string => Boolean(x);"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: string): x is "a" | "b" => x === "a";"#,
+            &[r#"x is "a" | "b""#],
+        ),
+        (
+            r#"export const f = (x: string): x is "a" => TAGS.includes(x as Tag);"#,
+            &[r#"x is "a""#],
+        ),
+        (
+            r#"export const f = (x: string): x is Tag => TAG_LIST.includes(x);"#,
+            &[r#"x is Tag"#],
+        ),
+        (
+            r#"export const f = (x: string): x is Email => /@/.test(x);"#,
+            &[r#"x is Email"#],
+        ),
+        (
+            r#"export const f = <T,>(x: unknown): x is T => typeof x === "object";"#,
+            &[r#"x is T"#],
+        ),
+        (
+            r#"export const f = <T,>(x: T | undefined): x is T => x !== undefined && x !== null;"#,
+            &[r#"x is T"#],
+        ),
+        (
+            r#"export const f = (x: Shape): x is Circle => x.kind === "square";"#,
+            &[r#"x is Circle"#],
+        ),
+        (
+            r#"export const f = (x: Shape): x is Circle => x.kind !== "circle";"#,
+            &[r#"x is Circle"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => { if (Math.random() > 0.5) return true; return typeof x === "string"; };"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => { x = "a"; return typeof x === "string"; };"#,
+            &[r#"x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is { age?: number } => typeof x === "object" && x !== null;"#,
+            &[r#"x is { age?: number }"#],
+        ),
+        (
+            r#"export const f = (x: unknown): x is () => string => typeof x === "function";"#,
+            &[r#"x is () => string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x is string => { if (typeof x === "number") throw new Error("a"); };"#,
+            &[r#"asserts x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x is string => {};"#,
+            &[r#"asserts x is string"#],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x => { if (x === undefined) throw new Error("a"); };"#,
+            &[r#"asserts x"#],
+        ),
+        (
+            r#"export const f = (x: unknown): asserts x is string => { if (typeof x === "number") return; if (typeof x !== "string") throw new Error("a"); };"#,
+            &[r#"asserts x is string"#],
+        ),
+        (
+            r#"export class A { constructor(readonly kind: string) {} isB(): this is B { return this instanceof B; } } export class B extends A { b = 1; }"#,
+            &[],
+        ),
+        (
+            r#"export class A { isB(): this is B { return true; } } export class B extends A { b = 1; }"#,
+            &["this is B"],
+        ),
+        (
+            r#"export const a = [1, undefined].filter((x): x is number => x !== undefined);"#,
+            &[],
+        ),
+        (
+            r#"export const a = ["a", 1].filter((x): x is string => typeof x === "string" && x.length > 0);"#,
+            &[],
+        ),
+        (
+            r#"interface A { a?: string } interface B extends A { a: string; b?: number } export const f = (x: A): x is B => x.a !== undefined;"#,
+            &[],
+        ),
+        (
+            r#"export const f = (x: Record<string, unknown>): x is { a: string; b?: number } => typeof x.a === "string";"#,
+            &["x is { a: string; b?: number }"],
+        ),
+        (
+            r#"export const a = [1, undefined].filter((x): x is number => true);"#,
+            &["x is number"],
+        ),
+        (
+            r#"export const f = (x: unknown): x is string => { { const x = "a"; return typeof x === "string"; } };"#,
+            &["x is string"],
+        ),
+        (
+            r#"export function f(x: unknown): x is string; export function f(y: unknown) { return true; }"#,
+            &["x is string"],
+        ),
+        (
+            r#"export function f(x: unknown): x is string; export function f(y: unknown) { return typeof y === "string"; }"#,
+            &[],
+        ),
+        (
+            r#"export function f(x: unknown): x is string { const g = (y: unknown): y is number => true; return typeof x === "string" && !g(x); }"#,
+            &["y is number"],
+        ),
+        (
+            r#"export function f(x: unknown): x is string { const g = (x: unknown) => { return true; }; g(1); return typeof x === "string"; }"#,
+            &[],
+        ),
+        (
+            "export declare function f(x: unknown): x is string; export type G = (x: unknown) => x is string;",
+            &[],
+        ),
+        (
+            "/* a */ export const f = (x: unknown): x is string => true; // the end",
+            &["x is string"],
+        ),
+    ],
+)];
+
+#[test]
+fn checks_type_guards() {
+    check_all(
+        GUARDS,
+        BEFORE_GUARDS,
+        &json!({ "exactOptionalPropertyTypes": true }),
+    );
+}
+
 #[test]
 fn finds_mistakes() {
     check_all(RULES, "", &json!({}));
@@ -745,7 +1066,14 @@ fn finds_code_that_is_not_checked() {
 
 #[test]
 fn tests_all_errors() {
-    let tested: BTreeSet<&str> = RULES.iter().chain(UNSAFE).map(|(name, _)| *name).collect();
+    let tested: BTreeSet<&str> = RULES
+        .iter()
+        .chain(UNSAFE)
+        .chain(GUARDS)
+        .map(|(name, _)| *name)
+        // The tests of these are in `crates/checker/tests/widened.rs`.
+        .chain([UNSAFE_MUTATION, UNSAFE_SPREAD])
+        .collect();
     assert_eq!(tested.into_iter().collect::<Vec<_>>(), NAMES);
 }
 

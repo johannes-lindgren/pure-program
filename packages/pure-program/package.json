@@ -10,8 +10,8 @@
   },
   "type": "module",
   "bin": { "pure-program": "./bin/pure-program.js" },
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["bin", "dist"],
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./effects.schema.json": "./effects.schema.json" },
+  "files": ["bin", "dist", "effects.schema.json"],
   "scripts": { "build": "tsc", "test": "vitest run" },
   "dependencies": {
     "@pure-program/analysis": "workspace:*",
@@ -24,6 +24,7 @@
     "@pure-program/eslint-plugin": "workspace:*",
     "@types/node": "catalog:",
     "@typescript-eslint/parser": "catalog:",
+    "ajv": "^8.17.1",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

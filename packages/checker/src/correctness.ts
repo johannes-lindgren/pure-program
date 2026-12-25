@@ -26,6 +26,9 @@ export const CORRECTNESS_ERRORS = {
   "no-unsafe-enum-assignment": "Disallow assigning other values to an enum",
   "no-unsafe-enum-comparison": "Disallow comparing an enum with other values",
   "no-unsafe-function-type": "Disallow the type `Function`",
+  "no-unsafe-mutation": "Disallow passing a value as a wider type to code that changes it, such as `Dog[]` as `Animal[]`",
+  "no-unsafe-spread": "Disallow hiding properties that a spread copies over others",
+  "no-unsafe-type-guard": "Require that the code of a type guard, such as `value is User`, proves that type",
   "no-unsafe-type-parameter": "Disallow type parameters that only the result uses, as in `<T>() => T`",
   "no-unsafe-unary-minus": "Disallow `-value` for what is not a number",
   "no-unused-expressions": "Disallow expressions that do nothing",
@@ -41,5 +44,16 @@ export const CORRECTNESS_ERRORS = {
   "unbound-method": "Disallow using a method without its object",
   "use-unknown-in-catch-callback-variable": "Require the type `unknown` for the error in `.catch((error) => ...)`",
 } as const;
+
+/** What each rule is about, for tools that show that. */
+export const DESCRIPTIONS: Readonly<Record<string, string>> = {
+  ...CORRECTNESS_ERRORS,
+  "allowed-effects": "Disallow effects in functions that may not have them",
+  ignores: "Disallow comments that turn off errors in the wrong way",
+  "pure-modules": "Disallow side effects when a module is imported",
+  "require-pure": "Require that functions are what their tags say",
+  types: "Errors of TypeScript",
+  "typescript-options": "Require the options of TypeScript without which it accepts code that can fail",
+};
 
 export type CorrectnessError = keyof typeof CORRECTNESS_ERRORS;

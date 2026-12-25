@@ -10,7 +10,7 @@ import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { digestOf, folderOf, nameIn, type ReadFiles } from "./digest.js";
-import { complete, effectsOfEntry, FORMAT, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type WrittenEffects } from "./effects.js";
+import { complete, effectsOfEntry, FORMAT, hasVersions, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
 
@@ -74,6 +74,16 @@ export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, opt
     if (!found || digestOf(found.resolvedFileName, names) !== digest) return `was described with other files of \`${path === "." ? name : path}\` than those that are installed`;
   }
   return undefined;
+};
+
+/** The declaration for the version that is installed, or if there is none, the first. */
+export const installedOf = (declared: VersionedEffects, specifier: string, fromFile: string, options: ts.CompilerOptions, target: Target): LibraryEffects => {
+  if (!hasVersions(declared)) return declared;
+  const library = findLibrary(specifier, fromFile, options);
+  const same = library ? declared.filter(({ version }) => version === packageIdOf(library).version) : [];
+  // The same version can be there with other versions of what it uses.
+  const fitting = library && same.length > 1 ? same.find((one) => isMade(one) && staleness(one, library, options, target) === undefined) : undefined;
+  return fitting ?? same[0] ?? declared[0]!;
 };
 
 /** What a declaration that was made has for an import. */
@@ -153,9 +163,9 @@ const createDeclarations = (layers: readonly Libraries[]) => {
     const keys = Object.keys(layer);
     return { layer, byName: new Map(keys.map((key) => [withoutNode(key), key])), patterns: keys.filter((key) => key.includes("*")).reverse(), paths: keys.filter((key) => !key.includes("*")) };
   });
-  const listed = new Map<string, readonly LibraryEffects[]>();
-  const find = (keysIn: (layer: (typeof all)[number]) => readonly string[]): LibraryEffects[] => {
-    const found: LibraryEffects[] = [];
+  const listed = new Map<string, readonly VersionedEffects[]>();
+  const find = (keysIn: (layer: (typeof all)[number]) => readonly string[]): VersionedEffects[] => {
+    const found: VersionedEffects[] = [];
     for (const layer of all) {
       for (const key of keysIn(layer)) {
         const library = layer.layer[key]!;
@@ -168,7 +178,7 @@ const createDeclarations = (layers: readonly Libraries[]) => {
   return {
     isEmpty: all.every(({ byName }) => byName.size === 0),
     /** Those for an import path. */
-    for: (specifier: string): readonly LibraryEffects[] => {
+    for: (specifier: string): readonly VersionedEffects[] => {
       const known = listed.get(specifier);
       if (known) return known;
       const name = withoutNode(specifier);
@@ -177,7 +187,7 @@ const createDeclarations = (layers: readonly Libraries[]) => {
       return found;
     },
     /** Those for a file of the project. */
-    forFile: (fileName: string): readonly LibraryEffects[] => find(({ layer }) => (Object.hasOwn(layer, fileName) ? [fileName] : [])),
+    forFile: (fileName: string): readonly VersionedEffects[] => find(({ layer }) => (Object.hasOwn(layer, fileName) ? [fileName] : [])),
     /** The other import paths of a package that have one. */
     pathsOf: (packageName: string): string[] => [...new Set(all.flatMap(({ paths }) => paths.filter((key) => key.startsWith(`${packageName}/`))))],
   };
@@ -191,6 +201,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   const withEffects: ts.CompilerOptions = { ...options, resolveJsonModule: true, customConditions: [...options.customConditions!, "effects"] };
   const declarations = createDeclarations(layers);
   const found = new Map<string, Found | undefined>();
+  const installedIn = (declared: readonly VersionedEffects[], specifier: string, fromFile: string): LibraryEffects[] => declared.map((one) => installedOf(one, specifier, fromFile, options, target));
 
   /** The entry if a person wrote it, and for this version. */
   const writtenIn = <T extends WrittenEffects | ImportEffects>(library: LibraryEffects, entry: T | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
@@ -204,8 +215,8 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   };
 
   /** What people wrote about a function, with what counts most first. The next one tells what that leaves out. */
-  const writtenFunction = (libraries: readonly LibraryEffects[], names: readonly string[], specifier: string, fromFile: string): readonly Written<WrittenEffects>[] =>
-    libraries.flatMap((library) => {
+  const writtenFunction = (libraries: readonly VersionedEffects[], names: readonly string[], specifier: string, fromFile: string): readonly Written<WrittenEffects>[] =>
+    installedIn(libraries, specifier, fromFile).flatMap((library) => {
       const functions = library.functions ?? {};
       for (const name of [...names, "*"]) {
         const written = Object.hasOwn(functions, name) ? writtenIn(library, functions[name], specifier, fromFile) : undefined;
@@ -222,7 +233,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     if (library && !library.isExternalLibraryImport) return undefined;
     if (library && isInRepo(library.resolvedFileName, root)) return findInExports(specifier, fromFile, library);
 
-    const made = declarations.for(specifier).find(isMade);
+    const made = installedIn(declarations.for(specifier), specifier, fromFile).find(isMade);
     const command = `run \`pure-program generate ${specifier}\``;
     if (!made) {
       const { version = "" } = library ? packageIdOf(library) : {};
@@ -280,7 +291,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       return [];
     },
     writtenForImport: (specifier, fromFile, fileName) => {
-      for (const library of [...declarations.for(specifier), ...(fileName === undefined ? [] : declarations.forFile(fileName))]) {
+      for (const library of installedIn([...declarations.for(specifier), ...(fileName === undefined ? [] : declarations.forFile(fileName))], specifier, fromFile)) {
         const written = writtenIn(library, library.import, specifier, fromFile);
         if (written) return written;
       }

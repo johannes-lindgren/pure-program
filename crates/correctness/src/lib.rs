@@ -14,6 +14,7 @@ mod syntax;
 mod types;
 
 use pure_typescript::{File, Program};
+pub use rules::unsafe_code::hides_errors;
 
 use crate::check::Check;
 use crate::rules::enums::KnownEnums;
@@ -64,6 +65,7 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-function-type",
     UNSAFE_MUTATION,
     UNSAFE_SPREAD,
+    "no-unsafe-type-guard",
     "no-unsafe-type-parameter",
     "no-unsafe-unary-minus",
     "no-unused-expressions",

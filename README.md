@@ -443,7 +443,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
-| `no-any`, `no-floating-promises` and 38 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
+| `no-any`, `no-floating-promises` and 41 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
 | `typescript-options` | Always | [Options of TypeScript](#options-of-typescript) that the project needs |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
@@ -476,6 +476,10 @@ const user = data as User;
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
 
+#### Forbidding ignores
+
+With `pure-program check --no-ignores`, no comment can turn off an error. `pure-program-ignore`, `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` are errors themselves, also in `.d.ts` files, and `pure-program-ignore` has no effect. What the three of TypeScript hide only shows up once they are gone. The config can still turn off rules, because it is in one place that you can review.
+
 **Vue.** The scripts in `.vue` files are checked, with their types. Type errors in these files are left to `vue-tsc`, because they depend on the template too. Scripts without `lang="ts"` have no types, so only the rules about effects run there.
 
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
@@ -486,7 +490,7 @@ const user = data as User;
 
 ### Correctness
 
-These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. Each is a rule of its own, and all of them are on. The command and the ESLint plugin have the same ones.
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does, and some of our own. Each is a rule of its own, and all of them are on. The command and the ESLint plugin have the same ones.
 
 In `pure-program.config.ts`, turn one off with its name, or all of them with `correctness`. A name counts more than `correctness` in the same entry:
 
@@ -512,16 +516,17 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
 | Code that does nothing | `no-confusing-void-expression`, `no-unnecessary-condition`, `no-unused-expressions`, `no-useless-default-assignment` |
 | Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
 | Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
+| Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -531,6 +536,77 @@ Except for those that turn off type checking and `no-var`, the names are those o
 - `return-await` is only about places where it changes which errors are handled.
 
 Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`.
+
+### Type guards
+
+TypeScript believes a type guard without looking at its code. `no-unsafe-type-guard` reports a guard whose code does not prove the type:
+
+```ts
+interface User { name: string; age?: number }
+
+// Error: this can return `true` without a check that `value.name` has the type `string`.
+const isUser = (value: unknown): value is User => typeof value === "object" && value !== null && "name" in value;
+
+// Fine
+const isUser = (value: unknown): value is User =>
+  typeof value === "object" && value !== null &&
+  "name" in value && typeof value.name === "string" &&
+  (!("age" in value) || typeof value.age === "number");
+```
+
+It looks at both results, because TypeScript believes both:
+
+- Where the guard returns `true`, each property has to be checked, also the optional ones.
+- Where it returns `false`, the value may not have the type. `(value: unknown): value is string => typeof value === "string" && value !== ""` is an error: for `string | number`, TypeScript takes `""` for a number in the `else`. Return a `boolean` in such a case. In `list.filter(...)`, `find` and `findLast`, this does not matter, so it is not checked for a guard that is written there.
+
+`asserts value is User`, `asserts value` and `this is User` are checked too, and so are overloads. Guards that are only declared, such as those of a library, are not.
+
+The proof comes from TypeScript itself, so what works in an `if` works here: `typeof`, `instanceof`, `in`, comparisons, `switch`, and calls of other guards. These work too:
+
+- reading properties after an assertion, as in `const user = value as Partial<User>`: the asserted type does not count, only the checks do
+- `["a", "b"].includes(value)` and `names.has(value)`, `Object.hasOwn(value, "name")`, and `Boolean(value)`
+- `Array.isArray(value) && value.every(isUser)`
+
+It cannot follow loops over a list, a schema such as `schema.safeParse(value).success`, a regular expression, or a function that returns a `boolean`. For a list, use `every`. With a schema, use the value that it returns instead of a guard. For a type such as `string & { __brand: "email" }`, which no code can prove, accept the error with a comment (`// pure-program-ignore no-unsafe-type-guard: ...`) in the one place that makes such values.
+
+### Wider types
+
+TypeScript accepts a `Dog[]` where a function takes an `Animal[]`. That is right for a function that only reads the list, and wrong for one that puts a cat in it. Two rules find the calls where it goes wrong, by looking at what the function does, and at the functions that it calls.
+
+`no-unsafe-mutation` reports a value that gets a wider type in code that changes it:
+
+```ts
+const count = (animals: Animal[]) => animals.length;
+const addCat = (animals: Animal[]) => { animals.push(cat) };
+
+count(dogs); // Fine
+addCat(dogs); // Error: `animals.push(cat)` can put something in `dogs[…]` that its own type does not allow.
+addCat([...dogs]); // Fine, since nothing else has this list
+```
+
+The same goes for objects, `Map` and `Set`, for `delete`, for tuples that get more items or other places for them, for props of components, and for a variable with a type, as in `const animals: Animal[] = dogs`.
+
+Some functions cannot be followed, such as those of a library without an [effect file](#effect-files), or one that was passed as an argument. If such a function takes a list, `Map` or `Set` with a wider type, that is an error too, unless the type is `readonly`, as in `readonly Animal[]`. For a function that is passed as an argument, the [tag](#tags) `@noMutation` works as well. If it takes an object of which only a property has a wider type, that is accepted: most such functions only read it. On the code of 19 popular packages, reporting those too gave more than 900 further errors.
+
+`no-unsafe-spread` reports a call that hides a property which a spread then copies over another one:
+
+```ts
+const configure = (options: { name?: string }) => ({ retries: 3, ...options });
+
+const input = { name: "Ann", retries: "many" };
+configure(input); // Error: `input` also has `retries`, which the type `{ name?: string }` does not show.
+configure({ name: input.name }); // Fine
+```
+
+`Object.assign` and spreads in JSX count too. A hidden property that replaces nothing is fine.
+
+Neither rule finds everything:
+
+- A function that keeps the list, or returns it, and code that changes it after that.
+- A wider type that comes from elsewhere: the type of what a function returns, a property that is assigned, or a type assertion.
+- Properties that no type shows, such as those of what a library returns, or of parsed JSON.
+- Spreads in functions that cannot be followed.
+- Places that are more than four steps inside of a value.
 
 ### Options of TypeScript
 
@@ -844,8 +920,8 @@ pnpm pure-program generate dayjs --out packages/effects
 ```
 
 ```
-packages/effects/dayjs.ts        What the functions of dayjs do
-packages/effects/index.ts        All libraries, by import path
+packages/effects/index.json      What the functions of each library do, by import path
+packages/effects/index.d.ts      Its types
 packages/effects/package.json    An ordinary package, `@repo/effects`
 ```
 
@@ -858,25 +934,37 @@ import { defineConfig } from "pure-program";
 export default defineConfig({ effects });
 ```
 
-In a repository with one package, use `--out effects`, and import `./effects/index.js`. The command then finds the folder through the config, so it does not need `--out` again:
+In a repository with one package, use `--out effects`, and name the file instead, from the folder of the config:
+
+```ts
+export default defineConfig({ effects: "./effects/index.json" });
+```
+
+The command then finds the folder through the config, so it does not need `--out` again:
 
 ```sh
 pnpm pure-program generate dayjs        # One library, or an import path such as react-dom/client
-pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no file or an old one
+pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no entry or an old one
 ```
 
-Commit the files. Nothing depends on how they are made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library. It can also come from JSON, or from npm. A mistake in it is an error.
+`--all` looks at the packages in `pnpm-workspace.yaml`, or under `workspaces` in `package.json`, and at the root. For each of them, it takes what the code imports and `dependencies` lists. So one run fills the file for the whole repository.
+
+Commit the files. The JSON names a [JSON Schema](https://json-schema.org), which comes with `pure-program`, so that an editor explains the fields and marks mistakes. Nothing depends on how the file is made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library, or the path of a JSON file. A mistake in it is an error.
+
+In the config of ESLint itself, which Node.js runs, the import needs `import effects from "@repo/effects" with { type: "json" }`.
 
 **Old JavaScript.** The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as below or in a [`.d.pts` file](#dpts-files).
 
 **Yarn Plug'n'Play.** TypeScript 7 cannot find packages in it [yet](https://github.com/microsoft/TypeScript/issues/63769), so `generate` and `check` need `nodeLinker: node-modules`. The ESLint plugin works with both, also with files that were made with the other setting.
 
-**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest. If two packages have different versions, the file is for the newest one. The other package needs a config and files of its own: run the command in its folder, with `--out effects`.
+**Versions.** A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest.
+
+**Several versions.** If packages of the repository have different versions of a library, its entry is a list with one declaration for each version. The one that is installed where the import is counts. The same goes for one version that is installed twice, with other versions of what it uses. A package can also have files of its own: run the command in its folder with `--out effects`, and name them in a config there.
 
 **Corrections.** If the file has a function as unknown and you know better, say so [in the config](#what-you-take-on-trust). You can also change the entry itself, and add the version that you looked at:
 
-```ts
-format: { effects: [], reviewed: "1.11.13" },
+```json
+"format": { "effects": [], "reviewed": "1.11.13" }
 ```
 
 The command keeps those entries, and writes what it found next to them, under `generated`. That is used for what your entry leaves out. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
@@ -924,11 +1012,11 @@ A file only counts if your config names it. One that is inside of a library is i
 To convert existing files, which gives parameters the names that they have in the types of the library, or to convert them back:
 
 ```sh
-pnpm pure-program convert packages/effects/index.ts   # Writes packages/effects/index.d.pts
-pnpm pure-program convert my-library.d.pts            # Writes my-library.json
+pnpm pure-program convert packages/effects/index.json   # Writes packages/effects/index.d.pts
+pnpm pure-program convert my-library.d.pts              # Writes my-library.json
 ```
 
-`pure-program generate` still writes TypeScript.
+Several versions of a library are blocks with the same path, each with its own `version`: `module "x" ⊨ { version: "1.0.0" } { ... }`.
 
 ### Packages in your repository
 
@@ -1028,6 +1116,7 @@ These also mean something in `effects`:
 | `"*"` instead of the name of a function | All others |
 | `"*.css"`, `"react-dom/*"` | Every import that fits |
 | `false` for a library | Takes back what came before, such as from `extends` |
+| A list for a library | [Several versions](#libraries-from-npm), each with its `version` |
 | `globals` | [Functions of JavaScript and the browser](#effects), and not a library |
 
 A field that is misspelled is an error, and so is an entry that [does not fit the types](#functions-of-others) of the library, so neither can make a function pure by accident.
@@ -1127,7 +1216,8 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | Argument | What it does |
 | --- | --- |
 | `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
-| `--json` | Prints the problems as JSON |
+| `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
+| `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
@@ -1139,9 +1229,9 @@ The command `pure-program generate` needs to know what to describe:
 | Argument | What it does |
 | --- | --- |
 | A path, such as `.` | Writes the files that the [`exports` of that package](#packages-in-your-repository) name |
-| Names, such as `dayjs react-dom/client` | Writes a file for each of these [libraries](#libraries-from-npm) |
+| Names, such as `dayjs react-dom/client` | Writes an entry for each of these [libraries](#libraries-from-npm) |
 | `--all` | Writes one for each library that your code uses, and renews what is out of date |
-| `--out <folder>` | Where the files for libraries go, if the config does not import them yet |
+| `--out <folder>` | Where the file for libraries goes, if the config does not use it yet |
 | `--help` | Explains this |
 
 ## Writing your own rules
