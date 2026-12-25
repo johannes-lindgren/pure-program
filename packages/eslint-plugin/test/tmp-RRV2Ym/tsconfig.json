@@ -1,0 +1,1 @@
+{ "compilerOptions": { "module": "ESNext", "moduleResolution": "Bundler", "target": "ES2023", "lib": ["ES2023", "DOM"], "strict": true, "resolveJsonModule": true, "experimentalDecorators": true, "types": [] } }

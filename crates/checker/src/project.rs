@@ -470,23 +470,23 @@ pub fn check_project(
                 let others =
                     shared.map_or_else(|| others_for(names.len()), |shared| shared.threads() - 1);
                 let finds_types = own.files.is_none() && !own.is_for_linter;
-                let in_order = |names: &[String]| {
-                    shared.map_or_else(|| names.to_vec(), |shared| shared.in_groups(names))
-                };
-                let ordered = in_order(&names);
                 // The official TypeScript finds all type errors at once.
                 let with_types = match shared {
-                    Some(_) if finds_types => in_order(project.program.all_file_names()),
+                    Some(shared) if finds_types => {
+                        shared.in_groups(project.program.all_file_names())
+                    }
                     _ => vec![],
                 };
-                let (taken, taken_types) = (parts_of(&ordered), parts_of(&with_types));
+                // Files that use each other are mostly in the same folder. If one thread gets those,
+                // there is less that two threads have to find out.
+                let (taken, taken_types) = (parts_of(&names), parts_of(&with_types));
                 let check = |project: &Project| {
                     let errors = if shared.is_some() && finds_types {
                         project.take_type_errors(&taken_types, &with_types)
                     } else {
                         vec![]
                     };
-                    Ok((errors, project.take_files(&taken, &ordered)?))
+                    Ok((errors, project.take_files(&taken, &names)?))
                 };
                 let mut problems = thread::scope(|scope| {
                     let work = |index: usize| {

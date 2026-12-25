@@ -1,0 +1,1 @@
+import { b } from "./circle2"; export const a = () => b();

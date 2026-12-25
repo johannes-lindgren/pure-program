@@ -425,7 +425,7 @@ This rule is about what importing a module changes. So unlike in other pure func
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [about a seventh of the time](#next-to-other-tools). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a seventh of the time](#next-to-other-tools). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -482,16 +482,9 @@ With `pure-program check --no-ignores`, no comment can turn off an error. `pure-
 
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
-**Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
+**Next to ESLint.** The command brings its own version of TypeScript, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
-**With tsrs.** [tsrs](https://github.com/oxc-project/tsrs) is a port of TypeScript 7.1 to Rust, by the makers of Oxlint. If your project installs it, the command can ask it in the place of TypeScript, which takes [25 to 40% less time](#with-tsrs):
-
-```sh
-pnpm add -D tsrs@~7.1.0
-pnpm pure-program check --tsrs
-```
-
-It found the same problems as TypeScript in all our tests, also in Vue files. But it is a port, so it could find something else in your code. To be sure, let CI run the command without `--tsrs`.
+**Which TypeScript.** The command finds types and type errors with [tsrs](https://github.com/oxc-project/tsrs), a port of TypeScript 7.1 to Rust by the makers of Oxlint. It is built in, so there is nothing to install. It is [several times as fast](#tsrs-and-the-official-typescript) as asking the official TypeScript, and found exactly the same in all our tests, also in Vue files. But it is a port, so it could find something else in your code. To compare, run `pure-program check --tsc`, which uses the official TypeScript 7.1.
 
 **Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
 
@@ -876,7 +869,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
 | `crates/correctness` | The rules about [correctness](#correctness), in Rust, on the types of TypeScript 7.1 |
-| `crates/typescript` | Syntax, types and symbols from the official TypeScript 7.1, which runs next to it |
+| `crates/typescript` | Syntax, types and symbols: from tsrs, a port of TypeScript 7.1 that is built in, or from the official TypeScript, which then runs next to it |
 | `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
 | `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
@@ -1308,9 +1301,9 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 
 | Argument | What it does |
 | --- | --- |
-| `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
+| `--workers <number>` | How many threads to use besides the first one. The default depends on the number of files and the computer |
 | `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
-| `--tsrs` | Uses [tsrs](#checking-without-eslint), a faster port of TypeScript, which your project has to install. It fails if that is missing or not version 7.1 |
+| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](#checking-without-eslint), which is slower |
 | `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
 | `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |

@@ -9,7 +9,8 @@
     "directory": "packages/checker-darwin-x64"
   },
   "files": [
-    "pure-program"
+    "pure-program",
+    "licenses"
   ],
   "publishConfig": {
     "executableFiles": [

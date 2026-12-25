@@ -47,9 +47,9 @@ fn diagnostic(raw: P<RawDiagnostic>) -> Diagnostic {
         [start, end].map(|position| match file {
             FileLike::SourceFile(source) => {
                 let positions = source.get_position_map();
-                u32::try_from(positions.utf8_to_utf16(position)).unwrap_or(0)
+                positions.utf8_to_utf16(position)
             }
-            other => u32::try_from(utf16_len(&other.text()[..position as usize])).unwrap_or(0),
+            other => utf16_len(&other.text()[..position as usize]),
         })
     });
     let [pos, end] = place.unwrap_or_default();
