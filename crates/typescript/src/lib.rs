@@ -13,6 +13,7 @@ mod javascript;
 mod program;
 mod session;
 mod short_numbers;
+mod stack;
 mod symbols;
 mod system;
 mod text;
@@ -30,6 +31,7 @@ pub use program::{
     ResolvedModule, Store,
 };
 pub use session::{Resolver, ScriptKind, Session, import_mode};
+pub use stack::spawn_deep;
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;
 pub use text::Text;

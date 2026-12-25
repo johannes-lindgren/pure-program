@@ -29,7 +29,7 @@ describe("a file", () => {
     [`load({});`, `load(id) ⊨ { ${NONE} }`, undefined],
     [`load({});`, `load(id) ⊨ { effects: ["network"] }`, "load"],
     [`load({});`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, undefined],
-    [`load(globalThis);`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, "load"],
+    [`load(globalThis);`, `load(id) ⊨ { effects: [{ mutates: 0 }] }`, "globalThis"],
     // What is not described stays unknown.
     [`load({});`, `each() ⊨ { ${NONE} }`, "load"],
     [`load({});`, `load(id) => new`, "load"],

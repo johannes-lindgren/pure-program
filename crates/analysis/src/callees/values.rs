@@ -37,7 +37,7 @@ pub struct FunctionTarget<'a> {
 }
 
 /// It was passed to the function that is being analyzed, or to one around it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParameterTarget<'a> {
     pub declaration: Node<'a>,
     /// It was in an object or list that was passed.

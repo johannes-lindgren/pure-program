@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use pure_analysis::{Analysis, Context, Room, Settings, VueScript, vue_scripts};
-use pure_typescript::{Diagnostic, Program, Session, Store, find_executable};
+use pure_typescript::{Diagnostic, Program, Session, Store, find_executable, spawn_deep};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -31,8 +31,6 @@ const CHUNK: usize = 16;
 const WORTH_IT: usize = 150;
 /// Bytes. Each has a TypeScript of its own, and everything that it learned about the project.
 const MEMORY: u64 = 1 << 31;
-/// The analysis follows calls, and code can have long chains of them.
-const STACK: usize = 1 << 29;
 
 /// What Node.js knows, because the config is a program.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -258,10 +256,7 @@ pub fn check_project(
                         })
                     })
                 };
-                let running = (0..others).map(|_| {
-                    let thread = thread::Builder::new().stack_size(STACK);
-                    thread.spawn_scoped(scope, work)
-                });
+                let running = (0..others).map(|_| spawn_deep(scope, work));
                 let running: Vec<_> = running
                     .collect::<Result<_, _>>()
                     .map_err(|error| format!("a thread did not start: {error}"))?;

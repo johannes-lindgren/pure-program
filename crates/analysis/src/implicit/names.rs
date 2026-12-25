@@ -6,19 +6,12 @@ use crate::context::Context;
 use crate::syntax::{is_const, is_string_literal_like, unwrap};
 
 /// The names of methods that the language calls by itself. The ones with a symbol are found by that.
-const HIDDEN_METHODS: [&str; 8] = [
-    "next",
-    "return",
-    "then",
-    "throw",
-    "toJSON",
-    "toLocaleString",
-    "toString",
-    "valueOf",
-];
+fn hidden_methods() -> impl Iterator<Item = &'static str> {
+    "next return then throw toJSON toLocaleString toString valueOf".split(' ')
+}
 
 fn is_hidden_method(name: &str) -> bool {
-    HIDDEN_METHODS.contains(&name)
+    hidden_methods().any(|hidden| hidden == name)
 }
 
 /// Whether this is `key` in `{ [key]: value }`, `box[key]` or `put(key)`.
@@ -137,7 +130,7 @@ impl<'a> Context<'a> {
             let start = node.head().text();
             let last = node.template_spans().iter().last();
             let end = last.map_or("", |span| span.literal().text());
-            return !HIDDEN_METHODS.iter().any(|name| {
+            return !hidden_methods().any(|name| {
                 name.starts_with(start)
                     && name.ends_with(end)
                     && name.len() >= start.len() + end.len()

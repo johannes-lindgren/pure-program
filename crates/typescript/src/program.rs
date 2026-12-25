@@ -14,6 +14,7 @@ use crate::ast::{File, Node};
 use crate::batches::Counts;
 use crate::session::Session;
 use crate::short_numbers::{may_have_long_number, with_short_numbers};
+use crate::stack::check_depth;
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
 use crate::types::{Signature, SignatureData, Type, TypeData};
@@ -43,6 +44,7 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
 
 impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     pub fn known(&self, key: &Key) -> Option<Answer> {
+        check_depth();
         self.0.borrow().get(key).cloned()
     }
 

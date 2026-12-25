@@ -426,7 +426,7 @@ impl<'a> DescribedCall<'a> {
         functions: &[Target<'a>],
         parameter: &Rc<ParameterEffects>,
         argument: Node<'a>,
-        seen: &[Node<'a>],
+        seen: &[Target<'a>],
     ) -> Vec<Target<'a>> {
         if parameter.runs != Some(Moment::Now) {
             return vec![];
@@ -436,9 +436,15 @@ impl<'a> DescribedCall<'a> {
             .filter(|returns| returns.runs == Some(Moment::Now));
         let mut found = vec![];
         for function in functions {
-            let declaration = function.declaration();
+            let is_same = |other: &Target<'a>| match (function, other) {
+                (Target::Function(one), Target::Function(other)) => {
+                    one.declaration == other.declaration
+                }
+                (Target::Parameter(one), Target::Parameter(other)) => one == other,
+                _ => std::mem::discriminant(function) == std::mem::discriminant(other),
+            };
             // One that returns itself could be called forever.
-            if parameter.is_undescribed && declaration.is_some_and(|each| seen.contains(&each)) {
+            if parameter.is_undescribed && seen.iter().any(is_same) {
                 continue;
             }
             let target = self.with_given(function, parameter);
@@ -446,7 +452,7 @@ impl<'a> DescribedCall<'a> {
             found.push(target.clone());
             found.extend(given);
             if let Some(returns) = &returns {
-                let seen: Vec<_> = seen.iter().copied().chain(declaration).collect();
+                let seen: Vec<_> = seen.iter().chain([function]).cloned().collect();
                 let returned = self.context.returned_from(&target, argument);
                 found.extend(self.run_with(&returned, returns, argument, &seen));
             }
