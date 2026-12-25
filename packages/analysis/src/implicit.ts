@@ -457,10 +457,10 @@ export const iteratorsUsedIn = (context: Context, node: ts.Node): readonly ts.Ex
   const isMeant = (object: ts.Expression | undefined): object is ts.Expression => {
     if (!object) return false;
     const node = unwrap(object);
-    // In JavaScript, `const { items = shared } = {}` has no type.
-    const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
-    const given = declaration && (ts.isBindingElement(declaration) || ts.isParameter(declaration)) ? declaration.initializer : undefined;
-    return [node, given].some((each) => each && isIterator(checker, checker.getTypeAtLocation(each)));
+    // `const { items = shared } = {}` has no type in JavaScript, and `const items: Iterable<number> = shared` does not tell all.
+    const declaration = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+    const given = declaration && (ts.isBindingElement(declaration) || ts.isParameter(declaration) || ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration)) ? declaration.initializer : undefined;
+    return [node, given].some((each) => each && isIterator(checker, checker.getTypeAtLocation(unwrap(each))));
   };
   const iterated = iteratedIn(node) ?? (ts.isBinaryExpression(node) && ts.isArrayLiteralExpression(unwrap(node.left)) ? node.right : undefined);
   if (iterated) return [iterated].filter(isMeant);
