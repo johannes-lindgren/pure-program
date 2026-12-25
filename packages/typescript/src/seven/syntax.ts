@@ -3,6 +3,7 @@ import type ts from "typescript";
 import * as ast from "typescript7/ast";
 import { correctNodes } from "./corrections.js";
 import { session } from "./session.js";
+import { withShortNumbers } from "./short-numbers.js";
 
 /** Types in comments of JavaScript are a part of the syntax in version 7, as if they were code. */
 const isFromComment = (node: ast.Node): boolean => (node.flags & ast.NodeFlags.Reparsed) !== 0;
@@ -10,8 +11,11 @@ const isFromComment = (node: ast.Node): boolean => (node.flags & ast.NodeFlags.R
 export const forEachChild = <T>(node: ast.Node, visit: (node: ast.Node) => T | undefined, visitList?: (nodes: ast.NodeArray<ast.Node>) => T | undefined): T | undefined =>
   node.forEachChild<T | undefined>((child) => (isFromComment(child) ? undefined : visit(child)), visitList);
 
-export const isAccessor = (node: ast.Node): boolean => ast.isGetAccessorDeclaration(node) || ast.isSetAccessorDeclaration(node);
-export const isClassLike = (node: ast.Node): boolean => ast.isClassDeclaration(node) || ast.isClassExpression(node);
+/** Version 6 also takes no node at all for these four. */
+export const isAccessor = (node: ast.Node | undefined): boolean => node !== undefined && (ast.isGetAccessorDeclaration(node) || ast.isSetAccessorDeclaration(node));
+export const isBindingPattern = (node: ast.Node | undefined): boolean => node !== undefined && ast.isBindingPattern(node);
+export const isFunctionLikeDeclaration = (node: ast.Node | undefined): boolean => node !== undefined && ast.isFunctionLikeDeclaration(node);
+export const isClassLike = (node: ast.Node | undefined): boolean => node !== undefined && (ast.isClassDeclaration(node) || ast.isClassExpression(node));
 /** `[, name]` starts with an element without a name, which version 6 gives as an omitted expression. */
 const isHole = (node: ast.Node): boolean => ast.isBindingElement(node) && (node as { name?: ast.Node }).name === undefined;
 export const isBindingElement = (node: ast.Node): boolean => ast.isBindingElement(node) && !isHole(node);
@@ -41,7 +45,7 @@ export const walkUpBindingElementsAndPatterns = (binding: ast.Node): ast.Node =>
 
 /** Reads code that is not part of a program. */
 export const createSourceFile = (fileName: string, text: string, _options?: unknown, _setParents?: boolean, scriptKind?: ts.ScriptKind): ast.SourceFile => {
-  const retained = session().createSourceFile(fileName, text, scriptKind === undefined ? {} : { scriptKind: scriptKind as number });
+  const retained = session().createSourceFile(fileName, withShortNumbers(text), scriptKind === undefined ? {} : { scriptKind: scriptKind as number });
   const file = correctNodes(retained.sourceFile);
   // All of it is here now.
   retained.dispose();
