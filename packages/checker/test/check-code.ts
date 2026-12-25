@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readSettings } from "@pure-program/analysis";
 import { openProject, type OpenProject } from "@pure-program/typescript/seven";
 import { afterAll } from "vitest";
-import { checkFile, createPurity, createSelector, RULE_NAMES, type Problem, type Rules } from "../src/index.js";
+import { checkFile, createPurity, createSelector, ERROR_NAMES, RULE_NAMES, type Problem, type Rules } from "../src/index.js";
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "checker-")));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -26,8 +26,11 @@ export const problemsIn = (code: string, rules: Rules, name = "main.ts"): Proble
   const purity = createPurity(project.program, readSettings({}, folder), folder);
   const off = Object.fromEntries([...RULE_NAMES].map((rule) => [rule, false]));
   const rulesFor = createSelector([{ rules: { ...off, ...rules } }], folder, purity);
-  return checkFile(project.program, project.program.getSourceFile(fileName)!, purity, rulesFor(fileName), RULE_NAMES);
+  return checkFile(project.program, project.program.getSourceFile(fileName)!, purity, rulesFor(fileName), ERROR_NAMES);
 };
 
-/** The code that is reported, in the order of the file. */
-export const placesIn = (code: string, rules: Rules, name?: string): string[] => problemsIn(code, rules, name).map(({ start, end }) => code.slice(start, end));
+/** The code that one error of the rule `correctness` is about, in the order of the file. */
+export const placesIn = (error: string, code: string, name?: string): string[] =>
+  problemsIn(code, { correctness: true }, name)
+    .filter(({ rule }) => rule === error)
+    .map(({ start, end }) => code.slice(start, end));

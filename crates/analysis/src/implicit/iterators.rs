@@ -35,7 +35,7 @@ fn is_iterator(r#type: Type) -> bool {
             .iter()
             .any(|property| test(property.escaped_name()))
     };
-    has(|name| matches!(name, "next" | "return" | "throw"))
+    has(|name| "next return throw".split(' ').any(|method| method == name))
         && has(|name| name.starts_with("__@iterator@") || name.starts_with("__@asyncIterator@"))
 }
 

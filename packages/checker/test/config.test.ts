@@ -11,11 +11,11 @@ test("all rules run by default, except the one that an entry file cannot follow"
 });
 
 test("the last entry about a file and a rule counts", () => {
-  const check = [{ rules: { "no-any": false } }, { files: "src/**", rules: { "no-any": true } }, { files: ["src/old", "*.gen.ts"], rules: { "no-any": false, "no-assertion": false } }];
+  const check = [{ rules: { correctness: false } }, { files: "src/**", rules: { correctness: true } }, { files: ["src/old", "*.gen.ts"], rules: { correctness: false, "pure-modules": true } }];
   expect(rulesFor(check, "a.ts")).not.toContain("no-any");
   expect(rulesFor(check, "src/a.ts")).toContain("no-any");
   expect(rulesFor(check, "src/old/a.ts")).not.toContain("no-any");
-  expect(rulesFor(check, "src/old/a.ts")).toContain("no-non-null");
+  expect(rulesFor(check, "src/old/a.ts")).toContain("pure-modules");
 });
 
 test.each<[pattern: string, path: string, isMatch: boolean]>([
@@ -50,7 +50,8 @@ test.each<[check: unknown, message: string]>([
   [[{ rules: { "no-anny": true } }], 'check[0]: there is no rule "no-anny". These exist: allowed-effects'],
   [[{ rules: {} }, { file: "src", rules: {} }], 'check[1] has no option "file"'],
   [[{ files: [1], rules: {} }], "check[0].files must be a pattern"],
-  [[{ rules: { "no-any": "error" } }], '"no-any": it must be true or false'],
+  [[{ rules: { "no-any": false } }], 'check[0]: "no-any" is an error of the rule "correctness", which is on or off as a whole'],
+  [[{ rules: { correctness: "error" } }], '"correctness": it must be true or false'],
   [[{ rules: { "allowed-effects": {} } }], '"allowed-effects": it needs a list'],
   [[{ rules: { "allowed-effects": [{ functions: "f", allow: [] }] } }], "`functions` must be a regular expression"],
   [[{ rules: { "allowed-effects": [{ functions: /f/ }] } }], "`allow` must be a list"],

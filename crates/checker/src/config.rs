@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use crate::glob::Matcher;
 use crate::rule::Rule;
 use crate::rules::allowed_effects::AllowedEffects;
+use crate::rules::correctness::{CORRECTNESS, Correctness};
 use crate::rules::pure_modules::PureModules;
 use crate::rules::require_pure::RequirePure;
 
@@ -24,47 +25,38 @@ struct KnownRule {
     name: &'static str,
     /// Whether it runs if the config does not name it.
     is_on: bool,
-    /// `None` for a rule that is not here yet.
-    create: Option<Create>,
+    create: Create,
 }
 
 /// To add a rule, write it in `rules/`, and add it here.
-const RULES: [KnownRule; 8] = [
+const RULES: [KnownRule; 4] = [
     KnownRule {
         name: "allowed-effects",
         is_on: true,
-        create: Some(|options, names| {
+        create: |options, names| {
             Ok(match options {
                 Some(options) => Rc::new(AllowedEffects::read(options, names)?),
                 None => Rc::new(AllowedEffects::default()),
             })
-        }),
+        },
     },
     KnownRule {
         name: "pure-modules",
         // The module that starts an app has to do something.
         is_on: false,
-        create: Some(|options, _| without_options(options, Rc::new(PureModules))),
+        create: |options, _| without_options(options, Rc::new(PureModules)),
     },
     KnownRule {
         name: "require-pure",
         is_on: true,
-        create: Some(|options, _| without_options(options, Rc::new(RequirePure))),
+        create: |options, _| without_options(options, Rc::new(RequirePure)),
     },
-    not_here("no-any"),
-    not_here("no-assertion"),
-    not_here("no-non-null"),
-    not_here("no-ts-comment"),
-    not_here("no-unsafe-any"),
-];
-
-const fn not_here(name: &'static str) -> KnownRule {
     KnownRule {
-        name,
+        name: CORRECTNESS,
         is_on: true,
-        create: None,
-    }
-}
+        create: |options, _| without_options(options, Rc::new(Correctness)),
+    },
+];
 
 fn without_options(options: Option<&Value>, rule: Rc<dyn Rule>) -> Result<Rc<dyn Rule>, String> {
     match options {
@@ -73,9 +65,14 @@ fn without_options(options: Option<&Value>, rule: Rc<dyn Rule>) -> Result<Rc<dyn
     }
 }
 
-/// The names that a comment may use.
-pub fn rule_names() -> impl Iterator<Item = &'static str> {
+fn rule_names() -> impl Iterator<Item = &'static str> {
     RULES.iter().map(|rule| rule.name)
+}
+
+/// The names that a comment may use.
+pub fn error_names() -> impl Iterator<Item = &'static str> {
+    let names = rule_names().filter(|&name| name != CORRECTNESS);
+    names.chain(pure_correctness::NAMES.iter().copied())
 }
 
 /// By the index of the rule. `None` for one that is turned off.
@@ -110,6 +107,11 @@ fn read_rule(
         .iter()
         .position(|rule| rule.name == name)
         .ok_or_else(|| {
+            if pure_correctness::NAMES.contains(&name) {
+                return format!(
+                    ": \"{name}\" is an error of the rule \"{CORRECTNESS}\", which is on or off as a whole. To accept one place, write a comment there: // pure-program-ignore {name}: why this is safe"
+                );
+            }
             let known: Vec<_> = rule_names().collect();
             format!(
                 ": there is no rule \"{name}\". These exist: {}",
@@ -121,11 +123,9 @@ fn read_rule(
         Value::Bool(true) => None,
         options => Some(options),
     };
-    let rule = RULES[index].create.map(|create| create(options, names));
-    let rule = rule
-        .transpose()
-        .map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
-    Ok((index, rule))
+    let rule = (RULES[index].create)(options, names);
+    let rule = rule.map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
+    Ok((index, Some(rule)))
 }
 
 fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String> {
@@ -179,7 +179,7 @@ impl Selector {
             .map(|(index, entry)| read_entry(entry, &format!("The config: check[{index}]"), names));
         let defaults = RULES.iter().enumerate().filter(|(_, rule)| rule.is_on);
         let defaults = defaults.filter_map(|(index, rule)| {
-            let rule = rule.create?(None, names).ok()?;
+            let rule = (rule.create)(None, names).ok()?;
             Some((index, Some(rule)))
         });
         Ok(Self {

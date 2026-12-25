@@ -248,3 +248,12 @@ fn asks_what_a_value_seems_only_if_it_is_no_object() {
         assert_eq!(text.apparent().text(), "String");
     });
 }
+
+#[test]
+fn has_the_statements_of_a_file() {
+    let files = [("a.ts", "let a;\nlet b;"), ("empty.ts", "// nothing")];
+    with_files(&files, |program| {
+        let count = |name| file(program, name).root().statements().len();
+        assert_eq!((count("a.ts"), count("empty.ts")), (2, 0));
+    });
+}

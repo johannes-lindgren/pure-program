@@ -50,7 +50,7 @@ impl FunctionList {
         }
     }
 
-    /// Whether an import such as `import { computed } from "vue"` is listed.
+    /// Whether an import such as `import { computed } from "library"` is listed.
     pub fn has_import(&self, specifier: &str, path: &[String]) -> bool {
         package_part(specifier).is_some_and(|name| self.has(name, &[&path.join(".")]))
     }
@@ -408,9 +408,8 @@ fn assigned_name(value: Node) -> Option<Node> {
         value.kind(),
         K::FunctionExpression | K::ArrowFunction | K::ClassExpression
     );
-    let outer = value.outer();
+    let outer = value.parent().filter(|_| can_be_named)?;
     match outer.kind() {
-        _ if !can_be_named => None,
         K::PropertyAssignment | K::BindingElement => outer.name(),
         K::VariableDeclaration => outer.name().filter(|name| name.is(K::Identifier)),
         K::BinaryExpression if outer.right() == value => {

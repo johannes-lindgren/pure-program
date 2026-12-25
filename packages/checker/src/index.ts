@@ -1,5 +1,5 @@
 export { checkFile, type NamedRule } from "./check.js";
-export { createSelector, RULE_NAMES, type CheckEntry, type RuleName, type Rules } from "./config.js";
+export { createSelector, ERROR_NAMES, RULE_NAMES, type CheckEntry, type RuleName, type Rules } from "./config.js";
 export { createPurity, type Doubt, type Purity, type Reason, type Restricted } from "./purity.js";
 export { on, visitor, type ActiveRule, type Comment, type FileContext, type Problem, type Range, type Rule, type Visitor } from "./rule.js";
 export { allowedEffects, type Allowed } from "./rules/allowed-effects.js";

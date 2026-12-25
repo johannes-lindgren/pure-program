@@ -21,16 +21,8 @@ export interface Rules {
   "pure-modules"?: boolean;
   /** Functions with a tag such as `@pure` must be what that says. */
   "require-pure"?: boolean;
-  /** No `any` in types. */
-  "no-any"?: boolean;
-  /** No `value as Type`, unless TypeScript would accept the value without it. */
-  "no-assertion"?: boolean;
-  /** No `value!`. */
-  "no-non-null"?: boolean;
-  /** No `@ts-ignore`, `@ts-expect-error` or `@ts-nocheck`. */
-  "no-ts-comment"?: boolean;
-  /** No use of a value that has the type `any`, such as what `JSON.parse` returns. */
-  "no-unsafe-any"?: boolean;
+  /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. Each kind is an error with a name of its own. */
+  correctness?: boolean;
 }
 
 export interface CheckEntry {
@@ -43,19 +35,26 @@ export interface CheckEntry {
 
 export type RuleName = keyof Rules;
 
+/** The errors of the rule `correctness`, by the name that comments use. */
+const CORRECTNESS: Readonly<Record<string, Rule<void>>> = {
+  "no-any": noAny,
+  "no-assertion": noAssertion,
+  "no-non-null": noNonNull,
+  "no-ts-comment": noTsComment,
+  "no-unsafe-any": noUnsafeAny,
+};
+
 /** Rules by name, each with what `true` stands for. To add one, write it in `rules/`, and add it here and in `Rules`. */
-const RULES: { [Name in RuleName]-?: { rule: Rule<never>; whenTrue: unknown; isOn: boolean } } = {
-  "allowed-effects": { rule: allowedEffects, whenTrue: [], isOn: true },
-  "pure-modules": { rule: pureModules, whenTrue: undefined, isOn: false },
-  "require-pure": { rule: requirePure, whenTrue: undefined, isOn: true },
-  "no-any": { rule: noAny, whenTrue: undefined, isOn: true },
-  "no-assertion": { rule: noAssertion, whenTrue: undefined, isOn: true },
-  "no-non-null": { rule: noNonNull, whenTrue: undefined, isOn: true },
-  "no-ts-comment": { rule: noTsComment, whenTrue: undefined, isOn: true },
-  "no-unsafe-any": { rule: noUnsafeAny, whenTrue: undefined, isOn: true },
+const RULES: { [Name in RuleName]-?: { rules: Readonly<Record<string, Rule<never>>>; whenTrue: unknown; isOn: boolean } } = {
+  "allowed-effects": { rules: { "allowed-effects": allowedEffects }, whenTrue: [], isOn: true },
+  "pure-modules": { rules: { "pure-modules": pureModules }, whenTrue: undefined, isOn: false },
+  "require-pure": { rules: { "require-pure": requirePure }, whenTrue: undefined, isOn: true },
+  correctness: { rules: CORRECTNESS, whenTrue: undefined, isOn: true },
 };
 
 export const RULE_NAMES: ReadonlySet<string> = new Set(Object.keys(RULES));
+/** The names that a comment may use. */
+export const ERROR_NAMES: ReadonlySet<string> = new Set(Object.values(RULES).flatMap(({ rules }) => Object.keys(rules)));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -76,9 +75,10 @@ export const createSelector = (check: unknown, folder: string, purity: Purity): 
     const [other] = Object.keys(others);
     if (other !== undefined) throw new Error(`${where} has no option "${other}"`);
     for (const [name, options] of Object.entries(rules)) {
+      if (name in CORRECTNESS) throw new Error(`${where}: "${name}" is an error of the rule "correctness", which is on or off as a whole. To accept one place, write a comment there: // pure-program-ignore ${name}: why this is safe`);
       if (!RULE_NAMES.has(name)) throw new Error(`${where}: there is no rule "${name}". These exist: ${[...RULE_NAMES].join(", ")}`);
-      const { rule } = RULES[name as RuleName];
-      const mistake = typeof options === "boolean" ? undefined : rule.mistakeIn ? rule.mistakeIn(options, purity) : "it must be true or false";
+      const rule: Rule<never> | undefined = RULES[name as RuleName].rules[name];
+      const mistake = typeof options === "boolean" ? undefined : rule?.mistakeIn ? rule.mistakeIn(options, purity) : "it must be true or false";
       if (mistake !== undefined) throw new Error(`${where}, "${name}": ${mistake}`);
     }
     const isWanted = createMatcher(patternsIn(files, `${where}.files`) ?? ["**"]);
@@ -95,11 +95,13 @@ export const createSelector = (check: unknown, folder: string, purity: Purity): 
     let found = known.get(key);
     if (!found) {
       const chosen: Record<string, unknown> = Object.assign({}, ...entries.filter((_, index) => about[index]).map(({ rules }) => rules));
-      found = Object.entries(RULES).flatMap(([name, { rule, whenTrue, isOn }]) => {
+      found = Object.entries(RULES).flatMap(([name, { rules, whenTrue, isOn }]) => {
         const options = chosen[name] ?? isOn;
         if (options === false) return [];
-        const create = rule.create as (context: FileContext, options: unknown) => ReturnType<NamedRule["create"]>;
-        return [{ name, create: (context) => create(context, options === true ? whenTrue : options) } satisfies NamedRule];
+        return Object.entries(rules).map(([error, rule]): NamedRule => {
+          const create = rule.create as (context: FileContext, options: unknown) => ReturnType<NamedRule["create"]>;
+          return { name: error, create: (context) => create(context, options === true ? whenTrue : options) };
+        });
       });
       known.set(key, found);
     }

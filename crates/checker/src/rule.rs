@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use pure_analysis::Missing;
+use pure_correctness::Correctness;
 use pure_typescript::{File, Node};
 use serde::Serialize;
 
@@ -61,14 +62,17 @@ pub struct FileContext<'c, 'a> {
     pub file: &'a File,
     /// Answers questions about effects.
     pub purity: &'c Purity<'a>,
+    /// Finds what is probably a mistake.
+    pub correctness: &'c Correctness<'a>,
     problems: RefCell<Vec<Problem>>,
 }
 
 impl<'c, 'a> FileContext<'c, 'a> {
-    pub fn new(file: &'a File, purity: &'c Purity<'a>) -> Self {
+    pub fn new(file: &'a File, purity: &'c Purity<'a>, correctness: &'c Correctness<'a>) -> Self {
         Self {
             file,
             purity,
+            correctness,
             problems: RefCell::default(),
         }
     }
@@ -77,9 +81,13 @@ impl<'c, 'a> FileContext<'c, 'a> {
         self.problems.into_inner()
     }
 
-    /// Everything that a rule finds goes through here.
     pub fn report(&self, rule: &dyn Rule, place: impl Into<Range>, message: String) {
-        let problem = Problem::new(rule.name(), message, self.file, place.into());
+        self.report_error(rule.name(), place, message);
+    }
+
+    /// For a rule whose errors have names of their own.
+    pub fn report_error(&self, name: &str, place: impl Into<Range>, message: String) {
+        let problem = Problem::new(name, message, self.file, place.into());
         self.problems.borrow_mut().push(problem);
     }
 
@@ -103,8 +111,13 @@ pub type Checked = Result<(), String>;
 
 /// A rule with its options.
 pub trait Rule {
-    /// The name in the config, and in comments.
+    /// The name in the config.
     fn name(&self) -> &'static str;
+
+    /// The names of its errors, which comments use.
+    fn errors(&self) -> Vec<&'static str> {
+        vec![self.name()]
+    }
 
     /// Looks at a file as a whole.
     fn check_file(&self, _: &FileContext) -> Checked {

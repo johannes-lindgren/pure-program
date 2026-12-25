@@ -3,12 +3,14 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use pure_analysis::{Analysis, Context, Room, Settings, VueScript, vue_scripts};
-use pure_typescript::{Diagnostic, Program, Session, Store, find_executable};
+use pure_correctness::Correctness;
+use pure_typescript::{Diagnostic, Program, Session, Store, find_executable, spawn_deep};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +18,8 @@ use serde_json::Value;
 use crate::check::check_file;
 use crate::config::Selector;
 use crate::purity::Purity;
-use crate::rule::Problem;
+use crate::rule::{Problem, Rule};
+use crate::rules::correctness::CORRECTNESS;
 
 /// The name in the place of a rule, for errors of TypeScript itself.
 const TYPES: &str = "types";
@@ -31,8 +34,6 @@ const CHUNK: usize = 16;
 const WORTH_IT: usize = 150;
 /// Bytes. Each has a TypeScript of its own, and everything that it learned about the project.
 const MEMORY: u64 = 1 << 31;
-/// The analysis follows calls, and code can have long chains of them.
-const STACK: usize = 1 << 29;
 
 /// What Node.js knows, because the config is a program.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -80,6 +81,7 @@ struct Project<'a> {
     context: Context<'a>,
     program: &'a Program<'a>,
     purity: Purity<'a>,
+    correctness: Correctness<'a>,
     selector: Selector,
 }
 
@@ -114,20 +116,35 @@ fn with_project<Answer>(
         context,
         program,
         purity,
+        correctness: Correctness::new(program),
         selector,
     };
     work(&project)
 }
 
 impl Project<'_> {
+    fn rules_for(&self, file_name: &str) -> Rc<[Rc<dyn Rule>]> {
+        let rules = self
+            .selector
+            .rules_for(self.context.written_name(file_name));
+        let script = self.context.vue_script(file_name);
+        if script.is_none_or(|script| script.is_typescript) {
+            return rules;
+        }
+        // Without types, everything would be `any`.
+        rules
+            .iter()
+            .filter(|rule| rule.name() != CORRECTNESS)
+            .cloned()
+            .collect()
+    }
+
     fn check(&self, file_name: &str) -> Result<Vec<Problem>, String> {
         let Some(file) = self.program.file(file_name) else {
             return Ok(vec![]);
         };
-        let rules = self
-            .selector
-            .rules_for(self.context.written_name(file_name));
-        let mut problems = check_file(file, &self.purity, &rules)?;
+        let rules = self.rules_for(file_name);
+        let mut problems = check_file(file, &self.purity, &self.correctness, &rules)?;
         if let Some(VueScript {
             file_name, text, ..
         }) = self.context.vue_script(file_name)
@@ -177,6 +194,25 @@ impl Project<'_> {
             .and_then(|text| text.strip_suffix(['"', '\'']));
         path.filter(|path| path.ends_with(".vue"))
             .is_some_and(|path| self.context.resolve_vue_file(path, name).is_some())
+    }
+
+    /// Settings of TypeScript with which some mistakes cannot be found.
+    fn mistake_in_options(&self, names: &[String]) -> Option<Problem> {
+        let message = self.correctness.mistake_in_options()?;
+        let is_checked = |name: &String| {
+            let rules = self.rules_for(name);
+            rules.iter().any(|rule| rule.name() == CORRECTNESS)
+        };
+        names.iter().any(is_checked).then(|| Problem {
+            rule: CORRECTNESS.to_owned(),
+            message: message.to_owned(),
+            file_name: String::new(),
+            start: 0,
+            end: 0,
+            library: None,
+            line: 1,
+            column: 1,
+        })
     }
 
     fn type_errors(&self) -> Vec<Problem> {
@@ -258,15 +294,14 @@ pub fn check_project(
                         })
                     })
                 };
-                let running = (0..others).map(|_| {
-                    let thread = thread::Builder::new().stack_size(STACK);
-                    thread.spawn_scoped(scope, work)
-                });
+                let running = (0..others).map(|_| spawn_deep(scope, work));
                 let running: Vec<_> = running
                     .collect::<Result<_, _>>()
                     .map_err(|error| format!("a thread did not start: {error}"))?;
                 let mut problems = if own.files.is_none() {
-                    project.type_errors()
+                    let mut problems = project.type_errors();
+                    problems.extend(project.mistake_in_options(&names));
+                    problems
                 } else {
                     vec![]
                 };

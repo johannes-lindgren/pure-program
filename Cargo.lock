@@ -209,6 +209,7 @@ dependencies = [
  "indexmap",
  "pure-analysis",
  "pure-core",
+ "pure-correctness",
  "pure-typescript",
  "regex",
  "regress",

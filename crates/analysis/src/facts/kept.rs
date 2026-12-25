@@ -101,7 +101,7 @@ impl<'a> Context<'a> {
         if !node.is(K::Identifier) {
             return false;
         }
-        // What is assigned is the variable, also if it held a module: `let React = require("react")`.
+        // What is assigned is the variable, also if it held a module: `let library = require("library")`.
         let variable = self.symbol_at(node).and_then(|symbol| {
             let mut declarations = symbol.declarations().iter().copied();
             declarations.find(|declaration| declaration.is(K::VariableDeclaration))

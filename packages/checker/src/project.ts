@@ -6,7 +6,7 @@ import { closeAll, openProject, type OpenProject } from "@pure-program/typescrip
 import { findConfig, readCheckConfig, readSettings, resolveVueFile, vueScriptOf, writtenName } from "@pure-program/analysis";
 import ts from "@pure-program/typescript";
 import { checkFile } from "./check.js";
-import { createSelector, RULE_NAMES } from "./config.js";
+import { createSelector, ERROR_NAMES } from "./config.js";
 import { createPurity } from "./purity.js";
 import type { Problem } from "./rule.js";
 import { vueScripts } from "./vue.js";
@@ -60,7 +60,7 @@ export const createProjectChecker = ({ program }: OpenProject, folder: string): 
     const script = vueScriptOf(fileName);
     // JavaScript has no types that could be unsafe.
     const rules = rulesFor(writtenName(fileName)).filter(({ name }) => script?.isTypeScript !== false || !name.startsWith("no-"));
-    const problems = checkFile(program, file, purity, rules, RULE_NAMES).map((problem) => located(file.text, problem));
+    const problems = checkFile(program, file, purity, rules, ERROR_NAMES).map((problem) => located(file.text, problem));
     if (!script) return problems;
     // The last line is ours: it stands for the component.
     return problems.filter(({ start }) => start < script.text.length).map((problem) => ({ ...problem, fileName: script.fileName }));
