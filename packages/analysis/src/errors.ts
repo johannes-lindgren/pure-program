@@ -250,8 +250,9 @@ export const isRejectionCaught = (context: Context, promise: ts.Expression, unit
   const { child, parent } = userOf(promise);
   // This is about a promise itself, and not about a function.
   if (isWithin(unit.node, child)) return !isInside && unit.rejects;
-  if (!isInside && ts.isVariableDeclaration(parent) && parent.initializer === child) return isHandledByName(context, parent, unit);
-  if (!isInside && isCall(parent) && calleeExpressionOf(parent) !== child) {
+  const isPromise = (): boolean => mayBePromise(context.checker, context.checker.getTypeAtLocation(promise));
+  if (!isInside && ts.isVariableDeclaration(parent) && parent.initializer === child) return isPromise() && isHandledByName(context, parent, unit);
+  if (!isInside && isCall(parent) && calleeExpressionOf(parent) !== child && isPromise()) {
     const own = handledByReceiver(context, parent, child, unit);
     if (own !== undefined) return own;
   }
@@ -394,6 +395,8 @@ export const isForeignPromise = (context: Context, node: ts.Identifier | ts.Prop
   while (isPassedOnBy(parent, child) && !isWithin(unit.node, child)) ({ child, parent } = userOf(parent as ts.Expression));
   if (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) return false;
   const isRunHere = isWithin(unit.node, child);
+  // Most arguments are something else.
+  if (isCall(parent) && calleeExpressionOf(parent) !== child && !isRunHere && !holdsPromises(checker, checker.getTypeAtLocation(node))) return false;
   if (ts.isForOfStatement(parent) && parent.awaitModifier && parent.expression === child) return !isKnownPromise(context, node, unit) && !isErrorCaught(context, parent, unit);
   const isList = isCall(parent) && calleeExpressionOf(parent) !== child && /^PromiseConstructor\.(all|any|race)$/.test(standardNameOf(context, parent) ?? "");
   const isInList = ts.isArrayLiteralExpression(parent);

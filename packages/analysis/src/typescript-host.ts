@@ -399,7 +399,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       (isJsx(call) ? restrictedInJsx(context, call) : restrictedIn(context, call)).map(({ argument, targets, created, promise, isPromiseApart, allow }) => {
         if (promise) {
           const explanation = allow.includes("throws") ? undefined : targets.length > 0 ? explainPart(argument, targets, "rejects") : explainPromise(argument);
-          return { argument, promise: targets.length > 0 ? "returned" : "passed", allow, found: explanation ? [{ effect: explanation.effect, explanation }] : [] };
+          return { argument, promise: targets.length > 0 ? "returned" : "passed", allow, found: explanation ? [withEffect(explanation)] : [] };
         }
         const id = created && idOf(created, { isCreation: true });
         const all = id === undefined ? targets.flatMap((target) => effectsOf(target)) : analyzer.effectsOf(id);
@@ -418,6 +418,11 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       return id === undefined ? [] : analyzer.effectsOf(id);
     }),
   };
+};
+
+const withEffect = (explanation: Explanation): { effect: Effect; explanation: Explanation } => {
+  const { effect } = explanation;
+  return { effect, explanation };
 };
 
 /** What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this. */
