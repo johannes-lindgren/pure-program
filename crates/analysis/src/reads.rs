@@ -10,6 +10,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::context::Context;
 use crate::effects::Place;
+use crate::portable::PART;
 use crate::syntax::{
     arguments_of, assignment_targets, function_around, is_class_like, is_property_or_element,
     is_within, unwrap,
@@ -39,9 +40,6 @@ pub struct UsesInFile {
     changed: Vec<Address>,
     references: Vec<(Address, Vec<Address>)>,
 }
-
-/// How many files a thread looks at before it tells the others.
-const PART: usize = 16;
 
 fn is_called(node: Node) -> bool {
     let parent = node.outer();

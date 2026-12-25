@@ -65,6 +65,7 @@ pub use traced::*;
 pub use types::*;
 pub use uses::*;
 pub use values::*;
+pub use writes::WritesInFiles;
 
 /// What is remembered about the project and its packages together.
 #[derive(Default)]
