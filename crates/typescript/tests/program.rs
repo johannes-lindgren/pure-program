@@ -1,26 +1,35 @@
-//! Asks the real TypeScript about a small project.
+//! Asks tsrs, and the official TypeScript, about a small project.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use pure_typescript::{
-    File, Node, Program, Session, Store, SyntaxKind, element_flags, find_executable, symbol_flags,
-    type_flags,
+    Engine, File, Node, Program, Session, Store, SyntaxKind, element_flags, find_executable,
+    symbol_flags, type_flags,
 };
 
 const FOLDER: &str = "/pure-program-test";
 
-/// Opens a project with these files, which are not on the disk.
-fn with_files(files: &[(&str, &str)], test: impl for<'a> FnOnce(&'a Program<'a>)) {
+fn official() -> Engine {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
+    Engine::Official(find_executable(&packages).expect("run `pnpm install` first"))
+}
+
+/// Opens a project with these files, which are not on the disk. The answers must be the same for both.
+fn with_files(files: &[(&str, &str)], test: impl for<'a> Fn(&'a Program<'a>)) {
+    for engine in [Engine::Tsrs, official()] {
+        with_engine(&engine, files, &test);
+    }
+}
+
+fn with_engine(engine: &Engine, files: &[(&str, &str)], test: impl for<'a> Fn(&'a Program<'a>)) {
     let config = r#"{ "compilerOptions": { "strict": true, "target": "esnext", "module": "esnext", "allowJs": true, "types": [] } }"#;
     let settings = [("tsconfig.json", config)];
     let all = files.iter().chain(&settings);
     let texts: BTreeMap<String, String> = all
         .map(|(name, text)| (format!("{FOLDER}/{name}"), (*text).to_owned()))
         .collect();
-    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
-    let executable = find_executable(&packages).expect("run `pnpm install` first");
-    let session = Session::start(&executable, "/").expect("TypeScript starts");
+    let session = Session::start(engine, "/").expect("TypeScript starts");
     let store = Store::default();
     let program = Program::open(&store, &session, &format!("{FOLDER}/tsconfig.json"), texts)
         .expect("the project opens");
@@ -139,7 +148,7 @@ fn gives_errors_of_types() {
     with_files(
         &[("a.ts", "export const size: number = 'big';")],
         |program| {
-            let [error] = &program.diagnostics()[..] else {
+            let [error] = &program.type_diagnostics(&[format!("{FOLDER}/a.ts")])[..] else {
                 panic!("one error was expected")
             };
             assert_eq!((error.code, error.pos), (2322, 13));
@@ -149,9 +158,19 @@ fn gives_errors_of_types() {
 }
 
 #[test]
-#[should_panic(expected = "TypeScript cannot answer")]
+#[should_panic(expected = "Unhandled case in resolveSignature")]
 fn does_not_take_a_missing_answer_for_a_fact() {
-    with_files(&[("a.ts", "export const size = 1;")], |program| {
+    ask_for_no_call(&Engine::Tsrs);
+}
+
+#[test]
+#[should_panic(expected = "TypeScript cannot answer")]
+fn does_not_take_a_missing_answer_of_the_official_one_for_a_fact() {
+    ask_for_no_call(&official());
+}
+
+fn ask_for_no_call(engine: &Engine) {
+    with_engine(engine, &[("a.ts", "export const size = 1;")], |program| {
         let declaration = nodes(file(program, "a.ts"), SyntaxKind::VariableDeclaration)[0];
         // This is no call.
         program.resolved_signature(declaration);

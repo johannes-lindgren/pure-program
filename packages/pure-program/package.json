@@ -28,7 +28,6 @@
     "@vue/content-mapper": "4.0.0-alpha.19",
     "ajv": "^8.17.1",
     "eslint": "catalog:",
-    "tsrs": "^7.1.0",
     "typescript": "catalog:",
     "vitest": "catalog:",
     "vue": "catalog:"

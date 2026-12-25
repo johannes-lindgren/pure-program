@@ -1,0 +1,363 @@
+//! What tsrs reads: the files on the disk, with some texts in their place, and what content mappers make of them.
+
+use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_ast::{SourceFile, SourceFileParseOptions};
+use tsrs_compiler::{CompilerHost, get_content_mapped_source_files_with, new_compiler_host};
+use tsrs_contentmapper::{
+    Error as MapperError, Host as Mappers, HostOptions, Mapper, OptionDiagnostic, ProcessSpawner,
+    Project as MapperProject, ProjectSpec, Request, SourceFiles, TransformResultFiles,
+};
+use tsrs_core::context::Context;
+use tsrs_core::{Locale, P, tspath};
+use tsrs_diagnostics::Message;
+use tsrs_tsoptions::{ParseConfigHost, ParsedCommandLine};
+use tsrs_vfs::wrapvfs::{Replacements, wrap};
+use tsrs_vfs::{FS, FileInfo, FileMode, bundled, cachedvfs, osvfs};
+
+use crate::channel::Files;
+
+pub(super) type Texts = BTreeMap<String, String>;
+
+fn folder_with_slash(path: &str) -> String {
+    format!("{}/", tspath::normalize_path(path).trim_end_matches('/'))
+}
+
+/// The files on the disk, except that `texts` count instead, and the types of JavaScript itself.
+pub(super) fn files_with(texts: &Arc<Texts>) -> Arc<dyn FS> {
+    let disk = osvfs::fs();
+    if texts.is_empty() {
+        return Arc::new(bundled::wrap_fs(cachedvfs::from(Arc::new(wrap(
+            disk,
+            Replacements::default(),
+        )))));
+    }
+    let [exists, read, folders, entries, stat, real] = std::array::from_fn(|_| Arc::clone(texts));
+    let replacements = Replacements {
+        file_exists: Some(Box::new(move |path| {
+            exists.contains_key(path) || disk.file_exists(path)
+        })),
+        read_file: Some(Box::new(move |path| {
+            read.get(path).cloned().or_else(|| disk.read_file(path))
+        })),
+        directory_exists: Some(Box::new(move |path| {
+            let folder = folder_with_slash(path);
+            folders.keys().any(|name| name.starts_with(&folder)) || disk.directory_exists(path)
+        })),
+        get_accessible_entries: Some(Box::new(move |path| {
+            let mut found = disk.get_accessible_entries(path);
+            let folder = folder_with_slash(path);
+            for rest in entries.keys().filter_map(|name| name.strip_prefix(&folder)) {
+                match rest.split_once('/') {
+                    Some((inner, _)) => found.directories.push(inner.into()),
+                    None => found.files.push(rest.into()),
+                }
+            }
+            for names in [&mut found.files, &mut found.directories] {
+                names.sort_unstable();
+                names.dedup();
+            }
+            found
+        })),
+        stat: Some(Box::new(move |path| match stat.get(path) {
+            None => disk.stat(path),
+            Some(text) => Some(FileInfo {
+                name: path.into(),
+                size: i64::try_from(text.len()).unwrap_or(i64::MAX),
+                mode: FileMode::None,
+                mod_time: None,
+            }),
+        })),
+        realpath: Some(Box::new(move |path| {
+            if real.contains_key(path) {
+                path.into()
+            } else {
+                disk.realpath(path)
+            }
+        })),
+        ..Replacements::default()
+    };
+    Arc::new(bundled::wrap_fs(cachedvfs::from(Arc::new(wrap(
+        disk,
+        replacements,
+    )))))
+}
+
+/// The files on the disk as `files` gives them.
+pub(crate) fn files_over(files: Option<Box<dyn Files>>) -> Arc<dyn FS> {
+    let Some(files) = files else {
+        return Arc::new(bundled::wrap_fs(osvfs::fs()));
+    };
+    let files: Arc<dyn Files> = files.into();
+    let reader = Arc::clone(&files);
+    let replacements = Replacements {
+        file_exists: Some(Box::new(move |path| files.exists(path))),
+        read_file: Some(Box::new(move |path| reader.read(path))),
+        ..Replacements::default()
+    };
+    Arc::new(bundled::wrap_fs(wrap(osvfs::fs(), replacements)))
+}
+
+/// Reads a `tsconfig.json`.
+pub(super) struct ConfigHost {
+    pub files: Arc<dyn FS>,
+    pub folder: String,
+}
+
+impl ParseConfigHost for ConfigHost {
+    fn fs(&self) -> &dyn FS {
+        &*self.files
+    }
+
+    fn get_current_directory(&self) -> &str {
+        &self.folder
+    }
+}
+
+/// The running content mappers of a project, which are packages, and of those that it refers to. They end when this
+/// is dropped.
+pub(super) struct RunningMappers {
+    mappers: Arc<dyn Mappers>,
+    projects: Arc<MapperProjects>,
+}
+
+/// Each project has its own. A mapper belongs to the one that names it, which its address tells.
+struct MapperProjects {
+    projects: Vec<Arc<dyn MapperProject>>,
+    owners: FxHashMap<usize, usize>,
+}
+
+fn address(mapper: &Mapper) -> usize {
+    std::ptr::from_ref(mapper) as usize
+}
+
+impl MapperProjects {
+    fn of(mappers: &dyn Mappers, config: P<ParsedCommandLine>, host: &Host) -> Self {
+        let mut found = Self {
+            projects: vec![],
+            owners: FxHashMap::default(),
+        };
+        let mut seen = FxHashSet::default();
+        let mut open = vec![config];
+        while let Some(config) = open.pop() {
+            let config = config.get();
+            if !seen.insert(config.config_name()) {
+                continue;
+            }
+            let own = config.content_mappers();
+            let project = (!own.is_empty()).then(|| {
+                mappers.project(ProjectSpec {
+                    config_file_name: config.config_name().to_string(),
+                    mappers: own.iter().collect(),
+                    compiler_options: config.compiler_options(),
+                })
+            });
+            if let Some(project) = project.flatten() {
+                let index = found.projects.len();
+                let addresses = own.iter().map(|mapper| (address(mapper), index));
+                found.owners.extend(addresses);
+                found.projects.push(project);
+            }
+            let references = config.resolved_project_reference_paths().iter();
+            open.extend(references.filter_map(|name| host.reference(name)));
+        }
+        found
+    }
+
+    fn owner(&self, mapper: &Mapper) -> Option<&dyn MapperProject> {
+        let &index = self.owners.get(&address(mapper))?;
+        Some(&*self.projects[index])
+    }
+}
+
+impl MapperProject for MapperProjects {
+    fn identity(&self, mapper: &Mapper) -> Result<String, MapperError> {
+        let owner = self.owner(mapper);
+        owner.map_or_else(|| Ok(String::new()), |project| project.identity(mapper))
+    }
+
+    fn transform(
+        &self,
+        mapper: &Mapper,
+        request: Request<'_>,
+    ) -> Result<TransformResultFiles, MapperError> {
+        let owner = self.owner(mapper).ok_or(MapperError::ProjectUnavailable)?;
+        owner.transform(mapper, request)
+    }
+
+    fn identities(&self) -> Result<Vec<String>, MapperError> {
+        let all = self.projects.iter().map(|project| project.identities());
+        Ok(all.collect::<Result<Vec<_>, _>>()?.concat())
+    }
+
+    fn watched_files(&self) -> Result<Vec<String>, MapperError> {
+        let mut files = vec![];
+        self.collect_watched_files(&mut files)?;
+        Ok(files)
+    }
+
+    fn collect_watched_files(&self, files: &mut Vec<String>) -> Result<(), MapperError> {
+        let mut projects = self.projects.iter();
+        projects.try_for_each(|project| project.collect_watched_files(files))
+    }
+
+    fn diagnostics(&self) -> Vec<OptionDiagnostic> {
+        let projects = self.projects.iter();
+        projects.flat_map(|project| project.diagnostics()).collect()
+    }
+
+    fn refresh(&self) -> Result<(), MapperError> {
+        self.projects
+            .iter()
+            .try_for_each(|project| project.refresh())
+    }
+
+    fn close(&self) -> Result<(), MapperError> {
+        // Each has to end, whatever happens to the others.
+        let results: Vec<_> = self
+            .projects
+            .iter()
+            .map(|project| project.close())
+            .collect();
+        results.into_iter().collect()
+    }
+}
+
+impl RunningMappers {
+    /// Starts none if the project names none, or if the user does not allow it.
+    fn start(config: P<ParsedCommandLine>, host: &Host) -> Option<Self> {
+        let options = config.compiler_options()?;
+        if !options.run_external_code.is_true() {
+            return None;
+        }
+        let mappers = tsrs_contentmapper::new_host_with_options(
+            &Context::background(),
+            Arc::new(ProcessSpawner),
+            Locale(options.locale.clone()),
+            HostOptions::default(),
+        );
+        let projects = MapperProjects::of(&*mappers, config, host);
+        if projects.projects.is_empty() {
+            let _ = mappers.close();
+            return None;
+        }
+        Some(Self {
+            mappers,
+            projects: Arc::new(projects),
+        })
+    }
+}
+
+impl Drop for RunningMappers {
+    fn drop(&mut self) {
+        let _ = self.projects.close();
+        let _ = self.mappers.close();
+    }
+}
+
+type References = Mutex<FxHashMap<String, Option<P<ParsedCommandLine>>>>;
+
+/// What a program asks for its files.
+#[derive(Clone)]
+pub(super) struct Host {
+    inner: Arc<dyn CompilerHost>,
+    config: P<ParsedCommandLine>,
+    /// Each project that this one refers to is only read once, because mappers are known by their address.
+    references: Arc<References>,
+    mappers: Option<Arc<RunningMappers>>,
+}
+
+fn inner_host(folder: &str, files: Arc<dyn FS>) -> Arc<dyn CompilerHost> {
+    let library = bundled::default_lib_path();
+    new_compiler_host(folder, files, &library, None, None, None)
+}
+
+impl Host {
+    pub fn new(folder: &str, files: Arc<dyn FS>, config: P<ParsedCommandLine>) -> Self {
+        let host = Self {
+            inner: inner_host(folder, files),
+            config,
+            references: Arc::default(),
+            mappers: None,
+        };
+        let mappers = RunningMappers::start(config, &host).map(Arc::new);
+        Self { mappers, ..host }
+    }
+
+    /// The same for other files.
+    pub fn with_files(&self, files: Arc<dyn FS>) -> Self {
+        let inner = inner_host(self.inner.get_current_directory(), files);
+        Self {
+            inner,
+            ..self.clone()
+        }
+    }
+
+    fn reference(&self, name: &str) -> Option<P<ParsedCommandLine>> {
+        let is_exact = self.fs().use_case_sensitive_file_names();
+        let path = tspath::to_path(name, self.get_current_directory(), is_exact);
+        self.get_resolved_project_reference(name, path)
+    }
+}
+
+impl CompilerHost for Host {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+
+    fn default_library_path(&self) -> &str {
+        self.inner.default_library_path()
+    }
+
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+
+    fn trace(&self, message: &'static Message, args: &[&dyn Display]) {
+        self.inner.trace(message, args);
+    }
+
+    fn get_source_file(&self, options: SourceFileParseOptions) -> Option<P<SourceFile>> {
+        self.inner.get_source_file(options)
+    }
+
+    fn get_content_mapped_source_files(
+        &self,
+        options: SourceFileParseOptions,
+        mapper: &Mapper,
+    ) -> Result<SourceFiles, MapperError> {
+        let project = self.content_mapper_project();
+        get_content_mapped_source_files_with(self.fs(), project.as_deref(), options, mapper)
+    }
+
+    fn content_mapper_project(&self) -> Option<Arc<dyn MapperProject>> {
+        let mappers = self.mappers.as_ref()?;
+        Some(Arc::clone(&mappers.projects) as Arc<dyn MapperProject>)
+    }
+
+    fn get_resolved_project_reference(
+        &self,
+        name: &str,
+        path: tspath::Path,
+    ) -> Option<P<ParsedCommandLine>> {
+        // Projects can refer to each other in a circle.
+        let own = self.config.config_file;
+        if own.is_some_and(|own| own.source_file.path() == &path) {
+            return Some(self.config);
+        }
+        let known = || {
+            self.references
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(found) = known().get(name) {
+            return *found;
+        }
+        let found = self.inner.get_resolved_project_reference(name, path);
+        // Another thread can have been faster.
+        *known().entry(name.to_owned()).or_insert(found)
+    }
+}

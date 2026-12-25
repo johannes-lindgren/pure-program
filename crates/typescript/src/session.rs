@@ -1,70 +1,137 @@
 //! A running TypeScript, which programs share.
 
-use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use serde::Deserialize;
+use tsrs_api::{Handler, Response, SessionOptions};
+use tsrs_contentmapper::ProcessSpawner;
+use tsrs_vfs::bundled;
 
 use crate::ast::{File, Node};
 use crate::channel::{Channel, Files};
 use crate::generated::SyntaxKind;
 use crate::program::{Diagnostic, Memory, ResolvedModule, Store};
 use crate::short_numbers::with_short_numbers;
+use crate::tsrs::files_over;
 
-/// Cheap to copy. The process ends with the last copy.
+/// Which TypeScript answers.
+#[derive(Clone, Debug)]
+pub enum Engine {
+    /// tsrs, a port to Rust that is part of this program.
+    Tsrs,
+    /// The official one, at this path.
+    Official(PathBuf),
+}
+
+/// Cheap to copy. TypeScript ends with the last copy.
 #[derive(Clone)]
 pub struct Session(Rc<SessionData>);
 
 struct SessionData {
-    channel: RefCell<Channel>,
-    executable: PathBuf,
+    engine: Engine,
     folder: String,
+    runs_external_code: bool,
+    files: RefCell<Option<Box<dyn Files>>>,
+    /// Programs ask tsrs in another way, so it only starts here if there is a question that is not about one.
+    connection: OnceCell<Connection>,
     count: Cell<usize>,
+}
+
+enum Connection {
+    Process(RefCell<Channel>),
+    Tsrs(Arc<tsrs_api::Session>),
 }
 
 impl Session {
     /// Starts TypeScript. Relative paths are from `folder`.
-    pub fn start(executable: &Path, folder: &str) -> Result<Self, String> {
-        Self::create(executable, folder, false, None)
+    pub fn start(engine: &Engine, folder: &str) -> Result<Self, String> {
+        Self::create(engine, folder, false, None)
     }
 
     /// The same, but the project may choose packages that TypeScript runs, which are content mappers.
-    pub fn start_with_external_code(executable: &Path, folder: &str) -> Result<Self, String> {
-        Self::create(executable, folder, true, None)
+    pub fn start_with_external_code(engine: &Engine, folder: &str) -> Result<Self, String> {
+        Self::create(engine, folder, true, None)
     }
 
     /// Starts another one, which sees other files.
     pub fn with_files(&self, files: Box<dyn Files>) -> Result<Self, String> {
-        Self::create(&self.0.executable, &self.0.folder, false, Some(files))
+        Self::create(&self.0.engine, &self.0.folder, false, Some(files))
     }
 
     fn create(
-        executable: &Path,
+        engine: &Engine,
         folder: &str,
         runs_external_code: bool,
         files: Option<Box<dyn Files>>,
     ) -> Result<Self, String> {
-        let channel = RefCell::new(Channel::start(
-            executable,
+        let session = Self(Rc::new(SessionData {
+            engine: engine.clone(),
+            folder: folder.to_owned(),
+            runs_external_code,
+            files: RefCell::new(files),
+            connection: OnceCell::new(),
+            count: Cell::new(0),
+        }));
+        if matches!(engine, Engine::Official(_)) {
+            session.connection()?;
+        }
+        Ok(session)
+    }
+
+    fn connection(&self) -> Result<&Connection, String> {
+        let SessionData {
+            engine,
             folder,
             runs_external_code,
             files,
-        )?);
-        Ok(Self(Rc::new(SessionData {
-            channel,
-            executable: executable.to_owned(),
-            folder: folder.to_owned(),
-            count: Cell::new(0),
-        })))
+            connection,
+            ..
+        } = &*self.0;
+        if let Some(connection) = connection.get() {
+            return Ok(connection);
+        }
+        let files = files.take();
+        let started = match engine {
+            Engine::Official(executable) => {
+                let channel = Channel::start(executable, folder, *runs_external_code, files)?;
+                Connection::Process(RefCell::new(channel))
+            }
+            Engine::Tsrs => {
+                let library = bundled::default_lib_path();
+                let mut options =
+                    SessionOptions::new(folder.clone(), library, files_over(files), true);
+                options.run_external_code = *runs_external_code;
+                options.content_mapper_spawner = Some(Arc::new(ProcessSpawner));
+                let session = tsrs_api::Session::new(options);
+                session
+                    .handle_request("initialize", b"null")
+                    .map_err(|error| error.to_string())?;
+                Connection::Tsrs(session)
+            }
+        };
+        Ok(connection.get_or_init(|| started))
+    }
+
+    /// Whether programs ask tsrs without text in between, and then, whether content mappers may run.
+    pub(crate) fn asks_directly(&self) -> Option<bool> {
+        matches!(self.0.engine, Engine::Tsrs).then_some(self.0.runs_external_code)
     }
 
     pub(crate) fn request(&self, method: &str, content: &str) -> Result<Vec<u8>, String> {
         self.0.count.set(self.0.count.get() + 1);
-        self.0
-            .channel
-            .borrow_mut()
-            .request(method, content.as_bytes())
+        match self.connection()? {
+            Connection::Process(channel) => {
+                channel.borrow_mut().request(method, content.as_bytes())
+            }
+            Connection::Tsrs(session) => match session.handle_request(method, content.as_bytes()) {
+                Ok(Response::Json(text)) => Ok(text.into_bytes()),
+                Ok(Response::Binary(bytes)) => Ok(bytes),
+                Err(error) => Err(format!("TypeScript cannot answer `{method}`: {error}")),
+            },
+        }
     }
 
     /// How many questions there were, to find out what takes time.
@@ -81,7 +148,7 @@ impl Session {
     ) -> Result<&'a File, String> {
         let question = serde_json::json!({ "fileName": file_name, "sourceText": with_short_numbers(text), "options": {} });
         let answer = self.request("createSourceFile", &question.to_string())?;
-        Ok(store.files.alloc(File::new(answer)?))
+        Ok(store.files.alloc(Arc::new(File::new(answer)?)))
     }
 
     /// Reads a `tsconfig.json`, which can have comments.

@@ -1,6 +1,6 @@
 //! Finds comments. TypeScript does not keep them, only the text around the nodes.
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use crate::ast::{File, Visit};
 use crate::generated::SyntaxKind as K;
@@ -50,7 +50,7 @@ fn next_comment(text: &str, from: usize) -> Option<(usize, usize)> {
 
 /// The places of all comments in a file, in bytes and as TypeScript counts.
 #[derive(Default)]
-pub(crate) struct Comments(OnceCell<Vec<[u32; 4]>>);
+pub(crate) struct Comments(OnceLock<Vec<[u32; 4]>>);
 
 impl File {
     /// All comments, in the order of the file.

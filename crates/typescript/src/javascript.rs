@@ -6,7 +6,6 @@ use crate::ast::Node;
 use crate::generated::{SyntaxKind, symbol_flags};
 use crate::program::Program;
 use crate::symbols::Symbol;
-use crate::wire::Handle;
 
 const EXPORT_EQUALS: &str = "export=";
 
@@ -49,15 +48,14 @@ pub(crate) fn is_placeholder(declaration: Node<'_>) -> bool {
 }
 
 pub(crate) fn flags_of(symbol: Symbol<'_>, flags: u32) -> u32 {
-    let Some(handle) = symbol.raw_value_declaration() else {
+    let Some(kind) = symbol.kind_of_value_declaration() else {
         return flags;
     };
-    let kind = Handle::parse(handle).kind;
     let is = |other: SyntaxKind| other as u32 == kind;
 
     // `f.go = function () {}` is a method, which matters because others can call it.
     if flags & symbol_flags::PROPERTY != 0 && is(SyntaxKind::BinaryExpression) {
-        let assigned = symbol.resolve_raw(handle).map(Node::right);
+        let assigned = symbol.raw_value_declaration().map(Node::right);
         if assigned.is_some_and(|value| {
             matches!(
                 value.kind(),
@@ -84,9 +82,7 @@ pub(crate) fn flags_of(symbol: Symbol<'_>, flags: u32) -> u32 {
 
 /// Whether TypeScript only knows it because the file is a CommonJS module.
 fn is_of_module(symbol: Symbol<'_>) -> bool {
-    let is_file = symbol
-        .raw_value_declaration()
-        .is_some_and(|handle| Handle::parse(handle).kind == SyntaxKind::SourceFile as u32);
+    let is_file = symbol.kind_of_value_declaration() == Some(SyntaxKind::SourceFile as u32);
     is_file && matches!(symbol.name(), "exports" | "module")
 }
 

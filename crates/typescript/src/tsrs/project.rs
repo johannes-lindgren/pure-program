@@ -1,0 +1,287 @@
+//! A project that all threads share: its files, and one type checker for each thread.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_api_codec::{NodeIndexTable, encode_source_file, set_source_file_id};
+use tsrs_ast::{Node as RawNode, SourceFile, get_node_id};
+use tsrs_checker::{Checker, new_checker};
+use tsrs_compiler::{CheckerHandle, Program as RawProgram, ProgramOptions, new_program};
+use tsrs_core::arena::Region;
+use tsrs_core::context::Context;
+use tsrs_core::{CompilerOptions, P, Tristate, tspath};
+use tsrs_tsoptions::{ParsedCommandLine, gojson};
+
+use super::host::{ConfigHost, Host, Texts, files_with};
+use crate::ast::File;
+use crate::system::to_slashes;
+
+/// Bytes that a checker needs at least.
+const REGION: usize = 1 << 20;
+
+/// The nodes of tsrs for a file, by their number in ours.
+pub(crate) struct Tree {
+    pub source: P<SourceFile>,
+    nodes: NodeIndexTable,
+}
+
+impl Tree {
+    pub fn node(&self, index: u32) -> Option<P<RawNode>> {
+        self.nodes.node(index)
+    }
+
+    pub fn index(&self, node: P<RawNode>) -> u32 {
+        self.nodes.get_index(node)
+    }
+}
+
+/// A file is only read into our form once somebody wants to see it.
+type LazyFile = Arc<OnceLock<Arc<File>>>;
+
+/// The project of a `tsconfig.json`, for any number of threads. Cheap to copy.
+#[derive(Clone)]
+pub struct SharedProject(Arc<Data>);
+
+struct Data {
+    program: &'static RawProgram,
+    options: serde_json::Value,
+    texts: Arc<Texts>,
+    host: Host,
+    files: FxHashMap<P<SourceFile>, LazyFile>,
+    /// How many files with code `read_code` took so far.
+    read: AtomicUsize,
+    /// For each checker, the files that it knows best, which import each other.
+    groups: Vec<Vec<P<SourceFile>>>,
+}
+
+/// A type checker, for one thread.
+pub(super) enum Seat {
+    Shared(CheckerHandle),
+    /// What it learns is kept in the region, and goes with it.
+    Own {
+        checker: Box<Checker>,
+        region: Region,
+    },
+}
+
+impl Seat {
+    pub fn with<Answer>(&mut self, work: impl FnOnce(&mut Checker) -> Answer) -> Answer {
+        match self {
+            Self::Shared(checker) => work(checker),
+            Self::Own { checker, region } => {
+                let _scope = region.enter_scratch();
+                work(checker)
+            }
+        }
+    }
+}
+
+fn read_file(source: P<SourceFile>) -> Result<File, String> {
+    let (mut data, nodes) = encode_source_file(source.get())
+        .map_err(|error| format!("{}: {error}", source.file_name()))?;
+    set_source_file_id(&mut data, get_node_id(source.as_node()).0);
+    let mut file = File::new(data)?;
+    file.tree = Some(Tree { source, nodes });
+    Ok(file)
+}
+
+impl SharedProject {
+    /// Reads a project. `texts` count instead of what is on the disk. `threads` says how many there will
+    /// be for a number of files. Content mappers, which are packages, only run if it `runs_external_code`.
+    pub fn open(
+        config_file: &str,
+        texts: BTreeMap<String, String>,
+        runs_external_code: bool,
+        threads: impl FnOnce(usize) -> usize,
+    ) -> Result<Self, String> {
+        let config_file = &to_slashes(config_file);
+        let folder = tspath::get_directory_path(config_file).to_string();
+        let texts = Arc::new(texts);
+        let files = files_with(&texts);
+        let config_host = ConfigHost {
+            files: Arc::clone(&files),
+            folder: folder.clone(),
+        };
+        let existing = runs_external_code.then(|| CompilerOptions {
+            run_external_code: Tristate::True,
+            ..CompilerOptions::default()
+        });
+        let (config, errors) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+            config_file,
+            existing.as_ref(),
+            None,
+            &config_host,
+            None,
+        );
+        let mut config: ParsedCommandLine = config.ok_or_else(|| {
+            let reason = errors.first().map(|error| error.localize());
+            format!(
+                "TypeScript cannot open {config_file}: {}",
+                reason.unwrap_or_default()
+            )
+        })?;
+        let options = config
+            .compiler_options()
+            .ok_or_else(|| format!("{config_file} has no options"))?;
+        let threads = threads(config.file_names().len()).max(1);
+        config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
+            checkers: i64::try_from(threads).ok(),
+            ..(*options).clone()
+        }));
+        let config = P::new(config);
+        let host = Host::new(&folder, files, config);
+        let mut program_options = ProgramOptions::new(config, Arc::new(host.clone()));
+        // Another project that this one refers to counts as it is written, and not as it was last built.
+        program_options.use_source_of_project_reference = true;
+        let program = new_program(&Context::background(), program_options)
+            .map_err(|error| error.to_string())?;
+        program.bind_source_files();
+        let options = tsrs_core::json::marshal(&gojson::compiler_options_to_go_json(&options))?;
+        let sources = program.get_source_files();
+        Ok(Self(Arc::new(Data {
+            program,
+            options: serde_json::from_str(&options).map_err(|error| error.to_string())?,
+            texts,
+            host,
+            files: sources
+                .iter()
+                .map(|&source| (source, LazyFile::default()))
+                .collect(),
+            read: AtomicUsize::default(),
+            groups: groups_of(program),
+        })))
+    }
+
+    /// How many threads can use it at once.
+    pub fn threads(&self) -> usize {
+        self.0.groups.len()
+    }
+
+    /// The same names in another order: for each thread, the files that it knows best come together.
+    pub fn in_groups(&self, names: &[String]) -> Vec<String> {
+        let wanted: FxHashSet<&str> = names.iter().map(String::as_str).collect();
+        let sources = self.0.groups.iter().flatten();
+        let mut found: Vec<String> = sources
+            .map(|source| source.file_name())
+            .filter(|name| wanted.contains(name))
+            .map(str::to_owned)
+            .collect();
+        let known: FxHashSet<String> = found.iter().cloned().collect();
+        found.extend(names.iter().filter(|name| !known.contains(*name)).cloned());
+        found
+    }
+
+    pub(super) fn program(&self) -> &'static RawProgram {
+        self.0.program
+    }
+
+    pub(crate) fn options(&self) -> &serde_json::Value {
+        &self.0.options
+    }
+
+    pub(crate) fn file_names(&self) -> Vec<String> {
+        self.0.program.command_line().file_names().to_vec()
+    }
+
+    pub(crate) fn texts(&self) -> &BTreeMap<String, String> {
+        &self.0.texts
+    }
+
+    pub(super) fn file(&self, source: P<SourceFile>) -> Option<Arc<File>> {
+        let read = || Arc::new(read_file(source).unwrap_or_else(|error| panic!("{error}")));
+        Some(Arc::clone(self.0.files.get(&source)?.get_or_init(read)))
+    }
+
+    /// Reads all files with code. Threads that ask for this at the same time divide them.
+    pub(super) fn read_code(&self) {
+        let sources = self.0.program.get_source_files();
+        while let Some(&source) = sources.get(self.0.read.fetch_add(1, Ordering::Relaxed)) {
+            if !source.is_declaration_file.get() {
+                self.file(source);
+            }
+        }
+    }
+
+    /// The checker for one of the threads. It waits until no other thread has it.
+    pub(super) fn seat(&self, thread: usize) -> Seat {
+        let program = self.0.program;
+        match self.0.groups[thread].first() {
+            Some(&file) => {
+                let context = Context::background();
+                Seat::Shared(program.get_type_checker_for_file_exclusive(&context, file))
+            }
+            None => own_seat(program),
+        }
+    }
+
+    /// The same project with other code in some files, for one thread.
+    pub(super) fn with_changes(&self, changes: Texts) -> Result<(Self, Seat), String> {
+        let data = &*self.0;
+        let names: Vec<String> = changes.keys().cloned().collect();
+        let texts = data
+            .texts
+            .iter()
+            .map(|(name, text)| (name.clone(), text.clone()));
+        let texts: Arc<Texts> = Arc::new(texts.chain(changes).collect());
+        let host = data.host.with_files(files_with(&texts));
+        let reused = match &names[..] {
+            [name] => data.program.get_source_file(name).and_then(|source| {
+                let host = Arc::new(host.clone());
+                data.program
+                    .reuse_program(source.path(), host, None, None)
+                    .0
+            }),
+            _ => None,
+        };
+        let program = match reused {
+            Some(program) => program,
+            None => {
+                let mut options = {
+                    let host = Arc::new(host.clone());
+                    ProgramOptions::new(data.program.command_line(), host)
+                };
+                options.use_source_of_project_reference = true;
+                new_program(&Context::background(), options).map_err(|error| error.to_string())?
+            }
+        };
+        let files = program.get_source_files().iter().map(|source| {
+            let known = data.files.get(source).cloned();
+            (*source, known.unwrap_or_default())
+        });
+        let changed = Self(Arc::new(Data {
+            program,
+            options: data.options.clone(),
+            texts,
+            host,
+            files: files.collect(),
+            read: AtomicUsize::default(),
+            groups: vec![vec![]],
+        }));
+        Ok((changed, own_seat(program)))
+    }
+}
+
+fn own_seat(program: &'static RawProgram) -> Seat {
+    let region = Region::new_scratch(REGION);
+    let checker = {
+        let _scope = region.enter_scratch();
+        new_checker(program)
+    };
+    Seat::Own { checker, region }
+}
+
+/// The files of each checker of a program, in the order of the program.
+fn groups_of(program: &'static RawProgram) -> Vec<Vec<P<SourceFile>>> {
+    let context = Context::background();
+    let mut groups: BTreeMap<u32, Vec<P<SourceFile>>> = BTreeMap::new();
+    for &source in program.get_source_files() {
+        let checker = program.get_type_checker_for_file_exclusive(&context, source);
+        groups.entry(checker.id).or_default().push(source);
+    }
+    if groups.is_empty() {
+        return vec![vec![]];
+    }
+    groups.into_values().collect()
+}

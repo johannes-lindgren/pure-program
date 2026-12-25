@@ -9,6 +9,7 @@
     "directory": "packages/checker-win32-x64"
   },
   "files": [
-    "pure-program.exe"
+    "pure-program.exe",
+    "licenses"
   ]
 }
