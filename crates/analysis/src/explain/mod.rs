@@ -13,22 +13,13 @@ use crate::callees::{FunctionTarget, Restricted, Target, Targets};
 use crate::context::Context;
 use crate::effect_files::{Missing, Problem};
 use crate::effect_list::effects_allowed_by;
-use crate::effects::{effect_named, is_action};
+use crate::effects::{EFFECTS, effect_named, is_action};
 use crate::errors::may_be_promise;
 use crate::facts::{Analyzer, Circumstances, Functions, is_imported};
 use crate::modules::{is_inert, top_level_statement};
 use crate::react::name_node_of;
 use crate::syntax::unwrap;
 use crate::trust::FunctionList;
-
-/// All effects without a name of their own, with what says most first.
-pub const EFFECTS: [Effect; 5] = [
-    Effect::SideEffect,
-    Effect::Throws,
-    Effect::ReadsMutable,
-    Effect::ReadsReactive,
-    Effect::Unknown,
-];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Explanation {

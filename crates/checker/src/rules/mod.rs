@@ -1,0 +1,5 @@
+//! One file for each rule. To add one, write it here, and list it in `config.rs`.
+
+pub mod allowed_effects;
+pub mod pure_modules;
+pub mod require_pure;

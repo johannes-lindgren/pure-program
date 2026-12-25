@@ -1,0 +1,18 @@
+[package]
+name = "pure-checker"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "pure-program"
+path = "src/main.rs"
+
+[dependencies]
+indexmap = { version = "2", features = ["serde"] }
+pure-analysis = { path = "../analysis" }
+pure-core = { path = "../core" }
+pure-typescript = { path = "../typescript" }
+regex = "1"
+regress = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
