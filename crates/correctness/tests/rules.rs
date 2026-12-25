@@ -183,6 +183,86 @@ const UNSAFE: &[(&str, &[Case])] = &[
                 "declare global { namespace JSX { interface IntrinsicElements { p: { title: string } } interface Element {} } } export const a = <p title={data} />; export const b = <p {...data} />;",
                 &["data", "data"],
             ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; let a: User = { name: "" }; export const f = async () => { a = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; const use = (user: User) => user; export const f = async () => use(await load());"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<{ user: User }> => ({ user: await load() });"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => await load();"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => load();"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return load(); };"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return await load(); };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean): Promise<User> => (ok ? load() : { name: "" });"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = (): Promise<User> => Promise.resolve().then<User>(() => load());"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean) => { const a: User = await (ok ? load() : load()); return a; };"#,
+                &[r#"await (ok ? load() : load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await JSON.parse(""); return a; };"#,
+                &[r#"JSON.parse("")"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: string[] = await (async (): Promise<any[]> => [])(); return a; };"#,
+                &[r#"await (async (): Promise<any[]> => [])()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => (await load()).name;"#,
+                &[r#"(await load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a = await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<unknown> => load(); export const g = async (): Promise<unknown> => await load();"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: unknown = await load(); await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async <T,>(is: (a: unknown) => a is T) => { const a: unknown = await load(); return is(a) ? a : undefined; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => Promise.resolve({ name: "" });"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<void> => { await load(); };"#,
+                &[],
+            ),
             ("export const a = data; export const f = () => data;", &[]),
             (
                 "const f = (x: unknown) => x; f(data); export const a: unknown = data;",
@@ -282,6 +362,92 @@ const RULES: &[(&str, &[Case])] = &[
             ("const f = (a: number) => (a, console.log(a), a);", &[]),
             (
                 "declare const next: () => void; for (;; next()) break;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-declare",
+        &[
+            ("declare const a: string; a.length;", &["declare"]),
+            ("export declare let a: string;", &["declare"]),
+            ("declare var a: string;", &["declare"]),
+            ("declare const a: string, b: number;", &["declare"]),
+            (
+                "declare const a: string; declare const b: number;",
+                &["declare", "declare"],
+            ),
+            (
+                "declare const brand: unique symbol; export type Id = string & { [brand]: true };",
+                &["declare"],
+            ),
+            ("declare function f(a: string): number;", &["declare"]),
+            (
+                "export declare function f(a: string): number; export declare function f(a: number): number;",
+                &["declare", "declare"],
+            ),
+            (
+                "export default interface A { b: string } declare class B { c: string; d(): void }",
+                &["declare"],
+            ),
+            (
+                "export declare abstract class A { abstract b: string }",
+                &["declare"],
+            ),
+            ("declare enum A { B }", &["declare"]),
+            ("declare const enum A { B = 1 }", &["declare"]),
+            (
+                "declare namespace A { const b: string; namespace C { function d(): void } }",
+                &["declare"],
+            ),
+            (
+                "export function f() {} export declare namespace f { type Options = string }",
+                &["declare"],
+            ),
+            (
+                "declare global { interface Window { config: string } }",
+                &["declare"],
+            ),
+            ("declare global { var config: string; }", &["declare"]),
+            (
+                r#"declare module "other" { export const a: string; }"#,
+                &["declare"],
+            ),
+            ("declare type A = string;", &["declare"]),
+            ("declare interface A { b: string }", &["declare"]),
+            ("export class A { declare b: string }", &["declare"]),
+            (
+                "export class A { declare static readonly b: string; private declare c: number }",
+                &["declare", "declare"],
+            ),
+            (
+                "class A { b: unknown = 1 } export const c = class extends A { declare b: string };",
+                &["declare"],
+            ),
+            (
+                r#"export type Id = string & { readonly __brand: "Id" };"#,
+                &[],
+            ),
+            ("export namespace A { export type B = string }", &[]),
+            (
+                "export function f(a: string): void; export function f(a: number): void; export function f() {}",
+                &[],
+            ),
+            (
+                "export abstract class A { abstract b: string; abstract c(): void }",
+                &[],
+            ),
+            (
+                "export type A = string; export interface B { c: string }",
+                &[],
+            ),
+            (
+                "const declare = (a: number) => a; declare(1); export const a = { declare };",
+                &[],
+            ),
+            ("export class A { declare = 1; b = this.declare }", &[]),
+            (
+                r#"export class A { declare() { return "declare"; } } // declare const a: string;"#,
                 &[],
             ),
         ],
@@ -1373,6 +1539,26 @@ fn checks_type_guards() {
         GUARDS,
         BEFORE_GUARDS,
         &json!({ "exactOptionalPropertyTypes": true }),
+    );
+}
+
+#[test]
+fn explains_how_to_replace_declare() {
+    let code = "declare const a: string;\ndeclare type B = string;\nexport class C { declare d: string }\ndeclare global { var e: string; }";
+    let found = problems_in(&[code.to_owned()], &json!({}));
+    let messages: Vec<&str> = found[0]
+        .iter()
+        .filter(|problem| problem.name == "no-declare")
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Nothing checks that what this declares exists. Import the real thing, or move this to a `.d.ts` file.",
+            "`declare` does nothing in front of a type. Remove it.",
+            "Nothing checks that this field has a value of its type. Remove `declare`, and give the field a value.",
+            "Nothing checks that what this declares exists. Move it to a `.d.ts` file. If it is a namespace with only types, it is enough to remove `declare`.",
+        ]
     );
 }
 
