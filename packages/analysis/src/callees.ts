@@ -3346,9 +3346,15 @@ const isAlwaysThere = (context: Context, expression: ts.Expression): boolean => 
 };
 
 const evaluateVariable = (context: Context, node: ts.Identifier, env?: Environment): Value => {
-  const { checker } = context;
-  const declaration = symbolOf(checker, node)?.valueDeclaration;
+  const declaration = symbolOf(context.checker, node)?.valueDeclaration;
   if (!declaration) return UNRESOLVED;
+  const value = valueOfVariable(context, node, declaration, env);
+  // `(random = Math.random) => random()`: a call can leave it out.
+  return ts.isParameter(declaration) && declaration.initializer ? merge(value, evaluate(context, declaration.initializer, env)) : value;
+};
+
+const valueOfVariable = (context: Context, node: ts.Identifier, declaration: ts.Declaration, env?: Environment): Value => {
+  const { checker } = context;
   if (ts.isParameter(declaration)) {
     const bound = env?.get(declaration);
     if (bound) return bound.value;
@@ -4570,6 +4576,20 @@ const hasFunctions = (context: Context, declaration: ts.SignatureDeclaration): b
   return isExtended;
 };
 
+/** The functions inside what is passed for a parameter, without those of its default. */
+const insideOfParameter = (context: Context, node: ts.Identifier, declaration: ts.ParameterDeclaration, env?: Environment): readonly Target[] => {
+  const bound = env?.get(declaration);
+  // The function may add others to it itself.
+  if (bound) return addsFunctionsTo(context, declaration) ? [...bound.inside, ...UNRESOLVED.targets] : bound.inside;
+  const always = argumentInPlace(context, declaration);
+  if (always) return getsFunctions(context, declaration) && !isUntouched(context, node) && !isFixedList(context, declaration) ? UNRESOLVED.targets : functionsInside(context, always, env);
+  const list = listOfCallback(context, declaration);
+  if (list) return functionsInside(context, list, env);
+  const source = untypedSourceOf(context, declaration);
+  if (source) return functionsInside(context, source, env).map((target): Target => (target.kind === "parameter" ? { kind: "parameter", declaration: target.declaration, isInside: true, isFromResult: true } : { kind: "unresolved" }));
+  return [{ kind: "parameter", declaration, isInside: true }, ...(addsFunctionsTo(context, declaration) ? UNRESOLVED.targets : [])];
+};
+
 /** The same for an expression that can also be one of those functions itself, such as `list[0]`. */
 const functionsBehind = (context: Context, node: ts.Expression, env?: Environment): readonly Target[] => {
   const { checker, program } = context;
@@ -4605,16 +4625,8 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
   // `[parse]` in `const [parse] = parsers` or `({ parse }) => ...`.
   const declaration = ts.isBindingElement(variable) ? ts.walkUpBindingElementsAndPatterns(variable) : variable;
   if (ts.isParameter(declaration)) {
-    const bound = env?.get(declaration);
-    // The function may add others to it itself.
-    if (bound) return addsFunctionsTo(context, declaration) ? [...bound.inside, ...UNRESOLVED.targets] : bound.inside;
-    const always = argumentInPlace(context, declaration);
-    if (always) return getsFunctions(context, declaration) && !isUntouched(context, node) && !isFixedList(context, declaration) ? UNRESOLVED.targets : functionsInside(context, always, env);
-    const list = listOfCallback(context, declaration);
-    if (list) return functionsInside(context, list, env);
-    const source = untypedSourceOf(context, declaration);
-    if (source) return functionsInside(context, source, env).map((target): Target => (target.kind === "parameter" ? { kind: "parameter", declaration: target.declaration, isInside: true, isFromResult: true } : { kind: "unresolved" }));
-    return [{ kind: "parameter", declaration, isInside: true }, ...(addsFunctionsTo(context, declaration) ? UNRESOLVED.targets : [])];
+    const byDefault = declaration.initializer ? functionsInside(context, declaration.initializer, env) : [];
+    return byDefault.length > 0 ? unique([...insideOfParameter(context, node, declaration, env), ...byDefault]) : insideOfParameter(context, node, declaration, env);
   }
   if (!ts.isVariableDeclaration(declaration)) return UNRESOLVED.targets;
   if (isLoopVariable(declaration)) return functionsInside(context, declaration.parent.parent.expression, env);

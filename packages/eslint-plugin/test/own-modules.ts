@@ -104,6 +104,7 @@ export const pure: Record<string, OwnModule> = {
   "key of what every list has: 8": "const items = { map: (n: number) => n, b: (n: number) => n }; export const x = Object.keys(items).map((k) => items[k as \"b\"](1)); export const y = \"map\";",
   "key of what every list has: 12": "const names = [\"push\", \"map\", \"call\", \"sort\"]; const items: Record<string, (n: number) => number> = { a: (n) => n }; const load = (id: string) => items[id]!(names.length); export const x = load(\"a\".toLowerCase());",
   "key of what every list has: 13": "const names = [\"push\", \"map\", \"call\", \"sort\"]; const items = [(n: number) => n]; const load = (id: number) => items[id]!(names.length); export const x = load(0);",
+  "default of a parameter: 9": "const g = (f: () => number = () => 1) => f(); export const x = g();",
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -1079,4 +1080,12 @@ export const impure: Record<string, OwnModule> = {
   "key of what every list has: 11": {"main.ts":"import { shared } from \"./s\"; const items: any = [() => {}]; const load = (id: \"push\" | \"a\") => { items[id].call(shared, 1); }; load(\"push\");","s.ts":"export const shared: unknown[] = [];"},
   "key of what every list has: 15": "const names = [\"constructor\"]; const f = () => {}; const load = (id: string) => (f as any)[id](\"console.log(1)\")(); load(names[0]!);",
   "key of what every list has: 16": "const names = [\"__defineGetter__\"]; const f: Record<string, (...a: unknown[]) => void> = { a: () => {} }; const load = (id: string) => f[id]!.call(window, \"x\", () => 1); load(names[0]!);",
+  "default of a parameter: 1": "const evil = () => { console.log(1); }; const g = (f: () => void = evil) => f(); g();",
+  "default of a parameter: 2": "const g = (f: () => void = () => { console.log(1); }) => { f(); }; g();",
+  "default of a parameter: 3": "const g = (now: () => number = Date.now) => now(); export const x = g(); console;",
+  "default of a parameter: 4": "const g = (rnd = Math.random) => rnd(); export const x = g();",
+  "default of a parameter: 5": "const g = (o = { log: (n: number) => { console.log(n); } }) => { o.log(1); }; g();",
+  "default of a parameter: 6": "const g = ({ f = () => { console.log(1); } }: { f?: () => void } = {}) => { f(); }; g();",
+  "default of a parameter: 7": "const g = ({ f }: { f: () => void } = { f: () => { console.log(1); } }) => { f(); }; g();",
+  "default of a parameter: 8": "class A { constructor(private f = () => { console.log(1); }) { this.f(); } } new A();",
 };
