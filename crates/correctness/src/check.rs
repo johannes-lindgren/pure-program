@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use pure_typescript::{File, Node, SyntaxKind as K, Visit};
 use rustc_hash::FxHashSet;
 
+use crate::rules::claimed_types::KnownClaims;
 use crate::rules::enums::KnownEnums;
 use crate::rules::methods::KnownMethods;
 use crate::syntax::is_assignment;
@@ -16,6 +17,7 @@ pub struct Check<'c, 'a> {
     pub file: &'a File,
     pub enums: &'c KnownEnums<'a>,
     pub methods: &'c KnownMethods<'a>,
+    pub claims: &'c KnownClaims<'a>,
     pub options: Options,
     pub problems: RefCell<Vec<Problem>>,
     /// Values with an error, whose parts need none of their own.
@@ -30,6 +32,7 @@ impl<'c, 'a> Check<'c, 'a> {
         file: &'a File,
         enums: &'c KnownEnums<'a>,
         methods: &'c KnownMethods<'a>,
+        claims: &'c KnownClaims<'a>,
         options: Options,
     ) -> Self {
         Self {
@@ -37,6 +40,7 @@ impl<'c, 'a> Check<'c, 'a> {
             file,
             enums,
             methods,
+            claims,
             options,
             problems: RefCell::default(),
             reported_values: RefCell::default(),
@@ -107,6 +111,7 @@ impl<'c, 'a> Check<'c, 'a> {
                 self.catch_callback(node);
                 self.unnecessary_condition_in_call(node);
                 self.unnecessary_optional_chain(node);
+                self.claimed_type(node);
                 self.enum_arguments(node);
                 self.assigned_properties(node);
             }
@@ -116,12 +121,14 @@ impl<'c, 'a> Check<'c, 'a> {
                 self.implied_eval(node);
                 self.misused_promise_in_call(node);
                 self.rejection_in_executor(node);
+                self.claimed_type(node);
                 self.enum_arguments(node);
             }
             K::TaggedTemplateExpression => {
                 self.any_use(node);
                 self.any_value(node);
                 self.void_expression(node);
+                self.claimed_type(node);
                 self.enum_arguments(node);
             }
             K::AwaitExpression => {
