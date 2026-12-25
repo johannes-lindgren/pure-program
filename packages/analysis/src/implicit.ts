@@ -4,7 +4,7 @@ import { builtinIn, objectsAt } from "./builtins.js";
 import { accessorsInside, calleeOf, classGivenBy, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
-import { argumentsOf, assignmentTargets, bodyOf, constantName, isAsync, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap } from "./syntax.js";
+import { argumentsOf, assignmentTargets, bodyOf, constantName, isAsync, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, numberSet } from "./syntax.js";
 
 export interface ImplicitCall {
   /** Undefined if it is not known which function runs. */
@@ -29,7 +29,7 @@ const resultIn = (node: ts.Node): ts.Expression | undefined => {
 const conversionsIn = (context: Context, node: ts.Node): ImplicitCall[] => {
   if (isPropertyOrElement(node)) return accessorsOf(context, node);
   if (ts.isBindingElement(node)) return gettersIn(context, node);
-  if (ts.isShorthandPropertyAssignment(node) || ts.isPropertyAssignment(node)) return [];
+  if ((ts.isShorthandPropertyAssignment(node) || ts.isPropertyAssignment(node)) && !numberSet(node)) return [];
 
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return conversionsOf(context, node.right, ["__@hasInstance"]);
   const converted = convertedIn(node);
@@ -389,6 +389,8 @@ const ARITHMETIC = /^(([-+*/%&|^]|\*\*|<<|>>>?)=?|[<>]=?|[=!]=)$/;
 /** The operands that become text or a number. */
 const convertedIn = (node: ts.Node): readonly ts.Expression[] | undefined => {
   if (ts.isTemplateExpression(node) && !ts.isTaggedTemplateExpression(node.parent)) return node.templateSpans.map(({ expression }) => expression);
+  const set = numberSet(node);
+  if (set) return [set];
   // The same goes for `box == null`.
   if (ts.isBinaryExpression(node) && /^[=!]=$/.test(node.operatorToken.getText()) && [node.left, node.right].some(isEmpty)) return undefined;
   if (ts.isBinaryExpression(node)) return ARITHMETIC.test(ts.tokenToString(node.operatorToken.kind) ?? "") ? [node.left, node.right] : undefined;

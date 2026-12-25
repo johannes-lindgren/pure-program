@@ -8,11 +8,12 @@
  */
 import type { Effect } from "@pure-program/core";
 import ts from "typescript";
+import { isOutdated, startsEmpty } from "./checker.js";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
-import { assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
+import { isPatternTarget, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
 import { hiddenNameOf } from "./triggers.js";
@@ -41,6 +42,7 @@ import {
   type Call,
   isEmpty,
   isCalled,
+  addTo,
 } from "./syntax.js";
 
 /** Something that an expression can evaluate to, if that is a function. */
@@ -1224,6 +1226,7 @@ export const valueInCode = (context: Context, node: ts.Expression, env?: Environ
     const possible = branches.filter((branch) => !isUnsetExport(context, branch));
     return possible.length > 0 ? merge(...possible.map((branch) => evaluate(context, branch, env))) : UNRESOLVED;
   }
+  if (isList(checker, node)) return UNRESOLVED;
   const type = checker.getTypeAtLocation(node);
   if (ts.isCallExpression(node)) {
     if (isGlobalGetter(node.expression)) return UNRESOLVED;
@@ -1800,7 +1803,7 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
   const copies: Copy[] = [];
   const names = new Map<string, ts.Identifier[]>();
   const unnamed: ReplacingWrite[] = [];
-  const add = <T>(map: Map<string, T[]>, name: string, item: T): void => void map.set(name, [...(map.get(name) ?? []), item]);
+  const add = <T>(map: Map<string, T[]>, name: string, item: T): void => addTo(map, name, item);
   const taken = new Map<string, Taken[]>();
   const methods = new Map<string, (ts.ClassElement | ts.ObjectLiteralElementLike)[]>();
   const spreads: ts.ObjectLiteralExpression[] = [];
@@ -1947,11 +1950,11 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
   const onPrototypes = new Map<ts.Node, ts.Expression[]>();
   for (const { target, value } of [...[...byName.values()].flat(), ...unnamed]) {
     const home = target && value && isPrototype(checker, target.expression) ? homeOf(checker, target.expression) : undefined;
-    if (home) onPrototypes.set(home, [...(onPrototypes.get(home) ?? []), value!]);
+    if (home) addTo(onPrototypes, home, value!);
   }
   for (const { target, value } of byName.get("prototype") ?? []) {
     const home = target && value ? homeOf(checker, target) : undefined;
-    if (home) onPrototypes.set(home, [...(onPrototypes.get(home) ?? []), value!]);
+    if (home) addTo(onPrototypes, home, value!);
   }
   const homesOf = (expressions: readonly ts.Expression[]): ReadonlySet<ts.Node | undefined> => {
     const homes = new Set<ts.Node | undefined>();
@@ -2280,7 +2283,7 @@ const usesOfModules = ({ program, checker }: Context): Exports => {
       if (isOnlyRead(call) || ts.isExpressionStatement(parent)) return;
       if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && isNameOnlyRead(parent.name)) return;
       if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name) && parent.name.elements.every(({ dotDotDotToken }) => !dotDotDotToken)) return;
-      if (ts.isBinaryExpression(parent) && parent.right === call && isModuleExports(unwrap(parent.left)) && ts.isExpressionStatement(parent.parent)) sameAs.set(target, [...(sameAs.get(target) ?? []), file]);
+      if (ts.isBinaryExpression(parent) && parent.right === call && isModuleExports(unwrap(parent.left)) && ts.isExpressionStatement(parent.parent)) addTo(sameAs, target, file);
       else passedOn.add(target);
     };
     /** `exports.run = ...`, `module.exports = ...` and `Object.defineProperty(exports, "run", ...)`. */
@@ -2490,7 +2493,7 @@ const subclassesOf = ({ program, checker }: Context): Map<ts.Node, ts.ClassLikeD
     const visit = (node: ts.Node): void => {
       const base = ts.isClassLike(node) ? node.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0] : undefined;
       const extended = base && ts.isIdentifier(base.expression) ? symbolOf(checker, base.expression)?.valueDeclaration : undefined;
-      if (extended) known!.set(extended, [...(known!.get(extended) ?? []), node as ts.ClassLikeDeclaration]);
+      if (extended) addTo(known!, extended, node as ts.ClassLikeDeclaration);
       ts.forEachChild(node, visit);
     };
     for (const file of ownFiles(program)) visit(file);
@@ -2567,7 +2570,7 @@ const membersIn = ({ program, checker }: Context, name: string): readonly Member
   let found = allMembers.get(program);
   if (!found) {
     const members = new Map<string, Member[]>();
-    const add = (owner: Owner, key: string, value: Member["value"]): void => void members.set(key, [...(members.get(key) ?? []), { owner, value }]);
+    const add = (owner: Owner, key: string, value: Member["value"]): void => addTo(members, key, { owner, value });
     const valueOfMember = (member: ts.ClassElement | ts.ObjectLiteralElementLike): Member["value"] => {
       if (ts.isMethodDeclaration(member) && member.body) return member;
       if (ts.isShorthandPropertyAssignment(member)) return member.name;
@@ -2671,7 +2674,7 @@ const propertyWritesIn = (checker: ts.TypeChecker, file: ts.SourceFile): Propert
   if (known) return known;
   const found: PropertyWrites = { byName: new Map(), others: [], all: [] };
   const add = (object: ts.Expression, name: string, value: ts.Expression | undefined): void => {
-    found.byName.set(name, [...(found.byName.get(name) ?? []), value]);
+    addTo(found.byName, name, value);
     found.all.push({ object, value });
   };
   const addOthers = (object: ts.Expression, values: readonly ts.Expression[]): void => {
@@ -2892,6 +2895,91 @@ const mayBringFunction = (checker: ts.TypeChecker, source: ts.Expression, name: 
   return isUnclear || checker.getPropertyOfType(type, name) !== undefined || (!isPrimitive(checker, node) && checker.getPropertiesOfType(type).length === 0);
 };
 
+/** For `(name = "") => name.trim()` in JavaScript, only the default tells that it is a text. It can be anything. */
+export const isGuessed = ({ checker }: Context, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isIdentifier(node) || !isJavaScript(node.getSourceFile())) return false;
+  const variable = symbolOf(checker, node)?.valueDeclaration;
+  if (!variable || !(ts.isParameter(variable) || ts.isBindingElement(variable)) || !variable.initializer) return false;
+  return !ts.isParameter(variable) || !ts.getJSDocType(variable);
+};
+
+/** Whether anything in the code has a function with this name of its own. */
+const hasOwnNamed = (context: Context, name: string): boolean => {
+  const { byName, methods } = unclearWritesIn(context);
+  return byName.has(name) || methods.has(name);
+};
+
+/**
+ * What else something can be that looks like a text or a number. In JavaScript,
+ * the type of `box.items` in `const box = { items: null }` only comes from its
+ * first value, and nothing checks what is put there later. With a method, it is
+ * only about objects that can have another function with that name.
+ */
+const heldInstead = (context: Context, expression: ts.Expression, method?: string): readonly ts.Expression[] | "unknown" => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  if (!isJavaScript(node.getSourceFile()) || !(isPrimitive(checker, node) || startsEmpty(checker, node))) return [];
+  const isObject = (value: ts.Expression): boolean => {
+    let part: ts.Node = value;
+    while (ts.isParenthesizedExpression(part.parent)) part = part.parent;
+    // `size += other.size` always gives a text or a number.
+    const isPut = !ts.isBinaryExpression(part.parent) || /^(\|\||&&|\?\?)?=$/.test(part.parent.operatorToken.getText());
+    return isPut && (!isPrimitive(checker, value) || isGuessed(context, value));
+  };
+  if (ts.isIdentifier(node)) {
+    const variable = symbolOf(checker, node)?.valueDeclaration;
+    if (!variable || !(ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable))) return [];
+    const assigned = assignmentsIn(context, variable.getSourceFile()).get(variable);
+    if (!assigned) return [];
+    return referencesTo(context, variable).some(isPatternTarget) ? "unknown" : assigned.filter((value) => value !== undefined).filter(isObject);
+  }
+  if (!isPropertyOrElement(node)) return [];
+  const name = accessedName(checker, node);
+  if (name !== undefined && !/^\d+$/.test(name)) {
+    const property = checker.getPropertyOfType(typeOf(context, node.expression), name);
+    const { byName, methods } = unclearWritesIn(context);
+    const isSame = (object: ts.Expression): boolean => checker.getPropertyOfType(typeOf(context, object), name) === property;
+    const writes = byName.get(name) ?? [];
+    const own = writes.filter(({ target }) => target && isSame(target.expression));
+    if (own.some(({ target, value }) => !value && isPatternTarget(target!))) return "unknown";
+    // In `trim() { this.name.trim(); }`, `this` can also be an object of a subclass, or anything that something else passes.
+    if (method === undefined || hasOwnNamed(context, method)) {
+      const isOther = (value: ts.Expression | undefined): boolean => value === undefined || isObject(value);
+      if (writes.some((write) => !own.includes(write) && isOther(write.value)) || isPutUnclearly(context, name, isObject)) return "unknown";
+      const isOtherMember = (member: ts.ClassElement | ts.ObjectLiteralElementLike): boolean => {
+        if (ts.isSetAccessor(member) || property?.declarations?.includes(member)) return false;
+        if (ts.isGetAccessor(member)) return returnedBy(member).some(isObject);
+        return !(ts.isPropertyDeclaration(member) || ts.isPropertyAssignment(member)) || (member.initializer !== undefined && isObject(member.initializer));
+      };
+      if (methods.get(name)?.some(isOtherMember)) return "unknown";
+    }
+    return own.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
+  }
+  const list = unwrap(node.expression);
+  // The type of `[1].concat(others)` does not tell what is in `others`.
+  if (ts.isCallExpression(list)) {
+    const method = unwrap(list.expression);
+    const isAdded = (value: ts.Expression): boolean => !isPrimitive(checker, value) && !isDataType(checker, checker.getTypeAtLocation(value));
+    return ts.isPropertyAccessExpression(method) && /^(concat|fill|toSpliced|with)$/.test(method.name.text) && list.arguments.some(isAdded) ? "unknown" : [];
+  }
+  const variable = ts.isIdentifier(list) ? symbolOf(checker, list)?.valueDeclaration : undefined;
+  if (!variable) return [];
+  return referencesTo(context, variable).flatMap((reference) => {
+    const written = writtenBy(context, reference);
+    return typeof written === "string" ? [] : written.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
+  });
+};
+
+/** Whether an object can get under a name without that name being written there: `Object.assign(box, { name: other })` and `box[key] = other`. */
+const isPutUnclearly = (context: Context, name: string, isObject: (value: ts.Expression) => boolean): boolean => {
+  const { members, copies, unnamed } = unclearWritesIn(context);
+  if (unnamed.some(({ target, value }) => mayBeKey(context.checker, (target as ts.ElementAccessExpression).argumentExpression, name) && (!value || isObject(value)))) return true;
+  return copies.length > 0 && (members.get(name) ?? []).some((member) => !ts.isPropertyAssignment(member) || isObject(member.initializer));
+};
+
+export const mayHoldObject = (context: Context, expression: ts.Expression): boolean => heldInstead(context, expression).length > 0;
+
 /**
  * A function of the standard library. For a method, that is what the type of the
  * object says, but the object can have another one: because the program replaces
@@ -2940,6 +3028,10 @@ const standardValue = (context: Context, expression: ts.Expression, declared: ts
   // Changing `Math` or `Array.prototype` is an effect of its own.
   if (isShared(context, object) || isNewObject(context.checker, object, name)) return value;
   const type = context.checker.getNonNullableType(typeOf(context, object));
+  const held = heldInstead(context, object, name);
+  const isKnown = (other: ts.Expression): boolean => (isGuessed(context, other) ? !hasOwnNamed(context, name) : isPrimitive(context.checker, other) || isData(context, other));
+  if (isOutdated(context, object) && hasOwnNamed(context, name)) return UNRESOLVED;
+  if (held === "unknown" || ![object, ...held].every((other) => (other === object && !isGuessed(context, other)) || isKnown(other))) return UNRESOLVED;
   if (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return value;
   const others = standInsFor(context, type, name);
   if (others === "unclear" || isReplacedByOthers(context, node as ts.PropertyAccessExpression, true)) return UNRESOLVED;
@@ -3375,9 +3467,26 @@ const evaluateProperty = (
   // Another property than this one may well do something, so do not blame this one.
   const functions = functionsInside(context, node.expression, env);
   if (functions.length === 0 && isDataMethod(name) && isData(context, node.expression, env)) return { targets: [{ kind: "data" }], captured: [] };
+  const started = methodOfHeld(context, node.expression, name);
+  if (started) return started;
   const isPassed = functions.length > 0 && functions.every(({ kind }) => kind === "parameter");
   const holder = ts.isIdentifier(unwrap(node.expression)) ? symbolOf(context.checker, unwrap(node.expression) as ts.Identifier)?.valueDeclaration : undefined;
   return isPassed ? { targets: functions.map((target): Target => (target.kind === "parameter" ? { ...target, name: target.isNew && CHANGES_LIST.test(name) ? `${name} of a new list` : name, isDirect: target.declaration === holder && !isChanged(context, target.declaration) } : target)), captured: [] } : UNRESOLVED;
+};
+
+/** `box.items.set` for `const box = { items: null }`, where only `new Map()` is put later. */
+const methodOfHeld = (context: Context, object: ts.Expression, name: string): Value | undefined => {
+  const { checker } = context;
+  if (!startsEmpty(checker, unwrap(object)) || isGuessed(context, object) || mayBeReplaced(context, name)) return undefined;
+  const held = heldInstead(context, object);
+  if (held === "unknown" || held.length === 0) return undefined;
+  const methods = held.map(unwrap).map((value) => {
+    const method = isNewObject(checker, value, name) ? checker.getPropertyOfType(checker.getTypeAtLocation(value), name)?.valueDeclaration : undefined;
+    // What `forEach` passes on is looked up by the type of the list, and there is none.
+    const takesFunction = method && ts.isMethodSignature(method) && method.parameters.some((parameter) => isFunctionType(checker, checker.getTypeAtLocation(parameter)));
+    return method && ts.isMethodSignature(method) && !takesFunction && isStandardLibrary(context.program, method) ? method : undefined;
+  });
+  return methods.every((method) => method !== undefined) ? merge(...methods.map(valueOf)) : undefined;
 };
 
 /**
@@ -3463,7 +3572,7 @@ const membersOf = (context: Context, variable: ts.VariableDeclaration): Members 
     const { parent } = access;
     if (ts.isBinaryExpression(parent) && parent.left === access && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       if (!isWithoutThis(parent.right)) return false;
-      found.set(access.name.text, [...(found.get(access.name.text) ?? []), parent.right]);
+      addTo(found, access.name.text, parent.right);
       return true;
     }
     return !isAssignedTo(access);
@@ -3737,7 +3846,7 @@ export const exportedBy = (file: ts.SourceFile): Map<string, ts.Expression[]> =>
       while (value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.EqualsToken) value = value.right;
       if (value && ts.isVoidExpression(value)) continue;
       // Without a clear value, the target itself stands for something unknown.
-      found.set(target.name.text, [...(found.get(target.name.text) ?? []), value ?? target]);
+      addTo(found, target.name.text, value ?? target);
     }
     ts.forEachChild(node, visit);
   };
@@ -3813,7 +3922,7 @@ const usesOfExports = (file: ts.SourceFile): Map<string, ts.Expression[]> => {
     found = new Map();
     const visit = (node: ts.Node): void => {
       if (ts.isPropertyAccessExpression(node) && node.expression.getText() === "exports" && !(ts.isBinaryExpression(node.parent) && node.parent.left === node)) {
-        found!.set(node.name.text, [...(found!.get(node.name.text) ?? []), node]);
+        addTo(found!, node.name.text, node);
       }
       ts.forEachChild(node, visit);
     };
@@ -4134,7 +4243,10 @@ const isData = (context: Context, expression: ts.Expression, env?: Environment, 
   const inside = (part: ts.Expression): boolean => isData(context, part, env, needs, [...seen, node]);
   if (givesMethods(checker, node) && methodsOfPrototype(context, node)?.length) return false;
   const type = checker.getTypeAtLocation(node);
-  if (!(type.flags & ts.TypeFlags.Any) && isDataType(checker, type)) return true;
+  if ((!(type.flags & ts.TypeFlags.Any) && isDataType(checker, type)) || (startsEmpty(checker, node) && !isGuessed(context, node))) {
+    const held = heldInstead(context, node);
+    return held !== "unknown" && held.every((value) => isGuessed(context, value) || inside(value));
+  }
   if (ts.isArrayLiteralExpression(node)) return node.elements.every(inside);
   if (!(type.flags & ts.TypeFlags.Any)) return false;
   const branches = branchesOf(context, node);
@@ -5115,9 +5227,22 @@ const lowestIndex = (checker: ts.TypeChecker, index: ts.Expression): number => {
   return isOnlyRaised ? Number(variable.initializer.text) : 0;
 };
 
+/** `list[index] = arguments[index]`, for a list that the same function creates. */
+const isPutInOwnList = ({ checker }: Context, value: ts.Expression): boolean => {
+  const { parent } = value;
+  if (!ts.isBinaryExpression(parent) || parent.right !== value || parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isExpressionStatement(parent.parent)) return false;
+  const place = unwrap(parent.left);
+  const list = ts.isElementAccessExpression(place) && ts.isIdentifier(place.expression) ? symbolOf(checker, place.expression)?.valueDeclaration : undefined;
+  if (!list || !ts.isVariableDeclaration(list) || !list.initializer || ts.findAncestor(list, ts.isFunctionLike) !== ts.findAncestor(value, ts.isFunctionLike)) return false;
+  const created = unwrap(list.initializer);
+  return ts.isArrayLiteralExpression(created) || ((ts.isCallExpression(created) || ts.isNewExpression(created)) && ts.isIdentifier(created.expression) && created.expression.text === "Array");
+};
+
 /** Whether a value is kept in a variable that is only returned, or passed to functions that were passed in too. */
 const isOnlyPassedOn = (context: Context, value: ts.Expression): boolean => {
   const { parent } = value;
+  // What calls the function or the list gets something unknown, and that is an error by itself.
+  if (ts.isReturnStatement(parent) || isPutInOwnList(context, value)) return true;
   if (!ts.isVariableDeclaration(parent) || parent.initializer !== value || !ts.isIdentifier(parent.name)) return false;
   return referencesTo(context, parent).every((reference) => {
     const { parent: user } = reference;
@@ -5286,9 +5411,22 @@ export const mayBeCallback = (checker: ts.TypeChecker, argument: ts.Expression):
   });
 };
 
+/**
+ * Whether this is a list that is written in place, also through a constant. For
+ * these, there is no need for the type. It takes TypeScript long to find for a
+ * large list, and an icon package has thousands.
+ */
+const isList = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (ts.isArrayLiteralExpression(node)) return true;
+  const variable = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  return variable !== undefined && ts.isVariableDeclaration(variable) && !variable.type && variable.initializer !== undefined && ts.isArrayLiteralExpression(unwrap(variable.initializer)) && (ts.getCombinedNodeFlags(variable) & ts.NodeFlags.Const) !== 0;
+};
+
 /** Includes `any` and type parameters, for which it is not known. */
 export const mayBeFunction = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
-  isCallable(checker, expression) || (checker.getTypeAtLocation(expression).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || isGeneric(checker, expression);
+  !isList(checker, expression) &&
+  (isCallable(checker, expression) || (checker.getTypeAtLocation(expression).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || isGeneric(checker, expression));
 
 /** Whether its type is a type parameter that a function fits. */
 const isGeneric = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
@@ -5298,8 +5436,7 @@ const isGeneric = (checker: ts.TypeChecker, expression: ts.Expression): boolean 
   return !constraint || (constraint.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !== 0 || (constraint.flags & ts.TypeFlags.Object) !== 0 && checker.getPropertiesOfType(constraint).length === 0;
 };
 
-export const isCallable = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
-  isFunctionType(checker, checker.getTypeAtLocation(expression));
+export const isCallable = (checker: ts.TypeChecker, expression: ts.Expression): boolean => !isList(checker, expression) && isFunctionType(checker, checker.getTypeAtLocation(expression));
 
 /** Whether a value of this type is a function, or can be one. The type `Function` has no signature. */
 export const isFunctionType = (checker: ts.TypeChecker, type: ts.Type): boolean => {

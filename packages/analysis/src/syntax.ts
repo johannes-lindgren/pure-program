@@ -302,10 +302,34 @@ export const isCalledInPlace = (node: ts.Node): boolean => {
 
 export const isAsync = (declaration: ts.SignatureDeclaration): boolean => (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) !== 0;
 
+/** For `pattern.lastIndex = value` and `{ length: value }`, the value, which regular expressions and lists turn into a number when they use it. */
+export const numberSet = (node: ts.Node): ts.Expression | undefined => {
+  const value = setAsNumber(node);
+  const plain = value && unwrap(value);
+  // `List.prototype.length = function () { ... }` is a method, not a number.
+  return plain && (ts.isFunctionLike(plain) || (ts.isPropertyAccessExpression(plain) && plain.name.text === "length")) ? undefined : value;
+};
+
+const setAsNumber = (node: ts.Node): ts.Expression | undefined => {
+  if (ts.isPropertyAssignment(node)) return node.name.getText() === "length" ? node.initializer : undefined;
+  if (ts.isShorthandPropertyAssignment(node)) return node.name.text === "length" ? node.name : undefined;
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
+  const target = unwrap(node.left);
+  const name = ts.isPropertyAccessExpression(target) ? target.name.text : ts.isElementAccessExpression(target) && ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression.text : undefined;
+  return name === "lastIndex" || name === "length" ? node.right : undefined;
+};
+
 /** Whether this is a method that is called right here: `box.reset()`, `(box.reset)()` or ``box.reset`now` ``. */
 export const isCalled = (method: ts.Expression): boolean => {
   let node = method;
   while (ts.isExpression(node.parent) && unwrap(node.parent) === method) node = node.parent;
   const { parent } = node;
   return (ts.isCallExpression(parent) && parent.expression === node) || (ts.isTaggedTemplateExpression(parent) && parent.tag === node);
+};
+
+/** Adds to the list under a key. Copying the list each time would take forever for a package with thousands of files. */
+export const addTo = <K, T>(map: Map<K, T[]>, key: K, ...items: readonly T[]): void => {
+  const list = map.get(key);
+  if (list) for (const item of items) list.push(item);
+  else map.set(key, [...items]);
 };

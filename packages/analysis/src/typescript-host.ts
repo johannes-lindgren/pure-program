@@ -31,7 +31,9 @@ import {
   nameOf,
   givenToCallbacks,
   evaluate,
+  isGuessed,
   listChangedBy,
+  mayHoldObject,
   mayBeFunction,
   passedBy,
   type Value,
@@ -50,7 +52,7 @@ import {
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
 import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
-import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
+import { mayReplaceThis, givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
@@ -711,7 +713,7 @@ const factsOf = (
     return [...owners].every((source) => (source === declaration ? mayChangeOwn : mayChange && source.parent === declaration));
   };
   /** Whether changing an object is fine. For some, there is nothing that can be changed. */
-  const isChangeable = (object: ts.Expression): boolean => isOwn(object) || isPrimitive(checker, object) || isStatelessRegExp(checker, object);
+  const isChangeable = (object: ts.Expression): boolean => isOwn(object) || (isPrimitive(checker, object) && !mayHoldObject(context, object) && !isGuessed(context, object)) || isStatelessRegExp(checker, object);
   /** Whether a function only changes objects that this run created, of those that a call passes. */
   const passesOwn = (call: Call, called: ts.SignatureDeclaration, isBound = false): boolean => {
     const calledContext = context.contextOf(called.getSourceFile());
@@ -1022,6 +1024,8 @@ const factsOf = (
     // Every name in it can be a property of the object, with a getter.
     if (ts.isWithStatement(node)) addEffect("unknown", node.expression);
     addImplicitCalls(node);
+    // `class Box extends Base { size = 1 }`, with a base that gives an object that was there already.
+    if (ts.isClassLike(node) && node.members.some((member) => ts.isPropertyDeclaration(member) && !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)) && mayReplaceThis(context, node)) addEffect("sideEffect", node);
     if (isHiddenApart) addTriggers(triggersIn(context, node), node);
     for (const target of assignmentTargets(node)) {
       const node = unwrap(target);

@@ -4,7 +4,7 @@ import { builtinIn, isAt } from "./builtins.js";
 import { calleeOf, changedIn, changedLater, changes, ownFiles } from "./callees.js";
 import type { Context } from "./context.js";
 import { importedIn, isPrimitive, referencesTo, type Run } from "./ownership.js";
-import { argumentsOf, assignmentTargets, bodyOf, isFromBrowser, isPropertyOrElement, isWithin, symbolOf, unwrap } from "./syntax.js";
+import { argumentsOf, assignmentTargets, bodyOf, isFromBrowser, isPropertyOrElement, isWithin, symbolOf, unwrap, addTo } from "./syntax.js";
 import { isListed } from "./trust.js";
 
 /**
@@ -76,7 +76,7 @@ const usesInOtherFiles = (context: Context): OtherFiles => {
     const references = new Map<ts.Declaration, ts.Identifier[]>();
     for (const file of ownFiles(program)) {
       for (const declaration of changedIn(context, file)) if (declaration.getSourceFile() !== file) changed.add(declaration);
-      for (const [declaration, nodes] of importedIn(context, file)) references.set(declaration, [...(references.get(declaration) ?? []), ...nodes]);
+      for (const [declaration, nodes] of importedIn(context, file)) addTo(references, declaration, ...nodes);
     }
     known = { changed, references };
     others.set(program, known);

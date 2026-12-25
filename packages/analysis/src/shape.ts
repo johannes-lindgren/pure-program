@@ -5,7 +5,7 @@ import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
 import { fits, packageNameOf } from "./effect-files.js";
 import { escapingIn, isMade, mutatedBy, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type WrittenEffects } from "./effects.js";
-import { isJavaScript } from "./syntax.js";
+import { isJavaScript, addTo } from "./syntax.js";
 import { packageOf, type ParsedSettings } from "./trust.js";
 
 /**
@@ -132,7 +132,7 @@ const declaredIn = (checker: ts.TypeChecker, files: readonly ts.SourceFile[]): R
   const found = new Map<string, ts.Symbol[]>();
   const add = (name: ts.Node | undefined): void => {
     const symbol = name && checker.getSymbolAtLocation(name);
-    if (symbol) found.set(symbol.name, [...(found.get(symbol.name) ?? []), symbol]);
+    if (symbol) addTo(found, symbol.name, symbol);
   };
   const visit = (statement: ts.Statement): void => {
     if (ts.isVariableStatement(statement)) for (const { name } of statement.declarationList.declarations) add(name);

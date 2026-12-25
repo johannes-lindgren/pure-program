@@ -1,7 +1,7 @@
 /** Leaves out the code of a package that never runs, as bundlers do. */
 import { dirname } from "node:path";
 import ts from "typescript";
-import { assignmentTargets, isCalledInPlace, isFirst, isPropertyOrElement, unwrap } from "./syntax.js";
+import { assignmentTargets, isCalledInPlace, isFirst, isPropertyOrElement, unwrap, addTo } from "./syntax.js";
 
 interface Edit {
   start: number;
@@ -145,7 +145,7 @@ const isFree = ({ declarations }: Facts, name: ts.Identifier): boolean =>
 /** Everything in a file that gives a name a meaning. */
 const variablesIn = (source: ts.SourceFile): Variables => {
   const found = new Map<string, ts.Node[]>();
-  const add = (name: string, node: ts.Node): void => void found.set(name, [...(found.get(name) ?? []), node]);
+  const add = (name: string, node: ts.Node): void => addTo(found, name, node);
   const visit = (node: ts.Node): void => {
     if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) add(node.name.text, node);
     else if ((ts.isFunctionLike(node) || ts.isClassLike(node) || ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) && node.name && ts.isIdentifier(node.name)) add(node.name.text, node);
@@ -160,7 +160,7 @@ const assignedIn = (source: ts.SourceFile): Facts["assigned"] => {
   const visit = (node: ts.Node): void => {
     for (const target of assignmentTargets(node).map(unwrap)) {
       const name = ts.isIdentifier(target) ? target.text : nameOfProperty(target);
-      if (name !== undefined) found.set(name, [...(found.get(name) ?? []), target]);
+      if (name !== undefined) addTo(found, name, target);
     }
     ts.forEachChild(node, visit);
   };

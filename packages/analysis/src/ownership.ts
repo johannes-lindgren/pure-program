@@ -7,7 +7,7 @@
  * whoever keeps it for later has a side effect of its own.
  */
 import ts from "typescript";
-import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder } from "./callees.js";
+import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder, classOf, constructorOf, extendedBy } from "./callees.js";
 import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
 import {
@@ -30,6 +30,7 @@ import {
   unwrap,
   type Call,
   isCalled,
+  addTo,
 } from "./syntax.js";
 
 /** The function that is called, or the module that is imported. */
@@ -110,6 +111,39 @@ const allOwners = (question: Question, expressions: readonly ts.Expression[]): O
   return expressions.length > 0 ? all : undefined;
 };
 
+/**
+ * What a variable is because of a statement right before this one, or before one
+ * that this is in: `props` in `if (key) { props = {}; for (name in box) props[name] = box[name]; }`.
+ * Nothing else may give it another value on the way there.
+ */
+const setInBlock = (context: Context, node: ts.Identifier, declaration: ts.Declaration): ts.Expression | undefined => {
+  if (!(ts.isParameter(declaration) || ts.isVariableDeclaration(declaration)) || !ts.isIdentifier(declaration.name)) return undefined;
+  if (!assignmentsIn(context, declaration.getSourceFile()).get(declaration)) return undefined;
+  const container = ts.findAncestor(node, ts.isFunctionLike);
+  const isTarget = (reference: ts.Identifier): boolean => {
+    let part: ts.Expression = reference;
+    while (ts.isExpression(part.parent) && unwrap(part.parent) === reference) part = part.parent;
+    return isPatternTarget(reference) || assignmentTargets(part.parent).some((target) => unwrap(target) === reference);
+  };
+  const targets = referencesTo(context, declaration).filter(isTarget);
+  // Another function can run at any time.
+  if (ts.findAncestor(declaration, ts.isFunctionLike) !== container || targets.some((target) => ts.findAncestor(target, ts.isFunctionLike) !== container)) return undefined;
+  const isSetIn = (part: ts.Node): boolean => targets.some((target) => isWithin(target, part));
+  for (let part: ts.Node = node; part.parent && part !== container; part = part.parent) {
+    const { parent } = part;
+    if (!(ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isCaseOrDefaultClause(parent)) || !ts.isStatement(part)) continue;
+    if (isSetIn(part)) return undefined;
+    for (let index = parent.statements.indexOf(part) - 1; index >= 0; index--) {
+      const before = parent.statements[index]!;
+      if (!isSetIn(before)) continue;
+      const assignment = ts.isExpressionStatement(before) ? unwrap(before.expression) : undefined;
+      const isSet = assignment && ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken && unwrap(assignment.left) === targets.find((target) => isWithin(target, before)) && !isSetIn(assignment.right);
+      return isSet ? assignment.right : undefined;
+    }
+  }
+  return undefined;
+};
+
 const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
   const { context, run } = question;
   if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node)) return CREATED;
@@ -152,6 +186,8 @@ const ownersOfNode = (question: Question, node: ts.Expression): Owners => {
   if (!declaration) return undefined;
   const assigned = assignedJustBefore(context, node, declaration);
   if (assigned) return owners(question, assigned);
+  const set = setInBlock(context, node, declaration);
+  if (set) return owners(question, set);
   if (ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration)) {
     if (!isWithin(declaration.parent, run)) return undefined;
     const others = assignmentsIn(context, declaration.getSourceFile()).get(declaration) ?? [];
@@ -363,8 +399,10 @@ const ownersOfInstance = (question: Question, node: ts.NewExpression): Owners =>
   const { declaration } = target;
   if (bodyOf(declaration)) return returnedBy(declaration).every((value) => isPrimitive(context.checker, value)) ? CREATED : undefined;
   // `new Uint8Array(buffer)` is a window on the buffer.
-  const isWindow = builtinIn(context, node, declaration)?.returns === "inside";
+  const returns = builtinIn(context, node, declaration)?.returns;
   const [first] = argumentsOf(node);
+  // `new Object(box)` is `box` itself.
+  const isWindow = returns === "inside" || returns === 0;
   return isWindow && first ? owners(question, first) : CREATED;
 };
 
@@ -524,6 +562,8 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     if (isLater(reference, at, run, declaration)) continue;
     if (written === "unknown") return undefined;
     for (const write of written) {
+      // `delete box.items` can uncover what it inherits.
+      if (write.name === "__proto__") return undefined;
       if (write.name !== undefined && name !== undefined && write.name !== name) continue;
       if (write.isNewFunction) continue;
       if (!write.value) return undefined;
@@ -1072,6 +1112,8 @@ const contentsOf = (value: ts.Node, name: string | undefined): ts.Expression[] |
   const contents: ts.Expression[] = [];
   for (const property of value.properties) {
     if (!property.name || ts.isComputedPropertyName(property.name) || ts.isAccessor(property)) return undefined;
+    // `delete box.items` can uncover what it inherits.
+    if (ts.isPropertyAssignment(property) && /^["']?__proto__["']?$/.test(property.name.getText()) && property.initializer.kind !== ts.SyntaxKind.NullKeyword) return undefined;
     if (name !== undefined && ts.isMemberName(property.name) && property.name.text !== name) continue;
     if (ts.isPropertyAssignment(property)) contents.push(property.initializer);
     else if (ts.isShorthandPropertyAssignment(property)) contents.push(property.name);
@@ -1097,12 +1139,13 @@ export interface Write {
 }
 
 /** Whether destructuring assigns to an expression, as in `[box.item] = [other]`. */
-const isPatternTarget = (expression: ts.Expression): boolean => {
+export const isPatternTarget = (expression: ts.Expression): boolean => {
   let node: ts.Node = expression;
   while (
     ts.isArrayLiteralExpression(node.parent) ||
     ts.isObjectLiteralExpression(node.parent) ||
     ts.isPropertyAssignment(node.parent) ||
+    ts.isShorthandPropertyAssignment(node.parent) ||
     ts.isSpreadElement(node.parent) ||
     ts.isSpreadAssignment(node.parent) ||
     // A default, as in `[box.item = other] = []`.
@@ -1374,7 +1417,7 @@ const isKeptUnread = (context: Context, list: ts.Declaration, reference: ts.Iden
     if (name === undefined) return false;
     const { parent: user } = parent;
     if (ts.isBinaryExpression(user) && user.left === parent && user.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      values.set(name, [...(values.get(name) ?? []), user.right]);
+      addTo(values, name, user.right);
       return true;
     }
     if (name === kept || assignmentTargets(user).some((target) => unwrap(target) === parent)) return false;
@@ -1473,7 +1516,7 @@ export const assignmentsIn = ({ checker }: Context, file: ts.SourceFile): Assign
       const isPlain = ts.isBinaryExpression(node) && unwrap(node.left) === name;
       if (isPlain && isExports(name)) toExports.push(node.right);
       const declaration = ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined;
-      if (declaration) found.set(declaration, [...(found.get(declaration) ?? []), isPlain ? node.right : undefined]);
+      if (declaration) addTo(found, declaration, isPlain ? node.right : undefined);
     }
     ts.forEachChild(node, visit);
   };
@@ -1517,7 +1560,7 @@ export const importedIn = ({ checker }: Context, file: ts.SourceFile): Map<ts.De
   const found = new Map<ts.Declaration, ts.Identifier[]>();
   const add = (node: ts.Identifier): void => {
     const declaration = symbolOf(checker, node)?.valueDeclaration;
-    if (declaration && declaration.getSourceFile() !== file) found.set(declaration, [...(found.get(declaration) ?? []), node]);
+    if (declaration && declaration.getSourceFile() !== file) addTo(found, declaration, node);
   };
   for (const [, nodes] of identifiersIn(file)) {
     const isImported = nodes.some(({ parent }) => ts.isImportClause(parent) || ts.isImportSpecifier(parent) || ts.isNamespaceImport(parent) || ts.isImportEqualsDeclaration(parent));
@@ -1532,6 +1575,24 @@ export const importedIn = ({ checker }: Context, file: ts.SourceFile): Map<ts.De
   return found;
 };
 
+/** Whether `this` can be an object that was there already, as with `class Base { constructor(box) { return box; } }`. */
+export const mayReplaceThis = (context: Context, declaration: ts.ClassLikeDeclaration, seen: readonly ts.Node[] = []): boolean => {
+  const base = extendedBy(declaration);
+  if (!base || seen.includes(declaration)) return false;
+  const known = replacers.get(declaration);
+  if (known !== undefined) return known;
+  const parent = classOf(context.checker, base);
+  const isReplaced =
+    constructorOf(context, base).targets.some((target) => {
+      const values = target.kind === "function" && bodyOf(target.declaration) ? returnedBy(target.declaration) : [];
+      return values.some((value) => unwrap(value).kind !== ts.SyntaxKind.ThisKeyword && !isPrimitive(context.checker, value));
+    }) || (parent !== undefined && mayReplaceThis(context.contextOf(parent.getSourceFile()), parent, [...seen, declaration]));
+  if (seen.length === 0) replacers.set(declaration, isReplaced);
+  return isReplaced;
+};
+
+const replacers = new WeakMap<ts.Node, boolean>();
+
 const ownersOfThis = (context: Context, node: ts.Node, run: Run): Owners => {
   const container = ts.findAncestor(
     node,
@@ -1544,7 +1605,8 @@ const ownersOfThis = (context: Context, node: ts.Node, run: Run): Owners => {
   }
   if (!container || !isWithin(container, run)) return undefined;
   // In a static block, `this` is the class that is being created.
-  if (ts.isClassStaticBlockDeclaration(container) || ts.isConstructorDeclaration(container)) return CREATED;
+  if (ts.isClassStaticBlockDeclaration(container)) return CREATED;
+  if (ts.isConstructorDeclaration(container)) return mayReplaceThis(context, container.parent) ? undefined : CREATED;
   return ts.isFunctionLike(container) ? new Set([container]) : undefined;
 };
 
