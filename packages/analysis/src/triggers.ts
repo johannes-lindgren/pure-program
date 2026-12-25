@@ -7,7 +7,7 @@ import ts from "typescript";
 import { objectsAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
 import { isPrimitive } from "./ownership.js";
-import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call } from "./syntax.js";
+import { accessedName, assignmentTargets, constantName, isEmpty, isPropertyOrElement, isStandardLibrary, unwrap, argumentsOf, type Call, numberSet } from "./syntax.js";
 
 /** Stands for all hidden functions, where it is not known what runs. */
 export const ANY = "*";
@@ -113,6 +113,8 @@ export const triggersIn = (context: Context, node: ts.Node): readonly string[] =
   if (ts.isComputedPropertyName(node)) return converts(node.expression);
   if (ts.isTemplateExpression(node)) return ts.isTaggedTemplateExpression(node.parent) ? [] : converts(...node.templateSpans.map(({ expression }) => expression));
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) return node.operator === ts.SyntaxKind.ExclamationToken ? [] : converts(node.operand);
+  const set = numberSet(node);
+  if (set) return converts(set);
   if (ts.isBinaryExpression(node)) return operatorIn(context, node, converts);
   if (ts.isBindingElement(node)) return bindingIn(context, node);
   if (ts.isSpreadElement(node)) return isList(context, node.expression) ? [] : ITERATE;

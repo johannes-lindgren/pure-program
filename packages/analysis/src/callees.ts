@@ -12,7 +12,7 @@ import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, is
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
-import { assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
+import { isPatternTarget, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
 import { hiddenNameOf } from "./triggers.js";
@@ -2898,6 +2898,68 @@ const mayBringFunction = (checker: ts.TypeChecker, source: ts.Expression, name: 
  * it, because of a class that extends `Map`, or because TypeScript accepts any
  * object with a `get` for `Pick<Map<string, number>, "get">`.
  */
+/** For `(name = "") => name.trim()` in JavaScript, only the default tells that it is a text. It can be anything. */
+export const isGuessed = ({ checker }: Context, expression: ts.Expression): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isIdentifier(node) || !isJavaScript(node.getSourceFile())) return false;
+  const variable = symbolOf(checker, node)?.valueDeclaration;
+  if (!variable || !(ts.isParameter(variable) || ts.isBindingElement(variable)) || !variable.initializer) return false;
+  return !ts.isParameter(variable) || !ts.getJSDocType(variable);
+};
+
+/** Whether anything in the code has a function with this name of its own. */
+const hasOwnNamed = (context: Context, name: string): boolean => {
+  const { byName, methods } = unclearWritesIn(context);
+  return byName.has(name) || methods.has(name);
+};
+
+/**
+ * What else something can be that looks like a text or a number. In JavaScript,
+ * the type of `box.items` in `const box = { items: null }` only comes from its
+ * first value, and nothing checks what is put there later.
+ */
+const heldInstead = (context: Context, expression: ts.Expression): readonly ts.Expression[] | "unknown" => {
+  const { checker } = context;
+  const node = unwrap(expression);
+  if (!isJavaScript(node.getSourceFile()) || !isPrimitive(checker, node)) return [];
+  const isObject = (value: ts.Expression): boolean => {
+    let part: ts.Node = value;
+    while (ts.isParenthesizedExpression(part.parent)) part = part.parent;
+    // `size += other.size` always gives a text or a number.
+    const isPut = !ts.isBinaryExpression(part.parent) || /^(\|\||&&|\?\?)?=$/.test(part.parent.operatorToken.getText());
+    return isPut && (!isPrimitive(checker, value) || isGuessed(context, value));
+  };
+  if (ts.isIdentifier(node)) {
+    const variable = symbolOf(checker, node)?.valueDeclaration;
+    if (!variable || !(ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable))) return [];
+    const assigned = assignmentsIn(context, variable.getSourceFile()).get(variable);
+    if (!assigned) return [];
+    return referencesTo(context, variable).some(isPatternTarget) ? "unknown" : assigned.filter((value) => value !== undefined).filter(isObject);
+  }
+  if (!isPropertyOrElement(node)) return [];
+  const name = accessedName(checker, node);
+  if (name !== undefined && !/^\d+$/.test(name)) {
+    const property = checker.getPropertyOfType(typeOf(context, node.expression), name);
+    const writes = (unclearWritesIn(context).byName.get(name) ?? []).filter(({ target }) => target !== undefined && checker.getPropertyOfType(typeOf(context, target.expression), name) === property);
+    return writes.some(({ target, value }) => !value && isPatternTarget(target!)) ? "unknown" : writes.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
+  }
+  const list = unwrap(node.expression);
+  // The type of `[1].concat(others)` does not tell what is in `others`.
+  if (ts.isCallExpression(list)) {
+    const method = unwrap(list.expression);
+    const isAdded = (value: ts.Expression): boolean => !isPrimitive(checker, value) && !isDataType(checker, checker.getTypeAtLocation(value));
+    return ts.isPropertyAccessExpression(method) && /^(concat|fill|toSpliced|with)$/.test(method.name.text) && list.arguments.some(isAdded) ? "unknown" : [];
+  }
+  const variable = ts.isIdentifier(list) ? symbolOf(checker, list)?.valueDeclaration : undefined;
+  if (!variable) return [];
+  return referencesTo(context, variable).flatMap((reference) => {
+    const written = writtenBy(context, reference);
+    return typeof written === "string" ? [] : written.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
+  });
+};
+
+export const mayHoldObject = (context: Context, expression: ts.Expression): boolean => heldInstead(context, expression).length > 0;
+
 const standardValue = (context: Context, expression: ts.Expression, declared: ts.SignatureDeclaration, depth = 0): Value => {
   const value = valueOf(declared);
   const node = unwrap(expression);
@@ -2940,6 +3002,9 @@ const standardValue = (context: Context, expression: ts.Expression, declared: ts
   // Changing `Math` or `Array.prototype` is an effect of its own.
   if (isShared(context, object) || isNewObject(context.checker, object, name)) return value;
   const type = context.checker.getNonNullableType(typeOf(context, object));
+  const held = heldInstead(context, object);
+  const isKnown = (other: ts.Expression): boolean => (isGuessed(context, other) ? !hasOwnNamed(context, name) : isPrimitive(context.checker, other) || isData(context, other));
+  if (held === "unknown" || ![object, ...held].every((other) => (other === object && !isGuessed(context, other)) || isKnown(other))) return UNRESOLVED;
   if (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return value;
   const others = standInsFor(context, type, name);
   if (others === "unclear" || isReplacedByOthers(context, node as ts.PropertyAccessExpression, true)) return UNRESOLVED;
@@ -4134,7 +4199,10 @@ const isData = (context: Context, expression: ts.Expression, env?: Environment, 
   const inside = (part: ts.Expression): boolean => isData(context, part, env, needs, [...seen, node]);
   if (givesMethods(checker, node) && methodsOfPrototype(context, node)?.length) return false;
   const type = checker.getTypeAtLocation(node);
-  if (!(type.flags & ts.TypeFlags.Any) && isDataType(checker, type)) return true;
+  if (!(type.flags & ts.TypeFlags.Any) && isDataType(checker, type)) {
+    const held = heldInstead(context, node);
+    return held !== "unknown" && held.every((value) => isGuessed(context, value) || inside(value));
+  }
   if (ts.isArrayLiteralExpression(node)) return node.elements.every(inside);
   if (!(type.flags & ts.TypeFlags.Any)) return false;
   const branches = branchesOf(context, node);
