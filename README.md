@@ -1230,3 +1230,7 @@ It only publishes when the repository is public and the repository variable `NPM
 - **Refs that are filled when first needed**, as in `if (ref.current === null) ref.current = create()`, are reported. React allows them.
 - **Fields of own objects**: in a class, `this.list.push(item)` is only accepted for a private field, `#list`, that always holds a list of its own.
 - **Oxlint.** Its plugins get no type information yet, so calls cannot be followed there.
+
+## Thanks to
+
+The rules about [correctness](#correctness) follow those of [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint), and were compared with them on the examples in its tests. Copyright (c) 2019 typescript-eslint and other contributors, [MIT license](https://github.com/typescript-eslint/typescript-eslint/blob/main/LICENSE).
