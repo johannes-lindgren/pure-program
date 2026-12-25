@@ -497,18 +497,28 @@ impl<'a> Program<'a> {
 
     /// Everything that TypeScript finds wrong.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        [
+        let mut found = self.setup_diagnostics();
+        found.extend(self.diagnostics_from(&["getSemanticDiagnostics"]));
+        found
+    }
+
+    /// What is wrong before types matter: in the `tsconfig.json`, the syntax, and with content mappers.
+    pub fn setup_diagnostics(&self) -> Vec<Diagnostic> {
+        self.diagnostics_from(&[
             "getConfigFileParsingDiagnostics",
             "getProgramDiagnostics",
             "getGlobalDiagnostics",
             "getSyntacticDiagnostics",
-            "getSemanticDiagnostics",
-        ]
-        .into_iter()
-        .flat_map(|method| {
-            parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, "")).unwrap_or_default()
-        })
-        .collect()
+        ])
+    }
+
+    fn diagnostics_from(&self, methods: &[&str]) -> Vec<Diagnostic> {
+        methods
+            .iter()
+            .flat_map(|&method| {
+                parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, "")).unwrap_or_default()
+            })
+            .collect()
     }
 
     /// The file that TypeScript found for a text such as `"./name"` in an import.

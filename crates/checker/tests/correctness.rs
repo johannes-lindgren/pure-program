@@ -145,32 +145,6 @@ fn needs_options_of_typescript() {
 }
 
 #[test]
-fn needs_types_in_vue_files() {
-    let script = "\nconst data = JSON.parse('');\nconst name = data.name;\n</script>\n";
-    let (typed, untyped) = (
-        format!("<script setup lang=\"ts\">{script}"),
-        format!("<script setup>{script}"),
-    );
-    let files = [
-        ("tsconfig.json", STRICT),
-        ("Typed.vue", typed.as_str()),
-        ("Untyped.vue", untyped.as_str()),
-        (
-            "node_modules/vue/package.json",
-            r#"{ "name": "vue", "version": "3.5.0", "types": "index.d.ts" }"#,
-        ),
-        (
-            "node_modules/vue/index.d.ts",
-            "export interface DefineComponent<A = {}, B = {}, C = any> { new (): { $props: A; $data: B; other: C } }",
-        ),
-    ];
-    assert_eq!(
-        run("vue", &files, &Value::Null).1,
-        ["Typed.vue:3 no-unsafe-any"]
-    );
-}
-
-#[test]
 fn can_forbid_all_comments_that_turn_errors_off() {
     let code = "// pure-program-ignore no-any: why\nexport const a: any = 1;\n// @ts-ignore\nexport const b: string = 1;\nexport const c = '// @ts-ignore';";
     let files = [

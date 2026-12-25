@@ -108,8 +108,7 @@ impl Analysis<'_> {
         let reason = parts.join(", which ");
         match &explanation.location {
             Some(location) => {
-                let written = self.context.written_name(&location.file_name);
-                let path = shorten(&relative(folder, written));
+                let path = shorten(&relative(folder, &location.file_name));
                 format!("{reason} ({path}:{})", location.line)
             }
             None => reason,

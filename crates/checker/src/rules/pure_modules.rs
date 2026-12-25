@@ -11,8 +11,7 @@ impl Rule for PureModules {
 
     fn check_file(&self, context: &FileContext) -> Checked {
         for statement in context.file.root().statements().iter() {
-            // This runs for each component, not on import.
-            if context.purity.is_setup_code(statement) {
+            if !context.purity.runs_on_import(statement) {
                 continue;
             }
             if let Some(doubt) = context.purity.import_reason(statement) {

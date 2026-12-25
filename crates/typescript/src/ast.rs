@@ -9,6 +9,7 @@ use std::ops::Range;
 use crate::comments::Comments;
 use crate::generated::{PROTOCOL_VERSION, Part, SyntaxKind, modifier_flags, node_flags};
 use crate::text::Text;
+use crate::written::Written;
 
 /// Bytes at the start, before anything else.
 const HEADER_SIZE: usize = 64;
@@ -58,6 +59,8 @@ pub struct File {
     is_module: bool,
     is_common_js: bool,
     imports: Vec<u32>,
+    /// If a content mapper made this, the file that it is made from.
+    pub written: Option<Written>,
     line_starts: OnceCell<Vec<u32>>,
     pub(crate) comments: Comments,
 }
@@ -131,8 +134,21 @@ impl File {
             u32::MAX => Vec::new(),
             offset => numbers(&data[read(&data, 36) as usize + offset as usize..]),
         };
+        let text_at = |offset: usize| match read(&data, extended + offset) {
+            u32::MAX => String::new(),
+            index => String::from_utf8_lossy(strings.string(&data, index)).into_owned(),
+        };
+        let written = match read(&data, extended + 56) {
+            u32::MAX => None,
+            offset => {
+                let segments = lists(&data[read(&data, 36) as usize + offset as usize..]);
+                let text = Text::new(strings.string(&data, read(&data, extended + 52)));
+                Some(Written::new(text, &text_at(68), text_at(72), &segments)?)
+            }
+        };
         Ok(Self {
             id,
+            written,
             file_name,
             text,
             is_module: read(&data, extended + 44) != 0,
@@ -144,6 +160,23 @@ impl File {
             line_starts: OnceCell::new(),
             comments: Comments::default(),
         })
+    }
+
+    /// The line and column of a node in the file that somebody wrote. What a content mapper added counts as its start.
+    pub fn written_line_and_column(&self, node: Node<'_>) -> (usize, usize) {
+        match &self.written {
+            None => self.line_and_column(node.start()),
+            Some(written) => written
+                .place(node.start()..node.end())
+                .map_or((1, 1), |place| written.line_and_column(place.start)),
+        }
+    }
+
+    /// The name with an extension of TypeScript or JavaScript.
+    pub fn code_name(&self) -> &str {
+        self.written
+            .as_ref()
+            .map_or(&self.file_name, |written| &written.made_name)
     }
 
     pub fn root(&self) -> Node<'_> {
@@ -196,25 +229,47 @@ impl File {
     }
 }
 
-/// Reads a list of numbers in MessagePack.
+/// Reads numbers and lists in MessagePack.
+struct Numbers<'d>(std::iter::Copied<std::slice::Iter<'d, u8>>);
+
+impl<'d> Numbers<'d> {
+    fn new(data: &'d [u8]) -> Self {
+        Self(data.iter().copied())
+    }
+
+    fn bytes(&mut self, count: usize) -> u32 {
+        (0..count).fold(0, |sum, _| sum << 8 | u32::from(self.0.next().unwrap_or(0)))
+    }
+
+    /// The length of the list that starts here.
+    fn length(&mut self) -> u32 {
+        match self.bytes(1) {
+            marker @ 0x90..=0x9f => marker & 0xf,
+            0xdc => self.bytes(2),
+            0xdd => self.bytes(4),
+            _ => 0,
+        }
+    }
+
+    fn list(&mut self) -> Vec<u32> {
+        (0..self.length())
+            .map(|_| match self.bytes(1) {
+                0xcc => self.bytes(1),
+                0xcd => self.bytes(2),
+                0xce => self.bytes(4),
+                small => small,
+            })
+            .collect()
+    }
+}
+
 fn numbers(data: &[u8]) -> Vec<u32> {
-    let mut bytes = data.iter().copied();
-    let mut next =
-        |count: usize| (0..count).fold(0, |sum, _| sum << 8 | u32::from(bytes.next().unwrap_or(0)));
-    let count = match next(1) {
-        marker @ 0x90..=0x9f => marker & 0xf,
-        0xdc => next(2),
-        0xdd => next(4),
-        _ => 0,
-    };
-    (0..count)
-        .map(|_| match next(1) {
-            0xcc => next(1),
-            0xcd => next(2),
-            0xce => next(4),
-            small => small,
-        })
-        .collect()
+    Numbers::new(data).list()
+}
+
+fn lists(data: &[u8]) -> Vec<Vec<u32>> {
+    let mut numbers = Numbers::new(data);
+    (0..numbers.length()).map(|_| numbers.list()).collect()
 }
 
 /// A place in the code. It is cheap to copy, and equal to another one if it is the same place.

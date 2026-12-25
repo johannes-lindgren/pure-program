@@ -40,8 +40,12 @@ impl<'c, 'a> Check<'c, 'a> {
         }
     }
 
+    /// What a content mapper added is not reported, since nobody can change it.
     pub fn report(&self, name: &'static str, node: Node<'a>, message: impl Into<String>) {
-        self.report_range(name, node.start(), node.end(), message);
+        let written = self.file.written.as_ref();
+        if written.is_none_or(|written| written.is_written(node)) {
+            self.add(name, node.start(), node.end(), message);
+        }
     }
 
     pub fn report_range(
@@ -51,6 +55,13 @@ impl<'c, 'a> Check<'c, 'a> {
         end: u32,
         message: impl Into<String>,
     ) {
+        let (text, written) = (&self.file.text, self.file.written.as_ref());
+        if written.is_none_or(|written| written.has_written(text, start..end)) {
+            self.add(name, start, end, message);
+        }
+    }
+
+    fn add(&self, name: &'static str, start: u32, end: u32, message: impl Into<String>) {
         self.problems.borrow_mut().push(Problem {
             name,
             start,

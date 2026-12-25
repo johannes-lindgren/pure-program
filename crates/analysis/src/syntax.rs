@@ -583,7 +583,7 @@ fn is_global_name<'a>(program: &'a Program<'a>, name: &str) -> bool {
 }
 
 pub fn is_javascript(file: &File) -> bool {
-    let Some((_, extension)) = file.file_name.rsplit_once('.') else {
+    let Some((_, extension)) = file.code_name().rsplit_once('.') else {
         return false;
     };
     matches!(extension, "js" | "jsx" | "cjs" | "cjsx" | "mjs" | "mjsx")

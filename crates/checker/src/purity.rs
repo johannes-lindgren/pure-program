@@ -223,9 +223,9 @@ impl<'a> Purity<'a> {
         self.analysis.context.tags_lost_at(node)
     }
 
-    /// Whether this runs for each component of Vue, instead of on import.
-    pub fn is_setup_code(&self, statement: Node<'a>) -> bool {
-        self.analysis.context.is_setup_code(statement)
+    /// Whether a statement of a module runs when it is imported. Some code of a component runs later.
+    pub fn runs_on_import(&self, statement: Node<'a>) -> bool {
+        self.analysis.context.runs_on_import(statement)
     }
 }
 

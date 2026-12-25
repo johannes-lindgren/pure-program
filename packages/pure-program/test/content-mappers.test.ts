@@ -1,0 +1,184 @@
+/** Files that TypeScript cannot read, but a content mapper can. The mapper here is made up, because nothing may only work for one framework. */
+import { correctnessOf } from "@pure-program/checker";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { cards } from "./mapper.js";
+import { createRepo, library, OPTIONS, type Files } from "./repo.js";
+
+const isChecker = process.env["CHECKER"] !== undefined;
+const { check } = isChecker ? await import("../src/check.js") : { check: undefined };
+
+const compilerOptions = { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] };
+const tsconfig = { compilerOptions, include: ["src"], contentMappers: [{ package: "cards" }] };
+const configWith = (cards: string): string => `export default { contentMappers: { cards: ${cards} }, check: [{ rules: { "pure-modules": true } }] };`;
+
+const project: Files = {
+  ...cards,
+  "package.json": { name: "app", devDependencies: { cards: "1.2.3" } },
+  "tsconfig.json": tsconfig,
+  "pure-program.config.ts": configWith(`{ extensions: [".card"] }`),
+};
+
+const checkIn = (root: string, args: string[]): { code: number; lines: string[] } => {
+  const lines: string[] = [];
+  const code = check!(args, root, (text) => lines.push(...text.split("\n")));
+  return { code, lines: lines.map((line) => line.replaceAll(root, "").replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, "")) };
+};
+
+const run = (files: Files, ...args: string[]) => checkIn(createRepo({ ...project, ...files }).root, args);
+/** Only the problems. */
+const problemsIn = (files: Files): string[] => run(files, "--runExternalCode").lines.slice(0, -2);
+
+const card = `---
+import { now } from "./clock.js";
+export const data = JSON.parse("");
+export const size: string = 1;
+/** @pure */
+export const late = () => now();
+---
+Hello {data.name}, {nope}, {size!}
+`;
+const files = { "src/a.card": card, "src/clock.ts": `export const now = () => Date.now();\n`, "src/b.ts": `import Card, { size } from "./a.card";\nexport const b: number = size;\nexport { Card };\n` };
+
+test.runIf(isChecker)("finds everything where somebody wrote it, and nothing in what the mapper adds", () => {
+  const expected = [
+    "src/a.card:4:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
+    "src/a.card:6:21 This function must be `@pure`, but it calls `now` → `Date.now` (src/clock.ts:1). [require-pure]",
+    "src/a.card:8:8 `data` has the type `any`, so nothing checks that reading a property of it works. [no-unsafe-any]",
+    "src/a.card:8:21 Cannot find name 'nope'. (TS2304) [types]",
+    "src/a.card:8:29 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`. [no-non-null]",
+    "src/b.ts:2:14 Type 'string' is not assignable to type 'number'. (TS2322) [types]",
+    "",
+    "6 problems in 3 files",
+  ];
+  expect(run(files, "--runExternalCode", "--workers", "0").lines).toEqual(expected);
+  expect(run(files, "--runExternalCode", "--workers", "2")).toEqual({ code: 1, lines: expected });
+}, 60_000);
+
+test.runIf(isChecker)("all code runs on import, unless the settings say otherwise", () => {
+  const files = { "src/a.card": `---\nconsole.log(1);\nexport const later = () => console.log(2);\n---\n{Math.random()} {() => Math.random()}\n`, "src/b.ts": `import Card from "./a.card";\nexport { Card };\n` };
+  expect(problemsIn(files)).toEqual([
+    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/a.card:5:2 calls `Math.random` (src/a.card:5). [pure-modules]",
+    "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
+  ]);
+  const later = (expression: string) => ({ ...files, "pure-program.config.ts": configWith(`{ extensions: [".card"], notOnImport: ${expression} }`) });
+  expect(problemsIn(later(String.raw`/^---\n[^]*?\n---\n([^]*)/`))).toEqual([
+    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
+  ]);
+  expect(problemsIn(later("/[^]*/"))).toEqual([]);
+  // A part of an expression is not enough.
+  expect(problemsIn(later("/Math/g"))).toHaveLength(3);
+}, 60_000);
+
+test.runIf(isChecker)("comments accept an error in a mapped file, and only with a reason", () => {
+  const code = (comment: string) => ({ "src/a.card": `---\n// ${comment}\nexport const a: any = 1;\n---\n` });
+  expect(problemsIn(code("pure-program-ignore no-any: a test"))).toEqual([]);
+  expect(problemsIn(code("a test"))).toEqual(["src/a.card:3:17 `any` turns off type checking. Use `unknown` instead, or the real type. [no-any]"]);
+}, 60_000);
+
+test.runIf(isChecker)("reports comments that hide errors, also those that only the mapper understands", () => {
+  const files = { "src/a.card": `é {!hide!}\n`, "src/b.card": `---\n// @ts-ignore\nexport const a: string = 1;\n// pure-program-ignore no-any: a test\nexport const b: any = 1;\n---\n` };
+  const withSetting = { ...files, "pure-program.config.ts": configWith(`{ extensions: [".card"], hidesErrors: /\\{!hide!\\}/ }`) };
+  const hidden = "src/a.card:1:3 This comment hides type errors. Fix the error instead. [no-ts-comment]";
+  const ignored = "src/b.card:2:1 `@ts-ignore` hides type errors. Fix the error instead. [no-ts-comment]";
+  expect(problemsIn(files)).not.toContain(hidden);
+  expect(problemsIn(withSetting)).toEqual(expect.arrayContaining([hidden, ignored]));
+  const forbidden = run(withSetting, "--runExternalCode", "--no-ignores").lines;
+  expect(forbidden.filter((line) => line.endsWith("[ignores]") || line.endsWith("[no-any]"))).toEqual([
+    "src/a.card:1:3 This comment turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:2:1 `@ts-ignore` turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:4:1 `pure-program-ignore` turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:5:17 `any` turns off type checking. Use `unknown` instead, or the real type. [no-any]",
+  ]);
+}, 60_000);
+
+test.runIf(isChecker)("gives places in the file that somebody wrote as SARIF", () => {
+  const { lines } = run({ "src/a.card": card, "src/clock.ts": files["src/clock.ts"] }, "--runExternalCode", "--format", "sarif");
+  const { runs } = JSON.parse(lines.join("\n")) as { runs: { results: { ruleId: string; locations: { physicalLocation: { region: object } }[] }[] }[] };
+  const regions = runs[0]!.results.map(({ ruleId, locations }) => [ruleId, locations[0]!.physicalLocation.region]);
+  expect(regions).toContainEqual(["no-non-null", { startLine: 8, startColumn: 29, endLine: 8, endColumn: 34 }]);
+  expect(regions).toContainEqual(["types", { startLine: 8, startColumn: 21, endLine: 8, endColumn: 25 }]);
+}, 60_000);
+
+test.runIf(isChecker)("code without types only has effects", () => {
+  expect(problemsIn({ "src/a.card": `---\n// untyped\nconst data = JSON.parse("");\nconsole.log(data.name);\n---\n` })).toEqual([
+    "src/a.card:4:1 calls `console.log` (src/a.card:4). [pure-modules]",
+  ]);
+}, 60_000);
+
+const without = (key: "contentMappers", files: Files = {}): Files => {
+  const { [key]: _, ...others } = tsconfig;
+  return { "tsconfig.json": others, ...files };
+};
+const importing = { "src/a.card": `---\nconsole.log(1);\n---\n`, "src/b.ts": `import Card from "./a.card";\nexport { Card };\n` };
+
+test.runIf(isChecker).each<[name: string, files: Files, args: string[], messages: RegExp[]]>([
+  ["without the option", importing, [], [/^tsconfig\.json:.*Content mappers require the '--runExternalCode' command line flag/, /^src\/a\.card:1:1 Nothing reads this file/, /^src\/b\.ts:1:1 .*cannot be traced/]],
+  ["without a mapper", without("contentMappers", importing), ["--runExternalCode"], [/^src\/a\.card:1:1 Nothing reads this file/, /^src\/b\.ts:1:18 Nothing reads `\.\/a\.card`, so nothing checks it/]],
+  ["with a mapper that is not installed", { ...importing, "tsconfig.json": { ...tsconfig, contentMappers: [{ package: "gone" }] } }, ["--runExternalCode"], [/^tsconfig\.json:.*'gone' could not be resolved/, /^src\/a\.card:1:1 Nothing reads this file/]],
+  ["if nothing imports it", without("contentMappers", { "src/a.card": "", "src/b.ts": "" }), ["--runExternalCode"], [/^src\/a\.card:1:1 Nothing reads this file/]],
+  [
+    "with a declaration that hides it",
+    without("contentMappers", { ...importing, "src/cards.d.ts": `declare module "*.card" { const card: string; export default card; }` }),
+    ["--runExternalCode"],
+    [/^src\/a\.card:1:1 Nothing reads this file/, /^src\/b\.ts:1:18 Nothing reads `\.\/a\.card`, so nothing checks it/],
+  ],
+  [
+    "with a declaration that hides it, and no settings",
+    without("contentMappers", { ...importing, "pure-program.config.ts": "export default {};", "src/cards.d.ts": `declare module "*.card" { const card: string; export default card; }` }),
+    ["--runExternalCode"],
+    [/^src\/b\.ts:1:18 Nothing reads `\.\/a\.card`, so nothing checks it/],
+  ],
+  ["if the mapper crashes", { ...importing, "src/a.card": "crash" }, ["--runExternalCode"], [/^src\/a\.card:1:1 The content mapper 'cards' failed to transform this file/]],
+  ["if the mapper fails", { ...importing, "src/a.card": "fail" }, ["--runExternalCode"], [/^src\/a\.card:1:1 The content mapper 'cards' failed to transform this file/]],
+])("a file is never left out in silence, %s", (_, files, args, messages) => {
+  const { code, lines } = run(files, ...args);
+  for (const message of messages) expect(lines).toContainEqual(expect.stringMatching(message));
+  expect(code).toBe(1);
+}, 60_000);
+
+test.runIf(isChecker)("checks files that the project does not include, but imports", () => {
+  expect(problemsIn({ ...importing, "tsconfig.json": { ...tsconfig, include: ["src/*.ts"] } })).toEqual([
+    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
+  ]);
+}, 60_000);
+
+test.runIf(isChecker)("follows files of a package, but does not check them", () => {
+  const button = `---\nconsole.log(1);\nexport const a: any = 1;\n---\n`;
+  const files = { ...library("buttons", "1.0.0", { "Button.card": button }), "src/b.ts": `import Button from "buttons/Button.card";\nexport { Button };\n` };
+  const problems = problemsIn(files);
+  expect(problems).toEqual([expect.stringMatching(/^src\/b\.ts:1:1 .*`buttons/)]);
+}, 60_000);
+
+test.runIf(isChecker).each([
+  [`"cards"`, "must be an object"],
+  [`{ extension: ".card" }`, 'has no option "extension"'],
+  [`{ extensions: ["card"] }`, "must be a list such as"],
+  [`{ notOnImport: "a" }`, "notOnImport must be a regular expression"],
+  [`{ hidesErrors: "a" }`, "hidesErrors must be a regular expression"],
+])("the setting %s is an error", (setting, message) => {
+  const { code, lines } = run({ "src/a.ts": "", "pure-program.config.ts": configWith(setting) });
+  expect(lines.join("\n")).toContain(message);
+  expect(code).toBe(2);
+}, 60_000);
+
+test.runIf(isChecker)("the config cannot allow to run mappers, but only the command line", () => {
+  const { code, lines } = run({ "src/a.ts": "", "pure-program.config.ts": "export default { runExternalCode: true };" });
+  expect(lines.join("\n")).toContain('no option "runExternalCode"');
+  expect(code).toBe(2);
+}, 60_000);
+
+test("a linter hears of errors in mapped files, and if they cannot be checked", () => {
+  const { root, write } = createRepo({ ...project, ...files, "src/other.card": "" });
+  const find = (name: string, text: string, mayRun = true) => correctnessOf(join(root, "src", name), text, join(root, "tsconfig.json"), mayRun)?.map(({ rule, start }) => [rule, start]);
+  const expected = [["no-unsafe-any", card.indexOf("data.name")], ["no-non-null", card.indexOf("size!")]];
+  expect(find("a.card", card)).toEqual(expected);
+  // Not saved.
+  expect(find("a.card", `---\nexport const a: any = 1;\n---\n`)).toEqual([["no-any", 20]]);
+  expect(() => find("a.card", card, false)).toThrow("Allow that with `runExternalCode: true`");
+  write({ "src/other.card": "crash" });
+  expect(() => find("a.card", card)).toThrow("The content mapper 'cards' failed");
+}, 60_000);

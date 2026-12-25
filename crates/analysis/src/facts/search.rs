@@ -10,13 +10,13 @@ use super::{Circumstances, Facts, Functions, Variant, is_promise_unit};
 use crate::callees::{extended_by, is_global_getter, is_name_of_property};
 use crate::context::Context;
 use crate::errors::ErrorUnit;
+use crate::mapped::is_added_by_mapper;
 use crate::ownership::is_deferred;
 use crate::reads::access_of;
 use crate::syntax::{
     assignment_targets, decorators_of, is_call, is_class_like, is_javascript,
     is_property_or_element, unwrap,
 };
-use crate::vue::is_vue_file;
 
 pub fn is_jsx(node: Node) -> bool {
     matches!(node.kind(), K::JsxOpeningElement | K::JsxSelfClosingElement)
@@ -61,11 +61,7 @@ impl<'a, 'f> Search<'a, 'f> {
         let is_whole =
             unit.kind().is_function_like() || (circumstances.is_creation && is_class_like(unit));
         let declaration = if is_whole { unit } else { unit.file.root() };
-        let mistaken = if is_vue_file(&unit.file.file_name) {
-            vec![]
-        } else {
-            context.mistaken_for_global(unit.file).to_vec()
-        };
+        let mistaken = context.mistaken_for_global(unit.file).to_vec();
         Self {
             functions,
             context,
@@ -157,6 +153,14 @@ impl<'a, 'f> Search<'a, 'f> {
         // Defining a function does not run it. It gets its own facts when called.
         // The same goes for a class, except for its static parts.
         let kind = node.kind();
+        if self.is_on_import() && !self.context.runs_on_import(node) {
+            return;
+        }
+        // What a content mapper puts into a function of its own ran as a part of the module.
+        if kind.is_function_like() && self.is_on_import() && is_added_by_mapper(node) {
+            self.visit_function(node);
+            return;
+        }
         if kind.is_function_like() || is_initialized_field(node) {
             for decorator in decorators_of(node) {
                 self.visit(decorator);
@@ -183,6 +187,23 @@ impl<'a, 'f> Search<'a, 'f> {
             self.add_import(required, true);
             return;
         }
+        if !is_added_by_mapper(node) {
+            self.visit_own_effects(node);
+        }
+        for child in node.children() {
+            self.visit(child);
+        }
+    }
+
+    /// Whether this is about a statement of a module.
+    fn is_on_import(&self) -> bool {
+        let is_statement =
+            |node: Node<'a>| node.parent().is_some_and(|parent| parent.is(K::SourceFile));
+        self.declaration.is(K::SourceFile) && is_statement(self.unit)
+    }
+
+    /// What a node does by itself, without its children.
+    fn visit_own_effects(&mut self, node: Node<'a>) {
         if is_call(node) && !is_global_getter(node) {
             self.visit_call(node);
         }
@@ -194,9 +215,6 @@ impl<'a, 'f> Search<'a, 'f> {
         self.add_implicit_calls(node);
         self.visit_changes(node);
         self.visit_reads(node);
-        for child in node.children() {
-            self.visit(child);
-        }
     }
 
     fn visit_part_of_class(&mut self, node: Node<'a>) {

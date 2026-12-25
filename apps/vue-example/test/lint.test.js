@@ -7,8 +7,10 @@ import { ESLint } from "eslint";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
+    execFile("pnpm", ["exec", "pure-program", "check", "--runExternalCode", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
+
+const placeOf = ({ locations: [{ physicalLocation: { artifactLocation, region } }] }) => `${basename(artifactLocation.uri)}:${region.startLine}:${region.startColumn}`;
 
 const lint = async (overrideConfig = {}) => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles("src");
@@ -32,6 +34,8 @@ test("reports each mistake, and nothing else", async () => {
     `${start} calls \`props.names.sort\` (src/Mistakes.vue:27).`,
     `${start} assigns to \`clicks\` (src/Mistakes.vue:31).`,
     `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
+    "WrongTemplate.vue: Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
+    "WrongTemplate.vue: `letter.toUppercase` has the type `any`, so nothing checks that calling it works.",
   ]);
 });
 
@@ -61,14 +65,33 @@ run(log);
   ]);
 });
 
-test("`pure-program check` finds the same in modules, and knows the types in .vue files", async () => {
+test("checks nothing in ESLint if it may not run the content mapper", async () => {
+  const problems = await lint({ settings: { "pure-program": { runExternalCode: false } } });
+  assert.ok(problems.some((problem) => problem.includes("The correctness of this file could not be checked. The `tsconfig.json` names content mappers")));
+});
+
+test("`pure-program check` finds the same in modules, and mistakes in templates", async () => {
+  const problems = await check();
   assert.deepEqual(
-    (await check()).map(({ message, locations: [{ physicalLocation }] }) => `${basename(physicalLocation.artifactLocation.uri)}: ${message.text}`),
+    problems.filter(({ ruleId }) => ruleId === "pure-modules").map((problem) => `${placeOf(problem).split(":")[0]}: ${problem.message.text}`),
     [
       `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3).`,
       `Banner.vue: ${importing} imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3).`,
+    ],
+  );
+  assert.deepEqual(
+    problems.filter(({ ruleId }) => ruleId !== "pure-modules").map((problem) => `${placeOf(problem)} ${/\((TS\d+)\)$/.exec(problem.message.text)?.[1] ?? problem.message.text}`),
+    [
+      "WrongTemplate.vue:13:11 TS2322",
+      "WrongTemplate.vue:14:4 TS2345",
+      "WrongTemplate.vue:15:9 TS2339",
+      "WrongTemplate.vue:16:9 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
+      "WrongTemplate.vue:17:9 TS18048",
+      "WrongTemplate.vue:18:49 `letter.toUppercase` has the type `any`, so nothing checks that calling it works.",
+      "WrongTemplate.vue:18:56 TS2551",
+      "WrongTemplate.vue:19:4 TS2345",
     ],
   );
 });

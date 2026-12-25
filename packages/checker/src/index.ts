@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { findConfig, readCheckConfig, readSettings } from "@pure-program/analysis";
 import { slashed, type Config } from "./run.js";
 
+export { mayRunExternalCode } from "@pure-program/analysis";
 export { CORRECTNESS_ERRORS, DESCRIPTIONS, type CorrectnessError } from "./correctness.js";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { runChecker, type Config, type Input } from "./run.js";

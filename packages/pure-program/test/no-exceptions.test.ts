@@ -19,8 +19,8 @@ const LIBRARIES = [
   "remeda", "rxjs", "solid-js", "svelte", "tailwindcss", "three", "uuid", "valibot", "vue", "vue-router", "zod", "zustand",
 ];
 
-/** These are chosen by a project too: `configs.react` and `configs.vue`. The last one reads `.vue` files if a project has Vue, but trusts nothing. */
-const CONFIGS = ["packages/eslint-plugin/src/react.ts", "packages/eslint-plugin/src/vue.ts", "crates/analysis/src/vue.rs"];
+/** These are chosen by a project too: `configs.react` and `configs.vue`. */
+const CONFIGS = ["packages/eslint-plugin/src/react.ts", "packages/eslint-plugin/src/vue.ts"];
 
 const isLibrary = (text: string): boolean => LIBRARIES.some((name) => text === name || text.startsWith(`${name}/`) || text.includes(`node_modules/${name}`) || text === `@types/${name}`);
 
