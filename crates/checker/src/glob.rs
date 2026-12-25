@@ -74,5 +74,12 @@ mod tests {
         assert!(is_match("a{b", "a{b"));
         assert!(is_match("**", "a/b.ts"));
         assert!(!is_match("a.ts", "abts"));
+        assert!(!is_match("src", "a/src/a.ts"));
+        assert!(is_match("**/src", "a/src/a.ts"));
+        assert!(!is_match("**/*.test.ts", "a/btest.ts"));
+        assert!(!is_match("src/*/a.ts", "src/b/c/a.ts"));
+        assert!(is_match("src/**/a.ts", "src/a.ts"));
+        assert!(!is_match("src/?.ts", "src/ab.ts"));
+        assert!(is_match("src/[id]/+page.ts", "src/[id]/+page.ts"));
     }
 }

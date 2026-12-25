@@ -1,12 +1,57 @@
-export { checkFile, type NamedRule } from "./check.js";
-export { createSelector, RULE_NAMES, type CheckEntry, type RuleName, type Rules } from "./config.js";
-export { createPurity, type Doubt, type Purity, type Reason, type Restricted } from "./purity.js";
-export { on, visitor, type ActiveRule, type Comment, type FileContext, type Problem, type Range, type Rule, type Visitor } from "./rule.js";
-export { allowedEffects, type Allowed } from "./rules/allowed-effects.js";
-export { noAny } from "./rules/no-any.js";
-export { noAssertion } from "./rules/no-assertion.js";
-export { noNonNull } from "./rules/no-non-null.js";
-export { noTsComment } from "./rules/no-ts-comment.js";
-export { noUnsafeAny } from "./rules/no-unsafe-any.js";
-export { pureModules } from "./rules/pure-modules.js";
-export { requirePure } from "./rules/require-pure.js";
+/** Runs the checker, which is a program of its own, written in Rust. Only the config is read here, since that is JavaScript. */
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { totalmem } from "node:os";
+import { dirname } from "node:path";
+import { findConfig, readCheckConfig, readSettings, type Settings } from "@pure-program/analysis";
+import { findProgram } from "./program.js";
+
+export type { Allowed, CheckEntry, Rules } from "./rules.js";
+
+export interface Config {
+  settings: Settings;
+  /** Which rules run where. */
+  check?: unknown;
+  /** Patterns in `check` start here. */
+  folder: string;
+}
+
+export interface Input {
+  /** Where the config is looked for, and what paths in messages start from. */
+  folder: string;
+  config: Config | { error: string };
+  /** Texts that count instead of what is on the disk. */
+  texts?: Readonly<Record<string, string>>;
+  /** Only these files, and no type errors. */
+  files?: readonly string[];
+}
+
+const slashed = (path: string): string => path.replaceAll("\\", "/");
+
+/** The mistakes in a config are told after those in the arguments, so this does not throw. */
+export const readConfig = (folder: string): Config | { error: string } => {
+  try {
+    const file = findConfig(folder);
+    return { settings: readSettings({}, folder), check: readCheckConfig(folder), folder: slashed(file === undefined ? folder : dirname(file)) };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+};
+
+/** JSON has no regular expressions. The config runs in another context, which has a `RegExp` of its own. */
+const withExpressions = (_: string, value: unknown): unknown => {
+  if (Object.prototype.toString.call(value) !== "[object RegExp]") return value;
+  const { source, flags } = value as RegExp;
+  return { regExp: { source, flags } };
+};
+
+const packageFile = createRequire(import.meta.url).resolve("@pure-program/typescript/seven");
+
+/** Returns the exit code and what it printed, if that does not go to the terminal. */
+export const runChecker = (args: readonly string[], { folder, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
+  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: dirname(packageFile), memory: totalmem() }, withExpressions);
+  const { status, signal, error, stdout } = spawnSync(findProgram(), args, { input: text, stdio: ["pipe", output, "inherit"], encoding: "utf8", maxBuffer: 2 ** 30 });
+  if (error) throw error;
+  if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
+  return { code: status, output: stdout ?? "" };
+};

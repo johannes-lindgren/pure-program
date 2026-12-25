@@ -9,7 +9,7 @@ const { check } = isChecker ? await import("../src/check.js") : { check: undefin
 const run = async (files: Files, ...args: string[]): Promise<{ code: number; lines: string[] }> => {
   const repo = createRepo(files);
   const lines: string[] = [];
-  const code = await check!(args, repo.root, (line) => lines.push(...line.split("\n")));
+  const code = check!(args, repo.root, (line) => lines.push(...line.split("\n")));
   return { code, lines: lines.map((line) => line.replaceAll(repo.root, "").replace(/ \([\d.]+ s\)$/, "")) };
 };
 
@@ -70,7 +70,7 @@ test.runIf(isChecker)("needs an effect file for a library, and says so once", as
   });
   const repo = createRepo(files);
   repo.generate("math", "tools");
-  expect(await check!([], repo.root, () => {})).toBe(0);
+  expect(check!([], repo.root, () => {})).toBe(0);
 }, 60_000);
 
 test.runIf(isChecker)("follows references to other projects", async () => {

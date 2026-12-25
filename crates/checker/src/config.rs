@@ -215,3 +215,105 @@ impl Selector {
         rules
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{Names, Selector};
+
+    fn select(check: Option<&Value>) -> Result<Selector, String> {
+        let names = Names::from_iter(["react:hook".to_owned()]);
+        Selector::new(check, "/app", &names)
+    }
+
+    fn has(check: &Value, path: &str, name: &str) -> bool {
+        let selector = select(Some(check)).unwrap();
+        let rules = selector.rules_for(&format!("/app/{path}"));
+        rules.iter().any(|rule| rule.name() == name)
+    }
+
+    #[test]
+    fn runs_all_rules_but_the_one_that_an_entry_file_cannot_follow() {
+        let rules = select(None).unwrap().rules_for("/app/a.ts");
+        let names: Vec<_> = rules.iter().map(|rule| rule.name()).collect();
+        assert!(names.contains(&"allowed-effects") && names.contains(&"require-pure"));
+        assert!(!names.contains(&"pure-modules"));
+        let check = json!([{ "rules": { "pure-modules": true } }]);
+        assert!(has(&check, "a.ts", "pure-modules"));
+    }
+
+    #[test]
+    fn the_last_entry_about_a_file_and_a_rule_counts() {
+        let check = json!([
+            { "rules": { "require-pure": false } },
+            { "files": "src/**", "rules": { "require-pure": true } },
+            { "files": ["src/old", "*.gen.ts"], "rules": { "require-pure": false, "pure-modules": true } },
+        ]);
+        assert!(!has(&check, "a.ts", "require-pure"));
+        assert!(has(&check, "src/a.ts", "require-pure"));
+        assert!(!has(&check, "src/old/a.ts", "require-pure"));
+        assert!(has(&check, "src/old/a.ts", "allowed-effects"));
+    }
+
+    #[test]
+    fn ignored_files_are_the_opposite_of_wanted_ones() {
+        for (pattern, path, is_match) in [
+            ("src", "src/a.ts", true),
+            ("src", "a/src/a.ts", false),
+            ("**/*.{ts,tsx}", "a/b.tsx", true),
+            ("src/[id].ts", "src/i.ts", false),
+        ] {
+            let wanted = json!([{ "files": pattern, "rules": { "pure-modules": true } }]);
+            let ignored = json!([{ "ignores": pattern, "rules": { "pure-modules": true } }]);
+            assert_eq!(has(&wanted, path, "pure-modules"), is_match, "{pattern}");
+            assert_eq!(has(&ignored, path, "pure-modules"), !is_match, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn mistakes_are_errors() {
+        let allowed = |options: Value| json!([{ "rules": { "allowed-effects": options } }]);
+        for (check, message) in [
+            (json!({}), "check must be a list"),
+            (json!([{}]), "check[0] must have `rules`"),
+            (
+                json!([{ "rules": { "pure-module": true } }]),
+                "check[0]: there is no rule \"pure-module\". These exist: allowed-effects",
+            ),
+            (
+                json!([{ "rules": {} }, { "file": "src", "rules": {} }]),
+                "check[1] has no option \"file\"",
+            ),
+            (
+                json!([{ "files": [1], "rules": {} }]),
+                "check[0].files must be a pattern",
+            ),
+            (
+                json!([{ "rules": { "require-pure": "error" } }]),
+                "\"require-pure\": it must be true or false",
+            ),
+            (allowed(json!({})), "\"allowed-effects\": it needs a list"),
+            (
+                allowed(json!([{ "functions": "f", "allow": [] }])),
+                "`functions` must be a regular expression",
+            ),
+            (allowed(json!([{}])), "`allow` must be a list"),
+            (
+                allowed(json!([{ "allow": ["react:hok"] }])),
+                "it allows the effect \"react:hok\", but nothing in the settings has it",
+            ),
+            (
+                allowed(json!([{ "allow": [{ "mutates": -1 }] }])),
+                "`allow` has {\"mutates\":-1}",
+            ),
+            (
+                allowed(json!([{ "wrappers": "memo", "allow": [] }])),
+                "`wrappers` must be a list of names",
+            ),
+        ] {
+            let mistake = select(Some(&check)).err().unwrap_or_default();
+            assert!(mistake.contains(message), "{check}: {mistake}");
+        }
+    }
+}

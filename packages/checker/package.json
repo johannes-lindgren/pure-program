@@ -1,7 +1,7 @@
 {
   "name": "@pure-program/checker",
   "version": "0.0.0",
-  "description": "Finds effects and unsafe code in a TypeScript project, without a linter",
+  "description": "Finds effects and unsafe code in a TypeScript project, without a linter. Written in Rust",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,26 +13,16 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./native": {
-      "types": "./dist/native.d.ts",
-      "default": "./dist/native.js"
-    },
-    "./project": {
-      "types": "./dist/project.d.ts",
-      "default": "./dist/project.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc",
-    "test": "vitest run"
+    "build": "cargo build --release --locked --package pure-checker && tsc"
   },
   "dependencies": {
     "@pure-program/analysis": "workspace:*",
-    "@pure-program/presets": "workspace:*",
     "@pure-program/typescript": "workspace:*"
   },
   "devDependencies": {
