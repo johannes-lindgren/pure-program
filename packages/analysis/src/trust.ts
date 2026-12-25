@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
-import { changesOf, readConfigFile, rootOf } from "./config.js";
+import { changesOf, readConfigFile, readRunOptions, rootOf } from "./config.js";
 import { readDpts } from "./dpts.js";
 import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
@@ -129,7 +129,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   return settings;
 };
 
-/** What only means something in the config of ESLint, and the rest. The command has an option for it. */
+/** What is no setting of the analysis, and the rest. */
 const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: unknown; runExternalCode: unknown } => {
   const settings = all["pure-program"];
   if (!isRecord(settings)) return { value: settings, runExternalCode: undefined };
@@ -138,8 +138,8 @@ const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: u
 };
 
 /** Whether ESLint may let TypeScript start the content mappers of the project, which runs code of packages. */
-export const mayRunExternalCode = (all: Readonly<Record<string, unknown>>): boolean => {
-  const { runExternalCode = false } = splitLinterSettings(all);
+export const mayRunExternalCode = (all: Readonly<Record<string, unknown>>, cwd: string): boolean => {
+  const { runExternalCode = readRunOptions(cwd).runExternalCode ?? false } = splitLinterSettings(all);
   if (typeof runExternalCode !== "boolean") throw new Error('settings["pure-program"].runExternalCode must be true or false');
   return runExternalCode;
 };

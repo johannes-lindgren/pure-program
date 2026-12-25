@@ -10,6 +10,7 @@ use pure_correctness::NAMES;
 use serde_json::{Map, Value};
 
 use crate::glob::Matcher;
+use crate::options::OPTIONS;
 use crate::rule::Rule;
 use crate::rules::allowed_effects::AllowedEffects;
 use crate::rules::correctness::{CORRECTNESS, Correctness};
@@ -76,6 +77,15 @@ struct Entry {
     rules: Chosen,
     /// Which errors of `correctness` are on or off.
     errors: HashMap<&'static str, bool>,
+    /// Whether projects need the options of TypeScript.
+    needs_options: Option<bool>,
+}
+
+impl Entry {
+    /// The path is from the folder of the config.
+    fn is_about(&self, path: &str) -> bool {
+        self.wanted.is_match(path) && !self.ignored.is_match(path)
+    }
 }
 
 fn patterns_in(value: Option<&Value>, place: &str) -> Result<Option<Vec<String>>, String> {
@@ -106,15 +116,17 @@ fn read_rule(
     Ok((index, Some(rule?)))
 }
 
+fn read_switch(rules: &Map<String, Value>, name: &str) -> Result<Option<bool>, String> {
+    let value = rules.get(name).map(|value| {
+        let value = value.as_bool();
+        value.ok_or_else(|| format!(", \"{name}\": it must be true or false"))
+    });
+    value.transpose()
+}
+
 /// `correctness` stands for all of its errors, and the name of one counts more than that.
 fn read_errors(rules: &Map<String, Value>) -> Result<HashMap<&'static str, bool>, String> {
-    let is_on = |name: &str| {
-        let value = rules.get(name).map(|value| {
-            let value = value.as_bool();
-            value.ok_or_else(|| format!(", \"{name}\": it must be true or false"))
-        });
-        value.transpose()
-    };
+    let is_on = |name| read_switch(rules, name);
     let all = is_on(CORRECTNESS)?;
     let mut errors = HashMap::new();
     for &name in NAMES {
@@ -136,8 +148,10 @@ fn read_rules(
             let (index, rule) = read_rule(index, options, names)
                 .map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
             chosen.insert(index, rule);
-        } else if name != CORRECTNESS && !NAMES.contains(&name.as_str()) {
-            let known: Vec<_> = error_names().chain([CORRECTNESS]).collect();
+        } else if ![CORRECTNESS, OPTIONS].contains(&name.as_str())
+            && !NAMES.contains(&name.as_str())
+        {
+            let known: Vec<_> = error_names().chain([CORRECTNESS, OPTIONS]).collect();
             let known = known.join(", ");
             return Err(format!(
                 ": there is no rule \"{name}\". These exist: {known}"
@@ -157,7 +171,9 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
     if let Some(other) = entry.keys().find(|key| !known.contains(&key.as_str())) {
         return Err(format!("{place} has no option \"{other}\""));
     }
-    let (rules, errors) = read_rules(rules, names).map_err(|error| format!("{place}{error}"))?;
+    let in_place = |error| format!("{place}{error}");
+    let needs_options = read_switch(rules, OPTIONS).map_err(in_place)?;
+    let (rules, errors) = read_rules(rules, names).map_err(in_place)?;
     let matcher = |name: &str, default: &[&str]| {
         let place = format!("{place}.{name}");
         let patterns = patterns_in(entry.get(name), &place)?;
@@ -169,6 +185,7 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
         ignored: matcher("ignores", &[])?,
         rules,
         errors,
+        needs_options,
     })
 }
 
@@ -207,12 +224,22 @@ impl Selector {
         })
     }
 
+    /// Whether the project of a `tsconfig.json` needs the options of TypeScript.
+    pub fn needs_options(&self, config_file: &str) -> bool {
+        let path = relative(&self.folder, config_file);
+        let mut entries = self.entries.iter().rev();
+        let own = entries.find_map(|entry| entry.needs_options.filter(|_| entry.is_about(&path)));
+        own.unwrap_or(true)
+    }
+
     /// The last entry that is about a file and names a rule counts.
     pub fn rules_for(&self, file_name: &str) -> Active {
         let path = relative(&self.folder, file_name);
-        let is_about =
-            |entry: &Entry| entry.wanted.is_match(&path) && !entry.ignored.is_match(&path);
-        let about: Vec<_> = self.entries.iter().map(is_about).collect();
+        let about: Vec<_> = self
+            .entries
+            .iter()
+            .map(|entry| entry.is_about(&path))
+            .collect();
         if let Some(known) = self.known.borrow().get(&about) {
             return known.clone();
         }

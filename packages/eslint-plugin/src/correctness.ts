@@ -38,7 +38,7 @@ const find = (context: Context): Found => {
   if (/\.[cm]?jsx?$/.test(physicalFilename) || /\.d\.(?:[^.]+\.)?[cm]?ts$/.test(physicalFilename)) return { problems: [] };
   try {
     const project = projectOf(context);
-    const problems = project === undefined ? undefined : correctnessOf(physicalFilename, sourceCode.text, project, mayRunExternalCode(context.settings));
+    const problems = project === undefined ? undefined : correctnessOf(physicalFilename, sourceCode.text, project, mayRunExternalCode(context.settings, context.cwd));
     return problems === undefined ? { problems: [], failure: NO_PROJECT } : { problems };
   } catch (error) {
     return { problems: [], failure: `The correctness of this file could not be checked. ${(error as Error).message}` };

@@ -446,7 +446,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
 | `no-any`, `no-floating-promises` and 41 others | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
-| `typescript-options` | Always | [Options of TypeScript](#options-of-typescript) that the project needs |
+| `typescript-options` | Yes | [Options of TypeScript](#options-of-typescript) that the project needs |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
@@ -477,6 +477,46 @@ const user = data as User;
 ```
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
+
+#### Adopting it step by step
+
+An existing project can start with type errors and the rules that typescript-eslint has too. Put the rest in a config that all your projects share, and delete one line after the other:
+
+```ts
+// packages/config/pure-program.ts
+import { defineConfig } from "pure-program";
+
+export const shared = defineConfig({
+  check: [
+    {
+      rules: {
+        "allowed-effects": false,
+        "require-pure": false,
+        "no-assertion": false,
+        "no-declare": false,
+        "no-unsafe-method": false,
+        "no-unsafe-mutation": false,
+        "no-unsafe-narrowing": false,
+        "no-unsafe-property-value": false,
+        "no-unsafe-spread": false,
+        "no-unsafe-type-guard": false,
+        "typescript-options": false,
+      },
+    },
+  ],
+});
+```
+
+```ts
+// apps/shop/pure-program.config.ts
+import { defineConfig } from "pure-program";
+import { shared } from "@acme/config/pure-program";
+
+export default defineConfig({
+  extends: [shared],
+  check: [{ files: "src/new", rules: { "no-assertion": true } }], // Counts more than what is shared
+});
+```
 
 #### Forbidding ignores
 
@@ -513,7 +553,7 @@ A content mapper runs code of a package. TypeScript only does that if you allow 
 pnpm pure-program check --runExternalCode
 ```
 
-The rules about [correctness](#correctness) in ESLint need the same permission, in the config of ESLint: `settings: { "pure-program": { runExternalCode: true } }`.
+To allow it for every run, also for the rules about [correctness](#correctness) in ESLint, set `runExternalCode: true` in [`pure-program.config.ts`](#pure-programconfigts). That file is code that runs too, so this is no more of a risk. In ESLint, `settings: { "pure-program": { runExternalCode: true } }` does the same.
 
 A mapper does not tell when code runs, which matters for [pure modules](#pure-modules). If nothing else is known, all code in the file runs on import. The settings `vue` know better. For another framework, you can write this yourself:
 
@@ -871,7 +911,7 @@ if (queue.next !== undefined) queue.next.toUpperCase();
 
 ### Options of TypeScript
 
-Some mistakes are only found with the right options in `tsconfig.json`. A project without them gets the error `typescript-options`, which lists all that are missing. The command always checks this. In ESLint, it is a rule, which reports it in each file.
+Some mistakes are only found with the right options in `tsconfig.json`. A project without them gets the error `typescript-options`, which lists all that are missing. To add them later, turn it off with `"typescript-options": false`. If that entry has `files`, those are about the `tsconfig.json`. In ESLint, it is a rule, which reports it in each file.
 
 | Option | Why |
 | --- | --- |
@@ -1465,8 +1505,8 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
 | `contentMappers` | `{}` | What [content mappers](#vue-svelte-and-others) do not tell: which files need them, and which code does not run on import |
-| `runExternalCode` | `false` | Whether ESLint may run [content mappers](#vue-svelte-and-others). Only in the config of ESLint. The command has `--runExternalCode` |
-| `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
+| `runExternalCode` | `false` | Whether TypeScript may run [content mappers](#vue-svelte-and-others), as with the option `--runExternalCode` of the command |
+| `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`, or [your own](#adopting-it-step-by-step). Only in `pure-program.config.ts` |
 | `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
 
 `configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`, and turn on the rules about [correctness](#correctness).

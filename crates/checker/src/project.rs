@@ -322,6 +322,9 @@ impl<'a> Project<'a> {
 
     /// Options of TypeScript that the project needs.
     fn mistake_in_options(&self, config_file: &str) -> Option<Problem> {
+        if !self.selector.needs_options(config_file) {
+            return None;
+        }
         let message = mistake_in(self.program.options().as_object()?)?;
         Some(Problem {
             rule: OPTIONS.to_owned(),
