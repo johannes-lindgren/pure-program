@@ -1,9 +1,8 @@
 # pure-program
 
-Safe TypeScript: code may only claim what can be checked. Everything else is an error, or one of the [known exceptions](#known-exceptions).
+**Correctness for TypeScript.** `pure-program` closes the holes in the type system, so that your types are true at run time, and shows which functions have side effects.
 
-- **Types are true.** TypeScript accepts code that crashes, or that gets a value of another type than it says. `pure-program check` [reports it](#correctness).
-- **Pure functions are pure.** It finds out what each function does besides returning a value, and reports an error where a pure function is required but an impure one is used.
+What it cannot check is an error, or one of the [known exceptions](#known-exceptions). See [Correctness](#correctness) for what it finds, and [What counts as pure](#what-counts-as-pure) for the side effects.
 
 The code stays ordinary TypeScript. The name says what this helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
 
