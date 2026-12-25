@@ -688,7 +688,7 @@ It does not find everything:
 
 ### Known exceptions
 
-Two kinds of mistakes are not reported on purpose, because they are rare, or because a rule would also report much correct code.
+Some mistakes are not reported on purpose, because they are rare, or because a rule would also report much correct code.
 
 **Fields that are used before they are set.** Fields get their values from top to bottom, and those of a parent class come first. TypeScript reports `total = this.names.length` here, but not when a method reads the field:
 
@@ -727,6 +727,35 @@ kennel.add(cat); // Error: a cat is not a `Dog`
 ```
 
 `new Kennel<Animal>(dogs)` still gets around that. If the class should have a list of its own, copy it: `this.animals = [...animals]`. If it only reads the list, take a `readonly Animal[]`.
+
+**Rare ones.** Each of these can crash too:
+
+```ts
+// The order or the length of a tuple changes
+const pair: [string, number] = ["a", 1];
+pair.reverse();
+pair[0].toUpperCase();
+
+// A list with empty places
+for (const name of new Array<string>(3)) name.toUpperCase();
+
+// Something is declared, but does not exist
+declare const config: { url: string };
+config.url;
+
+// A hidden property is read: `stored` is `{ ann: 41, note: "guess" }`
+const ages: { ann: number } = stored;
+const all: Record<string, number> = ages;
+Object.values(all).map((age) => age.toFixed());
+
+// A getter returns something else the second time
+class Queue {
+  #items = ["a"];
+  get next() { return this.#items.shift(); }
+}
+const queue = new Queue();
+if (queue.next !== undefined) queue.next.toUpperCase();
+```
 
 ### Options of TypeScript
 
