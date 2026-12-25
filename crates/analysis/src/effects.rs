@@ -331,12 +331,17 @@ fn any_of(all: impl Iterator<Item = IsRun>, is_complete: bool) -> IsRun {
 }
 
 /// For a function about which nothing is said. It runs, and so does a function that it returns.
+///
+/// It is the same object each time, by which answers are remembered.
 pub fn undescribed() -> Rc<ParameterEffects> {
-    Rc::new(ParameterEffects {
-        runs: Some(Moment::Now),
-        is_undescribed: true,
-        ..ParameterEffects::default()
-    })
+    thread_local! {
+        static UNDESCRIBED: Rc<ParameterEffects> = Rc::new(ParameterEffects {
+            runs: Some(Moment::Now),
+            is_undescribed: true,
+            ..ParameterEffects::default()
+        });
+    }
+    UNDESCRIBED.with(Rc::clone)
 }
 
 impl ParameterEffects {
@@ -352,6 +357,22 @@ impl ParameterEffects {
     /// What a function that is passed gets at this position.
     pub fn given_at(&self, index: usize) -> Option<&ValueEffects> {
         self.params.as_ref()?.at(index, None)
+    }
+
+    /// What happens to something inside of an argument. `None` if nothing does.
+    pub fn part(&self, name: Option<&str>) -> Option<Rc<ParameterEffects>> {
+        let Some(inside) = &self.inside else {
+            return (self.runs == Some(Moment::Now)).then(undescribed);
+        };
+        // Without a name, it can be any of them.
+        if name.is_none() && inside.keys().any(|key| key != "*") {
+            return Some(undescribed());
+        }
+        Some(
+            inside_at(Some(inside), name)
+                .cloned()
+                .unwrap_or_else(undescribed),
+        )
     }
 
     /// Whether something inside of an argument runs.

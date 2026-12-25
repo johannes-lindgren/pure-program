@@ -804,3 +804,52 @@ pub fn add_to<Key: Eq + Hash, T>(
 ) {
     map.entry(key).or_default().push(item);
 }
+
+/// The node with everything around it that does not change its value, such as parentheses.
+pub fn outermost(expression: Node) -> Node {
+    let mut node = expression;
+    while let Some(parent) = node.parent()
+        && parent.kind().is_expression()
+        && unwrap(parent) == expression
+    {
+        node = parent;
+    }
+    node
+}
+
+/// Whether an operator only tells whether something is the same, or whether it is in or of something.
+pub fn is_test_operator(kind: K) -> bool {
+    matches!(
+        kind,
+        K::EqualsEqualsToken
+            | K::EqualsEqualsEqualsToken
+            | K::ExclamationEqualsToken
+            | K::ExclamationEqualsEqualsToken
+            | K::InKeyword
+            | K::InstanceOfKeyword
+    )
+}
+
+/// Whether this is a part of an object that is written in place.
+pub fn is_object_element(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        K::PropertyAssignment
+            | K::ShorthandPropertyAssignment
+            | K::SpreadAssignment
+            | K::MethodDeclaration
+            | K::GetAccessor
+            | K::SetAccessor
+    )
+}
+
+/// The function around a node, without the node itself.
+pub fn function_around(node: Node) -> Option<Node> {
+    node.ancestors()
+        .find(|&outer| outer != node && outer.kind().is_function_like())
+}
+
+/// Whether this is a call of the function with this name, such as `Object.assign`.
+pub fn is_call_of(node: Node, names: &[&str]) -> bool {
+    node.is(K::CallExpression) && names.contains(&node.expression().code())
+}
