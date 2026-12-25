@@ -155,6 +155,11 @@ impl File {
         self.node(MADE | number)
     }
 
+    /// The node with an [`index`](Node::index). It is the same whenever the file is read.
+    pub fn node_at(&self, index: u32) -> Node<'_> {
+        self.node(index)
+    }
+
     pub(crate) fn node(&self, index: u32) -> Node<'_> {
         Node { file: self, index }
     }
@@ -374,7 +379,7 @@ impl<'a> Node<'a> {
         self.index & MADE != 0
     }
 
-    pub(crate) fn index(self) -> u32 {
+    pub fn index(self) -> u32 {
         self.index
     }
 
