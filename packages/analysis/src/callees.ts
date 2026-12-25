@@ -2373,7 +2373,7 @@ const isNamespaceOnlyRead = (name: ts.Identifier, isNameOnlyRead: (name: ts.Iden
   isNameOnlyRead(name) && (names.get(name.text) ?? []).every(({ parent }) => !(ts.isPropertyAccessExpression(parent) && /^(default|module)$/.test(parent.name.text)));
 
 /** `run` in `box.run` and in `{ run: 1 }`. */
-const isNameOfProperty = (node: ts.Identifier): boolean =>
+export const isNameOfProperty = (node: ts.Identifier): boolean =>
   (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) || (ts.isPropertyAssignment(node.parent) && node.parent.name === node) || (ts.isClassElement(node.parent) && node.parent.name === node) || (ts.isMethodDeclaration(node.parent) && node.parent.name === node);
 
 const identifiersOf = (file: ts.SourceFile): Map<string, ts.Identifier[]> => {
