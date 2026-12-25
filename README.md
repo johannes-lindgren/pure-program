@@ -476,6 +476,10 @@ const user = data as User;
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
 
+#### Forbidding ignores
+
+With `pure-program check --no-ignores`, no comment can turn off an error. `pure-program-ignore`, `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` are errors themselves, also in `.d.ts` files, and `pure-program-ignore` has no effect. What the three of TypeScript hide only shows up once they are gone. The config can still turn off rules, because it is in one place that you can review.
+
 **Vue.** The scripts in `.vue` files are checked, with their types. Type errors in these files are left to `vue-tsc`, because they depend on the template too. Scripts without `lang="ts"` have no types, so only the rules about effects run there.
 
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
@@ -1172,7 +1176,8 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | Argument | What it does |
 | --- | --- |
 | `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
-| `--json` | Prints the problems as JSON |
+| `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
+| `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.

@@ -139,8 +139,8 @@ const test = (manager, folder, files) => {
   else check("finds errors of correctness in ESLint", about, ["src/loose.ts:1 `any` turns off type checking. Use `unknown` instead, or the real type."]);
   if (!isPnp) {
     // The config of ESLint also has `pure-modules`.
-    const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--json"), { canFail: true }));
-    const problems = found.map(({ fileName, line, message }) => `${fileName.slice(join(root, "apps/web").length + 1).replaceAll("\\", "/")}:${line} ${message}`);
+    const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--format", "sarif"), { canFail: true })).runs[0].results;
+    const problems = found.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`);
     check("checks the app without ESLint", problems.sort(), expected.web.filter((problem) => problem.includes("must be `@pure`")));
   }
   check("uses the entry for the version that is installed", lint("apps/old"), expected.old);

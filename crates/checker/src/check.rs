@@ -6,7 +6,7 @@ use pure_correctness::Correctness;
 use pure_typescript::File;
 
 use crate::config::error_names;
-use crate::ignores::{may_ignore, without_ignored};
+use crate::ignores::{forbidden, may_ignore, without_ignored};
 use crate::purity::Purity;
 use crate::rule::{FileContext, Problem, Rule};
 
@@ -15,6 +15,7 @@ pub fn check_file<'a>(
     purity: &Purity<'a>,
     correctness: &Correctness<'a>,
     rules: &[Rc<dyn Rule>],
+    can_ignore: bool,
 ) -> Result<Vec<Problem>, String> {
     let context = FileContext::new(file, purity, correctness);
     for rule in rules {
@@ -28,7 +29,9 @@ pub fn check_file<'a>(
         }
     }
     let mut problems = context.into_problems();
-    if may_ignore(file) {
+    if !can_ignore {
+        problems = forbidden(file, problems);
+    } else if may_ignore(file) {
         let known: Vec<_> = error_names().collect();
         let active: Vec<_> = rules.iter().flat_map(|rule| rule.errors()).collect();
         problems = without_ignored(file, problems, &known, &active);
