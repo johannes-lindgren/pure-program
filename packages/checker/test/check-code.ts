@@ -1,10 +1,15 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSettings } from "@pure-program/analysis";
-import { openProject, type OpenProject } from "@pure-program/typescript/seven";
 import { afterAll } from "vitest";
-import { checkFile, createPurity, createSelector, RULE_NAMES, type Problem, type Rules } from "../src/index.js";
+import { runChecker, type Rules } from "../src/index.js";
+
+export interface Problem {
+  rule: string;
+  message: string;
+  start: number;
+  end: number;
+}
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "checker-")));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -15,19 +20,19 @@ writeFileSync(
 writeFileSync(join(folder, "main.ts"), "");
 writeFileSync(join(folder, "view.tsx"), "");
 
-let last: OpenProject | undefined;
+const OFF: Rules = { "allowed-effects": false, "require-pure": false, correctness: false };
 
 /** What the checker finds in some code, with only these rules. */
 export const problemsIn = (code: string, rules: Rules, name = "main.ts"): Problem[] => {
-  const fileName = join(folder, name);
-  const project = openProject(join(folder, "tsconfig.json"), { [fileName]: code });
-  last?.close();
-  last = project;
-  const purity = createPurity(project.program, readSettings({}, folder), folder);
-  const off = Object.fromEntries([...RULE_NAMES].map((rule) => [rule, false]));
-  const rulesFor = createSelector([{ rules: { ...off, ...rules } }], folder, purity);
-  return checkFile(project.program, project.program.getSourceFile(fileName)!, purity, rulesFor(fileName), RULE_NAMES);
+  const file = join(folder, name);
+  const config = { settings: {}, check: [{ rules: { ...OFF, ...rules } }], folder };
+  const { code: exit, output } = runChecker(["--json"], { folder, config, texts: { [file]: code }, files: [file] }, "pipe");
+  if (exit === 2) throw new Error(output);
+  return JSON.parse(output) as Problem[];
 };
 
-/** The code that is reported, in the order of the file. */
-export const placesIn = (code: string, rules: Rules, name?: string): string[] => problemsIn(code, rules, name).map(({ start, end }) => code.slice(start, end));
+/** The code that one error of the rule `correctness` is about, in the order of the file. */
+export const placesIn = (error: string, code: string, name?: string): string[] =>
+  problemsIn(code, { correctness: true }, name)
+    .filter(({ rule }) => rule === error)
+    .map(({ start, end }) => code.slice(start, end));

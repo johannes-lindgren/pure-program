@@ -1,0 +1,2 @@
+# These are keys by where they are in memory. What is inside does not count.
+ignore-interior-mutability = ["pure_typescript::ast::Node", "pure_typescript::Node", "pure_typescript::Symbol", "pure_typescript::Type", "pure_typescript::Signature"]

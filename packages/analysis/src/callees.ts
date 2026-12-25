@@ -1014,15 +1014,21 @@ const givenToUnread = (run: DescribedCall, target: Target, parameter: ParameterE
   return isMissing ? [...described, ...UNRESOLVED.targets] : described;
 };
 
+const isSame = (one: Target, other: Target): boolean => {
+  if (one.kind === "function") return other.kind === "function" && one.declaration === other.declaration;
+  if (one.kind !== "parameter" || other.kind !== "parameter") return one.kind === other.kind;
+  return one.declaration === other.declaration && one.isInside === other.isInside && one.name === other.name;
+};
+
 /** Everything that runs if a described function does this with what an argument can be. */
-const runWith = (run: DescribedCall, functions: readonly Target[], parameter: ParameterEffects, argument: ts.Expression, seen: readonly ts.SignatureDeclaration[] = []): readonly Target[] => {
+const runWith = (run: DescribedCall, functions: readonly Target[], parameter: ParameterEffects, argument: ts.Expression, seen: readonly Target[] = []): readonly Target[] => {
   if (parameter.runs !== "now") return [];
   const returns = returnedOf(parameter);
   return functions.flatMap((found) => {
     // One that returns itself could be called forever.
-    if (found.kind === "function" && parameter === UNDESCRIBED && seen.includes(found.declaration)) return [];
+    if (parameter === UNDESCRIBED && seen.some((target) => isSame(target, found))) return [];
     const target = withGiven(run, found, parameter);
-    const all = found.kind === "function" ? [...seen, found.declaration] : seen;
+    const all = [...seen, found];
     return [target, ...givenToUnread(run, target, parameter, argument), ...(returns?.runs === "now" ? runWith(run, returnedFrom(run.context, target, argument), returns, argument, all) : [])];
   });
 };

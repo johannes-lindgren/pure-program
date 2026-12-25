@@ -1,0 +1,232 @@
+//! The command: what it is asked for, and how it tells what it found.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Instant;
+
+use indexmap::{IndexMap, IndexSet};
+use pure_analysis::{folder_of, join, relative};
+use serde_json::Value;
+
+use crate::project::{Input, ProjectResult, check_project, read_input};
+use crate::rule::Problem;
+
+const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--workers <number>] [--json]
+
+Finds type errors, effects that are not allowed, and unsafe code such as type
+assertions. "check" in pure-program.config.ts says which rules run where.
+
+  --workers <number>  How many threads to use besides the first one. By default,
+                      that depends on the project and the computer.
+  --json              Prints the problems as JSON."#;
+
+#[derive(Default)]
+struct Options {
+    paths: Vec<String>,
+    workers: Option<usize>,
+    is_json: bool,
+    is_help: bool,
+}
+
+fn read_options(args: &[String]) -> Result<Options, String> {
+    let mut options = Options::default();
+    let mut rest = args.iter().map(String::as_str);
+    while let Some(arg) = rest.next() {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+            _ => (arg, None),
+        };
+        match (name, value) {
+            ("--help" | "-h", None) => options.is_help = true,
+            ("--json", None) => options.is_json = true,
+            ("--workers", value) => {
+                let value = value
+                    .or_else(|| rest.next())
+                    .ok_or("Option '--workers <value>' argument missing")?;
+                let workers = value.parse();
+                options.workers = Some(workers.map_err(|_| "--workers needs a whole number")?);
+            }
+            ("--", None) => options.paths.extend(rest.by_ref().map(str::to_owned)),
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(format!("Unknown option '{name}'"));
+            }
+            _ => options.paths.push(arg.to_owned()),
+        }
+    }
+    Ok(options)
+}
+
+fn config_in(path: String) -> Result<String, String> {
+    let found = if Path::new(&path).is_dir() {
+        join(&path, "tsconfig.json")
+    } else {
+        path
+    };
+    if Path::new(&found).exists() {
+        Ok(found)
+    } else {
+        Err(format!("There is no {found}"))
+    }
+}
+
+fn read_json(input: &Input, path: &str) -> Result<Value, String> {
+    let text = pure_typescript::System::read_file(path)
+        .ok_or_else(|| format!("{path}: Cannot read file '{path}'."))?;
+    // Most have no comments.
+    serde_json::from_str(&text).or_else(|_| {
+        let session = input.start_typescript()?;
+        session
+            .parse_config(path, &text)
+            .map_err(|error| format!("{path}: {error}"))
+    })
+}
+
+/// A `tsconfig.json` can have no files itself, and only refer to others.
+fn add_projects(input: &Input, path: String, found: &mut IndexSet<String>) -> Result<(), String> {
+    if found.contains(&path) {
+        return Ok(());
+    }
+    let config = read_json(input, &path)?;
+    found.insert(path.clone());
+    let references = config.get("references").and_then(Value::as_array);
+    let paths = references
+        .into_iter()
+        .flatten()
+        .filter_map(|each| each.get("path").and_then(Value::as_str));
+    for reference in paths {
+        let target = join(folder_of(&path), reference);
+        let target = if target.ends_with(".json") {
+            target
+        } else {
+            join(&target, "tsconfig.json")
+        };
+        add_projects(input, target, found)?;
+    }
+    Ok(())
+}
+
+/// Keeps one problem for each library without effects, since one command solves all of them.
+fn once_per_library(mut problems: Vec<Problem>) -> Vec<Problem> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for library in problems
+        .iter()
+        .filter_map(|problem| problem.library.as_ref())
+    {
+        *counts.entry(library.clone()).or_default() += 1;
+    }
+    problems.retain_mut(|problem| {
+        let Some(library) = &problem.library else {
+            return true;
+        };
+        match counts.remove(library) {
+            None => false,
+            Some(1) => true,
+            Some(count) => {
+                let others = self::count(count - 1, "other place");
+                problem.message += &format!(" So does code at {others}.");
+                true
+            }
+        }
+    });
+    problems
+}
+
+fn count(number: usize, name: &str) -> String {
+    let end = if number == 1 { "" } else { "s" };
+    format!("{number} {name}{end}")
+}
+
+fn text_of(problem: &Problem, folder: &str) -> String {
+    let Problem {
+        rule,
+        message,
+        file_name,
+        line,
+        column,
+        ..
+    } = problem;
+    if file_name.is_empty() {
+        format!("tsconfig.json {message} [{rule}]")
+    } else {
+        let path = relative(folder, file_name);
+        format!("{path}:{line}:{column} {message} [{rule}]")
+    }
+}
+
+fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i32, String> {
+    let options = read_options(args)?;
+    if options.is_help {
+        print(HELP);
+        return Ok(0);
+    }
+    let start = Instant::now();
+    let own = read_input(input)?;
+    let folder = &own.folder;
+    let mut configs = IndexSet::new();
+    let paths = if options.paths.is_empty() {
+        vec![".".to_owned()]
+    } else {
+        options.paths
+    };
+    for path in paths {
+        let path = config_in(join(folder, &path.replace('\\', "/")))?;
+        add_projects(&own, path, &mut configs)?;
+    }
+
+    // A file can be in more than one project.
+    let mut problems = IndexMap::new();
+    let mut files = 0;
+    for config_file in &configs {
+        let ProjectResult {
+            problems: found,
+            files: count,
+        } = check_project(input, config_file, options.workers)?;
+        files += count;
+        for problem in found {
+            let key = (
+                problem.file_name.clone(),
+                problem.start,
+                problem.rule.clone(),
+                problem.message.clone(),
+            );
+            problems.insert(key, problem);
+        }
+    }
+    let all = once_per_library(problems.into_values().collect());
+    if options.is_json {
+        print(&serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?);
+    } else {
+        for problem in &all {
+            print(&text_of(problem, folder));
+        }
+        if files == 0 {
+            let names: Vec<_> = configs.iter().map(|name| relative(folder, name)).collect();
+            return Err(format!(
+                "There are no TypeScript files in {}",
+                names.join(", ")
+            ));
+        }
+        if !all.is_empty() {
+            print("");
+        }
+        print(&format!(
+            "{} in {} ({:.1} s)",
+            count(all.len(), "problem"),
+            count(files, "file"),
+            start.elapsed().as_secs_f64()
+        ));
+    }
+    Ok(i32::from(!all.is_empty()))
+}
+
+/// Runs the command, and returns the exit code: 1 for problems in the code, 2 if it could not be checked.
+pub fn run(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> i32 {
+    // What stops an answer is caught where it matters, and told there.
+    if std::env::var_os("RUST_BACKTRACE").is_none() {
+        std::panic::set_hook(Box::new(|_| {}));
+    }
+    check(args, input, print).unwrap_or_else(|error| {
+        print(&format!("Error: {error}"));
+        2
+    })
+}

@@ -1,0 +1,50 @@
+//! Finds out what the functions of a program do besides returning a value.
+//!
+//! It asks TypeScript about the types, and gives [`pure_core`] the facts about one
+//! function at a time. What it cannot follow is unknown, which is never pure.
+
+mod builtins;
+mod callees;
+mod checker;
+mod context;
+mod describe;
+mod digest;
+mod effect_files;
+mod effect_list;
+mod effect_mistakes;
+mod effects;
+mod errors;
+mod escapes;
+mod explain;
+mod facts;
+mod implicit;
+mod inherited;
+mod library_source;
+mod modules;
+mod ownership;
+mod paths;
+mod react;
+mod reads;
+mod resolve;
+mod scopes;
+mod shape;
+mod spelling;
+mod syntax;
+mod tags;
+mod throws;
+mod time_limit;
+mod together;
+mod trust;
+mod vue;
+
+pub use context::{Context, Room};
+pub use effect_files::Missing;
+pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
+pub use effects::{DeclaredEffect, EFFECTS, Place, effect_name, effect_named, is_action};
+pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom};
+pub use paths::{folder_of, join, relative};
+pub use spelling::distance;
+pub use tags::{RequiredTag, Tagged, tag_names_in};
+pub use together::Worker;
+pub use trust::Settings;
+pub use vue::{VueScript, VueScripts, vue_scripts};

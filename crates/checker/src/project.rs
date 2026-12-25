@@ -1,0 +1,332 @@
+//! Checks all files of a TypeScript project.
+
+use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+
+use pure_analysis::{Analysis, Context, Room, Settings, VueScript, Worker, vue_scripts};
+use pure_correctness::Correctness;
+use pure_typescript::{Diagnostic, Program, Session, Store, find_executable, spawn_deep};
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::check::check_file;
+use crate::config::Selector;
+use crate::purity::Purity;
+use crate::rule::{Problem, Rule};
+use crate::rules::correctness::CORRECTNESS;
+
+/// The name in the place of a rule, for errors of TypeScript itself.
+const TYPES: &str = "types";
+
+/// Milliseconds for each file. An editor has to answer soon, but a command has to
+/// give the same answer on a slow machine as on a fast one.
+const TIME_LIMIT: f64 = 300_000.0;
+
+/// What one worker does at a time.
+const CHUNK: usize = 16;
+/// Starting a worker takes about as long as checking this many files.
+const WORTH_IT: usize = 150;
+/// Bytes. Each has a TypeScript of its own, and everything that it learned about the project.
+const MEMORY: u64 = 1 << 31;
+
+/// What Node.js knows, because the config is a program.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Input {
+    /// What paths in messages start from.
+    pub folder: String,
+    /// A folder from which the package `typescript` can be found.
+    pub typescript: String,
+    /// How many bytes the computer has.
+    pub memory: u64,
+    pub config: Config,
+    /// Texts that count instead of what is on the disk, such as those that an editor has not saved.
+    pub texts: BTreeMap<String, String>,
+    /// Only these files, and no type errors.
+    pub files: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    pub settings: Settings,
+    /// Which rules run where, as it is written in the config.
+    pub check: Option<Value>,
+    /// Where the config is.
+    pub folder: String,
+    /// Why it could not be read.
+    pub error: Option<String>,
+}
+
+pub fn read_input(input: &str) -> Result<Input, String> {
+    serde_json::from_str(input).map_err(|error| format!("the input has a mistake: {error}"))
+}
+
+impl Input {
+    pub fn start_typescript(&self) -> Result<Session, String> {
+        let executable = find_executable(Path::new(&self.typescript))
+            .ok_or("TypeScript 7 is not installed for this computer")?;
+        Session::start(&executable, &self.folder)
+    }
+}
+
+/// Answers something about a project, with all that this needs.
+struct Project<'a> {
+    worker: Worker,
+    context: Context<'a>,
+    program: &'a Program<'a>,
+    purity: Purity<'a>,
+    correctness: Correctness<'a>,
+    selector: Selector,
+}
+
+/// The input is read again for each thread, since threads share nothing.
+fn with_project<Answer>(
+    input: &str,
+    config_file: &str,
+    worker: Worker,
+    work: impl FnOnce(&Project) -> Result<Answer, String>,
+) -> Result<Answer, String> {
+    let input = read_input(input)?;
+    let session = input.start_typescript()?;
+    let store = Store::default();
+    let room = Room::default();
+    let (scripts, mut texts) = vue_scripts(config_file);
+    texts.extend(input.texts);
+    let program = Program::open(&store, &session, config_file, texts)?;
+    let Config {
+        mut settings,
+        check,
+        folder,
+        error,
+    } = input.config;
+    if let Some(error) = error {
+        return Err(error);
+    }
+    settings.time_limit.get_or_insert(TIME_LIMIT);
+    let context = room.context(&store, &session, program, settings, scripts, worker.clone())?;
+    context.check_shapes()?;
+    let purity = Purity::new(Analysis::new(context), &input.folder);
+    let selector = Selector::new(check.as_ref(), &folder, &purity.named_effects)?;
+    let project = Project {
+        worker,
+        context,
+        program,
+        purity,
+        correctness: Correctness::new(program),
+        selector,
+    };
+    work(&project)
+}
+
+impl Project<'_> {
+    fn rules_for(&self, file_name: &str) -> Rc<[Rc<dyn Rule>]> {
+        let rules = self
+            .selector
+            .rules_for(self.context.written_name(file_name));
+        let script = self.context.vue_script(file_name);
+        if script.is_none_or(|script| script.is_typescript) {
+            return rules;
+        }
+        // Without types, everything would be `any`.
+        rules
+            .iter()
+            .filter(|rule| rule.name() != CORRECTNESS)
+            .cloned()
+            .collect()
+    }
+
+    fn check(&self, file_name: &str) -> Result<Vec<Problem>, String> {
+        let Some(file) = self.program.file(file_name) else {
+            return Ok(vec![]);
+        };
+        let rules = self.rules_for(file_name);
+        let mut problems = check_file(file, &self.purity, &self.correctness, &rules)?;
+        if let Some(VueScript {
+            file_name, text, ..
+        }) = self.context.vue_script(file_name)
+        {
+            // The last line is ours: it stands for the component.
+            let end = text.encode_utf16().count() as u32;
+            problems.retain(|problem| problem.start < end);
+            for problem in &mut problems {
+                problem.file_name.clone_from(file_name);
+            }
+        }
+        Ok(problems)
+    }
+
+    /// Takes files until there are none left. `taken` is about each part of them.
+    fn take_files(&self, taken: &[AtomicBool], names: &[String]) -> Result<Vec<Problem>, String> {
+        let mut problems = vec![];
+        let mut parts: Vec<_> = names.chunks(CHUNK).zip(taken).collect();
+        // Another thread starts elsewhere, and in the end they help each other.
+        let first = self.worker.first_of(parts.len());
+        parts.rotate_left(first);
+        for (names, is_taken) in parts {
+            if !is_taken.swap(true, Ordering::Relaxed) {
+                for name in names {
+                    problems.extend(self.check(name)?);
+                }
+            }
+        }
+        Ok(problems)
+    }
+
+    /// Types depend on the template too, so `vue-tsc` has to check these.
+    fn is_about_vue(&self, diagnostic: &Diagnostic) -> bool {
+        let Some(name) = &diagnostic.file_name else {
+            return false;
+        };
+        if self.context.vue_script(name).is_some() {
+            return true;
+        }
+        // A package can have `.vue` files too, which are read without types.
+        let Some(file) = self.program.file(name) else {
+            return false;
+        };
+        let text = file.text.slice(diagnostic.pos, diagnostic.end).trim();
+        let path = text
+            .strip_prefix(['"', '\''])
+            .and_then(|text| text.strip_suffix(['"', '\'']));
+        path.filter(|path| path.ends_with(".vue"))
+            .is_some_and(|path| self.context.resolve_vue_file(path, name).is_some())
+    }
+
+    /// Settings of TypeScript with which some mistakes cannot be found.
+    fn mistake_in_options(&self, names: &[String]) -> Option<Problem> {
+        let message = self.correctness.mistake_in_options()?;
+        let is_checked = |name: &String| {
+            let rules = self.rules_for(name);
+            rules.iter().any(|rule| rule.name() == CORRECTNESS)
+        };
+        names.iter().any(is_checked).then(|| Problem {
+            rule: CORRECTNESS.to_owned(),
+            message: message.to_owned(),
+            file_name: String::new(),
+            start: 0,
+            end: 0,
+            library: None,
+            line: 1,
+            column: 1,
+        })
+    }
+
+    fn type_errors(&self) -> Vec<Problem> {
+        let mut errors = self.program.diagnostics();
+        errors.retain(|error| !self.is_about_vue(error));
+        let to_problem = |error: Diagnostic| {
+            let name = error.file_name.as_deref();
+            let file = name.and_then(|name| self.program.file(name));
+            let first_line = (1, error.pos as usize + 1);
+            let (line, column) = file.map_or(first_line, |file| file.line_and_column(error.pos));
+            Problem {
+                rule: TYPES.to_owned(),
+                message: format!("{} (TS{})", error.text, error.code),
+                file_name: error.file_name.unwrap_or_default(),
+                start: error.pos,
+                end: error.end,
+                library: None,
+                line,
+                column,
+            }
+        };
+        errors.into_iter().map(to_problem).collect()
+    }
+}
+
+fn is_code(file_name: &str) -> bool {
+    static CODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\.[cm]?tsx?$").expect("it is valid"));
+    static TYPES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\.d\.([^.]+\.)?[cm]?ts$").expect("it is valid"));
+    CODE.is_match(file_name) && !TYPES.is_match(file_name)
+}
+
+/// What a question to TypeScript, or the code itself, stops at. Nothing may count as checked then.
+fn without_panic<Answer>(work: impl FnOnce() -> Result<Answer, String>) -> Result<Answer, String> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|error| {
+        let text = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied());
+        Err(text.unwrap_or("the checker stopped").to_owned())
+    })
+}
+
+pub struct ProjectResult {
+    pub problems: Vec<Problem>,
+    /// How many files were checked.
+    pub files: usize,
+}
+
+/// `workers` is how many threads to use, besides this one.
+pub fn check_project(
+    input: &str,
+    config_file: &str,
+    workers: Option<usize>,
+) -> Result<ProjectResult, String> {
+    let worker = Worker {
+        count: 1,
+        ..Worker::default()
+    };
+    without_panic(|| {
+        with_project(input, config_file, worker.clone(), |project| {
+            let own = read_input(input)?;
+            let names = own.files.clone().unwrap_or_else(|| {
+                let names = project.program.file_names().iter();
+                names.filter(|name| is_code(name)).cloned().collect()
+            });
+            let others = workers.unwrap_or_else(|| {
+                let processors = thread::available_parallelism().map_or(1, usize::from);
+                let fitting = processors.min((own.memory / MEMORY) as usize);
+                if names.len() < WORTH_IT {
+                    0
+                } else {
+                    fitting.saturating_sub(1)
+                }
+            });
+            let parts = names.len().div_ceil(CHUNK);
+            let taken: Vec<_> = (0..parts).map(|_| AtomicBool::default()).collect();
+            let mut problems = thread::scope(|scope| {
+                let work = |index: usize| {
+                    let worker = Worker {
+                        index,
+                        count: others + 1,
+                        ..worker.clone()
+                    };
+                    let (taken, names) = (&taken, &names);
+                    let check = |project: &Project| project.take_files(taken, names);
+                    move || without_panic(|| with_project(input, config_file, worker, check))
+                };
+                let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
+                let running: Vec<_> = running
+                    .collect::<Result<_, _>>()
+                    .map_err(|error| format!("a thread did not start: {error}"))?;
+                let mut problems = if own.files.is_none() {
+                    let mut problems = project.type_errors();
+                    problems.extend(project.mistake_in_options(&names));
+                    problems
+                } else {
+                    vec![]
+                };
+                problems.extend(project.take_files(&taken, &names)?);
+                for thread in running {
+                    problems.extend(thread.join().map_err(|_| "a thread stopped")??);
+                }
+                Ok::<_, String>(problems)
+            })?;
+            problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
+            Ok(ProjectResult {
+                problems,
+                files: names.len(),
+            })
+        })
+    })
+}

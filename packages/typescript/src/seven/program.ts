@@ -2,7 +2,7 @@
 import { dirname } from "node:path";
 import type ts from "typescript";
 import * as ast from "typescript7/ast";
-import type { API, CompilerOptions, Diagnostic, ModuleResolver, Program, Project, Snapshot } from "typescript7/sync";
+import type { API, CompilerOptions, ModuleResolver, Program, Project, Snapshot } from "typescript7/sync";
 import { correctNodes } from "./corrections.js";
 import { createChecker, type FindNode } from "./checker.js";
 import { getModeForUsageLocation, toOptions } from "./resolution.js";
@@ -204,35 +204,3 @@ export const createCompilerHost = (options: ts.CompilerOptions): ts.CompilerHost
       return text === undefined ? undefined : createSourceFile(name, text, options.target);
     },
   }) as unknown as ts.CompilerHost;
-
-export interface OpenProject {
-  program: ts.Program;
-  /** The files that the config includes, and what is wrong with their types. */
-  fileNames: readonly string[];
-  diagnostics(): readonly Diagnostic[];
-  close(): void;
-}
-
-/** Opens the project of a `tsconfig.json`. `files` are texts that count instead of what is on the disk, such as those that an editor has not saved. */
-export const openProject = (configFile: string, files: Readonly<Record<string, string>> = {}): OpenProject => {
-  const api = session();
-  const { snapshot, project, files: texts } = createReadable(files, (files) => {
-    const snapshot = api.createSnapshot({ openProjects: [configFile], ...(Object.keys(files).length > 0 && { fileSystem: { kind: "layer", files } }) });
-    const project = snapshot.getConfiguredProject(configFile);
-    if (!project) throw new Error(`TypeScript cannot open ${configFile}`);
-    return { snapshot, project };
-  });
-  const { program } = project;
-  return {
-    program: createView(api, snapshot, project, program.getCompilerOptions() as unknown as ts.CompilerOptions, texts),
-    fileNames: program.getRootFileNames(),
-    diagnostics: () => [
-      ...program.getConfigFileParsingDiagnostics(),
-      ...program.getProgramDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-      ...program.getSyntacticDiagnostics(),
-      ...program.getSemanticDiagnostics(),
-    ],
-    close: () => snapshot.dispose(),
-  };
-};

@@ -18,6 +18,7 @@
     "vue-example:lint": "pnpm --filter vue-example lint",
     "vue-example:dev": "pnpm --filter vue-example dev",
     "stress-test": "pnpm --filter stress-test measure",
+    "benchmark": "pnpm --filter stress-test measure-check",
     "playground:dev": "pnpm --filter playground dev",
     "e2e": "node e2e/run.mjs",
     "generate": "pure-program generate clsx pure-parse react react-dom/client vue"

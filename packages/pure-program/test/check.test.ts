@@ -9,7 +9,7 @@ const { check } = isChecker ? await import("../src/check.js") : { check: undefin
 const run = async (files: Files, ...args: string[]): Promise<{ code: number; lines: string[] }> => {
   const repo = createRepo(files);
   const lines: string[] = [];
-  const code = await check!(args, repo.root, (line) => lines.push(...line.split("\n")));
+  const code = check!(args, repo.root, (line) => lines.push(...line.split("\n")));
   return { code, lines: lines.map((line) => line.replaceAll(repo.root, "").replace(/ \([\d.]+ s\)$/, "")) };
 };
 
@@ -70,7 +70,7 @@ test.runIf(isChecker)("needs an effect file for a library, and says so once", as
   });
   const repo = createRepo(files);
   repo.generate("math", "tools");
-  expect(await check!([], repo.root, () => {})).toBe(0);
+  expect(check!([], repo.root, () => {})).toBe(0);
 }, 60_000);
 
 test.runIf(isChecker)("follows references to other projects", async () => {
@@ -94,7 +94,7 @@ test.runIf(isChecker).each<[name: string, files: Files, args: string[], message:
 }, 60_000);
 
 test("ESLint takes a config with `check` too", async () => {
-  const repo = createRepo({ "src/a.ts": "", "pure-program.config.ts": `export default { check: [{ rules: { "no-any": true } }] };` });
+  const repo = createRepo({ "src/a.ts": "", "pure-program.config.ts": `export default { check: [{ rules: { correctness: true } }] };` });
   expect(await repo.lint("src/a.ts")).toEqual([]);
 }, 60_000);
 
@@ -109,7 +109,7 @@ test.runIf(isChecker)("reads the scripts of .vue files", async () => {
     "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, types: [] }, include: ["src"] },
     ...library("buttons", "1.0.0", { "Button.vue": `<script setup>\nconsole.log(1);\n</script>\n` }),
     "package.json": { name: "app", dependencies: { vue: "3.5.0", buttons: "1.0.0" } },
-    "pure-program.config.ts": `export default { effects: { vue: { import: { effects: [] } } }, check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { "no-any": false } }] };`,
+    "pure-program.config.ts": `export default { effects: { vue: { import: { effects: [] } } }, check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
     "src/main.ts": `import App from "./App.vue";\nimport { limit } from "./Both.vue";\nimport Button from "buttons/Button.vue";\nexport const all = [App, Button];\nexport const text: string = limit;\n`,
     // The setup runs for each component, and its types depend on the template.
     "src/App.vue": `<template>\n  <p>{{ name }} as string</p>\n</template>\n\n<script setup lang="ts">\nimport Both from "./Both.vue";\nconst props = defineProps<{ name?: string }>();\nconsole.log(props.name!);\nconst wrong: number = "";\n/** @pure */\nconst now = () => Date.now();\n// pure-program-ignore no-any: a reason\nlet other: any;\n</script>\n`,

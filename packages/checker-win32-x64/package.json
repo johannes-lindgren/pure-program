@@ -1,0 +1,14 @@
+{
+  "name": "@pure-program/checker-win32-x64",
+  "version": "0.0.0",
+  "description": "The checker of pure-program for win32 on x64",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/checker-win32-x64"
+  },
+  "files": [
+    "pure-program.exe"
+  ]
+}

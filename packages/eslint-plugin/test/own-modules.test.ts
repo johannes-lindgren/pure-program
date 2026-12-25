@@ -33,17 +33,21 @@ host.getSourceFile = (name, ...rest) => {
 
 let count = 0;
 
+/** The Rust version reads the files itself. */
+const isChecker = process.env["CHECKER"] !== undefined;
+const compilerOptions = { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, types: [], noEmit: true };
+
 const messagesFor = (module: OwnModule): string[] => {
   const files = typeof module === "string" ? { "main.ts": module } : module;
   const root = join(directory, String(count++));
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, text] of Object.entries({ ...files, ...(isChecker && { "tsconfig.json": JSON.stringify({ compilerOptions, files: ["main.ts"] }) }) })) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
   const main = join(root, "main.ts");
   const config = {
     files: ["**/*.ts"],
-    languageOptions: { parser, parserOptions: { programs: [ts.createProgram([main], options, host)] } },
+    languageOptions: { parser, parserOptions: isChecker ? { project: "./tsconfig.json", tsconfigRootDir: root } : { programs: [ts.createProgram([main], options, host)] } },
     plugins: { "pure-program": plugin },
     rules: { "pure-program/pure-modules": "error" },
   } as unknown as Linter.Config;

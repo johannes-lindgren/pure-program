@@ -9,7 +9,7 @@ if (process.versions.pnp !== undefined && (command === "check" || command === "g
   process.exitCode = 2;
 } else if (command === "check") {
   const { check } = await import("../dist/check.js");
-  process.exitCode = await check(others, process.cwd());
+  process.exitCode = check(others, process.cwd());
 } else {
   const { main } = await import("../dist/cli.js");
   process.exitCode = main(process.argv.slice(2), process.cwd());

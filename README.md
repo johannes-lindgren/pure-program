@@ -425,7 +425,7 @@ This rule is about what importing a module changes. So unlike in other pure func
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [much less time](#performance). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [about a tenth of the time](#without-eslint). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -443,11 +443,7 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 | `require-pure` | Yes | Functions that are not what their [tag](#tags) says |
 | `allowed-effects` | Yes | [Effects that some functions may not have](#allowing-some-effects) |
 | `pure-modules` | No | Files that [do something when they are imported](#pure-modules) |
-| `no-any` | Yes | `any` in a type |
-| `no-unsafe-any` | Yes | Using a value that has the type `any`, such as what `JSON.parse` returns, without checking what it is |
-| `no-assertion` | Yes | `value as User`. Allowed are `as const`, and types that TypeScript would accept without it |
-| `no-non-null` | Yes | `value!`, also in `let name!: string` |
-| `no-ts-comment` | Yes | `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` |
+| `correctness` | Yes | Code that TypeScript accepts, but that is [probably a mistake](#correctness) |
 
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
@@ -459,7 +455,7 @@ export default defineConfig({
   check: [
     { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
     { files: "src/main.tsx", rules: { "pure-modules": false } },
-    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-non-null": false } },
+    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { correctness: false } },
   ],
 });
 ```
@@ -470,7 +466,7 @@ export default defineConfig({
 "allowed-effects": [{ functions: /Reducer$/, allow: [], message: "Reducers must be pure." }],
 ```
 
-To accept one place, name the rule in a comment, on the same line or the one before it. If the rule finds nothing there any more, that is an error too, so these comments do not outlive their reason:
+To accept one place, name the error in a comment, on the same line or the one before it. If there is no such error any more, that is an error too, so these comments do not outlive their reason:
 
 ```ts
 // pure-program-ignore no-assertion: the server has checked this
@@ -484,6 +480,34 @@ const user = data as User;
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type.
+
+**Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
+
+### Correctness
+
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. You turn them on or off together, with `correctness`. Each kind of mistake is an error with a name of its own, which a comment can accept in one place.
+
+| About | Errors |
+| --- | --- |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
+| Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
+| Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
+| Code that does nothing | `no-confusing-void-expression`, `no-unnecessary-condition`, `no-unused-expressions`, `no-useless-default-assignment` |
+| Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
+| Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
+| Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
+
+Except for those that turn off type checking and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+
+- `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
+- `no-empty-object-type` accepts an empty interface that extends another.
+- `no-unnecessary-condition` accepts `while (true)`.
+- `no-unused-expressions` accepts `isOpen && close()`.
+- `only-throw-error` accepts to throw what a `catch` got, and `restrict-template-expressions` accepts numbers.
+- `return-await` is only about places where it changes which errors are handled.
+
+Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`. The setting `strictNullChecks` of TypeScript has to be on, which it is with `strict`. Without it, one error says so, because `no-unnecessary-condition` and `no-useless-default-assignment` cannot work.
 
 ## What counts as pure
 
@@ -655,11 +679,15 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | Path | What it is |
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
+| `crates/correctness` | The rule `correctness`, in Rust, on the types of TypeScript 7.1 |
+| `crates/typescript` | Syntax, types and symbols from the official TypeScript 7.1, which runs next to it |
+| `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
+| `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
 | `packages/pure-program` | `pure-program`: the command that [checks a project](#checking-without-eslint) and makes [effect files](#effect-files), and `defineConfig` |
-| `packages/checker` | `@pure-program/checker`: the rules of `pure-program check`, for one file or a whole project. The command only prints what it finds, so an editor could use it too |
+| `packages/checker` | `@pure-program/checker`: reads the config, and runs the program from `crates/checker`. The packages `checker-linux-x64` and so on have that program, one for each system |
 | `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
@@ -717,14 +745,21 @@ So loading types is not what makes pure-program slower than typescript-eslint. I
 
 Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
 
-`pure-program check` does the same without ESLint. This is the app with 1,000 files, measured once, on a slower machine than the tables above, so only compare these with each other:
+### Without ESLint
 
-| What | Before | `pure-program check` |
+`pure-program check` does all of this in one program, written in Rust. The app has 1,000 files with 88,512 lines. The times are medians of 3 runs, on a slower machine than the tables above, so only compare these with each other:
+
+| What | Seconds | Range |
 | --- | ---: | ---: |
-| Type errors and unsafe code | 68 s: `tsc` 6.0 takes 17 s, and `recommendedTypeChecked` 51 s | 8 s |
-| The same, and all rules of pure-program | 132 s: `tsc` 6.0 takes 17 s, and ESLint 115 s | 59 s |
+| `tsc` 6 | 14.4 | 13.7–15.3 |
+| ESLint with typescript-eslint | 46.2 | 45.0–46.8 |
+| ESLint with typescript-eslint and all rules of pure-program | 91.2 | 87.1–92.3 |
+| `pure-program check`, which replaces the first and the third | 10.8 | 10.5–11.1 |
+| `pure-program check --workers 0`, on one thread | 32.1 | 31.6–32.2 |
 
-It finds the same problems of pure-program. `recommendedTypeChecked` also has rules that the command does not have, such as `no-floating-promises`. The command uses up to one process for each core, and with one it takes 86 s in the last case, and 15 s in the first. TypeScript 7 finds the type errors in 1 s, so nearly all of the rest is our own analysis.
+So the command takes about a tenth of the 106 s that `tsc` and ESLint take together. All rules were on, also [`correctness`](#correctness), and it finds the same problems of pure-program. The rules of typescript-eslint in this test are those of `recommendedTypeChecked`. The command has most of these and some stricter ones, so the work is similar, but not the same.
+
+Measure it again with `pnpm benchmark`. It stops if one of them finds another number of problems than there are in the app. Run nothing else meanwhile: the same machine was a quarter faster at another time.
 
 ## Effect files
 
@@ -1108,10 +1143,11 @@ Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
 
 ```sh
 pnpm install
-pnpm build            # Rust to WebAssembly, then the TypeScript packages
+pnpm build            # The programs in Rust, then the TypeScript packages
 pnpm test             # after a build
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
+pnpm benchmark        # `pure-program check` next to `tsc` and ESLint, on 1,000 files. Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev

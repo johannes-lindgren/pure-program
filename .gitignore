@@ -2,6 +2,7 @@ node_modules/
 target/
 dist/
 /packages/core/wasm/
+/packages/checker-*/pure-program*
 *.tsbuildinfo
 
 /apps/stress-test/generated/

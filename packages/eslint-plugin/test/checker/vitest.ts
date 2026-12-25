@@ -8,7 +8,7 @@ export const projects: TestProjectConfiguration[] = [
   { extends: true, test: { name: "eslint" } },
   {
     extends: true,
-    test: { name: "check", setupFiles: ["@pure-program/typescript/seven"], env: { CHECKER: "7" } },
+    test: { name: "check", setupFiles: ["@pure-program/typescript/seven"], env: { CHECKER: "true" } },
     resolve: {
       alias: [
         { find: /^eslint$/, replacement: standIn("eslint.ts") },

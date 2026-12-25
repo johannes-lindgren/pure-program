@@ -1,0 +1,321 @@
+//! Which rules run on which files, from `check` in `pure-program.config.ts`.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use indexmap::IndexSet;
+use pure_analysis::relative;
+use serde_json::{Map, Value};
+
+use crate::glob::Matcher;
+use crate::rule::Rule;
+use crate::rules::allowed_effects::AllowedEffects;
+use crate::rules::correctness::{CORRECTNESS, Correctness};
+use crate::rules::pure_modules::PureModules;
+use crate::rules::require_pure::RequirePure;
+
+/// The names that the settings give to effects.
+type Names = IndexSet<String>;
+
+/// Makes a rule with the options from a config. `None` stands for `true`.
+type Create = fn(Option<&Value>, &Names) -> Result<Rc<dyn Rule>, String>;
+
+struct KnownRule {
+    name: &'static str,
+    /// Whether it runs if the config does not name it.
+    is_on: bool,
+    create: Create,
+}
+
+/// To add a rule, write it in `rules/`, and add it here.
+const RULES: [KnownRule; 4] = [
+    KnownRule {
+        name: "allowed-effects",
+        is_on: true,
+        create: |options, names| {
+            Ok(match options {
+                Some(options) => Rc::new(AllowedEffects::read(options, names)?),
+                None => Rc::new(AllowedEffects::default()),
+            })
+        },
+    },
+    KnownRule {
+        name: "pure-modules",
+        // The module that starts an app has to do something.
+        is_on: false,
+        create: |options, _| without_options(options, Rc::new(PureModules)),
+    },
+    KnownRule {
+        name: "require-pure",
+        is_on: true,
+        create: |options, _| without_options(options, Rc::new(RequirePure)),
+    },
+    KnownRule {
+        name: CORRECTNESS,
+        is_on: true,
+        create: |options, _| without_options(options, Rc::new(Correctness)),
+    },
+];
+
+fn without_options(options: Option<&Value>, rule: Rc<dyn Rule>) -> Result<Rc<dyn Rule>, String> {
+    match options {
+        Some(_) => Err("it must be true or false".to_owned()),
+        None => Ok(rule),
+    }
+}
+
+fn rule_names() -> impl Iterator<Item = &'static str> {
+    RULES.iter().map(|rule| rule.name)
+}
+
+/// The names that a comment may use.
+pub fn error_names() -> impl Iterator<Item = &'static str> {
+    let names = rule_names().filter(|&name| name != CORRECTNESS);
+    names.chain(pure_correctness::NAMES.iter().copied())
+}
+
+/// By the index of the rule. `None` for one that is turned off.
+type Chosen = HashMap<usize, Option<Rc<dyn Rule>>>;
+
+struct Entry {
+    wanted: Matcher,
+    ignored: Matcher,
+    rules: Chosen,
+}
+
+fn patterns_in(value: Option<&Value>, place: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let patterns = value
+        .as_array()
+        .map_or(std::slice::from_ref(value), Vec::as_slice);
+    let texts = patterns.iter().map(|each| each.as_str().map(str::to_owned));
+    texts
+        .collect::<Option<_>>()
+        .map(Some)
+        .ok_or_else(|| format!("{place} must be a pattern or a list of them"))
+}
+
+fn read_rule(
+    name: &str,
+    options: &Value,
+    names: &Names,
+) -> Result<(usize, Option<Rc<dyn Rule>>), String> {
+    let index = RULES
+        .iter()
+        .position(|rule| rule.name == name)
+        .ok_or_else(|| {
+            if pure_correctness::NAMES.contains(&name) {
+                return format!(
+                    ": \"{name}\" is an error of the rule \"{CORRECTNESS}\", which is on or off as a whole. To accept one place, write a comment there: // pure-program-ignore {name}: why this is safe"
+                );
+            }
+            let known: Vec<_> = rule_names().collect();
+            format!(
+                ": there is no rule \"{name}\". These exist: {}",
+                known.join(", ")
+            )
+        })?;
+    let options = match options {
+        Value::Bool(false) => return Ok((index, None)),
+        Value::Bool(true) => None,
+        options => Some(options),
+    };
+    let rule = (RULES[index].create)(options, names);
+    let rule = rule.map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
+    Ok((index, Some(rule)))
+}
+
+fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String> {
+    let parts = entry
+        .as_object()
+        .and_then(|entry| Some((entry, entry.get("rules")?.as_object()?)));
+    let (entry, rules): (&Map<_, _>, &Map<_, _>) =
+        parts.ok_or_else(|| format!("{place} must have `rules`"))?;
+    let known = ["files", "ignores", "rules"];
+    if let Some(other) = entry.keys().find(|key| !known.contains(&key.as_str())) {
+        return Err(format!("{place} has no option \"{other}\""));
+    }
+    let rules = rules
+        .iter()
+        .map(|(name, options)| read_rule(name, options, names));
+    let rules = rules
+        .collect::<Result<_, _>>()
+        .map_err(|error| format!("{place}{error}"))?;
+    let matcher = |name: &str, default: &[&str]| {
+        let place = format!("{place}.{name}");
+        let patterns = patterns_in(entry.get(name), &place)?;
+        let default = || default.iter().map(|&pattern| pattern.to_owned()).collect();
+        Matcher::new(&patterns.unwrap_or_else(default)).map_err(|error| format!("{place}: {error}"))
+    };
+    Ok(Entry {
+        wanted: matcher("files", &["**"])?,
+        ignored: matcher("ignores", &[])?,
+        rules,
+    })
+}
+
+type Active = Rc<[Rc<dyn Rule>]>;
+
+/// Gives the rules for a file.
+pub struct Selector {
+    entries: Vec<Entry>,
+    folder: String,
+    defaults: Chosen,
+    /// Most files have the same rules.
+    known: RefCell<HashMap<Vec<bool>, Active>>,
+}
+
+impl Selector {
+    /// Patterns are from `folder`.
+    pub fn new(check: Option<&Value>, folder: &str, names: &Names) -> Result<Self, String> {
+        let entries = check.map_or(Some(&[][..]), |check| check.as_array().map(Vec::as_slice));
+        let entries = entries.ok_or(
+            "The config: check must be a list, such as [{ rules: { \"pure-modules\": true } }]",
+        )?;
+        let entries = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| read_entry(entry, &format!("The config: check[{index}]"), names));
+        let defaults = RULES.iter().enumerate().filter(|(_, rule)| rule.is_on);
+        let defaults = defaults.filter_map(|(index, rule)| {
+            let rule = (rule.create)(None, names).ok()?;
+            Some((index, Some(rule)))
+        });
+        Ok(Self {
+            entries: entries.collect::<Result<_, _>>()?,
+            folder: folder.to_owned(),
+            defaults: defaults.collect(),
+            known: RefCell::default(),
+        })
+    }
+
+    /// The last entry that is about a file and names a rule counts.
+    pub fn rules_for(&self, file_name: &str) -> Active {
+        let path = relative(&self.folder, file_name);
+        let is_about =
+            |entry: &Entry| entry.wanted.is_match(&path) && !entry.ignored.is_match(&path);
+        let about: Vec<_> = self.entries.iter().map(is_about).collect();
+        if let Some(known) = self.known.borrow().get(&about) {
+            return known.clone();
+        }
+        let entries = self
+            .entries
+            .iter()
+            .zip(&about)
+            .filter(|(_, is_about)| **is_about);
+        let chosen: Vec<_> = entries.map(|(entry, _)| &entry.rules).collect();
+        let rules: Rc<[_]> = (0..RULES.len())
+            .filter_map(|index| {
+                let own = chosen.iter().rev().find_map(|rules| rules.get(&index));
+                own.or_else(|| self.defaults.get(&index))?.clone()
+            })
+            .collect();
+        self.known.borrow_mut().insert(about, rules.clone());
+        rules
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{Names, Selector};
+
+    fn select(check: Option<&Value>) -> Result<Selector, String> {
+        let names = Names::from_iter(["react:hook".to_owned()]);
+        Selector::new(check, "/app", &names)
+    }
+
+    fn has(check: &Value, path: &str, name: &str) -> bool {
+        let selector = select(Some(check)).unwrap();
+        let rules = selector.rules_for(&format!("/app/{path}"));
+        rules.iter().any(|rule| rule.name() == name)
+    }
+
+    #[test]
+    fn runs_all_rules_but_the_one_that_an_entry_file_cannot_follow() {
+        let rules = select(None).unwrap().rules_for("/app/a.ts");
+        let names: Vec<_> = rules.iter().map(|rule| rule.name()).collect();
+        assert!(names.contains(&"allowed-effects") && names.contains(&"require-pure"));
+        assert!(!names.contains(&"pure-modules"));
+        let check = json!([{ "rules": { "pure-modules": true } }]);
+        assert!(has(&check, "a.ts", "pure-modules"));
+    }
+
+    #[test]
+    fn the_last_entry_about_a_file_and_a_rule_counts() {
+        let check = json!([
+            { "rules": { "require-pure": false } },
+            { "files": "src/**", "rules": { "require-pure": true } },
+            { "files": ["src/old", "*.gen.ts"], "rules": { "require-pure": false, "pure-modules": true } },
+        ]);
+        assert!(!has(&check, "a.ts", "require-pure"));
+        assert!(has(&check, "src/a.ts", "require-pure"));
+        assert!(!has(&check, "src/old/a.ts", "require-pure"));
+        assert!(has(&check, "src/old/a.ts", "allowed-effects"));
+    }
+
+    #[test]
+    fn ignored_files_are_the_opposite_of_wanted_ones() {
+        for (pattern, path, is_match) in [
+            ("src", "src/a.ts", true),
+            ("src", "a/src/a.ts", false),
+            ("**/*.{ts,tsx}", "a/b.tsx", true),
+            ("src/[id].ts", "src/i.ts", false),
+        ] {
+            let wanted = json!([{ "files": pattern, "rules": { "pure-modules": true } }]);
+            let ignored = json!([{ "ignores": pattern, "rules": { "pure-modules": true } }]);
+            assert_eq!(has(&wanted, path, "pure-modules"), is_match, "{pattern}");
+            assert_eq!(has(&ignored, path, "pure-modules"), !is_match, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn mistakes_are_errors() {
+        let allowed = |options: Value| json!([{ "rules": { "allowed-effects": options } }]);
+        for (check, message) in [
+            (json!({}), "check must be a list"),
+            (json!([{}]), "check[0] must have `rules`"),
+            (
+                json!([{ "rules": { "pure-module": true } }]),
+                "check[0]: there is no rule \"pure-module\". These exist: allowed-effects",
+            ),
+            (
+                json!([{ "rules": {} }, { "file": "src", "rules": {} }]),
+                "check[1] has no option \"file\"",
+            ),
+            (
+                json!([{ "files": [1], "rules": {} }]),
+                "check[0].files must be a pattern",
+            ),
+            (
+                json!([{ "rules": { "require-pure": "error" } }]),
+                "\"require-pure\": it must be true or false",
+            ),
+            (allowed(json!({})), "\"allowed-effects\": it needs a list"),
+            (
+                allowed(json!([{ "functions": "f", "allow": [] }])),
+                "`functions` must be a regular expression",
+            ),
+            (allowed(json!([{}])), "`allow` must be a list"),
+            (
+                allowed(json!([{ "allow": ["react:hok"] }])),
+                "it allows the effect \"react:hok\", but nothing in the settings has it",
+            ),
+            (
+                allowed(json!([{ "allow": [{ "mutates": -1 }] }])),
+                "`allow` has {\"mutates\":-1}",
+            ),
+            (
+                allowed(json!([{ "wrappers": "memo", "allow": [] }])),
+                "`wrappers` must be a list of names",
+            ),
+        ] {
+            let mistake = select(Some(&check)).err().unwrap_or_default();
+            assert!(mistake.contains(message), "{check}: {mistake}");
+        }
+    }
+}
