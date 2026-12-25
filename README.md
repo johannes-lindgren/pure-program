@@ -406,7 +406,7 @@ What an import leads to:
 | A package | What its [effect file](#effect-files) says. Without one, it is an error |
 | A module of Node.js, JSON, or an image, font or other asset | Pure |
 | `import styles from "./button.module.css"` | Pure, because it is used as a value |
-| A `.vue` file | Its scripts are analyzed, but only the imports of `<script setup>`, because the rest runs for each component. Its `<style>` blocks are ignored |
+| A `.vue` file | Its scripts are analyzed, but only the imports of `<script setup>`, because the rest runs for each component. Its `<style>` blocks are ignored. `pure-program check` reads it, and [files of other kinds](#vue-svelte-and-others), with a content mapper |
 | `import "./global.css"` | An error, because its only purpose is to change the page |
 
 Add what you want to accept anyway to [`effects`](#what-you-take-on-trust), as written in the import. `*` stands for any text:
@@ -415,7 +415,7 @@ Add what you want to accept anyway to [`effects`](#what-you-take-on-trust), as w
 effects: { "*.css": { import: { effects: [] } }, "some-library": { import: { effects: [] } } },
 ```
 
-`configs.react` and `configs.vue` have React and Vue this way. Without type information, code outside `<script setup>` in an imported `.vue` file is only accepted if it is a plain definition, such as `export default { ... }`.
+`configs.react` and `configs.vue` have React and Vue this way. In ESLint, which has no types of an imported `.vue` file, its code outside `<script setup>` is only accepted if it is a plain definition, such as `export default { ... }`.
 
 This rule is about what importing a module changes. So unlike in other pure functions, reading a value that can change, such as `window.innerWidth`, is not an error here, and neither is code that can throw. For example, es-toolkit looks for `window` when it is imported, and still passes.
 
@@ -476,13 +476,55 @@ const user = data as User;
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
 
-**Vue.** The scripts in `.vue` files are checked, with their types. Type errors in these files are left to `vue-tsc`, because they depend on the template too. Scripts without `lang="ts"` have no types, so only the rules about effects run there.
-
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
 **Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
+
+### Vue, Svelte and others
+
+TypeScript cannot read a file such as `Button.vue`. Since version 7.1, it can be given a **content mapper**: a package, usually made by the framework itself, that translates such a file to TypeScript. `pure-program check` uses the same ones. So it finds type errors in templates too, and reports everything where you wrote it, without `vue-tsc` or anything else that is made for one framework.
+
+For Vue, install Vue's mapper. It is still an alpha version, so pin it:
+
+```sh
+pnpm add -D --save-exact @vue/content-mapper@4.0.0-alpha.19
+pnpm add -D @typescript/native@npm:typescript@~7.1.2 # Only if your project has TypeScript 6
+```
+
+Name it in the `tsconfig.json`:
+
+```json
+{ "contentMappers": [{ "package": "@vue/content-mapper" }] }
+```
+
+A content mapper runs code of a package. TypeScript only does that if you allow it, and so does the command:
+
+```sh
+pnpm pure-program check --runExternalCode
+```
+
+The rules about [correctness](#correctness) in ESLint need the same permission, in the config of ESLint: `settings: { "pure-program": { runExternalCode: true } }`.
+
+A mapper does not tell when code runs, which matters for [pure modules](#pure-modules). If nothing else is known, all code in the file runs on import. The settings `vue` know better. For another framework, you can write this yourself:
+
+```ts
+contentMappers: {
+  "my-content-mapper": {
+    extensions: [".card"], // If there are such files that nothing reads, that is an error
+    notOnImport: /^<template>[^]*?^<\/template>/gm, // This code runs later. With a group, only the first group
+  },
+},
+```
+
+Good to know:
+
+- **No file is left out in silence.** It is an error if the mapper is missing, not allowed or fails, and if a declaration such as `declare module "*.vue"` hides that nothing reads a file.
+- **You trust the mapper** to translate everything. What it adds itself is not checked, because it is not there when the program runs.
+- **Scripts without types**, such as those without `lang="ts"`, only get type errors and the rules about effects.
+- **Comments that accept an error** work in scripts, but not in HTML.
+- **In ESLint**, type errors in templates are not shown, and the rules about effects do not use the mapper. They need a parser that reads the file, such as `vue-eslint-parser`.
 
 ### Correctness
 
@@ -743,7 +785,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `apps/react-example` | A React app with working components, and mistakes for each of the rules |
 | `apps/shop-example` | The core and the edge of a small shop, with `@pure`, `@effects` and mistakes in both |
 | `apps/stress-test` | Generates a large React app, and [measures](#performance) what linting it takes |
-| `apps/vue-example` | A Vue app where computed properties may only read reactive values |
+| `apps/vue-example` | A Vue app where computed properties may only read reactive values, with mistakes in a template |
 | `e2e` | A small monorepo that installs what would be published, and uses it as you would |
 
 ## How it works
@@ -1085,6 +1127,8 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `mutable` | `{}` | [Types of objects that can change at any time](#react): `{ react: ["RefObject"] }` |
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
+| `contentMappers` | `{}` | What [content mappers](#vue-svelte-and-others) do not tell: which files need them, and which code does not run on import |
+| `runExternalCode` | `false` | Whether ESLint may run [content mappers](#vue-svelte-and-others). Only in the config of ESLint. The command has `--runExternalCode` |
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
 | `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
 
@@ -1112,6 +1156,7 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | --- | --- |
 | `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
 | `--json` | Prints the problems as JSON |
+| `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
 | `--help` | Explains this |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.

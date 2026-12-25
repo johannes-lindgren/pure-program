@@ -135,8 +135,9 @@ pub fn is_added_by_mapper(node: Node) -> bool {
 pub fn has_other_extension(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or_default();
     let known = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"];
-    name.rsplit_once('.')
-        .is_some_and(|(stem, extension)| !stem.is_empty() && !known.contains(&extension))
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty() && !extension.is_empty() && !known.contains(&extension)
+    })
 }
 
 #[cfg(test)]
