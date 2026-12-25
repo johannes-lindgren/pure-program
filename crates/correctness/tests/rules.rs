@@ -6,7 +6,7 @@ use std::path::Path;
 use pure_correctness::{
     Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
 };
-use pure_typescript::{Program, Session, Store, find_executable};
+use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
 
 const FOLDER: &str = "/pure-correctness-test";
@@ -14,8 +14,19 @@ const FOLDER: &str = "/pure-correctness-test";
 /// Code, and the places in it that are reported.
 type Case = (&'static str, &'static [&'static str]);
 
-/// The problems in each text. Each is a module of its own.
+/// The problems in each text. Each is a module of its own. tsrs and the official TypeScript must lead to the same.
 fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
+    let executable = find_executable(&packages).expect("run `pnpm install` first");
+    let expected = problems_with(&Engine::Official(executable), codes, options);
+    let found = problems_with(&Engine::Tsrs, codes, options);
+    for ((code, expected), found) in codes.iter().zip(&expected).zip(&found) {
+        assert_eq!(format!("{found:#?}"), format!("{expected:#?}"), "{code}");
+    }
+    found
+}
+
+fn problems_with(engine: &Engine, codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
     let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [] });
     for (name, value) in options.as_object().expect("it is an object") {
         settings[name] = value.clone();
@@ -31,9 +42,7 @@ fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
         config.clone(),
         json!({ "compilerOptions": settings }).to_string(),
     );
-    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
-    let executable = find_executable(&packages).expect("run `pnpm install` first");
-    let session = Session::start(&executable, "/").expect("TypeScript starts");
+    let session = Session::start(engine, "/").expect("TypeScript starts");
     let store = Store::default();
     let program = Program::open(&store, &session, &config, texts).expect("the project opens");
     let correctness = Correctness::new(program);
@@ -174,6 +183,86 @@ const UNSAFE: &[(&str, &[Case])] = &[
                 "declare global { namespace JSX { interface IntrinsicElements { p: { title: string } } interface Element {} } } export const a = <p title={data} />; export const b = <p {...data} />;",
                 &["data", "data"],
             ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; let a: User = { name: "" }; export const f = async () => { a = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; const use = (user: User) => user; export const f = async () => use(await load());"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<{ user: User }> => ({ user: await load() });"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => await load();"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => load();"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return load(); };"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return await load(); };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean): Promise<User> => (ok ? load() : { name: "" });"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = (): Promise<User> => Promise.resolve().then<User>(() => load());"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean) => { const a: User = await (ok ? load() : load()); return a; };"#,
+                &[r#"await (ok ? load() : load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await JSON.parse(""); return a; };"#,
+                &[r#"JSON.parse("")"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: string[] = await (async (): Promise<any[]> => [])(); return a; };"#,
+                &[r#"await (async (): Promise<any[]> => [])()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => (await load()).name;"#,
+                &[r#"(await load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a = await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<unknown> => load(); export const g = async (): Promise<unknown> => await load();"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: unknown = await load(); await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async <T,>(is: (a: unknown) => a is T) => { const a: unknown = await load(); return is(a) ? a : undefined; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => Promise.resolve({ name: "" });"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<void> => { await load(); };"#,
+                &[],
+            ),
             ("export const a = data; export const f = () => data;", &[]),
             (
                 "const f = (x: unknown) => x; f(data); export const a: unknown = data;",
@@ -273,6 +362,92 @@ const RULES: &[(&str, &[Case])] = &[
             ("const f = (a: number) => (a, console.log(a), a);", &[]),
             (
                 "declare const next: () => void; for (;; next()) break;",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "no-declare",
+        &[
+            ("declare const a: string; a.length;", &["declare"]),
+            ("export declare let a: string;", &["declare"]),
+            ("declare var a: string;", &["declare"]),
+            ("declare const a: string, b: number;", &["declare"]),
+            (
+                "declare const a: string; declare const b: number;",
+                &["declare", "declare"],
+            ),
+            (
+                "declare const brand: unique symbol; export type Id = string & { [brand]: true };",
+                &["declare"],
+            ),
+            ("declare function f(a: string): number;", &["declare"]),
+            (
+                "export declare function f(a: string): number; export declare function f(a: number): number;",
+                &["declare", "declare"],
+            ),
+            (
+                "export default interface A { b: string } declare class B { c: string; d(): void }",
+                &["declare"],
+            ),
+            (
+                "export declare abstract class A { abstract b: string }",
+                &["declare"],
+            ),
+            ("declare enum A { B }", &["declare"]),
+            ("declare const enum A { B = 1 }", &["declare"]),
+            (
+                "declare namespace A { const b: string; namespace C { function d(): void } }",
+                &["declare"],
+            ),
+            (
+                "export function f() {} export declare namespace f { type Options = string }",
+                &["declare"],
+            ),
+            (
+                "declare global { interface Window { config: string } }",
+                &["declare"],
+            ),
+            ("declare global { var config: string; }", &["declare"]),
+            (
+                r#"declare module "other" { export const a: string; }"#,
+                &["declare"],
+            ),
+            ("declare type A = string;", &["declare"]),
+            ("declare interface A { b: string }", &["declare"]),
+            ("export class A { declare b: string }", &["declare"]),
+            (
+                "export class A { declare static readonly b: string; private declare c: number }",
+                &["declare", "declare"],
+            ),
+            (
+                "class A { b: unknown = 1 } export const c = class extends A { declare b: string };",
+                &["declare"],
+            ),
+            (
+                r#"export type Id = string & { readonly __brand: "Id" };"#,
+                &[],
+            ),
+            ("export namespace A { export type B = string }", &[]),
+            (
+                "export function f(a: string): void; export function f(a: number): void; export function f() {}",
+                &[],
+            ),
+            (
+                "export abstract class A { abstract b: string; abstract c(): void }",
+                &[],
+            ),
+            (
+                "export type A = string; export interface B { c: string }",
+                &[],
+            ),
+            (
+                "const declare = (a: number) => a; declare(1); export const a = { declare };",
+                &[],
+            ),
+            ("export class A { declare = 1; b = this.declare }", &[]),
+            (
+                r#"export class A { declare() { return "declare"; } } // declare const a: string;"#,
                 &[],
             ),
         ],
@@ -1358,12 +1533,383 @@ const GUARDS: &[(&str, &[Case])] = &[(
     ],
 )];
 
+/// Types and values that the code of [`PROPERTY_VALUES`] can use.
+const BEFORE_VALUES: &str = r#"interface Form { name: string; age: number } interface Names { first: string; last: string } interface Loose { name?: string; age?: number } type Shape = { kind: "circle"; radius: number } | { kind: "square"; side: number }; type Change = { key: "name"; value: string } | { key: "age"; value: number }; interface State { a: { status: "idle" | "busy" }; b: { status: "idle" | "busy" } } declare const form: Form; declare const names: Names; declare const other: Form; declare const loose: Loose; declare const key: keyof Form; declare const either: string | number; declare const text: string; declare const change: Change; declare const yes: boolean; "#;
+
+const PROPERTY_VALUES: &[(&str, &[Case])] = &[(
+    "no-unsafe-property-value",
+    &[
+        // A key that can be one of several names.
+        (
+            "export const f = (key: keyof Form, value: string): Form => ({ ...form, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const a = { ...form, [key]: text };",
+            &["[key]: text"],
+        ),
+        ("export const a = { ...form, [(key)]: 1 };", &["[(key)]: 1"]),
+        ("export const a: Loose = { [key]: text };", &["[key]: text"]),
+        (
+            "export const a: Form = { name: 'a', age: 1, [key]: text };",
+            &["[key]: text"],
+        ),
+        (
+            "export const a = { name: 'a', age: 1, [key]: text };",
+            &["[key]: text"],
+        ),
+        (
+            "export const a: Form | undefined = { ...form, [key]: text };",
+            &["[key]: text"],
+        ),
+        (
+            "export const a: Form[] = [{ ...form, [key]: text }];",
+            &["[key]: text"],
+        ),
+        (
+            "export const a = [form].map((each) => ({ ...each, [key]: text }));",
+            &["[key]: text"],
+        ),
+        (
+            "export const a = async (): Promise<Form> => ({ ...form, [key]: text });",
+            &["[key]: text"],
+        ),
+        (
+            "export const a = { ...form, [key]: text } satisfies Form;",
+            &["[key]: text"],
+        ),
+        (
+            "declare function set(next: Form | ((old: Form) => Form)): void; set({ ...form, [key]: text }); set((old) => ({ ...old, [key]: text }));",
+            &["[key]: text", "[key]: text"],
+        ),
+        (
+            "declare function use<T>(value: T): T; export const a = use({ ...form, [key]: text });",
+            &["[key]: text"],
+        ),
+        (
+            "export const a = { ...form, [key]: either };",
+            &["[key]: either"],
+        ),
+        (
+            "export const a = { ...form, [key]: yes ? text : 1 };",
+            &["[key]: yes ? text : 1"],
+        ),
+        (
+            "export const a = { ...form, [key]() { return 1; } };",
+            &["[key]() { return 1; }"],
+        ),
+        (
+            "export const a: Record<string, number> = { ...{ b: 1, c: 2 }, [text]: 'd' };",
+            &["[text]: 'd'"],
+        ),
+        (
+            "const one = Symbol(), two = Symbol(); interface Both { [one]: string; [two]: number } declare const both: Both; declare const either_: typeof one | typeof two; export const a: Both = { ...both, [either_]: 'a' };",
+            &["[either_]: 'a'"],
+        ),
+        (
+            "enum Field { Name = 'name', Age = 'age' } declare const field: Field; export const a = { ...form, [field]: text, [Field.Name]: text };",
+            &["[field]: text"],
+        ),
+        // Values that fit all of them.
+        (
+            "declare const part: keyof Names; export const a: Names = { ...names, [part]: text };",
+            &[],
+        ),
+        (
+            "declare const part: 'name'; export const a: Form = { ...form, [part]: text, ['age']: 1 };",
+            &[],
+        ),
+        (
+            "export const a: Record<string, unknown> = { ...form, [key]: text };",
+            &[],
+        ),
+        ("export const a: unknown = { ...form, [key]: text };", &[]),
+        (
+            "export const a: string = JSON.stringify({ ...form, [key]: text });",
+            &[],
+        ),
+        (
+            "export const a: { name: string | number; age: string | number } = { ...form, [key]: text };",
+            &[],
+        ),
+        (
+            "declare const all: Record<string, number>; export const a = { ...all, [text]: 1 };",
+            &[],
+        ),
+        ("export const a = { [key]: text };", &[]),
+        (
+            "if (key === 'name') console.log({ ...form, [key]: text });",
+            &[],
+        ),
+        // The same name comes again.
+        ("export const a: Form = { [key]: text, ...form };", &[]),
+        (
+            "export const a: Form = { ...form, [key]: text, age: 1 };",
+            &[],
+        ),
+        (
+            "export const a: Form = { ...form, [key]: text, ['age']: 1 };",
+            &[],
+        ),
+        (
+            "export const a: Form = { ...form, [key]: text, ...loose };",
+            &["[key]: text"],
+        ),
+        // Any text.
+        (
+            "export const a: Form = { ...form, [text]: text };",
+            &["[text]: text"],
+        ),
+        ("export const a: Names = { ...names, [text]: text };", &[]),
+        (
+            "export const a = { color: 'red', [text]: { color: 'blue' } };",
+            &[],
+        ),
+        (
+            "interface Style { color: string; [selector: string]: string | Style } export const a: Style = { color: 'red', [text]: { color: 'blue' } };",
+            &[],
+        ),
+        // The type of the value depends on that of the key.
+        (
+            "export const f = <K extends keyof Form>(key: K, value: Form[K]): Form => ({ ...form, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = <K extends keyof Form>(key: K, value: string): Form => ({ ...form, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <K extends 'age'>(key: K, value: string): Form => ({ ...form, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <K extends keyof Form, V extends Form[K]>(key: K, value: V): Form => ({ ...form, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = <K extends keyof Form>(key: K, value?: Form[K]): Form => ({ ...form, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <K extends keyof Form>(key: K, value?: Form[K]): Form => ({ ...form, [key]: value ?? form[key] });",
+            &[],
+        ),
+        (
+            "export const f = <K extends keyof Form, L extends keyof Form>(key: K, value: Form[L]): Form => ({ ...form, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <K extends keyof Form>(key: K, change: (old: Form[K]) => Form[K]): Form => ({ ...form, [key]: change(form[key]) });",
+            &[],
+        ),
+        (
+            "export const f = <T, K extends keyof T>(all: T, key: K, value: T[K]): T => ({ ...all, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = <T extends Form, K extends keyof T>(all: T, key: K, value: T[K]): T => ({ ...all, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = <T, K extends keyof T>(all: T, key: K, value: string): T => ({ ...all, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <T extends { name: string }>(all: T, key: keyof T, value: string): T => ({ ...all, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <T,>(all: T, key: keyof T, value: T[keyof T]): T => ({ ...all, [key]: value });",
+            &["[key]: value"],
+        ),
+        (
+            "export const f = <T,>(all: T, more: T, key: keyof T): T => ({ ...all, [key]: more[key] });",
+            &[],
+        ),
+        (
+            "export const f = <T, K extends keyof T>(all: Partial<T>, key: K, value: T[K]): Partial<T> => ({ ...all, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = <T,>(all: Partial<Record<keyof T, string>>, key: keyof T): Partial<Record<keyof T, string>> => ({ ...all, [key]: 'Required' });",
+            &[],
+        ),
+        (
+            "export const f = <T,>(all: Partial<Record<keyof T, string>>, key: keyof T): Partial<Record<keyof T, string>> => ({ ...all, [key]: 1 });",
+            &["[key]: 1"],
+        ),
+        // The value comes from the same place as the key.
+        (
+            "export const a: Form = { ...form, [key]: other[key] };",
+            &[],
+        ),
+        (
+            "export const a: Form = { ...form, [key]: loose[key] };",
+            &["[key]: loose[key]"],
+        ),
+        (
+            "export const a: Form = { ...form, [key]: loose[key] ?? other[key] };",
+            &[],
+        ),
+        (
+            "export const a: Form = { ...form, [key]: yes ? form[key] : other[key] };",
+            &[],
+        ),
+        (
+            "declare const last: keyof Form; export const a: Form = { ...form, [key]: other[last] };",
+            &["[key]: other[last]"],
+        ),
+        (
+            "declare const maybe: Form | undefined; export const a: Loose = { ...loose, [key]: maybe?.[key] }; export const b: Form = { ...form, [key]: maybe?.[key] };",
+            &["[key]: maybe?.[key]"],
+        ),
+        (
+            "export const a: Form = { ...form, [change.key]: change.value };",
+            &[],
+        ),
+        (
+            "declare const last: Change; export const a: Form = { ...form, [change.key]: last.value };",
+            &["[change.key]: last.value"],
+        ),
+        (
+            "export const f = ({ key, value }: Change): Form => ({ ...form, [key]: value });",
+            &[],
+        ),
+        (
+            "export const f = ({ key, value }: Change): Form => { value = 1; return { ...form, [key]: value === 1 ? value : value }; };",
+            &["[key]: value === 1 ? value : value"],
+        ),
+        (
+            "export const f = ({ key: k, value: v }: { key: keyof Form; value: string | number }): Form => ({ ...form, [k]: v });",
+            &["[k]: v"],
+        ),
+        (
+            "declare const all: (['name', string] | ['age', number])[]; let next: Form = form; for (const [key, value] of all) next = { ...next, [key]: value };",
+            &[],
+        ),
+        // Objects and lists that are written there.
+        (
+            "declare const state: State; declare const part: keyof State; export const a: State = { ...state, [part]: { status: 'idle' } };",
+            &[],
+        ),
+        (
+            "declare const state: State; declare const part: keyof State; export const a: State = { ...state, [part]: { status: 'gone' } };",
+            &["[part]: { status: 'gone' }"],
+        ),
+        (
+            "declare const state: State; declare const part: keyof State; export const a: State = { ...state, [part]: {} };",
+            &["[part]: {}"],
+        ),
+        (
+            "declare const lists: { a: ('x' | 'y')[]; b: ['x'] }; declare const part: 'a' | 'b'; export const a: typeof lists = { ...lists, [part]: ['x'] };",
+            &[],
+        ),
+        (
+            "declare const lists: { a: ('x' | 'y')[]; b: ['x'] }; declare const part: 'a' | 'b'; export const a: typeof lists = { ...lists, [part]: ['y'] };",
+            &["[part]: ['y']"],
+        ),
+        // Patterns, and other things that are no values.
+        (
+            "export const { [key]: a } = form; let b: string | number; ({ [key]: b } = form); console.log(b);",
+            &[],
+        ),
+        // `Object.assign`
+        ("Object.assign(form, { age: 'old' });", &["age: 'old'"]),
+        (
+            "Object.assign(form, { name: 'a' }, { ['age']: 'old' });",
+            &["['age']: 'old'"],
+        ),
+        ("const age = 'old'; Object.assign(form, { age });", &["age"]),
+        (
+            "Object.assign(form, { age: 1, more: 'b' }, undefined, null, loose, other);",
+            &[],
+        ),
+        (
+            "declare const wrong: { age: string }; Object.assign(form, wrong); Object.assign(form, { ...wrong }); Object.assign(form, yes && wrong); Object.assign(form, yes ? other : wrong);",
+            &["wrong", "wrong", "wrong", "wrong"],
+        ),
+        (
+            "declare const wrong: { age: string }; Object.assign(form, { ...wrong, age: 1 });",
+            &[],
+        ),
+        (
+            "declare const wrong: { age?: number | null }; Object.assign(form, wrong);",
+            &["wrong"],
+        ),
+        (
+            "Object.assign(form, { [key]: text }); Object.assign(form, { [key]: other[key] });",
+            &["[key]: text"],
+        ),
+        (
+            "declare const shape: Shape; Object.assign(shape, { kind: 'circle' });",
+            &[],
+        ),
+        (
+            "declare const all: Record<string, number>; Object.assign(all, { a: 1 }, { b: 'c' });",
+            &["b: 'c'"],
+        ),
+        (
+            "declare const all: Record<string, number>; declare const texts: Record<string, string>; Object.assign(all, texts);",
+            &["texts"],
+        ),
+        (
+            "class User { name = 'a'; constructor(values: Partial<User>) { Object.assign(this, values); } set(name: number) { Object.assign(this, { name }); } }  export const a = User;",
+            &["name"],
+        ),
+        (
+            "class Other { age = 1; name() { return 1; } } Object.assign(form, new Other());",
+            &[],
+        ),
+        (
+            "export const a = Object.assign({}, form, { age: 'old' }); export const b = Object.assign(() => 1, { displayName: 'b' });",
+            &[],
+        ),
+        (
+            "declare const element: HTMLElement; Object.assign(element.style, { color: 'red', [text]: 'blue' }); Object.assign(element, { id: 1 });",
+            &["id: 1"],
+        ),
+        (
+            "const Object = { assign: (a: Form, b: { age: string }) => [a, b] }; Object.assign(form, { age: 'old' });",
+            &[],
+        ),
+        (
+            "declare const data: any; Object.assign(data, { age: 'old' }); Object.assign(form, data);",
+            &[],
+        ),
+    ],
+)];
+
+#[test]
+fn checks_values_of_properties() {
+    check_all(PROPERTY_VALUES, BEFORE_VALUES, &json!({}));
+}
+
 #[test]
 fn checks_type_guards() {
     check_all(
         GUARDS,
         BEFORE_GUARDS,
         &json!({ "exactOptionalPropertyTypes": true }),
+    );
+}
+
+#[test]
+fn explains_how_to_replace_declare() {
+    let code = "declare const a: string;\ndeclare type B = string;\nexport class C { declare d: string }\ndeclare global { var e: string; }";
+    let found = problems_in(&[code.to_owned()], &json!({}));
+    let messages: Vec<&str> = found[0]
+        .iter()
+        .filter(|problem| problem.name == "no-declare")
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Nothing checks that what this declares exists. Import the real thing, or move this to a `.d.ts` file.",
+            "`declare` does nothing in front of a type. Remove it.",
+            "Nothing checks that this field has a value of its type. Remove `declare`, and give the field a value.",
+            "Nothing checks that what this declares exists. Move it to a `.d.ts` file. If it is a namespace with only types, it is enough to remove `declare`.",
+        ]
     );
 }
 
@@ -1389,6 +1935,7 @@ fn tests_all_errors() {
         .chain(UNSAFE)
         .chain(GUARDS)
         .chain(METHODS)
+        .chain(PROPERTY_VALUES)
         .map(|(name, _)| *name)
         // The tests of these are in `crates/checker/tests`.
         .chain([UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD])

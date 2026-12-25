@@ -13,8 +13,8 @@ use pure_analysis::{
 };
 use pure_correctness::Correctness;
 use pure_typescript::{
-    Diagnostic, File, Node, Program, Session, Store, Written, find_executable, find_tsrs,
-    spawn_deep,
+    Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, Written,
+    find_executable, spawn_deep,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -39,7 +39,7 @@ const TIME_LIMIT: f64 = 300_000.0;
 const CHUNK: usize = 16;
 /// Starting a worker takes about as long as checking this many files.
 const WORTH_IT: usize = 150;
-/// Bytes. Each has a TypeScript of its own, and everything that it learned about the project.
+/// Bytes. Each has a type checker of its own, and everything that it learned about the project.
 const MEMORY: u64 = 1 << 31;
 
 /// What Node.js knows, because the config is a program.
@@ -48,7 +48,7 @@ const MEMORY: u64 = 1 << 31;
 pub struct Input {
     /// What paths in messages start from.
     pub folder: String,
-    /// A folder from which the package `typescript` can be found.
+    /// A folder from which the package `typescript` can be found, for `uses_official`.
     pub typescript: String,
     /// How many bytes the computer has.
     pub memory: u64,
@@ -61,8 +61,8 @@ pub struct Input {
     pub is_for_linter: bool,
     /// Whether TypeScript may start the content mappers that a `tsconfig.json` names. That runs code of packages.
     pub runs_external_code: bool,
-    /// Whether tsrs, which the project has installed, answers in the place of TypeScript.
-    pub uses_tsrs: bool,
+    /// Whether the official TypeScript answers in the place of tsrs, a port to Rust that is part of this program.
+    pub uses_official: bool,
     /// What each rule is about, by name.
     pub descriptions: BTreeMap<String, String>,
 }
@@ -85,18 +85,18 @@ pub fn read_input(input: &str) -> Result<Input, String> {
 
 impl Input {
     pub fn start_typescript(&self) -> Result<Session, String> {
-        let executable = if self.uses_tsrs {
-            find_tsrs(Path::new(&self.folder))?
+        let engine = if self.uses_official {
+            let executable = find_executable(Path::new(&self.typescript));
+            Engine::Official(executable.ok_or("TypeScript 7 is not installed for this computer")?)
         } else {
-            find_executable(Path::new(&self.typescript))
-                .ok_or("TypeScript 7 is not installed for this computer")?
+            Engine::Tsrs
         };
         let start = if self.runs_external_code {
             Session::start_with_external_code
         } else {
             Session::start
         };
-        start(&executable, &self.folder)
+        start(&engine, &self.folder)
     }
 }
 
@@ -112,10 +112,11 @@ struct Project<'a> {
     can_ignore: bool,
 }
 
-/// The input is read again for each thread, since threads share nothing.
+/// The input is read again for each thread, since threads share nothing apart from what tsrs has read.
 fn with_project<Answer>(
     input: &str,
     config_file: &str,
+    shared: Option<&SharedProject>,
     worker: Worker,
     can_ignore: bool,
     work: impl FnOnce(&Project) -> Result<Answer, String>,
@@ -124,7 +125,10 @@ fn with_project<Answer>(
     let session = input.start_typescript()?;
     let store = Store::default();
     let room = Room::default();
-    let program = Program::open(&store, &session, config_file, input.texts)?;
+    let program = match shared {
+        Some(shared) => Program::share(&store, shared, worker.index),
+        None => Program::open(&store, &session, config_file, input.texts)?,
+    };
     let Config {
         mut settings,
         check,
@@ -289,18 +293,31 @@ impl<'a> Project<'a> {
     /// Takes files until there are none left. `taken` is about each part of them.
     fn take_files(&self, taken: &[AtomicBool], names: &[String]) -> Result<Vec<Problem>, String> {
         let mut problems = vec![];
+        self.take_parts(taken, names, |names| {
+            for name in names {
+                problems.extend(self.check(name)?);
+            }
+            Ok(())
+        })?;
+        Ok(problems)
+    }
+
+    fn take_parts(
+        &self,
+        taken: &[AtomicBool],
+        names: &[String],
+        mut work: impl FnMut(&[String]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut parts: Vec<_> = names.chunks(CHUNK).zip(taken).collect();
         // Another thread starts elsewhere, and in the end they help each other.
         let first = self.worker.first_of(parts.len());
         parts.rotate_left(first);
         for (names, is_taken) in parts {
             if !is_taken.swap(true, Ordering::Relaxed) {
-                for name in names {
-                    problems.extend(self.check(name)?);
-                }
+                work(names)?;
             }
         }
-        Ok(problems)
+        Ok(())
     }
 
     /// Options of TypeScript that the project needs.
@@ -328,8 +345,20 @@ impl<'a> Project<'a> {
         texts.find(is_about_mapper).map_or(Ok(()), Err)
     }
 
-    fn type_errors(&self) -> Vec<Problem> {
-        let errors = self.program.diagnostics();
+    /// Finds type errors in files until there are none left, as [`take_files`](Self::take_files) does.
+    fn take_type_errors(&self, taken: &[AtomicBool], names: &[String]) -> Vec<Diagnostic> {
+        let mut errors = vec![];
+        self.take_parts(taken, names, |names| {
+            errors.extend(self.program.type_diagnostics(names));
+            Ok(())
+        })
+        .expect("this never fails");
+        // Before any rule asks something, which could find errors in places that do not matter.
+        errors.extend(self.program.global_diagnostics());
+        errors
+    }
+
+    fn to_problems(&self, errors: Vec<Diagnostic>) -> Vec<Problem> {
         let to_problem = |error: Diagnostic| {
             let name = error.file_name.as_deref();
             let file = name.and_then(|name| self.program.file(name));
@@ -385,6 +414,12 @@ pub struct ProjectResult {
     pub files: Vec<String>,
 }
 
+/// Which parts of the files are taken.
+fn parts_of(names: &[String]) -> Vec<AtomicBool> {
+    let parts = names.len().div_ceil(CHUNK);
+    (0..parts).map(|_| AtomicBool::default()).collect()
+}
+
 /// `workers` is how many threads to use, besides this one.
 pub fn check_project(
     input: &str,
@@ -397,67 +432,122 @@ pub fn check_project(
         ..Worker::default()
     };
     without_panic(|| {
-        with_project(input, config_file, worker.clone(), can_ignore, |project| {
-            let own = read_input(input)?;
-            let mut names = project.files_to_check();
-            if let Some(files) = &own.files {
-                names.retain(|name| files.contains(name));
-            }
-            let others = workers.unwrap_or_else(|| {
+        let own = read_input(input)?;
+        let others_for = |files: usize| {
+            workers.unwrap_or_else(|| {
                 let processors = thread::available_parallelism().map_or(1, usize::from);
                 let fitting = processors.min((own.memory / MEMORY) as usize);
-                if names.len() < WORTH_IT {
+                if files < WORTH_IT {
                     0
                 } else {
                     fitting.saturating_sub(1)
                 }
-            });
-            let parts = names.len().div_ceil(CHUNK);
-            let taken: Vec<_> = (0..parts).map(|_| AtomicBool::default()).collect();
-            let mut problems = thread::scope(|scope| {
-                let work = |index: usize| {
-                    let worker = Worker {
-                        index,
-                        count: others + 1,
-                        ..worker.clone()
-                    };
-                    let (taken, names) = (&taken, &names);
-                    let check = |project: &Project| project.take_files(taken, names);
-                    move || {
-                        without_panic(|| {
-                            with_project(input, config_file, worker, can_ignore, check)
-                        })
-                    }
-                };
-                let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
-                let running: Vec<_> = running
-                    .collect::<Result<_, _>>()
-                    .map_err(|error| format!("a thread did not start: {error}"))?;
-                let is_whole = own.files.is_none();
-                let mut problems = vec![];
-                if is_whole && !own.is_for_linter {
-                    problems = project.type_errors();
-                } else if own.is_for_linter {
-                    project.check_mappers()?;
-                }
-                // Without files, it only refers to other projects.
-                if (is_whole || own.is_for_linter) && !names.is_empty() {
-                    problems.extend(project.mistake_in_options(config_file));
-                }
-                problems.extend(project.take_files(&taken, &names)?);
-                for thread in running {
-                    problems.extend(thread.join().map_err(|_| "a thread stopped")??);
-                }
-                Ok::<_, String>(problems)
-            })?;
-            problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
-            Ok(ProjectResult {
-                problems,
-                files: names
-                    .into_iter()
-                    .filter(|name| is_code(name) || project.mapped_file(name).is_some())
-                    .collect(),
             })
-        })
+        };
+        let shared = if own.uses_official {
+            None
+        } else {
+            let texts = own.texts.clone();
+            Some(SharedProject::open(
+                config_file,
+                texts,
+                own.runs_external_code,
+                |files| others_for(files) + 1,
+            )?)
+        };
+        let shared = shared.as_ref();
+        with_project(
+            input,
+            config_file,
+            shared,
+            worker.clone(),
+            can_ignore,
+            |project| {
+                let mut names = project.files_to_check();
+                if let Some(files) = &own.files {
+                    names.retain(|name| files.contains(name));
+                }
+                let others =
+                    shared.map_or_else(|| others_for(names.len()), |shared| shared.threads() - 1);
+                let finds_types = own.files.is_none() && !own.is_for_linter;
+                // The official TypeScript finds all type errors at once.
+                let with_types = match shared {
+                    Some(shared) if finds_types => {
+                        shared.in_groups(project.program.all_file_names())
+                    }
+                    _ => vec![],
+                };
+                // Files that use each other are mostly in the same folder. If one thread gets those,
+                // there is less that two threads have to find out.
+                let (taken, taken_types) = (parts_of(&names), parts_of(&with_types));
+                let check = |project: &Project| {
+                    let errors = if shared.is_some() && finds_types {
+                        project.take_type_errors(&taken_types, &with_types)
+                    } else {
+                        vec![]
+                    };
+                    Ok((errors, project.take_files(&taken, &names)?))
+                };
+                let mut problems = thread::scope(|scope| {
+                    let work = |index: usize| {
+                        let worker = Worker {
+                            index,
+                            count: others + 1,
+                            ..worker.clone()
+                        };
+                        let check = &check;
+                        move || {
+                            without_panic(|| {
+                                with_project(input, config_file, shared, worker, can_ignore, check)
+                            })
+                        }
+                    };
+                    let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
+                    let running: Vec<_> = running
+                        .collect::<Result<_, _>>()
+                        .map_err(|error| format!("a thread did not start: {error}"))?;
+                    let mut setup_errors = vec![];
+                    let mut type_errors = vec![];
+                    if finds_types {
+                        setup_errors = project.program.setup_diagnostics();
+                        if shared.is_none() {
+                            type_errors = project.program.type_diagnostics(&[]);
+                            type_errors.extend(project.program.global_diagnostics());
+                        }
+                    } else if own.is_for_linter {
+                        project.check_mappers()?;
+                    }
+                    let mut found = vec![];
+                    // Without files, it only refers to other projects.
+                    if (own.files.is_none() || own.is_for_linter) && !names.is_empty() {
+                        found.extend(project.mistake_in_options(config_file));
+                    }
+                    let (errors, problems) = check(project)?;
+                    type_errors.extend(errors);
+                    found.extend(problems);
+                    for thread in running {
+                        let (errors, problems) =
+                            thread.join().map_err(|_| "a thread stopped")??;
+                        type_errors.extend(errors);
+                        found.extend(problems);
+                    }
+                    // Some errors are about two files, and found in both.
+                    type_errors.sort();
+                    type_errors.dedup();
+                    setup_errors.extend(type_errors);
+                    let mut problems = project.to_problems(setup_errors);
+                    problems.extend(found);
+                    Ok::<_, String>(problems)
+                })?;
+                problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
+                Ok(ProjectResult {
+                    problems,
+                    files: names
+                        .into_iter()
+                        .filter(|name| is_code(name) || project.mapped_file(name).is_some())
+                        .collect(),
+                })
+            },
+        )
     })
 }

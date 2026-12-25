@@ -14,7 +14,7 @@ use crate::sarif::sarif;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
                           [--format sarif] [--workers <number>]
-                          [--runExternalCode] [--tsrs]
+                          [--runExternalCode] [--tsc]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
@@ -28,8 +28,8 @@ assertions. "check" in pure-program.config.ts says which rules run where.
   --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
                       tsconfig.json, which read files such as .vue. The same as
                       for tsc.
-  --tsrs              Uses the package tsrs, a faster port of TypeScript to Rust,
-                      if your project has installed it."#;
+  --tsc               Uses the official TypeScript 7.1, which is slower, instead
+                      of tsrs, a port to Rust that is part of this command."#;
 
 #[derive(Default)]
 struct Options {
@@ -38,7 +38,7 @@ struct Options {
     is_sarif: bool,
     forbids_ignores: bool,
     runs_external_code: bool,
-    uses_tsrs: bool,
+    uses_official: bool,
     is_help: bool,
 }
 
@@ -53,7 +53,7 @@ fn read_options(args: &[String]) -> Result<Options, String> {
         match (name, value) {
             ("--help" | "-h", None) => options.is_help = true,
             ("--runExternalCode", None) => options.runs_external_code = true,
-            ("--tsrs", None) => options.uses_tsrs = true,
+            ("--tsc", None) => options.uses_official = true,
             ("--no-ignores", None) => options.forbids_ignores = true,
             ("--format", value) => {
                 let value = value.or_else(|| rest.next());
@@ -182,7 +182,7 @@ fn with_options(input: &str, options: &Options) -> Result<String, String> {
     let mut input: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
     for (name, is_on) in [
         ("runsExternalCode", options.runs_external_code),
-        ("usesTsrs", options.uses_tsrs),
+        ("usesOfficial", options.uses_official),
     ] {
         if is_on {
             input[name] = Value::Bool(true);

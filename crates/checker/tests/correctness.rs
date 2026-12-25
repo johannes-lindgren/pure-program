@@ -118,6 +118,38 @@ fn takes_the_names_of_errors_in_comments_and_in_the_config() {
 }
 
 #[test]
+fn accepts_declare_only_in_declaration_files() {
+    let code = "export declare const a: string;";
+    let files = [
+        ("tsconfig.json", STRICT),
+        ("a.ts", code),
+        ("b.tsx", code),
+        ("c.mts", code),
+        ("d.d.ts", code),
+        ("e.d.mts", code),
+        ("f.d.css.ts", code),
+        ("globals.d.ts", "declare const version: string;"),
+        ("use.ts", "export const length = version.length;"),
+    ];
+    let (exit, found) = run("declare", &files, &Value::Null);
+    assert_eq!(
+        found,
+        [
+            "a.ts:1 no-declare",
+            "b.tsx:1 no-declare",
+            "c.mts:1 no-declare"
+        ]
+    );
+    assert_eq!(exit, 1);
+    let check = json!([{ "rules": { "no-declare": false } }]);
+    assert_eq!(run("declare-off", &files, &check), (0, vec![]));
+
+    let code = "// pure-program-ignore no-declare: set by the build\ndeclare const a: string;\nexport const b = a;";
+    let files = [("tsconfig.json", STRICT), ("a.ts", code)];
+    assert_eq!(run("declare-ignored", &files, &Value::Null), (0, vec![]));
+}
+
+#[test]
 fn needs_options_of_typescript() {
     let files = [
         (

@@ -1,8 +1,10 @@
 # pure-program
 
-The name says what it helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
+**Correctness for TypeScript.** `pure-program` closes the holes in the type system, so that your types are true at run time, and shows which functions have side effects.
 
-Finds out which TypeScript functions are pure, and reports an error where a pure function is required but an impure one is used. The code stays ordinary TypeScript.
+What it cannot check is an error, or one of the [known exceptions](#known-exceptions). See [Correctness](#correctness) for what it finds, and [What counts as pure](#what-counts-as-pure) for the side effects.
+
+The code stays ordinary TypeScript. The name says what this helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
 
 > **Status: early.** The first rules work, see [What counts as pure](#what-counts-as-pure). Nothing is published to npm yet.
 
@@ -425,7 +427,7 @@ This rule is about what importing a module changes. So unlike in other pure func
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. TypeScript 7 runs once for all of them, so it takes [about a seventh of the time](#next-to-other-tools). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with this plugin, and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a thirtieth of the time](#next-to-other-tools). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -482,16 +484,9 @@ With `pure-program check --no-ignores`, no comment can turn off an error. `pure-
 
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
-**Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
+**Next to ESLint.** The command brings its own version of TypeScript, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
-**With tsrs.** [tsrs](https://github.com/oxc-project/tsrs) is a port of TypeScript 7.1 to Rust, by the makers of Oxlint. If your project installs it, the command can ask it in the place of TypeScript, which takes [25 to 40% less time](#with-tsrs):
-
-```sh
-pnpm add -D tsrs@~7.1.0
-pnpm pure-program check --tsrs
-```
-
-It found the same problems as TypeScript in all our tests, also in Vue files. But it is a port, so it could find something else in your code. To be sure, let CI run the command without `--tsrs`.
+**Which TypeScript.** The command finds types and type errors with [tsrs](https://github.com/oxc-project/tsrs), a port of TypeScript 7.1 to Rust by the makers of Oxlint. It is built in, so there is nothing to install. It is [several times as fast](#tsrs-and-the-official-typescript) as asking the official TypeScript, and found exactly the same in all our tests, also in Vue files. But it is a port, so it could find something else in your code. To compare, run `pure-program check --tsc`, which uses the official TypeScript 7.1.
 
 **Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
 
@@ -568,7 +563,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-declare` ([`declare`](#declare) outside of `.d.ts` files), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
@@ -578,9 +573,10 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
 | Checks that a [function or an `await` undoes](#checks-that-a-function-or-an-await-undoes) | `no-unsafe-narrowing` |
 | Methods that [accept too little](#methods-that-accept-too-little) | `no-unsafe-method` |
+| Values that [do not fit their property](#values-that-do-not-fit-their-property) | `no-unsafe-property-value` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking, those about wider types and undone checks, `no-unsafe-method`, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types and undone checks, `no-unsafe-method`, `no-unsafe-property-value`, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -590,6 +586,23 @@ Except for those that turn off type checking, those about wider types and undone
 - `return-await` is only about places where it changes which errors are handled.
 
 Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`.
+
+### `declare`
+
+`declare` tells TypeScript that something exists, and nothing checks that. `no-declare` only allows it in `.d.ts` files, so that all such claims are in one place:
+
+```ts
+declare const VERSION: string; // Error: if the build does not set it, this crashes
+console.log(VERSION.length);
+```
+
+Import the real thing, or move the line to a `.d.ts` file. That also goes for functions, classes, enums, `declare global` and `declare module "..."`. There are no exceptions, so these are errors too:
+
+- **Fields.** Nothing sets `declare name: string` in a class. Give the field a value instead.
+- **Types.** In `declare namespace Options { ... }` with only types, and in `declare type`, the word does nothing. Remove it.
+- **Keys of branded types**, as in `declare const brand: unique symbol`. A type can do without: `type UserId = string & { readonly __brand: "UserId" }`.
+
+What a `.d.ts` file says is still not checked.
 
 ### Type guards
 
@@ -656,7 +669,7 @@ configure({ name: input.name }); // Fine
 
 Neither rule finds everything:
 
-- A function that keeps the list, or returns it, and code that changes it after that.
+- A function that [keeps the list](#known-exceptions), or returns it, and code that changes it after that.
 - A wider type that comes from elsewhere: the type of what a function returns, a property that is assigned, or a type assertion.
 - Properties that no type shows, such as those of what a library returns, or of parsed JSON.
 - Spreads in functions that cannot be followed.
@@ -764,6 +777,122 @@ It does not find everything:
 - A type of a library that does not fit to another type of a library, since you cannot change those. `Box<Dog>` as `Box<Animal>` is still checked.
 - Constructors, and what a function passes to a callback.
 - What is more than four steps inside of a value. Of what its functions return, only the first 100 properties are compared.
+
+### Values that do not fit their property
+
+TypeScript does not check a value whose key is only known when the code runs. `no-unsafe-property-value` does:
+
+```ts
+type Form = { name: string; age: number };
+
+const update = (form: Form, key: keyof Form, value: string): Form =>
+  ({ ...form, [key]: value }); // Error: `key` can be `age`, which has the type `number`, but this value has the type `string`.
+
+update(form, "age", "old").age.toFixed(); // This would crash
+```
+
+Tie the type of the value to the key instead:
+
+```ts
+const update = <K extends keyof Form>(form: Form, key: K, value: Form[K]): Form =>
+  ({ ...form, [key]: value });
+
+update(form, "age", "old"); // TypeScript reports this
+```
+
+There is no error if the value fits every property that the key can name, if it comes from the same place as the key (`[key]: other[key]`, or `[change.key]: change.value` where each part of the type of `change` has both), or if a later property always replaces it. A key of the type `string` can name every property, unless the type has an index signature such as `[name: string]: Style`: then it is taken to be another name.
+
+The same rule checks `Object.assign`, where TypeScript does not compare the types at all:
+
+```ts
+Object.assign(form, { age: "old" }); // Error: This gives `age` a value of the type `string`, but it has the type `number`.
+```
+
+It does not find everything:
+
+- A call that passes a key and a value that do not belong together, see [Known exceptions](#known-exceptions).
+- An object such as `{ [key]: value }` that is first kept in a variable, and gets its type later.
+- Keys with a template type, such as `` `on${string}` ``.
+- `Object.assign` with a list of arguments (`...sources`), or with a value of a type such as `Record<string, string>` for an object with other properties.
+
+### Known exceptions
+
+Some mistakes are not reported on purpose, because they are rare, or because a rule would also report much correct code.
+
+**Fields that are used before they are set.** Fields get their values from top to bottom, and those of a parent class come first. TypeScript reports `total = this.names.length` here, but not when a method reads the field:
+
+```ts
+class Shop {
+  total = this.count(); // This would crash: `names` is not set yet
+  names = ["a"];
+  count() { return this.names.length; }
+}
+```
+
+The same happens if the constructor of a parent class calls a method that reads a field of the child class. Set the fields first, or do not call methods while the object is being created.
+
+**Lists that are kept, and changed later.** [`no-unsafe-mutation`](#wider-types) looks at one call at a time. Here, the call that gets `dogs` changes nothing, and the call that changes something does not get `dogs`:
+
+```ts
+class Kennel {
+  constructor(private animals: Animal[]) {}
+  add(animal: Animal) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs);
+kennel.add(cat); // Now `dogs` has a cat
+```
+
+If the class should share the list, let it remember the type:
+
+```ts
+class Kennel<T extends Animal> {
+  constructor(private animals: T[]) {}
+  add(animal: T) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs); // A `Kennel<Dog>`
+kennel.add(cat); // Error: a cat is not a `Dog`
+```
+
+`new Kennel<Animal>(dogs)` still gets around that. If the class should have a list of its own, copy it: `this.animals = [...animals]`. If it only reads the list, take a `readonly Animal[]`.
+
+**A key and a value that do not belong together.** With the `update` from [above](#values-that-do-not-fit-their-property), TypeScript reports `update(form, "age", "old")`, but not a call where the key can be one of several names:
+
+```ts
+const onChange = (key: keyof Form, value: string | number) =>
+  update(form, key, value); // `key` can be `age` while `value` is a text
+```
+
+Make `onChange` generic in the same way as `update`: `<K extends keyof Form>(key: K, value: Form[K])`.
+
+**Rare ones.** Each of these can crash too:
+
+```ts
+// The order or the length of a tuple changes
+const pair: [string, number] = ["a", 1];
+pair.reverse();
+pair[0].toUpperCase();
+
+// A list with empty places
+for (const name of new Array<string>(3)) name.toUpperCase();
+
+// A `.d.ts` file is wrong: `globals.d.ts` has `declare const VERSION: string`, but nothing sets it
+VERSION.toUpperCase();
+
+// A hidden property is read: `stored` is `{ ann: 41, note: "guess" }`
+const ages: { ann: number } = stored;
+const all: Record<string, number> = ages;
+Object.values(all).map((age) => age.toFixed());
+
+// A getter returns something else the second time
+class Queue {
+  #items = ["a"];
+  get next() { return this.#items.shift(); }
+}
+const queue = new Queue();
+if (queue.next !== undefined) queue.next.toUpperCase();
+```
 
 ### Options of TypeScript
 
@@ -955,7 +1084,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
 | `crates/correctness` | The rules about [correctness](#correctness), in Rust, on the types of TypeScript 7.1 |
-| `crates/typescript` | Syntax, types and symbols from the official TypeScript 7.1, which runs next to it |
+| `crates/typescript` | Syntax, types and symbols: from tsrs, a port of TypeScript 7.1 that is built in, or from the official TypeScript, which then runs next to it |
 | `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
 | `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
@@ -1026,19 +1155,19 @@ These are times for `tsc`, Oxlint, ESLint and `pure-program check`, each on its 
 
 | Tool | Types | Unsafe code | Purity | 1 core | 4 cores |
 | --- | --- | --- | --- | ---: | ---: |
-| `tsc` 6 | Yes | | | 19.0 s | 12.6 s |
-| `tsc` 7.1 | Yes | | | 2.8 s | 0.8 s |
-| Oxlint, rules without types | | Partly | | 0.2 s | 0.1 s |
-| Oxlint, type-aware, with tsgolint | | Yes | | 4.3 s | 1.3 s |
-| Oxlint, type-aware, with tsrs | | Yes | | 1.4 s | 0.6 s |
-| Oxlint, type-aware and `--type-check`, with tsgolint | Yes | Yes | | 7.0 s | 1.7 s |
-| Oxlint, type-aware and `--type-check`, with tsrs | Yes | Yes | | 2.1 s | 0.6 s |
-| ESLint, type-aware | | Yes | | 53.3 s | 24.7 s |
-| ESLint, type-aware, and our plugin | | Yes | Yes | 99.4 s | 58.8 s |
-| `pure-program check`, without purity | Yes | Yes | | 9.9 s | 3.7 s |
-| `pure-program check` | Yes | Yes | Yes | 25.0 s | 9.5 s |
+| `tsc` 6 | Yes | | | 14.5 s | 10.1 s |
+| `tsc` 7.1 | Yes | | | 1.9 s | 0.7 s |
+| Oxlint, rules without types | | Partly | | 0.1 s | 0.1 s |
+| Oxlint, type-aware, with tsgolint | | Yes | | 3.7 s | 1.1 s |
+| Oxlint, type-aware, with tsrs | | Yes | | 1.2 s | 0.5 s |
+| Oxlint, type-aware and `--type-check`, with tsgolint | Yes | Yes | | 4.3 s | 1.5 s |
+| Oxlint, type-aware and `--type-check`, with tsrs | Yes | Yes | | 1.1 s | 0.5 s |
+| ESLint, type-aware | | Yes | | 43.9 s | 21.0 s |
+| ESLint, type-aware, and our plugin | | Yes | Yes | 80.6 s | 62.5 s |
+| `pure-program check`, without purity | Yes | Yes | | 2.3 s | 1.4 s |
+| `pure-program check` | Yes | Yes | Yes | 6.4 s | 2.2 s |
 
-So with four cores, the command takes about a seventh of the 71 s that `tsc` 6 and ESLint with our plugin take together. Without purity, Oxlint does similar work in less time than our command: half as long with tsgolint, and a sixth with tsrs.
+So with four cores, the command takes about a thirtieth of the 73 s that `tsc` 6 and ESLint with our plugin take together. Without purity, it takes about as long as Oxlint with tsgolint, and two to three times as long as Oxlint with tsrs, which it uses itself.
 
 What each of them ran:
 
@@ -1050,20 +1179,20 @@ What each of them ran:
 
 The versions were TypeScript 6.0.3 and 7.1.2, Oxlint 1.99.0, tsgolint 7.1.2000, tsrs 7.1.0, ESLint 10.17.0 and typescript-eslint 8.77.0.
 
-Measure it again with `pnpm benchmark`, which takes about 20 minutes. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 45% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
+Measure it again with `pnpm benchmark`, which takes about 5 minutes, or 15 with `pnpm benchmark --eslint`. Without that, it leaves out ESLint. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 50% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
 
-### With tsrs
+### tsrs and the official TypeScript
 
-`pure-program check` on the same app, with TypeScript 7.1.2 and with `--tsrs` (tsrs 7.1.0). These are medians of 5 runs in seconds, on another machine than the table above, so only compare them with each other:
+The same runs of `pure-program check`, with [tsrs](#checking-without-eslint), and with the official TypeScript 7.1.2 (`--tsc`):
 
 | | 1 core | 4 cores |
 | --- | ---: | ---: |
-| Without purity | 11.6 | 4.4 |
-| Without purity, `--tsrs` | 7.8 | 3.3 |
-| All rules | 17.4 | 6.6 |
-| All rules, `--tsrs` | 10.5 | 4.5 |
+| Without purity | 2.3 s | 1.4 s |
+| Without purity, `--tsc` | 15.6 s | 6.2 s |
+| All rules | 6.4 s | 2.2 s |
+| All rules, `--tsc` | 19.5 s | 8.4 s |
 
-Both gave exactly the same output in each run. With four cores, single runs with tsrs took between 2.7 and 6.1 s without purity, so its times vary more.
+tsrs is a part of the program, so all threads share one project, and the rules read types from memory. The official TypeScript is another process, one for each thread, which has to be asked about each thing.
 
 ### Correctness in ESLint
 
@@ -1387,9 +1516,9 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 
 | Argument | What it does |
 | --- | --- |
-| `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
+| `--workers <number>` | How many threads to use besides the first one. The default depends on the number of files and the computer |
 | `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
-| `--tsrs` | Uses [tsrs](#checking-without-eslint), a faster port of TypeScript, which your project has to install. It fails if that is missing or not version 7.1 |
+| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](#checking-without-eslint), which is slower |
 | `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
 | `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
@@ -1481,7 +1610,7 @@ pnpm build            # The programs in Rust, then the TypeScript packages
 pnpm test             # after a build
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
-pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 20 minutes. Run nothing else meanwhile
+pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 5 minutes, or 15 with ESLint (`--eslint`). Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev

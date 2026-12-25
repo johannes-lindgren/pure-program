@@ -22,7 +22,7 @@ const run = (files: Files, ...args: string[]): string[] => {
     "pure-program.config.ts": `import { vue } from "@pure-program/presets";\nexport default { extends: [vue], check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
     ...files,
   });
-  for (const name of ["vue", "@vue/content-mapper", "@typescript/native", "@pure-program/presets", "tsrs"]) {
+  for (const name of ["vue", "@vue/content-mapper", "@typescript/native", "@pure-program/presets"]) {
     const link = join(root, "node_modules", name);
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(join(import.meta.dirname, "../node_modules", name), link, "junction");
@@ -61,7 +61,7 @@ test.runIf(isChecker)("checks scripts and templates", () => {
   ];
   expect(run(files, "--workers", "0")).toEqual(expected);
   expect(run(files, "--workers", "2")).toEqual(expected);
-  expect(run(files, "--tsrs", "--workers", "2")).toEqual(expected);
+  expect(run(files, "--tsc", "--workers", "2")).toEqual(expected);
 }, 60_000);
 
 test.runIf(isChecker)("reports comments in templates that hide errors", () => {
@@ -79,6 +79,16 @@ test.runIf(isChecker)("finds unsafe writes in scripts and templates", () => {
   };
   const places = run(files).filter((line) => line.endsWith("]")).map((line) => line.replace(/ .* /, " "));
   expect(places).toEqual(["src/App.vue:6:10 [no-unsafe-mutation]", "src/App.vue:11:26 [no-unsafe-mutation]"]);
+}, 60_000);
+
+test.runIf(isChecker)("reports `declare` in scripts, but not what the mapper adds", () => {
+  const files: Files = {
+    "src/App.vue": `<script setup lang="ts" generic="T extends string">\ndefineProps<{ name: T }>();\ndefineEmits<{ close: [] }>();\ndefineSlots<{ default: () => unknown }>();\nconst text = defineModel<string>();\n</script>\n<template>\n  <p>{{ name }} {{ text }}</p>\n  <slot />\n</template>\n`,
+    "src/Other.vue": `<script setup lang="ts">\ndeclare const version: string;\n</script>\n<template>\n  <p>{{ version }}</p>\n</template>\n`,
+    "src/env.d.ts": `declare const mode: string;\n`,
+  };
+  const places = run(files).filter((line) => line.endsWith("[no-declare]")).map((line) => line.replace(/ .* /, " "));
+  expect(places).toEqual(["src/Other.vue:2:1 [no-declare]"]);
 }, 60_000);
 
 /** Each has a script that calls `evil` on import. */

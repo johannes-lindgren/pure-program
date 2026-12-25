@@ -4,10 +4,17 @@ use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
+use tsrs_ast::{
+    Node as RawNode, SourceFile, Symbol as RawSymbol, SymbolFlags, get_source_file_of_node,
+    get_symbol_id,
+};
+use tsrs_checker::{Checker, ContextFlags, Signature as RawSignature, Type as RawType};
+use tsrs_core::P;
 use typed_arena::Arena;
 
 use crate::ast::{File, Node};
@@ -17,6 +24,7 @@ use crate::short_numbers::{may_have_long_number, with_short_numbers};
 use crate::stack::check_depth;
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
+use crate::tsrs::{Direct, SharedProject};
 use crate::types::{Signature, SignatureData, Type, TypeData};
 use crate::wire::{
     FileReference, Handle, SignatureResponse, SymbolId, SymbolResponse, TypeResponse, number,
@@ -25,7 +33,7 @@ use crate::wire::{
 /// Keeps everything that programs give, for as long as it lives.
 #[derive(Default)]
 pub struct Store<'a> {
-    pub(crate) files: Arena<File>,
+    pub(crate) files: Arena<Arc<File>>,
     pub(crate) symbols: Arena<SymbolData<'a>>,
     pub(crate) types: Arena<TypeData<'a>>,
     pub(crate) signatures: Arena<SignatureData<'a>>,
@@ -67,24 +75,36 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     }
 }
 
+/// Who answers the questions about a program.
+enum Source {
+    /// A TypeScript that gets each question as text.
+    Session {
+        session: Session,
+        snapshot: u64,
+        /// The start of each question, which says what program it is about.
+        prefix: String,
+    },
+    /// tsrs, with the types in its memory.
+    Direct(Direct),
+}
+
 /// A question that TypeScript does not answer is a panic. Whoever asks for facts
 /// about the code has to catch it, and take those facts as unknown.
 pub struct Program<'a> {
     pub(crate) store: &'a Store<'a>,
-    session: Session,
-    snapshot: u64,
-    /// The start of each question, which says what program it is about.
-    prefix: String,
+    source: Source,
     file_names: Vec<String>,
     options: serde_json::Value,
     texts: BTreeMap<String, String>,
     all_file_names: OnceCell<Vec<String>>,
     code_files: OnceCell<Vec<&'a File>>,
     files: Memory<String, Option<&'a File>>,
+    direct_files: Memory<P<SourceFile>, Option<&'a File>>,
     pub(crate) references: Memory<u64, &'a FileReference<'static>>,
     pub(crate) symbols: Memory<SymbolId, Symbol<'a>>,
     pub(crate) types: Memory<u32, Type<'a>>,
     pub(crate) signatures: Memory<u32, Signature<'a>>,
+    direct_signatures: Memory<P<RawSignature>, Signature<'a>>,
 
     pub(crate) names_at: Memory<Node<'a>, Option<Symbol<'a>>>,
     pub(crate) symbols_at: Memory<Node<'a>, Option<Symbol<'a>>>,
@@ -111,7 +131,7 @@ pub struct FileMetadata {
 }
 
 /// An error of TypeScript itself.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
     #[serde(default, deserialize_with = "name_unless_empty")]
@@ -120,8 +140,8 @@ pub struct Diagnostic {
     pub pos: u32,
     #[serde(default, deserialize_with = "position")]
     pub end: u32,
-    pub text: String,
     pub code: u32,
+    pub text: String,
 }
 
 /// The name is empty if an error is not about a file.
@@ -236,9 +256,25 @@ impl<'a> Program<'a> {
         config_file: &str,
         texts: BTreeMap<String, String>,
     ) -> Result<&'a Self, String> {
+        if let Some(runs_external_code) = session.asks_directly() {
+            let project = SharedProject::open(config_file, texts, runs_external_code, |_| 1)?;
+            return Ok(Self::share(store, &project, 0));
+        }
         let question = serde_json::json!({ "openProjects": [config_file] });
         Self::create(store, session, question, texts)
             .map_err(|error| format!("TypeScript cannot open {config_file}: {error}"))
+    }
+
+    /// The program of a project for one of the threads that share it, from 0.
+    pub fn share(store: &'a Store<'a>, project: &SharedProject, thread: usize) -> &'a Self {
+        Self::directly(store, Direct::new(project.clone(), thread))
+    }
+
+    fn directly(store: &'a Store<'a>, direct: Direct) -> &'a Self {
+        let project = direct.project();
+        let (names, options) = (project.file_names(), project.options().clone());
+        let texts = project.texts().clone();
+        Self::with(store, Source::Direct(direct), names, options, texts)
     }
 
     /// A program of these files, and all that they import. `resolutions` says where each import leads.
@@ -306,20 +342,31 @@ impl<'a> Program<'a> {
     /// The same program with other code in some files. Only those are read again, but what is
     /// known about types starts from nothing. Call [`Program::release`] when it is not needed any more.
     pub fn with_changes(&self, changes: BTreeMap<String, String>) -> Result<&'a Self, String> {
+        let (session, snapshot) = match &self.source {
+            Source::Direct(direct) => {
+                return Ok(Self::directly(self.store, direct.with_changes(changes)?));
+            }
+            Source::Session {
+                session, snapshot, ..
+            } => (session, snapshot),
+        };
         let question = serde_json::json!({
-            "snapshot": self.snapshot,
+            "snapshot": snapshot,
             "changes": { "fileSystem": { "kind": "layer", "files": changes }, "ensurePrograms": true },
         });
-        let answer = self
-            .session
-            .request("updateSnapshot", &question.to_string())?;
+        let answer = session.request("updateSnapshot", &question.to_string())?;
         let texts = self.texts.clone().into_iter().chain(changes).collect();
-        Self::read(self.store, &self.session, &answer, texts)
+        Self::read(self.store, session, &answer, texts)
     }
 
     /// Lets TypeScript forget this program. Nothing can be asked about it afterwards.
     pub fn release(&self) {
-        self.request("release", &format!(r#"{{"snapshot":{}}}"#, self.snapshot));
+        match &self.source {
+            Source::Direct(direct) => direct.release(),
+            Source::Session { snapshot, .. } => {
+                self.request("release", &format!(r#"{{"snapshot":{snapshot}}}"#));
+            }
+        }
     }
 
     fn read(
@@ -331,21 +378,40 @@ impl<'a> Program<'a> {
         let Snapshot { snapshot, projects } =
             serde_json::from_slice(answer).map_err(|error| error.to_string())?;
         let project = projects.into_iter().next().ok_or("there is no project")?;
-        Ok(store.programs.alloc(Self {
-            store,
+        let source = Source::Session {
             session: session.clone(),
             snapshot,
             prefix: format!(r#"{{"snapshot":{snapshot},"project":{}"#, project.handle),
-            file_names: project.parsed_command_line.file_names,
-            options: project.parsed_command_line.options,
+        };
+        let ParsedCommandLine {
+            file_names,
+            options,
+        } = project.parsed_command_line;
+        Ok(Self::with(store, source, file_names, options, texts))
+    }
+
+    fn with(
+        store: &'a Store<'a>,
+        source: Source,
+        file_names: Vec<String>,
+        options: serde_json::Value,
+        texts: BTreeMap<String, String>,
+    ) -> &'a Self {
+        store.programs.alloc(Self {
+            store,
+            source,
+            file_names,
+            options,
             texts,
             all_file_names: OnceCell::new(),
             code_files: OnceCell::new(),
             files: Memory::default(),
+            direct_files: Memory::default(),
             references: Memory::default(),
             symbols: Memory::default(),
             types: Memory::default(),
             signatures: Memory::default(),
+            direct_signatures: Memory::default(),
             names_at: Memory::default(),
             symbols_at: Memory::default(),
             types_at: Memory::default(),
@@ -361,7 +427,7 @@ impl<'a> Program<'a> {
             metadata: Memory::default(),
             constants: Memory::default(),
             counts: Counts::default(),
-        }))
+        })
     }
 
     /// The files that the config includes.
@@ -379,12 +445,34 @@ impl<'a> Program<'a> {
     }
 
     fn question(&self, fields: &str) -> String {
-        format!("{}{fields}}}", self.prefix)
+        match &self.source {
+            Source::Session { prefix, .. } => format!("{prefix}{fields}}}"),
+            Source::Direct(_) => panic!("tsrs is not asked with text"),
+        }
+    }
+
+    fn session(&self) -> &Session {
+        match &self.source {
+            Source::Session { session, .. } => session,
+            Source::Direct(_) => panic!("tsrs is not asked with text"),
+        }
+    }
+
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self.source, Source::Direct(_))
+    }
+
+    /// Only for what already comes from there.
+    pub(crate) fn direct(&self) -> &Direct {
+        match &self.source {
+            Source::Direct(direct) => direct,
+            Source::Session { .. } => panic!("TypeScript runs in another process"),
+        }
     }
 
     /// Asks a question that says itself what it is about.
     pub(crate) fn request(&self, method: &str, content: &str) -> Vec<u8> {
-        self.session
+        self.session()
             .request(method, content)
             .unwrap_or_else(|error| panic!("{error}"))
     }
@@ -412,7 +500,7 @@ impl<'a> Program<'a> {
         let mut content = format!(r#"{{"requests":[{}]}}"#, requests.join(","));
         let mut index = 0;
         loop {
-            let Ok(bytes) = self.session.request("batchRequests", &content) else {
+            let Ok(bytes) = self.session().request("batchRequests", &content) else {
                 return;
             };
             let Batch {
@@ -434,21 +522,105 @@ impl<'a> Program<'a> {
 
     pub fn file(&self, name: &str) -> Option<&'a File> {
         self.files.get(name.to_owned(), || {
+            if let Source::Direct(direct) = &self.source {
+                return self.direct_file(direct.source(name)?);
+            }
             let answer = self.ask("getSourceFile", &format!(r#","file":{}"#, quote(name)));
             // An empty answer stands for no file.
             (!answer.is_empty()).then(|| {
-                &*self
-                    .store
-                    .files
-                    .alloc(File::new(answer).unwrap_or_else(|error| panic!("{name}: {error}")))
+                let file = File::new(answer).unwrap_or_else(|error| panic!("{name}: {error}"));
+                &**self.store.files.alloc(Arc::new(file))
             })
+        })
+    }
+
+    fn direct_file(&self, source: P<SourceFile>) -> Option<&'a File> {
+        self.direct_files.get(source, || {
+            let file = self.direct().file(source)?;
+            Some(&**self.store.files.alloc(file))
+        })
+    }
+
+    /// The place in the code for a node of tsrs.
+    pub(crate) fn place_of(&self, raw: P<RawNode>) -> Option<Node<'a>> {
+        let file = self.direct_file(get_source_file_of_node(raw)?)?;
+        let index = file.tree.as_ref()?.index(raw);
+        let found = file.node_of_kind(index, raw.kind() as u32);
+        Some(found.unwrap_or_else(|| {
+            panic!(
+                "TypeScript names a declaration that is not in {}",
+                file.file_name
+            )
+        }))
+    }
+
+    pub(crate) fn direct_symbol(&'a self, raw: P<RawSymbol>) -> Symbol<'a> {
+        // In one process, no two symbols have the same number.
+        self.symbols.get((0, get_symbol_id(raw).0), || {
+            Symbol::new(self.store.symbols.alloc(SymbolData::direct(self, raw)))
+        })
+    }
+
+    pub(crate) fn direct_symbol_or_none(
+        &'a self,
+        find: impl FnOnce(&mut Checker) -> Option<P<RawSymbol>>,
+    ) -> Option<Symbol<'a>> {
+        let found = self.direct().with(find)?;
+        Some(self.direct_symbol(found))
+    }
+
+    pub(crate) fn direct_symbols(
+        &'a self,
+        find: impl FnOnce(&mut Checker) -> &'static [P<RawSymbol>],
+    ) -> Vec<Symbol<'a>> {
+        let found = self.direct().with(find);
+        found.iter().map(|&each| self.direct_symbol(each)).collect()
+    }
+
+    fn to_type(&'a self, raw: P<RawType>) -> Type<'a> {
+        self.types.get(raw.id().0, || {
+            Type::new(self.store.types.alloc(TypeData::direct(self, raw)))
+        })
+    }
+
+    pub(crate) fn direct_type(&'a self, find: impl FnOnce(&mut Checker) -> P<RawType>) -> Type<'a> {
+        self.to_type(self.direct().with(find))
+    }
+
+    pub(crate) fn direct_type_or_none(
+        &'a self,
+        find: impl FnOnce(&mut Checker) -> Option<P<RawType>>,
+    ) -> Option<Type<'a>> {
+        let found = self.direct().with(find)?;
+        Some(self.to_type(found))
+    }
+
+    pub(crate) fn direct_types(
+        &'a self,
+        find: impl FnOnce(&mut Checker) -> &'static [P<RawType>],
+    ) -> Vec<Type<'a>> {
+        let found = self.direct().with(find);
+        found.iter().map(|&each| self.to_type(each)).collect()
+    }
+
+    pub(crate) fn direct_signature(&'a self, raw: P<RawSignature>) -> Signature<'a> {
+        self.direct_signatures.get(raw, || {
+            let data = SignatureData::direct(self, raw);
+            Signature::new(self.store.signatures.alloc(data))
         })
     }
 
     /// The names of all files, also those of libraries and of TypeScript itself.
     pub fn all_file_names(&self) -> &[String] {
-        self.all_file_names
-            .get_or_init(|| parse("getSourceFileNames", &self.ask("getSourceFileNames", "")))
+        self.all_file_names.get_or_init(|| match &self.source {
+            Source::Direct(direct) => {
+                let sources = direct.program().get_source_files().iter();
+                sources.map(|file| file.file_name().to_owned()).collect()
+            }
+            Source::Session { .. } => {
+                parse("getSourceFileNames", &self.ask("getSourceFileNames", ""))
+            }
+        })
     }
 
     /// Those that do not belong to TypeScript's standard library.
@@ -462,6 +634,9 @@ impl<'a> Program<'a> {
     /// Those with code, not only types.
     pub fn code_files(&self) -> &[&'a File] {
         self.code_files.get_or_init(|| {
+            if let Source::Direct(direct) = &self.source {
+                direct.read_code();
+            }
             self.all_file_names()
                 .iter()
                 .filter(|name| !is_declaration_name(name))
@@ -485,6 +660,16 @@ impl<'a> Program<'a> {
 
     pub fn metadata(&self, file: &File) -> FileMetadata {
         self.metadata.get(file.file_name.clone(), || {
+            if let Source::Direct(direct) = &self.source {
+                let Some(source) = direct.source(&file.file_name) else {
+                    return FileMetadata::default();
+                };
+                let program = direct.program();
+                return FileMetadata {
+                    is_default_library: program.is_source_file_default_library(source.path()),
+                    is_from_external_library: program.is_source_file_from_external_library(source),
+                };
+            }
             parse(
                 "getSourceFileMetadata",
                 &self.ask(
@@ -495,25 +680,45 @@ impl<'a> Program<'a> {
         })
     }
 
-    /// Everything that TypeScript finds wrong.
-    pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        let mut found = self.setup_diagnostics();
-        found.extend(self.diagnostics_from(&["getSemanticDiagnostics"]));
-        found
+    /// What is wrong with the types, in the files with these names if threads divide them. Then, each has to ask
+    /// for [`global_diagnostics`](Self::global_diagnostics) before it asks anything else.
+    pub fn type_diagnostics(&self, names: &[String]) -> Vec<Diagnostic> {
+        match &self.source {
+            Source::Direct(direct) => {
+                let sources = names.iter().filter_map(|name| direct.source(name));
+                sources
+                    .flat_map(|source| direct.type_errors_in(source))
+                    .collect()
+            }
+            Source::Session { .. } => self.diagnostics_from(&["getSemanticDiagnostics"]),
+        }
+    }
+
+    /// What is wrong with the types, but not at any place.
+    pub fn global_diagnostics(&self) -> Vec<Diagnostic> {
+        match &self.source {
+            Source::Direct(direct) => direct.global_errors(),
+            Source::Session { .. } => self.diagnostics_from(&["getGlobalDiagnostics"]),
+        }
     }
 
     /// What is wrong before types matter: in the `tsconfig.json`, the syntax, and with content mappers.
     pub fn setup_diagnostics(&self) -> Vec<Diagnostic> {
+        if let Source::Direct(direct) = &self.source {
+            return direct.setup_diagnostics();
+        }
         self.diagnostics_from(&[
             "getConfigFileParsingDiagnostics",
             "getProgramDiagnostics",
-            "getGlobalDiagnostics",
             "getSyntacticDiagnostics",
         ])
     }
 
     /// The type errors of one file.
     pub fn type_errors_in(&self, file: &File) -> Vec<Diagnostic> {
+        if matches!(self.source, Source::Direct(_)) {
+            return self.type_diagnostics(std::slice::from_ref(&file.file_name));
+        }
         let method = "getSemanticDiagnostics";
         let files = format!(r#","files":[{}]"#, quote(&file.file_name));
         parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, &files)).unwrap_or_default()
@@ -530,6 +735,23 @@ impl<'a> Program<'a> {
 
     /// The file that TypeScript found for a text such as `"./name"` in an import.
     pub fn resolved_module(&self, specifier: Node<'a>) -> Option<ResolvedModule> {
+        if let Source::Direct(direct) = &self.source {
+            let source = specifier.file.tree.as_ref()?.source;
+            let found = direct
+                .program()
+                .get_resolved_module_from_module_specifier(source, raw_node(specifier))
+                .filter(|found| found.is_resolved())?;
+            let name = found.package_id.name;
+            return Some(ResolvedModule {
+                resolved_file_name: found.resolved_file_name.to_owned(),
+                is_external_library_import: found.is_external_library_import,
+                extension: found.extension().to_owned(),
+                package_id: (!name.is_empty()).then(|| PackageId {
+                    name: name.to_owned(),
+                    version: found.package_id.version.to_owned(),
+                }),
+            });
+        }
         let method = "getResolvedModuleFromModuleSpecifier";
         parse(
             method,
@@ -631,8 +853,19 @@ impl<'a> Program<'a> {
     }
 
     fn constant(&'a self, method: &'static str) -> Type<'a> {
-        self.constants
-            .get(method, || self.ask_some_type(method, ""))
+        self.constants.get(method, || {
+            if !self.is_direct() {
+                return self.ask_some_type(method, "");
+            }
+            self.direct_type(|checker| match method {
+                "getAnyType" => checker.get_any_type(),
+                "getNeverType" => checker.get_never_type(),
+                "getNumberType" => checker.get_number_type(),
+                "getStringType" => checker.get_string_type(),
+                "getUndefinedType" => checker.get_undefined_type(),
+                other => panic!("`{other}` is not known"),
+            })
+        })
     }
 
     pub fn any_type(&'a self) -> Type<'a> {
@@ -663,6 +896,13 @@ impl<'a> Program<'a> {
         meaning: u32,
         exclude_globals: bool,
     ) -> Option<Symbol<'a>> {
+        if self.is_direct() {
+            let meaning = SymbolFlags::from_bits_retain(meaning);
+            let place = at.map(raw_node);
+            return self.direct_symbol_or_none(|checker| {
+                checker.resolve_name_exported(name, place, meaning, exclude_globals)
+            });
+        }
         let place = at
             .map(|node| format!(r#","location":{}"#, location(node)))
             .unwrap_or_default();
@@ -678,6 +918,12 @@ impl<'a> Program<'a> {
     /// What a file exports.
     pub(crate) fn module_of(&'a self, file_name: &str) -> Option<Symbol<'a>> {
         self.modules.get(file_name.to_owned(), || {
+            if let Source::Direct(direct) = &self.source {
+                let node = direct.source(file_name)?.as_node();
+                return self.direct_symbol_or_none(|checker| {
+                    checker.get_symbol_at_location_exported(node)
+                });
+            }
             self.ask_symbol(
                 "getSymbolOfSourceFile",
                 &format!(r#","file":{}"#, quote(file_name)),
@@ -688,6 +934,12 @@ impl<'a> Program<'a> {
     /// The symbol that `value` gets in `{ value }`.
     pub fn shorthand_value_symbol(&'a self, node: Node<'a>) -> Option<Symbol<'a>> {
         self.shorthand_symbols.get(node, || {
+            if self.is_direct() {
+                let raw = Some(raw_node(node));
+                return self.direct_symbol_or_none(|checker| {
+                    checker.get_shorthand_assignment_value_symbol(raw)
+                });
+            }
             self.ask_symbol("getShorthandAssignmentValueSymbol", &at(node))
         })
     }
@@ -698,6 +950,13 @@ impl<'a> Program<'a> {
             if declaration.is_made() {
                 return None;
             }
+            if self.is_direct() {
+                let raw = raw_node(declaration);
+                let found = self
+                    .direct()
+                    .with(|checker| checker.get_signature_from_declaration_exported(raw));
+                return Some(self.direct_signature(found));
+            }
             let method = "getSignatureFromDeclaration";
             parse::<Option<SignatureResponse<'_>>>(method, &self.ask(method, &at(declaration)))
                 .map(|found| self.signature(found))
@@ -706,8 +965,15 @@ impl<'a> Program<'a> {
 
     /// The type that is expected at this place.
     pub fn contextual_type(&'a self, node: Node<'a>) -> Option<Type<'a>> {
-        self.contextual_types
-            .get(node, || self.ask_type("getContextualType", &at(node)))
+        self.contextual_types.get(node, || {
+            if self.is_direct() {
+                let raw = raw_node(node);
+                return self.direct_type_or_none(|checker| {
+                    checker.get_contextual_type_exported(raw, ContextFlags::None)
+                });
+            }
+            self.ask_type("getContextualType", &at(node))
+        })
     }
 
     /// The type that is expected of an argument, from 0.
@@ -718,6 +984,12 @@ impl<'a> Program<'a> {
     ) -> Option<Type<'a>> {
         self.contextual_types_of_arguments
             .get((call, position), || {
+                if self.is_direct() {
+                    let raw = raw_node(call);
+                    return Some(self.direct_type(|checker| {
+                        checker.get_contextual_type_for_argument_at_index_exported(raw, position)
+                    }));
+                }
                 self.ask_type(
                     "getContextualTypeForArgument",
                     &format!(r#"{},"index":{position}"#, at(call)),
@@ -728,6 +1000,11 @@ impl<'a> Program<'a> {
     pub fn is_assignable(&'a self, from: Type<'a>, to: Type<'a>) -> bool {
         let method = "isTypeAssignableTo";
         self.is_assignable.get((from, to), || {
+            if let (Some(from), Some(to)) = (from.raw(), to.raw()) {
+                return self
+                    .direct()
+                    .with(|checker| checker.is_type_assignable_to_exported(from, to));
+            }
             parse(
                 method,
                 &self.ask(
@@ -737,6 +1014,13 @@ impl<'a> Program<'a> {
             )
         })
     }
+}
+
+/// The same node in the memory of tsrs.
+pub(crate) fn raw_node(node: Node<'_>) -> P<RawNode> {
+    let tree = node.file.tree.as_ref();
+    tree.and_then(|tree| tree.node(node.index()))
+        .unwrap_or_else(|| panic!("TypeScript does not know {node:?}"))
 }
 
 /// How questions name a node.
@@ -749,7 +1033,8 @@ pub(crate) fn at(node: Node<'_>) -> String {
 }
 
 fn is_standard(name: &str) -> bool {
-    name.contains("/@typescript/typescript-") && name.rsplit('/').nth(1) == Some("lib")
+    name.starts_with("bundled:///")
+        || name.contains("/@typescript/typescript-") && name.rsplit('/').nth(1) == Some("lib")
 }
 
 /// `.d.ts`, `.d.mts` and `.d.css.ts`.
