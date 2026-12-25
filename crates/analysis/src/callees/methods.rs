@@ -9,6 +9,7 @@ use rustc_hash::FxBuildHasher;
 use super::writes::ReplacingWrite;
 use super::{DESCRIBED, Environment, Target, contents_of_type};
 use crate::context::Context;
+use crate::inherited::is_of_every_function;
 use crate::syntax::{
     is_class_like, is_function_literal, is_javascript, is_property_or_element, unwrap,
 };
@@ -97,32 +98,6 @@ impl<'a> NamesCalled<'a> {
             || self.is_description()
             || self.has(CalledName::of(name).in_part())
     }
-}
-
-/// Whether every function has a property with this name.
-fn is_of_every_function(name: &str) -> bool {
-    matches!(
-        name,
-        "apply"
-            | "arguments"
-            | "bind"
-            | "call"
-            | "caller"
-            | "constructor"
-            | "hasOwnProperty"
-            | "isPrototypeOf"
-            | "length"
-            | "name"
-            | "propertyIsEnumerable"
-            | "toLocaleString"
-            | "toString"
-            | "valueOf"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "__proto__"
-    )
 }
 
 /// Whether all methods of this type are known: they do nothing else than change the object itself.
