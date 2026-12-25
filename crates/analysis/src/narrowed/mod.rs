@@ -1,19 +1,21 @@
-//! Checks that a function undoes.
+//! Checks that a function undoes, or other code during an `await`.
 //!
 //! After `if (user.name !== undefined)`, TypeScript takes `user.name` for a text until something is assigned
 //! to it right there. That a function which is called in between removes the name goes unnoticed.
-//! So this finds the calls that change such a value, and lets TypeScript check a copy of the file in
+//! The same goes for what other code does while the function waits.
+//! So this finds the calls and waits that change such a value, and lets TypeScript check a copy of the file in
 //! which it knows about that.
 
 mod changes;
 mod copy;
 mod references;
 mod runs;
+mod waits;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use pure_typescript::{File, Node, SyntaxKind as K};
+use pure_typescript::{File, Node, Program, SyntaxKind as K};
 
 use crate::explain::Analysis;
 use crate::syntax::{
@@ -24,6 +26,7 @@ use changes::Change;
 pub use changes::NarrowedMemory;
 use copy::{Copy, Places, Reset};
 use references::{Reference, Root, has_nothing, is_target};
+use waits::is_wait;
 
 /// A value that is used as if a check still counted.
 #[derive(Clone, Debug)]
@@ -37,6 +40,7 @@ pub struct Narrowed<'a> {
     pub changed: String,
     /// Whether the change is inside of the value.
     pub is_inside: bool,
+    /// The call, `await` or `for await` during which it was changed.
     pub call: Node<'a>,
     /// The code that changes it, which can be the call itself.
     pub site: Node<'a>,
@@ -57,9 +61,10 @@ pub struct NarrowedFile<'a> {
     pub is_needed: Vec<bool>,
 }
 
-/// A value, and the calls that may have changed it.
+/// A value, and the calls and waits that may have changed it.
 struct Doubted<'a> {
     reference: Reference<'a>,
+    is_fixed: bool,
     changes: Vec<(Node<'a>, Change<'a>)>,
 }
 
@@ -108,7 +113,7 @@ fn statement_around(node: Node<'_>) -> Node<'_> {
 }
 
 impl<'a> Analysis<'a> {
-    /// The uses of values in a file that a call has changed since they were checked.
+    /// The uses of values in a file that a call, or other code during an `await`, has changed since they were checked.
     /// `conditions` are those that seem to be always the same.
     pub fn narrowed_in(&self, file: &'a File, conditions: &[Range<u32>]) -> NarrowedFile<'a> {
         // What a content mapper made is not the text of the file, so there can be no copy of that.
@@ -125,6 +130,7 @@ impl<'a> Analysis<'a> {
             .checked_references(file)
             .into_iter()
             .map(|reference| Doubted {
+                is_fixed: self.context.is_fixed(&reference),
                 reference,
                 changes: vec![],
             })
@@ -132,34 +138,79 @@ impl<'a> Analysis<'a> {
         if doubted.is_empty() {
             return NarrowedFile::default();
         }
-        let mut copy = Copy::default();
-        for call in file.root().walk(|_| true).filter(|&node| is_call(node)) {
-            self.add_doubts(call, &mut doubted, &mut copy);
-        }
-        if copy.is_empty() {
-            return NarrowedFile::default();
-        }
-        let (text, places) = copy.finish(file);
-        let copy = program
-            .with_changes(BTreeMap::from([(file.file_name.clone(), text)]))
-            .unwrap_or_else(|error| panic!("{error}"));
-        let copied = copy
-            .file(&file.file_name)
-            .expect("a file does not disappear by a change");
-        let type_in_copy = |nodes: &[Node<'a>]| -> Vec<Option<String>> {
-            let found = places.find(nodes, copied).into_iter();
-            let types = found.zip(nodes).map(|(found, &node)| {
-                let r#type = copy.type_at(found?).text();
-                (r#type != program.type_at(node).text()).then(|| r#type.to_owned())
-            });
-            types.collect()
+        let nodes_that = |test: fn(Node<'a>) -> bool| {
+            let all = file.root().walk(|_| true);
+            all.filter(|&node| test(node)).collect::<Vec<_>>()
         };
+        let mut copy = Copy::default();
+        for call in nodes_that(is_call) {
+            let undone = |references: &[&Reference<'a>]| self.undone_by(call, references);
+            self.add_doubts(call, &mut doubted, &mut copy, undone);
+        }
+        let waits = nodes_that(is_wait);
+        for &wait in &waits {
+            let undone = |references: &[&Reference<'a>]| self.undone_during(wait, references);
+            self.add_doubts(wait, &mut doubted, &mut copy, undone);
+        }
+        // What a call does itself says more than that others could do it while it is waited for.
+        for each in &mut doubted {
+            each.changes.sort_by_key(|(place, _)| place.start());
+        }
+        let mut found = NarrowedFile {
+            errors: vec![],
+            is_needed: vec![false; conditions.len()],
+        };
+        if let Some(forgetful) = Forgetful::of(program, file, copy) {
+            found.errors = self.errors_in(&forgetful, &doubted);
+            found.is_needed = forgetful.are_different(conditions);
+            forgetful.copy.release();
+        }
+        // Checking again after a wait is fine even if no code of the project changes the value: something else could.
+        let others: Vec<_> = (0..conditions.len())
+            .filter(|&index| !found.is_needed[index])
+            .collect();
+        let mut copy = Copy::default();
+        for &wait in &waits {
+            let is_before_one = |&index: &usize| {
+                let condition = node_around(file, conditions[index].clone());
+                can_follow(condition, wait, scope_of(wait))
+            };
+            if others.iter().any(is_before_one) {
+                let undone = |references: &[&Reference<'a>]| {
+                    let change = |reference: &&Reference<'a>| {
+                        self.context.can_be_changed_by_others(wait, reference)
+                    };
+                    let changes = references.iter().map(|reference| {
+                        change(reference).then(|| Change::unclear(reference, wait))
+                    });
+                    changes.collect()
+                };
+                self.add_doubts(wait, &mut doubted, &mut copy, undone);
+            }
+        }
+        if let Some(forgetful) = Forgetful::of(program, file, copy) {
+            let places: Vec<_> = others
+                .iter()
+                .map(|&index| conditions[index].clone())
+                .collect();
+            let is_needed = forgetful.are_different(&places);
+            for (index, is_needed) in others.into_iter().zip(is_needed) {
+                found.is_needed[index] = is_needed;
+            }
+            forgetful.copy.release();
+        }
+        found
+    }
+
+    /// The uses that are only wrong in the copy.
+    fn errors_in(&self, forgetful: &Forgetful<'a>, doubted: &[Doubted<'a>]) -> Vec<Narrowed<'a>> {
+        let file = forgetful.file;
         let nodes: Vec<_> = doubted.iter().map(|each| each.reference.node).collect();
-        let types = type_in_copy(&nodes);
-        let errors = new_errors(program, copy, file, copied, &places);
+        let types = forgetful.new_types(&nodes);
+        let errors = forgetful.new_errors();
         let mut found: Vec<Narrowed<'a>> = vec![];
         for place in errors {
-            let Some(index) = cause_of(file, place, &doubted, &types) else {
+            let Some(index) = cause_of(file, place, doubted, &types) else {
                 continue;
             };
             let known = &doubted[index];
@@ -169,29 +220,17 @@ impl<'a> Analysis<'a> {
             }
         }
         found.sort_by_key(|each| each.value.start());
-        let is_needed = conditions.iter().map(|condition| {
-            // For `?.`, that is the code around it.
-            let around = node_around(file, condition.clone());
-            let mut expressions = around
-                .ancestors()
-                .filter(|each| each.kind().is_expression());
-            let around = expressions.next().unwrap_or(around);
-            let values: Vec<_> = around
-                .walk(|_| true)
-                .filter(|node| node.is(K::Identifier) || is_property_or_element(*node))
-                .collect();
-            type_in_copy(&values).iter().any(Option::is_some)
-        });
-        let is_needed = is_needed.collect();
-        copy.release();
-        NarrowedFile {
-            errors: found,
-            is_needed,
-        }
+        found
     }
 
-    /// Finds the values that a call changes, and forgets about them after the call.
-    fn add_doubts(&self, call: Node<'a>, doubted: &mut [Doubted<'a>], copy: &mut Copy) {
+    /// Finds the values that a call or a wait changes, and forgets about them after it.
+    fn add_doubts(
+        &self,
+        call: Node<'a>,
+        doubted: &mut [Doubted<'a>],
+        copy: &mut Copy,
+        undone: impl FnOnce(&[&Reference<'a>]) -> Vec<Option<Change<'a>>>,
+    ) {
         let scope = scope_of(call);
         let is_later = |reference: &Reference<'a>| {
             let node = reference.node;
@@ -202,13 +241,13 @@ impl<'a> Analysis<'a> {
         };
         let mut later: Vec<_> = doubted
             .iter_mut()
-            .filter(|each| is_later(&each.reference))
+            .filter(|each| !each.is_fixed && is_later(&each.reference))
             .collect();
         if later.is_empty() {
             return;
         }
         let references: Vec<_> = later.iter().map(|each| &each.reference).collect();
-        let changes = self.undone_by(call, &references);
+        let changes = undone(&references);
         let mut resets: Vec<Reset> = vec![];
         let mut harmed = vec![];
         for (index, (each, change)) in later.iter().zip(changes).enumerate() {
@@ -237,7 +276,9 @@ impl<'a> Analysis<'a> {
     }
 
     fn explain_doubt(&self, doubted: &Doubted<'a>, r#type: String) -> Option<Narrowed<'a>> {
-        let Doubted { reference, changes } = doubted;
+        let Doubted {
+            reference, changes, ..
+        } = doubted;
         let node = reference.node;
         // The last one before it, or the last one of the loop around it.
         let before = changes.iter().rfind(|(call, _)| call.end() <= node.start());
@@ -319,31 +360,86 @@ fn is_tested(node: Node<'_>) -> bool {
     false
 }
 
-/// Where the copy has errors that the file does not have.
-fn new_errors<'a>(
-    program: &'a pure_typescript::Program<'a>,
-    copy: &'a pure_typescript::Program<'a>,
+/// A copy of a file in which TypeScript forgets some of what it knew.
+struct Forgetful<'a> {
+    program: &'a Program<'a>,
     file: &'a File,
+    copy: &'a Program<'a>,
     copied: &'a File,
-    places: &Places,
-) -> Vec<Range<u32>> {
-    let found = copy.type_errors_in(copied);
-    if found.is_empty() {
-        return vec![];
-    }
-    let known: Vec<_> = program
-        .type_errors_in(file)
-        .into_iter()
-        .map(|error| (error.pos, error.code))
-        .collect();
-    found
-        .into_iter()
-        .filter_map(|error| {
-            let start = places.in_file(error.pos)?;
-            let end = places.in_file(error.end).unwrap_or(start).max(start);
-            (!known.contains(&(start, error.code))).then_some(start..end)
+    places: Places,
+}
+
+impl<'a> Forgetful<'a> {
+    fn of(program: &'a Program<'a>, file: &'a File, copy: Copy) -> Option<Self> {
+        if copy.is_empty() {
+            return None;
+        }
+        let (text, places) = copy.finish(file);
+        let copy = program
+            .with_changes(BTreeMap::from([(file.file_name.clone(), text)]))
+            .unwrap_or_else(|error| panic!("{error}"));
+        let copied = copy
+            .file(&file.file_name)
+            .expect("a file does not disappear by a change");
+        Some(Self {
+            program,
+            file,
+            copy,
+            copied,
+            places,
         })
-        .collect()
+    }
+
+    /// The types that are not the same in the copy.
+    fn new_types(&self, nodes: &[Node<'a>]) -> Vec<Option<String>> {
+        let found = self.places.find(nodes, self.copied).into_iter();
+        let types = found.zip(nodes).map(|(found, &node)| {
+            let r#type = self.copy.type_at(found?).text();
+            (r#type != self.program.type_at(node).text()).then(|| r#type.to_owned())
+        });
+        types.collect()
+    }
+
+    /// Whether something in each of these conditions has another type in the copy.
+    fn are_different(&self, conditions: &[Range<u32>]) -> Vec<bool> {
+        let is_different = |condition: &Range<u32>| {
+            // For `?.`, that is the code around it.
+            let around = node_around(self.file, condition.clone());
+            let mut expressions = around
+                .ancestors()
+                .filter(|each| each.kind().is_expression());
+            let around = expressions.next().unwrap_or(around);
+            let values: Vec<_> = around
+                .walk(|_| true)
+                .filter(|node| node.is(K::Identifier) || is_property_or_element(*node))
+                .collect();
+            self.new_types(&values).iter().any(Option::is_some)
+        };
+        conditions.iter().map(is_different).collect()
+    }
+
+    /// Where the copy has errors that the file does not have.
+    fn new_errors(&self) -> Vec<Range<u32>> {
+        let found = self.copy.type_errors_in(self.copied);
+        if found.is_empty() {
+            return vec![];
+        }
+        let known: Vec<_> = self
+            .program
+            .type_errors_in(self.file)
+            .into_iter()
+            .map(|error| (error.pos, error.code))
+            .collect();
+        let places = &self.places;
+        found
+            .into_iter()
+            .filter_map(|error| {
+                let start = places.in_file(error.pos)?;
+                let end = places.in_file(error.end).unwrap_or(start).max(start);
+                (!known.contains(&(start, error.code))).then_some(start..end)
+            })
+            .collect()
+    }
 }
 
 /// The value that an error in the copy is about, out of those with another type in there.

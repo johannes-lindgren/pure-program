@@ -44,7 +44,7 @@ impl<'a> Context<'a> {
 
     /// Whether a call runs the function at this position right away, as `forEach` does and `setTimeout` does not.
     /// `false` if nobody knows.
-    fn runs_now(self, call: Node<'a>, index: usize) -> bool {
+    pub fn runs_now(self, call: Node<'a>, index: usize) -> bool {
         if is_indirect(call) {
             return false;
         }
@@ -67,7 +67,7 @@ impl<'a> Context<'a> {
     }
 
     /// Whether something in a function only runs after it gave back control for the first time.
-    fn is_after_await(self, node: Node<'a>, function: Node<'a>) -> bool {
+    pub fn is_after_await(self, node: Node<'a>, function: Node<'a>) -> bool {
         is_async(function)
             && function.body().is_some_and(|body| {
                 body.walk(|each| !each.kind().is_function_like())

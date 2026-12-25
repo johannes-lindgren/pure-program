@@ -123,3 +123,18 @@ pub fn check_together(name: &str, rules: &[&str], before: &str, cases: &[Case]) 
     }
     assert_eq!(count, 0);
 }
+
+/// Checks what each case reports, word by word.
+#[allow(dead_code, reason = "not every test file has messages")]
+pub fn check_messages(name: &str, rule: &str, before: &str, all: &[(Case, &str)]) {
+    let cases: Vec<Case> = all.iter().map(|&(case, _)| case).collect();
+    let found = problems_in(name, &[rule], before, &cases);
+    for ((case, expected), found) in all.iter().zip(found) {
+        let messages: Vec<_> = found.iter().map(|each| each.message.as_str()).collect();
+        // The checker hides the message of a panic.
+        if messages != [*expected] {
+            eprintln!("{}:\n{}", case.0, messages.join("\n"));
+        }
+        assert_eq!(messages, [*expected]);
+    }
+}

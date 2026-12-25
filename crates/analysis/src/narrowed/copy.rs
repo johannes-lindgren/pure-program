@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use pure_typescript::{File, Node, SyntaxKind as K, node_flags};
 use rustc_hash::FxHashMap;
 
-use crate::syntax::outermost;
+use crate::syntax::{is_call, outermost};
 
 const DECLARATIONS: &str = "
 ;declare const __pure_other: any;
@@ -67,6 +67,20 @@ impl Copy {
                 format!(", ({code} = __pure_other{check})")
             })
             .collect();
+        if call.is(K::ForOfStatement) {
+            // Each round waits first.
+            let body = call.statement();
+            if !body.is(K::Block) {
+                return false;
+            }
+            let position = body.start() + 1;
+            self.0.push(Added {
+                position,
+                text: format!("0{changes}, 0;"),
+                order: (false, Reverse(body.start())),
+            });
+            return true;
+        }
         let mut whole = outermost(call);
         while let Some(outer) = whole.parent()
             && matches!(outer.kind(), K::AwaitExpression | K::VoidExpression)
@@ -82,7 +96,7 @@ impl Copy {
             });
             return true;
         }
-        if is_guard(program, call) {
+        if is_call(call) && is_guard(program, call) {
             return false;
         }
         // `store?.clear(user).name` is one thing.
