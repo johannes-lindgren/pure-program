@@ -101,6 +101,15 @@ pub struct ProgramCallees<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// What a function can use of what is known.
+    pub fn scoped_env(
+        self,
+        declaration: Node<'a>,
+        env: Option<&Environment<'a>>,
+    ) -> Option<Environment<'a>> {
+        self.shared.callees.environments.scoped_to(declaration, env)
+    }
+
     /// The functions that an expression can be, with those that they keep.
     pub fn functions_of(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> Targets<'a> {
         self.evaluate(expression, env).all()

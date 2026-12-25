@@ -15,6 +15,7 @@ use typed_arena::Arena;
 use crate::builtins::BuiltinMemory;
 use crate::callees::{CalleeMemory, ProgramCallees};
 use crate::checker::CheckerMemory;
+use crate::describe::Describer;
 use crate::effect_files::{EffectFiles, Problem, Written};
 use crate::effects::{Completed, FunctionEffects, ImportEffects, is_action};
 use crate::errors::ErrorMemory;
@@ -97,6 +98,7 @@ pub struct Shared<'a> {
     pub builtins: BuiltinMemory<'a>,
     pub callees: CalleeMemory<'a>,
     pub checker: CheckerMemory<'a>,
+    pub describer: OnceCell<Describer<'a>>,
     pub errors: ErrorMemory<'a>,
     pub escapes: EscapeMemory<'a>,
     pub implicit: ImplicitMemory<'a>,
@@ -146,6 +148,7 @@ impl<'a> Room<'a> {
             builtins: BuiltinMemory::default(),
             callees: CalleeMemory::default(),
             checker: CheckerMemory::default(),
+            describer: OnceCell::new(),
             errors: ErrorMemory::default(),
             escapes: EscapeMemory::default(),
             implicit: ImplicitMemory::default(),

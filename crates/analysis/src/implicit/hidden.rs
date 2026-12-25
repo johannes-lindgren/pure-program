@@ -18,6 +18,8 @@ pub struct HiddenFunction<'a> {
     pub targets: Option<Targets<'a>>,
     /// Whether it is used as a getter or setter, so that it has to be a function.
     pub is_accessor: bool,
+    /// Whether it is a `then`, which gets functions that JavaScript makes.
+    pub is_then: bool,
 }
 
 impl<'a> HiddenFunction<'a> {
@@ -27,6 +29,7 @@ impl<'a> HiddenFunction<'a> {
             value,
             targets: None,
             is_accessor: false,
+            is_then: false,
         }
     }
 
@@ -166,8 +169,10 @@ impl<'a> Context<'a> {
                 ..HiddenFunction::of(node.right())
             });
         }
-        self.is_hidden_name(name)
-            .then(|| HiddenFunction::of(node.right()))
+        self.is_hidden_name(name).then(|| HiddenFunction {
+            is_then: self.hidden_name_of(name) == Some("then"),
+            ..HiddenFunction::of(node.right())
+        })
     }
 
     /// Methods such as `test` and `replace` call the `exec` of a regular expression, also if that was replaced.
@@ -206,17 +211,20 @@ impl<'a> Context<'a> {
                     .is_some_and(|name| name.is(K::Identifier) && name.text() == "key")
             })
         };
-        if !is_meant
-            || !values
-                .iter()
-                .any(|&each| self.hidden_name_in(each).is_some())
-        {
+        let names = values.iter().filter_map(|&each| self.hidden_name_in(each));
+        let names: Vec<_> = names.collect();
+        if !is_meant || names.is_empty() {
             return vec![];
         }
+        let is_then = names.iter().all(|&name| name == "then");
         let called = values
             .into_iter()
             .filter(|&value| self.may_be_called(value));
-        called.chain(methods).map(HiddenFunction::of).collect()
+        let hidden = |value| HiddenFunction {
+            is_then,
+            ..HiddenFunction::of(value)
+        };
+        called.chain(methods).map(hidden).collect()
     }
 
     /// Whether an argument is a function, or describes a property that is one: `{ value: f }`.
@@ -235,9 +243,10 @@ impl<'a> Context<'a> {
     /// The function in `put(object, "toString", f)` or `Object.defineProperty(object, "toString", { value: f })`.
     fn named_in_call(self, node: Node<'a>) -> Vec<HiddenFunction<'a>> {
         let arguments = node.arguments();
-        let has_name = arguments
-            .iter()
-            .any(|argument| self.hidden_name_in(argument).is_some());
+        let names = arguments.iter();
+        let names: Vec<_> = names
+            .filter_map(|argument| self.hidden_name_in(argument))
+            .collect();
         // `Object.assign(/a/, { exec })`
         let may_have_exec = || {
             let code = node.expression().code();
@@ -250,7 +259,8 @@ impl<'a> Context<'a> {
                     .and_then(|first| self.type_at(first).symbol())
                     .is_some_and(|symbol| symbol.name() == "RegExp")
         };
-        if !(has_name || may_have_exec()) || !self.calls_naming(node) {
+        let has_exec = may_have_exec();
+        if (names.is_empty() && !has_exec) || !self.calls_naming(node) {
             return vec![];
         }
         let functions = |argument: Node<'a>| {
@@ -263,7 +273,10 @@ impl<'a> Context<'a> {
             if targets.iter().any(Target::is_unresolved) && !self.has_function(argument) {
                 targets.retain(|target| !target.is_unresolved());
             }
-            HiddenFunction::among(argument, targets)
+            HiddenFunction::among(argument, targets).map(|hidden| HiddenFunction {
+                is_then: !has_exec && names.iter().all(|&name| name == "then"),
+                ..hidden
+            })
         };
         arguments.iter().filter_map(functions).collect()
     }
@@ -358,7 +371,12 @@ impl<'a> Context<'a> {
 
     fn hidden_function_of(self, member: Node<'a>) -> Option<HiddenFunction<'a>> {
         let site = member.name()?;
-        let found = |value| Some(HiddenFunction::new(site, Some(value)));
+        let found = |value| {
+            Some(HiddenFunction {
+                is_then: !is_accessor(member) && self.hidden_name_of(site) == Some("then"),
+                ..HiddenFunction::new(site, Some(value))
+            })
+        };
         if is_accessor(member) {
             return member.body().and_then(|_| found(member));
         }

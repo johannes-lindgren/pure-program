@@ -238,6 +238,12 @@ impl Builtin {
             )
     }
 
+    /// What it does for the arguments for which it does less.
+    pub fn excepted_effects(&self) -> &[Effect] {
+        let excepted = self.unless.iter().find_map(|purer| purer.effects.as_ref());
+        excepted.unwrap_or(&self.effects)
+    }
+
     /// The list of an entry in the settings says everything that the function does.
     fn with_effects(mut self, written: &[crate::effects::DeclaredEffect]) -> Self {
         let names = names_of(written);

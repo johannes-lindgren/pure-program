@@ -164,7 +164,7 @@ impl<'a> Search<'a> {
         if is_call_of(node, &takes_all) {
             self.lists.extend(node.arguments().first());
         }
-        if node.is(K::HeritageClause) && !node.is_implements() {
+        if node.is(K::HeritageClause) && !node.is_implements() && is_class_like(node.outer()) {
             let types = node.types().iter();
             self.parents.extend(types.map(|each| each.expression()));
         }

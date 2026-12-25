@@ -185,3 +185,72 @@ pub fn top_level_statement(node: Node) -> Option<Node> {
     node.ancestors()
         .find(|each| each.parent().is_some_and(|parent| parent.is(K::SourceFile)))
 }
+
+/// Modules that come with Node.js, without those that nobody should use.
+const NODE_MODULES: &[&str] = &[
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+];
+
+/// Those that can only be imported with `node:` before the name.
+const PREFIXED_MODULES: &[&str] = &["sea", "sqlite", "test", "test/reporters"];
+
+/// Whether an import path leads to a module that comes with Node.js.
+pub fn is_node_module(specifier: &str) -> bool {
+    match specifier.strip_prefix("node:") {
+        Some(name) => NODE_MODULES.contains(&name) || PREFIXED_MODULES.contains(&name),
+        None => NODE_MODULES.contains(&specifier),
+    }
+}

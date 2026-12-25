@@ -7,6 +7,7 @@ mod builtins;
 mod callees;
 mod checker;
 mod context;
+mod describe;
 mod digest;
 mod effect_files;
 mod effect_list;
@@ -14,6 +15,8 @@ mod effect_mistakes;
 mod effects;
 mod errors;
 mod escapes;
+mod explain;
+mod facts;
 mod implicit;
 mod inherited;
 mod library_source;
@@ -24,6 +27,7 @@ mod react;
 mod reads;
 mod resolve;
 mod scopes;
+mod shape;
 mod spelling;
 mod syntax;
 mod tags;
@@ -34,13 +38,3 @@ mod vue;
 
 pub use context::{Context, Room};
 pub use trust::Settings;
-
-// To be replaced by the modules that come next.
-impl<'a> Context<'a> {
-    fn describe_value(
-        self,
-        _node: pure_typescript::Node<'a>,
-    ) -> Option<std::rc::Rc<effects::FunctionEffects>> {
-        todo!()
-    }
-}

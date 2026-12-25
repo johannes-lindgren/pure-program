@@ -215,7 +215,10 @@ impl<'a> Context<'a> {
     }
 
     /// The name of the file that somebody wrote.
-    pub fn written_name(self, file_name: &'a str) -> &'a str {
+    pub fn written_name<'n>(self, file_name: &'n str) -> &'n str
+    where
+        'a: 'n,
+    {
         let script = self.shared.vue.scripts.get(file_name);
         script.map_or(file_name, |script| &script.file_name)
     }
