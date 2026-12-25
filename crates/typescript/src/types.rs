@@ -6,8 +6,8 @@ use std::hash::{Hash, Hasher};
 
 use serde::de::DeserializeOwned;
 use tsrs_checker::{
-    Checker, ObjectFlags, Signature as RawSignature, SignatureKind as RawKind, Type as RawType,
-    TypeFlags, is_tuple_type_exported, is_tuple_type_target,
+    Checker, MappedType, ObjectFlags, Signature as RawSignature, SignatureKind as RawKind,
+    Type as RawType, TypeFlags, is_tuple_type_exported, is_tuple_type_target,
 };
 use tsrs_core::P;
 use tsrs_core::stringutil::encode_js_string;
@@ -661,8 +661,11 @@ impl<'a> Type<'a> {
             if !self.is_type_parameter() {
                 return None;
             }
-            self.program()
-                .ask_type("getConstraintOfTypeParameter", &self.object())
+            self.direct_or_none(Checker::get_constraint_of_type_parameter_exported)
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_type("getConstraintOfTypeParameter", &self.object())
+                })
         })
     }
 
@@ -671,6 +674,11 @@ impl<'a> Type<'a> {
         *self.0.accessed.get_or_init(|| {
             if !self.has_flags(type_flags::INDEXED_ACCESS) {
                 return None;
+            }
+            if let Some(raw) = self.raw() {
+                let access = raw.as_indexed_access_type();
+                let part = |part: Option<P<RawType>>| self.program().direct_type_or_none(|_| part);
+                return Some((part(access.object_type())?, part(access.index_type())?));
             }
             let ask = |method| self.program().ask_some_type(method, &self.object());
             Some((ask("getObjectTypeOfType"), ask("getIndexTypeOfType")))
@@ -683,8 +691,15 @@ impl<'a> Type<'a> {
             if !self.has_flags(type_flags::OBJECT) || !self.has_object_flags(object_flags::MAPPED) {
                 return None;
             }
-            self.program()
-                .ask_type("getTemplateTypeOfMappedType", &self.object())
+            let find = |checker: &mut Checker, raw: P<RawType>| {
+                // It is only there once something has asked for it.
+                MappedType::resolve_components(checker, raw);
+                raw.as_mapped_type().template_type()
+            };
+            self.direct_or_none(find).unwrap_or_else(|| {
+                self.program()
+                    .ask_type("getTemplateTypeOfMappedType", &self.object())
+            })
         })
     }
 
@@ -694,8 +709,11 @@ impl<'a> Type<'a> {
             if !self.has_flags(type_flags::CONDITIONAL) {
                 return None;
             }
-            self.program()
-                .ask_type("getCheckTypeOfType", &self.object())
+            self.direct_or_none(|_, raw| raw.as_conditional_type().check_type())
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_type("getCheckTypeOfType", &self.object())
+                })
         })
     }
 
