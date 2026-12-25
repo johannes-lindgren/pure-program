@@ -805,16 +805,18 @@ const factsOf = (
             target.kind === "function" &&
             target.declaration.parameters.every((parameter) => !changes(context.contextOf(target.declaration.getSourceFile()), target.declaration, parameter));
           // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
-          addTarget(target.kind === "function" && found.name !== "then" && callsGiven(target.declaration) ? { kind: "unresolved" } : target, found.site, { mayChange });
+          if (target.kind === "function" && found.name !== "then" && callsGiven(target.declaration)) addEffect("unknown", found.site);
+          addTarget(target, found.site, { mayChange });
         }
       });
     }
     for (const { declaration: called, object } of implicitCallsIn(context, node)) {
       const site = object ?? node;
-      if (!called || keepsArguments(context, node, called) || (!ts.isAwaitExpression(node) && callsGiven(called))) {
+      if (!called || keepsArguments(context, node, called)) {
         addTarget({ kind: "unresolved" }, site, {});
         continue;
       }
+      if (!ts.isAwaitExpression(node) && callsGiven(called)) addEffect("unknown", site);
       const target: Target = { kind: "function", declaration: called, isCreated: false };
       const mayChange = !changes(context.contextOf(called.getSourceFile()), called, called) || (object !== undefined && isOwn(object));
       addTarget(target, isPropertyOrElement(node) ? node : site, { mayChange });

@@ -40,6 +40,7 @@ import {
   unwrap,
   type Call,
   isEmpty,
+  isCalled,
 } from "./syntax.js";
 
 /** Something that an expression can evaluate to, if that is a function. */
@@ -1304,7 +1305,9 @@ const mayBeBoundCopy = (context: Context, node: ts.PropertyAccessExpression | ts
 
 /** Whether a function can be `run.bind(box)`, which has the same type as `run`, but changes another object than the one it is called on. */
 const mayBeBound = (context: Context, expression: ts.Expression, declared: ts.SignatureDeclaration): boolean => {
-  if (ts.isConstructorDeclaration(declared) || !unclearWritesIn(context).names.has("bind")) return false;
+  if (ts.isConstructorDeclaration(declared)) return false;
+  const { bound, bindsAny } = typesIn(context.program, context.checker);
+  if (!bindsAny && !bound.has(declared)) return false;
   const node = unwrap(expression);
   const symbol = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? symbolOf(context.checker, node) : undefined;
   return !symbol?.declarations?.includes(declared);
@@ -1677,15 +1680,34 @@ const restsIn = ({ checker, program }: Context): readonly ts.Type[] => typesIn(p
 /** The types of what is created by code that is not in this program, such as `new Image()`. Something that looks the same can get those. */
 const typesFromElsewhere = (program: ts.Program, checker: ts.TypeChecker): readonly ts.Type[] => typesIn(program, checker).created;
 
-const typesOfPrograms = new WeakMap<ts.Program, { rests: readonly ts.Type[]; created: readonly ts.Type[] }>();
+interface TypesOfProgram {
+  rests: readonly ts.Type[];
+  created: readonly ts.Type[];
+  /** The functions of which something uses `bind`. */
+  bound: ReadonlySet<ts.SignatureDeclaration>;
+  /** Whether that can be any function: `<F extends Function>(run: F) => run.bind(box)`. */
+  bindsAny: boolean;
+}
 
-const typesIn = (program: ts.Program, checker: ts.TypeChecker): { rests: readonly ts.Type[]; created: readonly ts.Type[] } => {
+const typesOfPrograms = new WeakMap<ts.Program, TypesOfProgram>();
+
+const typesIn = (program: ts.Program, checker: ts.TypeChecker): TypesOfProgram => {
   const known = typesOfPrograms.get(program);
   if (known) return known;
   const rests = new Set<ts.Type>();
   const created = new Set<ts.Type>();
+  const bound = new Set<ts.SignatureDeclaration>();
+  let bindsAny = false;
   const visit = (node: ts.Node): void => {
     if (ts.isBindingElement(node) && node.dotDotDotToken && ts.isObjectBindingPattern(node.parent)) rests.add(checker.getTypeAtLocation(node));
+    // `run.bind` and `run[key]`
+    if (ts.isPropertyAccessExpression(node) ? node.name.text === "bind" : ts.isElementAccessExpression(node) && ["bind", undefined].includes(accessedName(checker, node))) {
+      const type = checker.getTypeAtLocation((node as ts.PropertyAccessExpression | ts.ElementAccessExpression).expression);
+      bindsAny ||= (type.flags & ts.TypeFlags.TypeParameter) !== 0;
+      for (const each of type.isUnionOrIntersection() ? [type, ...type.types] : [type]) {
+        for (const { declaration } of each.getCallSignatures()) if (declaration && ts.isFunctionLike(declaration)) bound.add(declaration);
+      }
+    }
     if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
       const type = checker.getTypeAtLocation(node);
       if (type.symbol?.declarations?.some((declaration) => declaration.getSourceFile().isDeclarationFile)) created.add(type);
@@ -1693,7 +1715,7 @@ const typesIn = (program: ts.Program, checker: ts.TypeChecker): { rests: readonl
     ts.forEachChild(node, visit);
   };
   for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
-  const found = { rests: [...rests], created: [...created] };
+  const found = { rests: [...rests], created: [...created], bound, bindsAny };
   typesOfPrograms.set(program, found);
   return found;
 };
@@ -3052,7 +3074,7 @@ const putsFunctionAt = (context: Context, place: ts.Expression, name: string, is
     const { parent } = node;
     if (isPropertyOrElement(parent) && parent.expression === node) {
       const { parent: user } = parent;
-      if (ts.isCallExpression(user) && user.expression === parent) return resolveFunctions(checker, parent).some((method) => bodyOf(method) !== undefined && isPuttingInThis(method));
+      if (isCalled(parent)) return resolveFunctions(checker, parent).some((method) => bodyOf(method) !== undefined && isPuttingInThis(method));
       if (!assignmentTargets(user).some((target) => unwrap(target) === parent) || ts.isDeleteExpression(user)) return false;
       const isNamed = ts.isPropertyAccessExpression(parent) || constantName(checker, parent.argumentExpression) !== undefined;
       // For the variable itself, and for `(function (box) { box.run = ... })(box)`, the value is known.

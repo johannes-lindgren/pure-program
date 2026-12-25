@@ -94,6 +94,7 @@ export const pure: Record<string, OwnModule> = {
   "registry: lit": "const s = { opts: { a: 1 }, set(x: number): void { this.opts.a = x; } }; s.set(2); export { s };",
   "registry: set": "class T { private seen = new Set<string>(); add(x: string): void { this.seen.add(x); } } export const t = new T(); t.add(\"a\");",
   "registry: in function": "class T { list: number[] = []; add(x: number): void { this.list.push(x); } } export function f(): T { const t = new T(); t.add(1); return t; } export const t = f();",
+
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -1048,4 +1049,7 @@ export const impure: Record<string, OwnModule> = {
   "setter: own 4": "declare global { interface Window { sh: number[] } } const reg: number[] = window.sh; class S { f?: () => void; set a(v: () => void) { this.f = v; this.f(); } } const s = new S(); s.a = () => { reg.push(1); };",
   "setter: own 5": "declare global { interface Window { sh: number[] } } const reg: number[] = window.sh; class S { set a(v: number[]) { v.push(1); } } const s = new S(); s.a = reg;",
   "setter: own 6": "declare global { interface Window { sh: number[] } } const reg: number[] = window.sh; class S { l: number[] = []; set a(v: number[]) { this.l = v; } } const s = new S(); s.a = reg; s.l.push(1);",
+  "bind: o bind": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const o = { a: 0, f: t.go.bind(t) }; o.f();",
+  "bind: o generic": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const b = <F extends () => void>(f: F, x: unknown): F => f.bind(x) as F; const o = { a: 0, f: b(t.go, t) }; o.f();",
+  "bind: o generic 2": "declare global { interface Window { sh: { a: number; go(): void } } } class T { a = 0; go(): void { this.a = 1; } } declare const x: T; const t: T = window.sh as T; const b = <F extends Function>(f: F, x: unknown): F => f.bind(x); const o = { a: 0, f: b(t.go, t) }; o.f();",
 };

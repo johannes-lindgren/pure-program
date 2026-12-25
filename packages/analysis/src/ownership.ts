@@ -29,6 +29,7 @@ import {
   symbolOf,
   unwrap,
   type Call,
+  isCalled,
 } from "./syntax.js";
 
 /** The function that is called, or the module that is imported. */
@@ -628,8 +629,7 @@ const writtenInPath = (context: Context, reference: ts.Identifier, path: readonl
     const found = accessedName(context.checker, parent);
     if (found === undefined) return undefined;
     // `colors.reset()` gets all of `colors` as `this`.
-    const isMethod = ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
-    if (isMethod && writtenBy(context, node) !== "nothing") return undefined;
+    if (isCalled(parent) && writtenBy(context, node) !== "nothing") return undefined;
     if (found !== step) return [];
     // What is written there is looked at as a value of its own.
     if (assignmentTargets(parent.parent).some((target) => unwrap(target) === parent)) return [];
@@ -1136,6 +1136,7 @@ export const writtenBy = (context: Context, reference: ts.Expression): Write[] |
       if (ts.isBinaryExpression(user) && user.left === access) return [{ ...named, value: user.right }];
       return ts.isDeleteExpression(user) ? "nothing" : [named];
     }
+    if (ts.isTaggedTemplateExpression(user) && user.tag === access) return "unknown";
     if (!ts.isCallExpression(user) || user.expression !== access) return "nothing";
     const call = user;
     const callee = directCallee(context, call);
@@ -1379,7 +1380,7 @@ const isKeptUnread = (context: Context, list: ts.Declaration, reference: ts.Iden
     if (name === kept || assignmentTargets(user).some((target) => unwrap(target) === parent)) return false;
     // These give the function itself, or something that has it.
     if (name in Object.prototype) return false;
-    if (ts.isCallExpression(user) && user.expression === parent && !/^(apply|bind|call)$/.test(name)) called.add(name);
+    if (isCalled(parent) && !/^(apply|bind|call)$/.test(name)) called.add(name);
     return true;
   };
   /** `items[id](load)` and `items[id].call(entry, load)` */
