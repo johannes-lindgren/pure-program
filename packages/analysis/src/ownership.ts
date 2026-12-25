@@ -22,6 +22,7 @@ import {
   isJavaScript,
   isOfModule,
   isPropertyOrElement,
+  isAssignedVariable,
   isStandardLibrary,
   isWithin,
   keepsInitialValue,
@@ -925,13 +926,16 @@ const prototypesOf = (checker: ts.TypeChecker, type: ts.Type): readonly Prototyp
  */
 export const mayBeInherited = (context: Context, object: ts.Type, key: ts.Expression): boolean => {
   const { checker, program } = context;
-  if (isSafeKey(context, key)) return false;
+  if (isOwnKey(checker, key) || (checker.getTypeAtLocation(key).flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)) !== 0) return false;
   const type = checker.getTypeAtLocation(key);
   const types = type.isUnion() ? type.types : [type];
   const known = types.every((each) => each.isStringLiteral()) ? types.map((each) => (each as ts.StringLiteralType).value) : keysGivenFor(context, key);
   // `{ push: (n) => n }` has its own.
   const isOwn = (name: string): boolean => checker.getPropertyOfType(object, name)?.declarations?.every((declaration) => !isStandardLibrary(program, declaration)) === true;
   const prototypes = prototypesOf(checker, object);
+  // A list has numbers as keys. With a text, or something that is put together, this is about something else.
+  const isMade = ts.isCallExpression(unwrap(key)) || ts.isTemplateExpression(unwrap(key)) || ts.isBinaryExpression(unwrap(key));
+  if (!known && prototypes.length > 1 && (isMade || (type.flags & ts.TypeFlags.StringLike && !(object.flags & ts.TypeFlags.Any)))) return true;
   return (known ?? inheritedNamesIn(program)).some((name) => isInheritedAction(name, prototypes) && !isOwn(name));
 };
 
@@ -944,6 +948,8 @@ const inheritedNamesIn = (program: ts.Program): readonly string[] => {
   const names = new Set<string>();
   const isName = (node: ts.StringLiteralLike): boolean => (ts.isArrayLiteralExpression(node.parent) || !isCompared(node)) && !(ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node);
   const visit = (node: ts.Node): void => {
+    // `for (const key in { push: 1 })`
+    if (ts.isObjectLiteralElementLike(node) && node.name && ts.isIdentifier(node.name) && isInheritedAction(node.name.text, [Object.prototype, Array.prototype, Function.prototype])) names.add(node.name.text);
     if (ts.isStringLiteralLike(node) && isInheritedAction(node.text, [Object.prototype, Array.prototype, Function.prototype]) && isName(node)) names.add(node.text);
     ts.forEachChild(node, visit);
   };
@@ -1134,6 +1140,19 @@ const parametersFor = (context: Context, call: ts.CallExpression, argument: ts.E
     const parameter = target.kind === "function" && bodyOf(target.declaration) ? target.declaration.parameters[call.arguments.indexOf(argument)] : undefined;
     return parameter && ts.isIdentifier(parameter.name) ? [{ target: parameter, context: context.contextOf(parameter.getSourceFile()) }] : [];
   });
+
+/** Whether this is `box[key]` in `for (var key in box)`, so that the key is that of something in there. */
+const isOwnKey = (checker: ts.TypeChecker, key: ts.Expression): boolean => {
+  const { parent: access } = key;
+  const name = unwrap(key);
+  const declaration = ts.isIdentifier(name) ? symbolOf(checker, name)?.valueDeclaration : undefined;
+  if (!declaration || !ts.isElementAccessExpression(access) || !ts.isVariableDeclaration(declaration) || !ts.isForInStatement(declaration.parent.parent) || isAssignedVariable(checker, declaration)) return false;
+  const [object, box] = [access.expression, declaration.parent.parent.expression].map((each) => {
+    const node = unwrap(each);
+    return ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  });
+  return object !== undefined && object === box && !isAssignedVariable(checker, object);
+};
 
 /** Whether this is `key` in `for (const key in object)`, which skips what every object has. */
 const isFromForIn = (checker: ts.TypeChecker, key: ts.Expression): boolean => {

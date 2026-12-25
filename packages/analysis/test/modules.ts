@@ -664,6 +664,11 @@ export const pure: Record<string, Module> = {
   "tags of a schema: 7": {"index.js":"function make(){ return { scalar: {} }; }\nclass S { constructor(tags){ const exact = make(); for (const tag of tags) { exact.scalar[tag.tagName] = tag; } const d = exact.scalar['x']; if (!d) throw new Error('x'); this.d = d; } }\nexport var s = new S([{ tagName: \"a\", chars: null }]);"},
   "tags of a schema: 9": {"index.js":"const tags=[{ chars: [\"a\"] }, { chars: null }]; export const m = tags.filter((t) => t.chars === null || t.chars.indexOf(\"a\") !== -1);"},
   "default of a parameter: 23": {"index.js":"function evil(){ console.log(1); return \"\"; } ((f = () => 1) => f())();"},
+  "key of the same object: helper": {"index.js":"var __defProp=Object.defineProperty; var __export=(target,all)=>{ for (var name in all) __defProp(target,name,{get:all[name],enumerable:true}) }; var ex={}; __export(ex,{a:()=>a}); function a(){return 1} export var s='push'; export {a};"},
+  "key of the same object: in 9": {"index.js":"import { c, shared } from \"./s.js\"; const o={a:()=>1,b:()=>2}; let n=0; for (const k in o) n+=o[k](); export const s=['push']; export {n};","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 10": {"index.js":"import { c, shared } from \"./s.js\"; const o={a:()=>1,b:()=>2}; let n=0; Object.keys(o).forEach((k)=>{ n+=o[k](); }); export const s=['push']; export {n};","s.js":"export const c = {}; export const shared = [];"},
+  "fixed key of a method: 2": "const t={a(){return 1},b(){return 2}}; const k='a'; export var q=t[k]();",
+  "fixed key of a method: 4": "var t={a:()=>1,b:()=>2}; var k='a'; export var q=t[k]();",
 };
 
 /** Each of these does something on import that is not pure. */
@@ -4427,6 +4432,20 @@ export const impure: Record<string, Module> = {
   "nothing in a list: 14": {"index.js":"function evil(){ console.log(1); return \"\"; } const g = (() => { throw 1; }); try { const x = g(); } catch {} evil();"},
   "nothing in a list: 15": {"index.js":"function evil(){ console.log(1); return \"\"; } const x = [].pop(); if (!x) evil();"},
   "nothing in a list: 16": {"index.js":"function evil(){ console.log(1); return \"\"; } for (const x of [[]]) if (!x[0]) evil();"},
+  "key of the same object: helper": {"index.js":"var __defProp=Object.defineProperty; var __export=(target,all)=>{ for (var name in all) __defProp(target,name,{get:all[name],enumerable:true}) }; var ex={}; __export(ex,{a:()=>{console.log(1)}}); ex.a; export var s='push';"},
+  "key of the same object: helper 2": {"index.js":"var o={a(){}}; var s='push'; for (var name in o) { name='call'; o.a[name](null, ()=>console.log(1)); }"},
+  "key of the same object: in 1": {"index.js":"import { c, shared } from \"./s.js\"; const items=[()=>{}]; for (const k in {push:1}) items[k].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 2": {"index.js":"import { c, shared } from \"./s.js\"; const items=[()=>{}]; for (var k in {push:1}) items[k].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 3": {"index.js":"import { c, shared } from \"./s.js\"; const items=[()=>{}]; Object.keys({push:1}).forEach((k)=>{ items[k].call(shared,1); });","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 4": {"index.js":"import { c, shared } from \"./s.js\"; const f={a:(g)=>{}}; for (const k in {call:1}) f.a[k](null,()=>{console.log(1)});","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 5": {"index.js":"import { c, shared } from \"./s.js\"; const o={}; for (const k in JSON.parse('{\"__proto__\":1}')) o[k].zz=1;","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 6": {"index.js":"import { c, shared } from \"./s.js\"; const items=[()=>{}]; for (const [k] of Object.entries({push:1})) items[k].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 7": {"index.js":"import { c, shared } from \"./s.js\"; const items=[()=>{}]; let k; for (k in {push:1}); items[k].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: in 8": {"index.js":"import { c, shared } from \"./s.js\"; let items={a(){}}; for (const k in items) { items=[]; items[k]?.call(shared,1); }  for (const k in {push:1}) { const all=[()=>{}]; all[k].call(shared,1); }","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: rev 1": {"index.js":"function rev(s){ return s.split('').reverse().join('') } var t={a:function(f){f()}}; t.a[rev('llac')](null,function(){window.x=1});"},
+  "key of the same object: rev 5": {"index.js":"import { c, shared } from \"./s.js\"; var t=[function(f){}]; t[\"pu\"+\"sh\"].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: rev 6": {"index.js":"import { c, shared } from \"./s.js\"; var t=[function(f){}]; const p=\"pu\"; t[`${p}sh`].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
+  "key of the same object: rev 8": {"index.js":"import { c, shared } from \"./s.js\"; var t=[function(f){}]; t[atob(\"cHVzaA==\")].call(shared,1);","s.js":"export const c = {}; export const shared = [];"},
 };
 
 /** These are pure, but that is not proven yet. If one of them passes, it can move to `pure`. */
@@ -4533,4 +4552,6 @@ export const notProven: Record<string, Module> = {
   "callback that changes what it gets: 7": "var M = [function(o){ o({}); }]; function r(e){ e.x = 1; }; M[0](r);",
   "callback that changes what it gets: 8": "var M = { a: function(o){ o({}); }}; function r(e){ e.x = 1; }; M.a(r);",
   "default of a parameter: given": {"index.js":"function evil(){ console.log(1); return \"\"; } ((f = evil) => f())(() => 1);"},
+  "fixed key of a method: 1": "var t={a(){return 1},b(){return 2}}; var k='a'; export var q=t[k]();",
+  "fixed key of a method: 3": "var t={a(){return 1}}; var k='a'; export var q=t[k]();",
 };
