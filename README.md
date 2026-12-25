@@ -570,7 +570,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`), `no-unsafe-type-argument` ([types that you claim](#types-that-you-claim) for what a library returns) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-declare` ([`declare`](#declare) outside of `.d.ts` files), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`), `no-unsafe-type-argument` ([types that you claim](#types-that-you-claim) for what a library returns) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
@@ -580,9 +580,10 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
 | Checks that a [function undoes](#checks-that-a-function-undoes) | `no-unsafe-narrowing` |
 | Methods that [accept too little](#methods-that-accept-too-little) | `no-unsafe-method` |
+| Values that [do not fit their property](#values-that-do-not-fit-their-property) | `no-unsafe-property-value` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking, those about wider types and undone checks, `no-unsafe-method`, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types and undone checks, `no-unsafe-method`, `no-unsafe-property-value`, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -592,6 +593,23 @@ Except for those that turn off type checking, those about wider types and undone
 - `return-await` is only about places where it changes which errors are handled.
 
 Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`.
+
+### `declare`
+
+`declare` tells TypeScript that something exists, and nothing checks that. `no-declare` only allows it in `.d.ts` files, so that all such claims are in one place:
+
+```ts
+declare const VERSION: string; // Error: if the build does not set it, this crashes
+console.log(VERSION.length);
+```
+
+Import the real thing, or move the line to a `.d.ts` file. That also goes for functions, classes, enums, `declare global` and `declare module "..."`. There are no exceptions, so these are errors too:
+
+- **Fields.** Nothing sets `declare name: string` in a class. Give the field a value instead.
+- **Types.** In `declare namespace Options { ... }` with only types, and in `declare type`, the word does nothing. Remove it.
+- **Keys of branded types**, as in `declare const brand: unique symbol`. A type can do without: `type UserId = string & { readonly __brand: "UserId" }`.
+
+What a `.d.ts` file says is still not checked.
 
 ### Type guards
 
@@ -770,6 +788,43 @@ It does not find everything:
 - A type of a library that does not fit to another type of a library, since you cannot change those. `Box<Dog>` as `Box<Animal>` is still checked.
 - Constructors, and what a function passes to a callback.
 - What is more than four steps inside of a value. Of what its functions return, only the first 100 properties are compared.
+
+### Values that do not fit their property
+
+TypeScript does not check a value whose key is only known when the code runs. `no-unsafe-property-value` does:
+
+```ts
+type Form = { name: string; age: number };
+
+const update = (form: Form, key: keyof Form, value: string): Form =>
+  ({ ...form, [key]: value }); // Error: `key` can be `age`, which has the type `number`, but this value has the type `string`.
+
+update(form, "age", "old").age.toFixed(); // This would crash
+```
+
+Tie the type of the value to the key instead:
+
+```ts
+const update = <K extends keyof Form>(form: Form, key: K, value: Form[K]): Form =>
+  ({ ...form, [key]: value });
+
+update(form, "age", "old"); // TypeScript reports this
+```
+
+There is no error if the value fits every property that the key can name, if it comes from the same place as the key (`[key]: other[key]`, or `[change.key]: change.value` where each part of the type of `change` has both), or if a later property always replaces it. A key of the type `string` can name every property, unless the type has an index signature such as `[name: string]: Style`: then it is taken to be another name.
+
+The same rule checks `Object.assign`, where TypeScript does not compare the types at all:
+
+```ts
+Object.assign(form, { age: "old" }); // Error: This gives `age` a value of the type `string`, but it has the type `number`.
+```
+
+It does not find everything:
+
+- A call such as `update(form, key, value)` where `key` is a `keyof Form` and `value` is a `string | number`. TypeScript accepts that for `K extends keyof Form`, although the two do not have to belong together.
+- An object such as `{ [key]: value }` that is first kept in a variable, and gets its type later.
+- Keys with a template type, such as `` `on${string}` ``.
+- `Object.assign` with a list of arguments (`...sources`), or with a value of a type such as `Record<string, string>` for an object with other properties.
 
 ### Known exceptions
 

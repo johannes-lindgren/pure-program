@@ -87,6 +87,10 @@ pub(crate) struct TypeData<'a> {
     awaited: OnceCell<Option<Type<'a>>>,
     non_nullable: OnceCell<Type<'a>>,
     constraint: OnceCell<Option<Type<'a>>>,
+    own_constraint: OnceCell<Option<Type<'a>>>,
+    accessed: OnceCell<Option<(Type<'a>, Type<'a>)>>,
+    template: OnceCell<Option<Type<'a>>>,
+    checked: OnceCell<Option<Type<'a>>>,
     base_of_literal: OnceCell<Type<'a>>,
     is_array: OnceCell<bool>,
     is_array_like: OnceCell<bool>,
@@ -135,6 +139,10 @@ impl<'a> TypeData<'a> {
             awaited: OnceCell::new(),
             non_nullable: OnceCell::new(),
             constraint: OnceCell::new(),
+            own_constraint: OnceCell::new(),
+            accessed: OnceCell::new(),
+            template: OnceCell::new(),
+            checked: OnceCell::new(),
             base_of_literal: OnceCell::new(),
             is_array: OnceCell::new(),
             is_array_like: OnceCell::new(),
@@ -507,6 +515,50 @@ impl<'a> Type<'a> {
         *self.0.constraint.get_or_init(|| {
             self.program()
                 .ask_type("getBaseConstraintOfType", &self.field())
+        })
+    }
+
+    /// What is written after `extends` in a type parameter, such as `keyof T`.
+    pub fn own_constraint(self) -> Option<Type<'a>> {
+        *self.0.own_constraint.get_or_init(|| {
+            if !self.is_type_parameter() {
+                return None;
+            }
+            self.program()
+                .ask_type("getConstraintOfTypeParameter", &self.object())
+        })
+    }
+
+    /// `T` and `K` of `T[K]`, if that depends on a type parameter.
+    pub fn accessed(self) -> Option<(Type<'a>, Type<'a>)> {
+        *self.0.accessed.get_or_init(|| {
+            if !self.has_flags(type_flags::INDEXED_ACCESS) {
+                return None;
+            }
+            let ask = |method| self.program().ask_some_type(method, &self.object());
+            Some((ask("getObjectTypeOfType"), ask("getIndexTypeOfType")))
+        })
+    }
+
+    /// `Value` of `{ [Key in Keys]: Value }`.
+    pub fn template(self) -> Option<Type<'a>> {
+        *self.0.template.get_or_init(|| {
+            if !self.has_flags(type_flags::OBJECT) || !self.has_object_flags(object_flags::MAPPED) {
+                return None;
+            }
+            self.program()
+                .ask_type("getTemplateTypeOfMappedType", &self.object())
+        })
+    }
+
+    /// `T` of `T extends string ? A : B`.
+    pub fn checked(self) -> Option<Type<'a>> {
+        *self.0.checked.get_or_init(|| {
+            if !self.has_flags(type_flags::CONDITIONAL) {
+                return None;
+            }
+            self.program()
+                .ask_type("getCheckTypeOfType", &self.object())
         })
     }
 

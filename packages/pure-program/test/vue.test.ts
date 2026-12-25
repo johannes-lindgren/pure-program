@@ -91,6 +91,16 @@ test.runIf(isChecker)("finds types that are claimed for the result of a library"
   expect(places).toEqual(["src/App.vue:8:24 [no-unsafe-type-argument]", "src/App.vue:9:40 [no-unsafe-type-argument]", "src/App.vue:13:44 [no-unsafe-type-argument]"]);
 }, 60_000);
 
+test.runIf(isChecker)("reports `declare` in scripts, but not what the mapper adds", () => {
+  const files: Files = {
+    "src/App.vue": `<script setup lang="ts" generic="T extends string">\ndefineProps<{ name: T }>();\ndefineEmits<{ close: [] }>();\ndefineSlots<{ default: () => unknown }>();\nconst text = defineModel<string>();\n</script>\n<template>\n  <p>{{ name }} {{ text }}</p>\n  <slot />\n</template>\n`,
+    "src/Other.vue": `<script setup lang="ts">\ndeclare const version: string;\n</script>\n<template>\n  <p>{{ version }}</p>\n</template>\n`,
+    "src/env.d.ts": `declare const mode: string;\n`,
+  };
+  const places = run(files).filter((line) => line.endsWith("[no-declare]")).map((line) => line.replace(/ .* /, " "));
+  expect(places).toEqual(["src/Other.vue:2:1 [no-declare]"]);
+}, 60_000);
+
 /** Each has a script that calls `evil` on import. */
 const TRICKS = [
   `<script lang="ts">\nevil();\n</script>`,
