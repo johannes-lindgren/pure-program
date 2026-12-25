@@ -1,17 +1,12 @@
 /** Code that TypeScript accepts, but that is probably a mistake. The checker of `pure-program check` finds it, with a TypeScript of its own. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CORRECTNESS_ERRORS, correctnessOf, mayRunExternalCode, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
+import { CORRECTNESS_ERRORS, correctnessOf, DESCRIPTIONS, mayRunExternalCode, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
 import type { TSESLint } from "@typescript-eslint/utils";
 
 type RuleName = CorrectnessError | typeof TYPESCRIPT_OPTIONS;
 type MessageId = "found";
 type Context = Readonly<TSESLint.RuleContext<MessageId, []>>;
-
-const DESCRIPTIONS: Record<RuleName, string> = {
-  ...CORRECTNESS_ERRORS,
-  [TYPESCRIPT_OPTIONS]: "Require the options of TypeScript without which it accepts code that can fail",
-};
 
 const nearestProject = (folder: string): string | undefined => {
   const file = join(folder, "tsconfig.json");
@@ -56,7 +51,7 @@ const createRule = (name: RuleName): TSESLint.RuleModule<MessageId> => ({
   defaultOptions: [],
   meta: {
     type: "problem",
-    docs: { description: DESCRIPTIONS[name] },
+    docs: { description: DESCRIPTIONS[name]! },
     messages: { found: "{{message}}" },
     schema: [],
   },
@@ -78,7 +73,7 @@ const createRule = (name: RuleName): TSESLint.RuleModule<MessageId> => ({
   }),
 });
 
-const NAMES = Object.keys(DESCRIPTIONS) as RuleName[];
+const NAMES = [...Object.keys(CORRECTNESS_ERRORS), TYPESCRIPT_OPTIONS] as RuleName[];
 
 export const correctnessRules = Object.fromEntries(NAMES.map((name) => [name, createRule(name)])) as Record<RuleName, TSESLint.RuleModule<MessageId>>;
 

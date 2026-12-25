@@ -63,6 +63,13 @@ test.runIf(isChecker)("checks scripts and templates", () => {
   expect(run(files, "--workers", "2")).toEqual(expected);
 }, 60_000);
 
+test.runIf(isChecker)("reports comments in templates that hide errors", () => {
+  const files = Object.fromEntries(["ignore", "expect-error", "skip", "other"].map((name) => [`src/${name}.vue`, `<template>\n  <!-- @vue-${name} -->\n  <p>{{ gone }}</p>\n</template>\n<script setup lang="ts">\nexport type A = 1;\n</script>\n`]));
+  const places = (...args: string[]) => run(files, ...args).filter((line) => /\[(ignores|no-ts-comment)\]$/.test(line)).map((line) => line.replace(/ .* /, " "));
+  expect(places()).toEqual(["src/expect-error.vue:2:3 [no-ts-comment]", "src/ignore.vue:2:3 [no-ts-comment]", "src/skip.vue:2:3 [no-ts-comment]"]);
+  expect(places("--no-ignores")).toEqual(["src/expect-error.vue:2:3 [ignores]", "src/ignore.vue:2:3 [ignores]", "src/skip.vue:2:3 [ignores]"]);
+}, 60_000);
+
 /** Each has a script that calls `evil` on import. */
 const TRICKS = [
   `<script lang="ts">\nevil();\n</script>`,

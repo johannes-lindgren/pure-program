@@ -39,11 +39,14 @@ pub struct Problem {
     /// From 1.
     pub line: usize,
     pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
 }
 
 impl Problem {
     pub fn new(rule: &str, message: String, file: &File, place: Range) -> Self {
         let (line, column) = file.line_and_column(place.start);
+        let (end_line, end_column) = file.line_and_column(place.end);
         Self {
             rule: rule.to_owned(),
             message,
@@ -53,6 +56,8 @@ impl Problem {
             library: None,
             line,
             column,
+            end_line,
+            end_column,
         }
     }
 }

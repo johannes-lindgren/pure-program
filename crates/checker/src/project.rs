@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -20,9 +21,10 @@ use serde_json::Value;
 
 use crate::check::check_file;
 use crate::config::Selector;
+use crate::ignores::{IGNORES, NO_TS_COMMENT};
 use crate::options::{OPTIONS, mistake_in};
 use crate::purity::Purity;
-use crate::rule::Problem;
+use crate::rule::{Problem, Range, Rule};
 use crate::rules::correctness::CORRECTNESS;
 
 /// The name in the place of a rule, for errors of TypeScript itself.
@@ -58,6 +60,8 @@ pub struct Input {
     pub is_for_linter: bool,
     /// Whether TypeScript may start the content mappers that a `tsconfig.json` names. That runs code of packages.
     pub runs_external_code: bool,
+    /// What each rule is about, by name.
+    pub descriptions: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -97,6 +101,8 @@ struct Project<'a> {
     purity: Purity<'a>,
     correctness: Correctness<'a>,
     selector: Selector,
+    /// Whether comments can turn off errors.
+    can_ignore: bool,
 }
 
 /// The input is read again for each thread, since threads share nothing.
@@ -104,6 +110,7 @@ fn with_project<Answer>(
     input: &str,
     config_file: &str,
     worker: Worker,
+    can_ignore: bool,
     work: impl FnOnce(&Project) -> Result<Answer, String>,
 ) -> Result<Answer, String> {
     let input = read_input(input)?;
@@ -132,6 +139,7 @@ fn with_project<Answer>(
         purity,
         correctness: Correctness::new(program),
         selector,
+        can_ignore,
     };
     work(&project)
 }
@@ -140,6 +148,7 @@ fn with_project<Answer>(
 fn to_written(problem: &mut Problem, file: &File, written: &Written) {
     if let Some(place) = written.place(problem.start..problem.end) {
         (problem.line, problem.column) = written.line_and_column(place.start);
+        (problem.end_line, problem.end_column) = written.line_and_column(place.end);
         (problem.start, problem.end) = (place.start, place.end);
         return;
     }
@@ -148,6 +157,7 @@ fn to_written(problem: &mut Problem, file: &File, written: &Written) {
     let Written { mapper, .. } = written;
     problem.message = format!("In code that {mapper} added, `{code}`: {}", problem.message);
     (problem.line, problem.column) = (1, 1);
+    (problem.end_line, problem.end_column) = (1, 1);
     (problem.start, problem.end) = (0, 0);
 }
 
@@ -163,7 +173,8 @@ impl<'a> Project<'a> {
         let named = self.program.file_names();
         let is_checked = |name: &&String| {
             if !has_other_extension(name) {
-                return is_code(name);
+                // Without ignores, those with only types are searched for comments too.
+                return is_code(name) || (!self.can_ignore && !name.ends_with(".json"));
             }
             self.mapped_file(name).is_some_and(|file| {
                 named.contains(name) || !self.program.metadata(file).is_from_external_library
@@ -183,20 +194,67 @@ impl<'a> Project<'a> {
         let Some(file) = self.program.file(file_name) else {
             return Ok(vec![]);
         };
+        let has_code = is_code(file_name) || file.written.is_some();
         let mut rules = self.selector.rules_for(file_name);
-        // In JavaScript, nobody wrote types, so everything would be `any`.
-        if !is_code(file.code_name()) {
+        if !has_code {
+            // These are here only for their comments.
+            rules = Rc::new([]);
+        } else if !is_code(file.code_name()) {
+            // In JavaScript, nobody wrote types, so everything would be `any`.
             let without_types = rules.iter().filter(|rule| rule.name() != CORRECTNESS);
             rules = without_types.cloned().collect();
         }
-        let mut problems = check_file(file, &self.purity, &self.correctness, &rules)?;
+        let mut problems = check_file(
+            file,
+            &self.purity,
+            &self.correctness,
+            &rules,
+            self.can_ignore,
+        )?;
         problems.extend(self.unread_imports(file));
         if let Some(written) = &file.written {
             for problem in &mut problems {
                 to_written(problem, file, written);
             }
+            problems.extend(self.hidden_errors(file, written, &rules));
         }
         Ok(problems)
+    }
+
+    /// Comments that a content mapper reads itself, and that turn off type errors.
+    fn hidden_errors(
+        &self,
+        file: &File,
+        written: &Written,
+        rules: &[Rc<dyn Rule>],
+    ) -> Vec<Problem> {
+        let is_on = rules
+            .iter()
+            .any(|rule| rule.errors().contains(&NO_TS_COMMENT));
+        if self.can_ignore && !is_on {
+            return vec![];
+        }
+        let found = self.context.comments_for_mapper(written);
+        let to_problem = |place: std::ops::Range<u32>| {
+            let (rule, message) = if self.can_ignore {
+                (
+                    NO_TS_COMMENT,
+                    "This comment hides type errors. Fix the error instead.",
+                )
+            } else {
+                (
+                    IGNORES,
+                    "This comment turns off errors, which `--no-ignores` does not allow. Fix the error instead.",
+                )
+            };
+            let mut problem =
+                Problem::new(rule, message.to_owned(), file, Range { start: 0, end: 0 });
+            (problem.start, problem.end) = (place.start, place.end);
+            (problem.line, problem.column) = written.line_and_column(place.start);
+            (problem.end_line, problem.end_column) = written.line_and_column(place.end);
+            problem
+        };
+        found.into_iter().map(to_problem).collect()
     }
 
     /// Imports of files that nothing reads, although a declaration such as `declare module "*.vue"` hides that.
@@ -250,6 +308,8 @@ impl<'a> Project<'a> {
             library: None,
             line: 1,
             column: 1,
+            end_line: 1,
+            end_column: 1,
         })
     }
 
@@ -266,12 +326,16 @@ impl<'a> Project<'a> {
         let to_problem = |error: Diagnostic| {
             let name = error.file_name.as_deref();
             let file = name.and_then(|name| self.program.file(name));
-            let first_line = (1, error.pos as usize + 1);
-            // TypeScript already gives the place in the file that somebody wrote.
-            let (line, column) = file.map_or(first_line, |file| match &file.written {
-                Some(written) => written.line_and_column(error.pos),
-                None => file.line_and_column(error.pos),
-            });
+            let place = |position: u32| {
+                let first_line = (1, position as usize + 1);
+                // TypeScript already gives the place in the file that somebody wrote.
+                file.map_or(first_line, |file| match &file.written {
+                    Some(written) => written.line_and_column(position),
+                    None => file.line_and_column(position),
+                })
+            };
+            let (line, column) = place(error.pos);
+            let (end_line, end_column) = place(error.end);
             Problem {
                 rule: TYPES.to_owned(),
                 message: format!("{} (TS{})", error.text, error.code),
@@ -281,6 +345,8 @@ impl<'a> Project<'a> {
                 library: None,
                 line,
                 column,
+                end_line,
+                end_column,
             }
         };
         errors.into_iter().map(to_problem).collect()
@@ -317,13 +383,14 @@ pub fn check_project(
     input: &str,
     config_file: &str,
     workers: Option<usize>,
+    can_ignore: bool,
 ) -> Result<ProjectResult, String> {
     let worker = Worker {
         count: 1,
         ..Worker::default()
     };
     without_panic(|| {
-        with_project(input, config_file, worker.clone(), |project| {
+        with_project(input, config_file, worker.clone(), can_ignore, |project| {
             let own = read_input(input)?;
             let mut names = project.files_to_check();
             if let Some(files) = &own.files {
@@ -349,7 +416,11 @@ pub fn check_project(
                     };
                     let (taken, names) = (&taken, &names);
                     let check = |project: &Project| project.take_files(taken, names);
-                    move || without_panic(|| with_project(input, config_file, worker, check))
+                    move || {
+                        without_panic(|| {
+                            with_project(input, config_file, worker, can_ignore, check)
+                        })
+                    }
                 };
                 let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
                 let running: Vec<_> = running
@@ -375,7 +446,10 @@ pub fn check_project(
             problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
             Ok(ProjectResult {
                 problems,
-                files: names,
+                files: names
+                    .into_iter()
+                    .filter(|name| is_code(name) || project.mapped_file(name).is_some())
+                    .collect(),
             })
         })
     })

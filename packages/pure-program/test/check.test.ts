@@ -38,17 +38,21 @@ test.runIf(isChecker)("no problems", async () => {
   expect(await run({ "src/clock.ts": clock })).toEqual({ code: 0, lines: ["0 problems in 1 file"] });
 }, 60_000);
 
-test.runIf(isChecker)("gives the same with more processes, and as JSON", async () => {
+test.runIf(isChecker)("gives the same with more processes, and as SARIF", async () => {
   const files = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`src/m${index}.ts`, `import { now } from "./clock.js";\n/** @pure */\nexport const f${index} = () => now() as unknown as string;\n`]));
   const repo = { ...files, "src/clock.ts": clock };
   const alone = await run(repo, "--workers", "0");
   expect(alone.lines.at(-1)).toBe("120 problems in 61 files");
   expect(await run(repo, "--workers", "2")).toEqual(alone);
-  const { code, lines } = await run(repo, "--json", "--workers", "1");
-  const problems = JSON.parse(lines.join("\n")) as object[];
+  const { code, lines } = await run(repo, "--format", "sarif", "--workers", "1");
+  const { runs } = JSON.parse(lines.join("\n"));
   expect(code).toBe(1);
-  expect(problems).toHaveLength(120);
-  expect(problems[0]).toMatchObject({ rule: "require-pure", fileName: "/src/m0.ts", line: 3, column: 19 });
+  expect(runs[0].results).toHaveLength(120);
+  expect(runs[0].results[0]).toMatchObject({
+    ruleId: "require-pure",
+    locations: [{ physicalLocation: { artifactLocation: { uri: "file:///src/m0.ts" }, region: { startLine: 3, startColumn: 19, endLine: 3 } } }],
+  });
+  expect(runs[0].tool.driver.rules.map(({ id }: { id: string }) => id)).toEqual(["require-pure", "no-assertion"]);
 }, 60_000);
 
 test.runIf(isChecker)("needs an effect file for a library, and says so once", async () => {

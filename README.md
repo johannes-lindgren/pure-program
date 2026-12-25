@@ -476,6 +476,10 @@ const user = data as User;
 
 `// pure-program-ignore-file no-any: generated code` does the same for a whole file.
 
+#### Forbidding ignores
+
+With `pure-program check --no-ignores`, no comment can turn off an error. `pure-program-ignore`, `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` are errors themselves, also in `.d.ts` files, and `pure-program-ignore` has no effect. What the three of TypeScript hide only shows up once they are gone. The config can still turn off rules, because it is in one place that you can review.
+
 **Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
@@ -514,6 +518,7 @@ contentMappers: {
   "my-content-mapper": {
     extensions: [".card"], // If there are such files that nothing reads, that is an error
     notOnImport: /^<template>[^]*?^<\/template>/gm, // This code runs later. With a group, only the first group
+    hidesErrors: /<!-- @card-ignore -->/g, // Comments of its own that turn off type errors get the error `no-ts-comment`
   },
 },
 ```
@@ -523,7 +528,7 @@ Good to know:
 - **No file is left out in silence.** It is an error if the mapper is missing, not allowed or fails, and if a declaration such as `declare module "*.vue"` hides that nothing reads a file.
 - **You trust the mapper** to translate everything. What it adds itself is not checked, because it is not there when the program runs.
 - **Scripts without types**, such as those without `lang="ts"`, only get type errors and the rules about effects.
-- **Comments that accept an error** work in scripts, but not in HTML.
+- **Comments that accept an error** work in scripts, but not in HTML. There, `<!-- @vue-ignore -->`, `<!-- @vue-expect-error -->` and `<!-- @vue-skip -->` hide type errors, so they are errors themselves, as [`@ts-ignore`](#correctness) is.
 - **In ESLint**, type errors in templates are not shown, and the rules about effects do not use the mapper. They need a parser that reads the file, such as `vue-eslint-parser`.
 
 ### Correctness
@@ -1203,8 +1208,9 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | Argument | What it does |
 | --- | --- |
 | `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
-| `--json` | Prints the problems as JSON |
 | `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
+| `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
+| `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.

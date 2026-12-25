@@ -14,5 +14,6 @@ mod project;
 mod purity;
 mod rule;
 mod rules;
+mod sarif;
 
 pub use command::run;

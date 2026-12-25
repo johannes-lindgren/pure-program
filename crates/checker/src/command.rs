@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 use crate::project::{Input, ProjectResult, TYPES, check_project, read_input};
 use crate::rule::Problem;
+use crate::sarif::sarif;
 
-const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--workers <number>] [--json]
+const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
+                          [--format sarif] [--workers <number>]
                           [--runExternalCode]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
@@ -19,7 +21,10 @@ assertions. "check" in pure-program.config.ts says which rules run where.
 
   --workers <number>  How many threads to use besides the first one. By default,
                       that depends on the project and the computer.
-  --json              Prints the problems as JSON.
+  --no-ignores        Comments that turn off errors, such as @ts-ignore, are
+                      errors themselves.
+  --format sarif      Prints the problems as SARIF, which GitHub and other tools
+                      can read.
   --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
                       tsconfig.json, which read files such as .vue. The same as
                       for tsc."#;
@@ -28,7 +33,8 @@ assertions. "check" in pure-program.config.ts says which rules run where.
 struct Options {
     paths: Vec<String>,
     workers: Option<usize>,
-    is_json: bool,
+    is_sarif: bool,
+    forbids_ignores: bool,
     runs_external_code: bool,
     is_help: bool,
 }
@@ -43,8 +49,16 @@ fn read_options(args: &[String]) -> Result<Options, String> {
         };
         match (name, value) {
             ("--help" | "-h", None) => options.is_help = true,
-            ("--json", None) => options.is_json = true,
             ("--runExternalCode", None) => options.runs_external_code = true,
+            ("--no-ignores", None) => options.forbids_ignores = true,
+            ("--format", value) => {
+                let value = value.or_else(|| rest.next());
+                options.is_sarif = match value {
+                    Some("sarif") => true,
+                    Some("text") => false,
+                    _ => return Err("--format has to be sarif or text".to_owned()),
+                };
+            }
             ("--workers", value) => {
                 let value = value
                     .or_else(|| rest.next())
@@ -218,6 +232,8 @@ fn unread_files<'f>(
             library: None,
             line: 1,
             column: 1,
+            end_line: 1,
+            end_column: 1,
         });
     }
     problems
@@ -255,7 +271,12 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         let ProjectResult {
             problems: found,
             files: checked,
-        } = check_project(input, config_file, options.workers)?;
+        } = check_project(
+            input,
+            config_file,
+            options.workers,
+            !options.forbids_ignores,
+        )?;
         files.extend(checked);
         for problem in found {
             let key = (
@@ -292,8 +313,8 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
     let all = once_per_library(problems.into_values().collect());
     if own.is_for_linter {
         print(&json!({ "files": files, "problems": all }).to_string());
-    } else if options.is_json {
-        print(&serde_json::to_string_pretty(&all).map_err(|error| error.to_string())?);
+    } else if options.is_sarif {
+        print(&sarif(&all, &own.descriptions).to_string());
     } else {
         for problem in &all {
             print(&text_of(problem, folder));

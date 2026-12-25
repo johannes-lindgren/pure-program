@@ -78,6 +78,30 @@ test.runIf(isChecker)("comments accept an error in a mapped file, and only with 
   expect(problemsIn(code("a test"))).toEqual(["src/a.card:3:17 `any` turns off type checking. Use `unknown` instead, or the real type. [no-any]"]);
 }, 60_000);
 
+test.runIf(isChecker)("reports comments that hide errors, also those that only the mapper understands", () => {
+  const files = { "src/a.card": `é {!hide!}\n`, "src/b.card": `---\n// @ts-ignore\nexport const a: string = 1;\n// pure-program-ignore no-any: a test\nexport const b: any = 1;\n---\n` };
+  const withSetting = { ...files, "pure-program.config.ts": configWith(`{ extensions: [".card"], hidesErrors: /\\{!hide!\\}/ }`) };
+  const hidden = "src/a.card:1:3 This comment hides type errors. Fix the error instead. [no-ts-comment]";
+  const ignored = "src/b.card:2:1 `@ts-ignore` hides type errors. Fix the error instead. [no-ts-comment]";
+  expect(problemsIn(files)).not.toContain(hidden);
+  expect(problemsIn(withSetting)).toEqual(expect.arrayContaining([hidden, ignored]));
+  const forbidden = run(withSetting, "--runExternalCode", "--no-ignores").lines;
+  expect(forbidden.filter((line) => line.endsWith("[ignores]") || line.endsWith("[no-any]"))).toEqual([
+    "src/a.card:1:3 This comment turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:2:1 `@ts-ignore` turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:4:1 `pure-program-ignore` turns off errors, which `--no-ignores` does not allow. Fix the error instead. [ignores]",
+    "src/b.card:5:17 `any` turns off type checking. Use `unknown` instead, or the real type. [no-any]",
+  ]);
+}, 60_000);
+
+test.runIf(isChecker)("gives places in the file that somebody wrote as SARIF", () => {
+  const { lines } = run({ "src/a.card": card, "src/clock.ts": files["src/clock.ts"] }, "--runExternalCode", "--format", "sarif");
+  const { runs } = JSON.parse(lines.join("\n")) as { runs: { results: { ruleId: string; locations: { physicalLocation: { region: object } }[] }[] }[] };
+  const regions = runs[0]!.results.map(({ ruleId, locations }) => [ruleId, locations[0]!.physicalLocation.region]);
+  expect(regions).toContainEqual(["no-non-null", { startLine: 8, startColumn: 29, endLine: 8, endColumn: 34 }]);
+  expect(regions).toContainEqual(["types", { startLine: 8, startColumn: 21, endLine: 8, endColumn: 25 }]);
+}, 60_000);
+
 test.runIf(isChecker)("code without types only has effects", () => {
   expect(problemsIn({ "src/a.card": `---\n// untyped\nconst data = JSON.parse("");\nconsole.log(data.name);\n---\n` })).toEqual([
     "src/a.card:4:1 calls `console.log` (src/a.card:4). [pure-modules]",
@@ -133,7 +157,8 @@ test.runIf(isChecker).each([
   [`"cards"`, "must be an object"],
   [`{ extension: ".card" }`, 'has no option "extension"'],
   [`{ extensions: ["card"] }`, "must be a list such as"],
-  [`{ notOnImport: "a" }`, "must be a regular expression"],
+  [`{ notOnImport: "a" }`, "notOnImport must be a regular expression"],
+  [`{ hidesErrors: "a" }`, "hidesErrors must be a regular expression"],
 ])("the setting %s is an error", (setting, message) => {
   const { code, lines } = run({ "src/a.ts": "", "pure-program.config.ts": configWith(setting) });
   expect(lines.join("\n")).toContain(message);

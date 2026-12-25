@@ -59,7 +59,7 @@ export const vue: PuritySettings = {
       },
     },
   },
-  contentMappers: { "@vue/content-mapper": { extensions: [".vue"], notOnImport: RUNS_LATER } },
+  contentMappers: { "@vue/content-mapper": { extensions: [".vue"], notOnImport: RUNS_LATER, hidesErrors: /<!--\s*@vue-(?:ignore|expect-error|skip)\b[^]*?-->/g } },
   reactive: {
     types: { "@vue/reactivity": "*", "@vue/runtime-core": "*" },
     functions: { "@vue/reactivity": ["toValue", "unref"] },

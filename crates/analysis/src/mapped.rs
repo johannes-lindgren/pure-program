@@ -26,6 +26,9 @@ pub struct ContentMapper {
     /// What this finds runs later, or the first group, if there is one.
     #[serde(deserialize_with = "expression")]
     pub not_on_import: Option<Regex>,
+    /// Finds comments that only the mapper understands, and that turn off type errors.
+    #[serde(deserialize_with = "expression")]
+    pub hides_errors: Option<Regex>,
 }
 
 /// JSON has no regular expressions, so they come as their two parts.
@@ -45,7 +48,9 @@ fn expression<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Regex>, D::E
     };
     Regex::with_flags(&reg_exp.source, reg_exp.flags.as_str())
         .map(Some)
-        .map_err(|error| serde::de::Error::custom(format!("`notOnImport` cannot be used: {error}")))
+        .map_err(|error| {
+            serde::de::Error::custom(format!("a regular expression cannot be used: {error}"))
+        })
 }
 
 impl ContentMapper {
@@ -90,6 +95,19 @@ impl<'a> Context<'a> {
                     .iter()
                     .any(|range| range.start <= start && end <= range.end)
         })
+    }
+
+    /// Where somebody wrote comments that turn off type errors, and that only the content mapper understands.
+    pub fn comments_for_mapper(self, written: &Written) -> Vec<Range<u32>> {
+        let mapper = self.settings().content_mappers.get(&written.mapper);
+        let expression = mapper.and_then(|mapper| mapper.hides_errors.as_ref());
+        let text = &written.text;
+        let found = expression
+            .into_iter()
+            .flat_map(|expression| expression.find_iter(text.as_str()));
+        found
+            .map(|found| text.position(found.start())..text.position(found.end()))
+            .collect()
     }
 
     fn later_in(self, file: &File, written: &Written) -> Rc<[Range<usize>]> {

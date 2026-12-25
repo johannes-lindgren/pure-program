@@ -87,6 +87,8 @@ export interface ContentMapper {
    * that code. Without this, all code counts as running on import.
    */
   notOnImport?: RegExp;
+  /** Finds comments that only the mapper understands, and that turn off type errors. They get the error `no-ts-comment`. */
+  hidesErrors?: RegExp;
 }
 
 /** Settings from every source together, with full paths. */
@@ -303,10 +305,12 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   for (const [name, mapper] of Object.entries((contentMappers ?? {}) as Record<string, unknown>)) {
     const where = `.contentMappers["${name}"]`;
     if (!isRecord(mapper)) return fail(`${where} must be an object`);
-    const { extensions, notOnImport, ...otherFacts } = mapper;
+    const { extensions, notOnImport, hidesErrors, ...otherFacts } = mapper;
     rejectOthers(otherFacts, where);
     if (extensions !== undefined && !(isStringArray(extensions) && extensions.every((extension) => /^\.\w/.test(extension)))) fail(`${where}.extensions must be a list such as [".vue"]`);
-    if (notOnImport !== undefined && !isRegExp(notOnImport)) fail(`${where}.notOnImport must be a regular expression`);
+    for (const [key, expression] of Object.entries({ notOnImport, hidesErrors })) {
+      if (expression !== undefined && !isRegExp(expression)) fail(`${where}.${key} must be a regular expression`);
+    }
   }
   const parsed: Record<keyof ParsedSettings, unknown> = {
     effects: effects === undefined ? undefined : layers.map(({ libraries }) => libraries),

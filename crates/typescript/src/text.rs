@@ -39,7 +39,8 @@ impl Text {
         }
     }
 
-    pub(crate) fn position(&self, byte: usize) -> u32 {
+    /// The position at which a byte is.
+    pub fn position(&self, byte: usize) -> u32 {
         match &self.offsets {
             None => byte as u32,
             Some(offsets) => offsets.partition_point(|&offset| (offset as usize) < byte) as u32,

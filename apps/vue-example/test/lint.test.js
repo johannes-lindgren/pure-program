@@ -7,8 +7,10 @@ import { ESLint } from "eslint";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--runExternalCode", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+    execFile("pnpm", ["exec", "pure-program", "check", "--runExternalCode", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
+
+const placeOf = ({ locations: [{ physicalLocation: { artifactLocation, region } }] }) => `${basename(artifactLocation.uri)}:${region.startLine}:${region.startColumn}`;
 
 const lint = async (overrideConfig = {}) => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles("src");
@@ -71,7 +73,7 @@ test("checks nothing in ESLint if it may not run the content mapper", async () =
 test("`pure-program check` finds the same in modules, and mistakes in templates", async () => {
   const problems = await check();
   assert.deepEqual(
-    problems.filter(({ rule }) => rule === "pure-modules").map(({ fileName, message }) => `${basename(fileName)}: ${message}`),
+    problems.filter(({ ruleId }) => ruleId === "pure-modules").map((problem) => `${placeOf(problem).split(":")[0]}: ${problem.message.text}`),
     [
       `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2).`,
       `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3).`,
@@ -80,7 +82,7 @@ test("`pure-program check` finds the same in modules, and mistakes in templates"
     ],
   );
   assert.deepEqual(
-    problems.filter(({ rule }) => rule !== "pure-modules").map(({ fileName, line, column, message }) => `${basename(fileName)}:${line}:${column} ${/\((TS\d+)\)$/.exec(message)?.[1] ?? message}`),
+    problems.filter(({ ruleId }) => ruleId !== "pure-modules").map((problem) => `${placeOf(problem)} ${/\((TS\d+)\)$/.exec(problem.message.text)?.[1] ?? problem.message.text}`),
     [
       "WrongTemplate.vue:13:11 TS2322",
       "WrongTemplate.vue:14:4 TS2345",

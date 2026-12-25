@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { totalmem } from "node:os";
 import { dirname } from "node:path";
 import type { Settings } from "@pure-program/analysis";
+import { DESCRIPTIONS } from "./correctness.js";
 import { findProgram } from "./program.js";
 
 export interface Config {
@@ -43,7 +44,7 @@ const packageFile = createRequire(import.meta.url).resolve("@pure-program/typesc
 export const runChecker = (args: readonly string[], { folder, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
   // Without this, it would seem as if the project used no libraries.
   if (process.versions["pnp"] !== undefined) throw new Error('TypeScript 7 cannot find packages with Yarn Plug\'n\'Play yet. Use "nodeLinker: node-modules" in .yarnrc.yml for now.');
-  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: dirname(packageFile), memory: totalmem() }, withExpressions);
+  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: dirname(packageFile), memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const { status, signal, error, stdout } = spawnSync(findProgram(), args, { input: text, stdio: ["pipe", output, "inherit"], encoding: "utf8", maxBuffer: 2 ** 30 });
   if (error) throw error;
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
