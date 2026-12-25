@@ -796,9 +796,8 @@ pair[0].toUpperCase();
 // A list with empty places
 for (const name of new Array<string>(3)) name.toUpperCase();
 
-// Something is declared, but does not exist
-declare const config: { url: string };
-config.url;
+// A `.d.ts` file is wrong: `globals.d.ts` has `declare const VERSION: string`, but nothing sets it
+VERSION.toUpperCase();
 
 // A hidden property is read: `stored` is `{ ann: 41, note: "guess" }`
 const ages: { ann: number } = stored;
