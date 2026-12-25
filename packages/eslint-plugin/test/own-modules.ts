@@ -97,6 +97,13 @@ export const pure: Record<string, OwnModule> = {
 
   "global name in a script: o10": "const box = { abs(n: number) { return n; } }; box.abs(1);",
   "global name in a script: o11": "const o = { name: 1, Math: 2 }; o.Math + o.name; Math.abs(1);",
+  "key of what every list has: 4": "const items: Record<string, (n: number) => number> = { a: (n) => n }; const load = (id: string) => items[id]!(1); export const x = load(\"a\");",
+  "key of what every list has: 5": "const items = [(n: number) => n, (n: number) => n + 1]; const load = (id: number) => items[id]!(1); export const x = load(1);",
+  "key of what every list has: 6": "const items = { a: (n: number) => n, b: (n: number) => n }; const load = (id: keyof typeof items) => items[id](1); export const x = load(\"a\");",
+  "key of what every list has: 7": "const items = { a: (n: number) => n, push: (n: number) => n }; const load = (id: keyof typeof items) => items[id](1); export const x = load(\"a\") + load(\"push\");",
+  "key of what every list has: 8": "const items = { map: (n: number) => n, b: (n: number) => n }; export const x = Object.keys(items).map((k) => items[k as \"b\"](1)); export const y = \"map\";",
+  "key of what every list has: 12": "const names = [\"push\", \"map\", \"call\", \"sort\"]; const items: Record<string, (n: number) => number> = { a: (n) => n }; const load = (id: string) => items[id]!(names.length); export const x = load(\"a\".toLowerCase());",
+  "key of what every list has: 13": "const names = [\"push\", \"map\", \"call\", \"sort\"]; const items = [(n: number) => n]; const load = (id: number) => items[id]!(names.length); export const x = load(0);",
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -1064,4 +1071,12 @@ export const impure: Record<string, OwnModule> = {
   "global name in a script: o8": "interface Array<T> { go(): void } [1].go();",
   "global name in a script: o12": "const { parseInt } = { parseInt: (s: string) => { console.log(s); } }; parseInt(\"1\");",
   "global name in a script: o13": "const Map = class { constructor() { console.log(1); } }; const f = () => new Map(); f();",
+  "key of what every list has: 1": {"main.ts":"import { shared } from \"./s\"; const items = [function () {}]; function load(id: any) { (items as any)[id].call(shared, 1); } load(\"push\");","s.ts":"export const shared: unknown[] = [];"},
+  "key of what every list has: 2": "const items = [function (this: unknown, n: number) {}]; for (const id of [\"push\"]) (items as any)[id].call(window.name, 1);",
+  "key of what every list has: 3": "const items: any = { a: function () {} }; const load = (id: string, o: object) => { items[id].call(o, \"x\", function () {}); }; load(\"__defineGetter__\", window);",
+  "key of what every list has: 9": "const items = [(n: unknown) => {}]; const load = (id: string, f: () => void) => { (items as any)[id](f); }; load(\"forEach\", () => { console.log(1); });",
+  "key of what every list has: 10": {"main.ts":"import { shared } from \"./s\"; const id: string = [\"push\"][0]!; const { [id]: g } = [() => {}] as any; g.call(shared, 1);","s.ts":"export const shared: unknown[] = [];"},
+  "key of what every list has: 11": {"main.ts":"import { shared } from \"./s\"; const items: any = [() => {}]; const load = (id: \"push\" | \"a\") => { items[id].call(shared, 1); }; load(\"push\");","s.ts":"export const shared: unknown[] = [];"},
+  "key of what every list has: 15": "const names = [\"constructor\"]; const f = () => {}; const load = (id: string) => (f as any)[id](\"console.log(1)\")(); load(names[0]!);",
+  "key of what every list has: 16": "const names = [\"__defineGetter__\"]; const f: Record<string, (...a: unknown[]) => void> = { a: () => {} }; const load = (id: string) => f[id]!.call(window, \"x\", () => 1); load(names[0]!);",
 };

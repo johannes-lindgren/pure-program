@@ -13,7 +13,7 @@ import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, is
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
-import { isPatternTarget, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
+import { isPatternTarget, mayBeInherited, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
 import { hiddenNameOf } from "./triggers.js";
@@ -1215,6 +1215,7 @@ const evaluateNode = (context: Context, node: ts.Expression, env?: Environment):
 export const valueInCode = (context: Context, node: ts.Expression, env?: Environment): Value => {
   const { checker } = context;
   if (isPropertyOrElement(node) && isReplacedByOthers(context, node)) return UNRESOLVED;
+  if (isOfAnyKey(context, node)) return UNRESOLVED;
   const described = describedValue(context, node, env);
   if (described) return described;
   if (isFunctionLiteral(node)) return { targets: [{ kind: "function", declaration: node, isCreated: false, ...(env && { env }) }], captured: [] };
@@ -1252,6 +1253,14 @@ export const valueInCode = (context: Context, node: ts.Expression, env?: Environ
   if (standard && isStandardLibrary(context.program, standard)) return standardValue(context, node, standard as ts.SignatureDeclaration);
   // Covers functions without source, such as the standard library.
   return declaredValue(context, node, declared);
+};
+
+/** Whether this is `items[key]`, or `const { [key]: item } = items`, and the key can be that of a method that every list has, such as `push`. */
+const isOfAnyKey = (context: Context, node: ts.Expression): boolean => {
+  if (ts.isElementAccessExpression(node)) return accessedName(context.checker, node) === undefined && mayBeInherited(context, typeOf(context, node.expression), node.argumentExpression);
+  const variable = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+  const name = variable && ts.isBindingElement(variable) ? variable.propertyName : undefined;
+  return name !== undefined && ts.isComputedPropertyName(name) && constantName(context.checker, name.expression) === undefined && mayBeInherited(context, context.checker.getTypeAtLocation(variable!.parent), name.expression);
 };
 
 /**
@@ -4912,7 +4921,7 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
     const isOfFunction = isStandardLibrary(program, target.declaration) && /Function\.(call|apply)$/.test(nameOf(checker, target.declaration));
     if (isOfFunction) return evaluate(context, method.expression, env);
   }
-  if (target?.kind !== "unresolved" || value.targets.length > 1 || isReassignable(checker, expression) || (isPropertyOrElement(method) && (isReplacedByOthers(context, method) || isOfOtherThis(context, method))) || replacedImport(context, method)) return value;
+  if (target?.kind !== "unresolved" || value.targets.length > 1 || isReassignable(checker, expression) || isOfAnyKey(context, method) || (isPropertyOrElement(method) && (isReplacedByOthers(context, method) || isOfOtherThis(context, method))) || replacedImport(context, method)) return value;
   // Covers calls through types, and picks the right overload.
   return declaredValue(context, expression, declarationOf(checker.getResolvedSignature(call)));
 };
