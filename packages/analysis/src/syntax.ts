@@ -296,3 +296,5 @@ export const isCalledInPlace = (node: ts.Node): boolean => {
   const isOnce = ts.isArrowFunction(node) || (ts.isFunctionExpression(node) && node.name === undefined && !node.asteriskToken);
   return isOnce && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async) && ts.isCallExpression(outer.parent) && outer.parent.expression === outer;
 };
+
+export const isAsync = (declaration: ts.SignatureDeclaration): boolean => (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) !== 0;
