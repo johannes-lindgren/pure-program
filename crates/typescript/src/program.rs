@@ -714,6 +714,16 @@ impl<'a> Program<'a> {
         ])
     }
 
+    /// The type errors of one file.
+    pub fn type_errors_in(&self, file: &File) -> Vec<Diagnostic> {
+        if matches!(self.source, Source::Direct(_)) {
+            return self.type_diagnostics(std::slice::from_ref(&file.file_name));
+        }
+        let method = "getSemanticDiagnostics";
+        let files = format!(r#","files":[{}]"#, quote(&file.file_name));
+        parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, &files)).unwrap_or_default()
+    }
+
     fn diagnostics_from(&self, methods: &[&str]) -> Vec<Diagnostic> {
         methods
             .iter()

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use pure_correctness::{Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_SPREAD};
+use pure_correctness::{
+    Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
+};
 use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
 
@@ -1397,8 +1399,8 @@ fn tests_all_errors() {
         .chain(GUARDS)
         .chain(METHODS)
         .map(|(name, _)| *name)
-        // The tests of these are in `crates/checker/tests/widened.rs`.
-        .chain([UNSAFE_MUTATION, UNSAFE_SPREAD])
+        // The tests of these are in `crates/checker/tests`.
+        .chain([UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD])
         .collect();
     assert_eq!(tested.into_iter().collect::<Vec<_>>(), NAMES);
 }

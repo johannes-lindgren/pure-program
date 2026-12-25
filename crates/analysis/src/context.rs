@@ -23,6 +23,7 @@ use crate::escapes::EscapeMemory;
 use crate::implicit::ImplicitMemory;
 use crate::library_source::{LibraryMemory, Reference};
 use crate::mapped::MappedMemory;
+use crate::narrowed::NarrowedMemory;
 use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
 use crate::reads::{OtherFiles, ReadMemory};
@@ -114,6 +115,7 @@ pub struct Shared<'a> {
     pub tags: TagMemory<'a>,
     pub widened: WidenedMemory<'a>,
     pub mapped: MappedMemory,
+    pub narrowed: NarrowedMemory<'a>,
 }
 
 /// Keeps what an analysis needs. It has to live longer than the contexts.
@@ -166,6 +168,7 @@ impl<'a> Room<'a> {
             tags: TagMemory::default(),
             widened: WidenedMemory::default(),
             mapped: MappedMemory::default(),
+            narrowed: NarrowedMemory::default(),
         });
         let shared: &'a Shared<'a> = shared;
         Ok(*shared
