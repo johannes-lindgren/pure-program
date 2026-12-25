@@ -63,6 +63,7 @@ pub struct File {
     /// If a content mapper made this, the file that it is made from.
     pub written: Option<Written>,
     line_starts: OnceLock<Vec<u32>>,
+    order: OnceLock<Order>,
     pub(crate) comments: Comments,
     /// The same nodes in the memory of tsrs, if that is asked directly.
     pub(crate) tree: Option<Tree>,
@@ -161,6 +162,7 @@ impl File {
             strings,
             data,
             line_starts: OnceLock::new(),
+            order: OnceLock::new(),
             comments: Comments::default(),
             tree: None,
         })
@@ -637,23 +639,42 @@ impl<'a> Node<'a> {
             .filter(|node| !node.is(SyntaxKind::JSDoc) && !node.has_flags(node_flags::REPARSED))
     }
 
+    fn place_in_order(self) -> Option<PlaceInOrder<'a>> {
+        let order = self.file.order.get_or_init(|| Order::of(self.file));
+        // A made function is not in there either.
+        let at = *order.places.get(self.index() as usize)?;
+        (at != NOWHERE).then(|| PlaceInOrder {
+            file: self.file,
+            order,
+            at,
+            end: order.ends[at as usize],
+        })
+    }
+
     /// The node itself and everything inside of it, in the order of the code. `enter` tells whether to look inside of a node.
     pub fn walk(
         self,
         enter: impl FnMut(Node<'a>) -> bool,
     ) -> Walk<'a, impl FnMut(Node<'a>) -> bool> {
-        Walk {
-            left: vec![self],
-            enter,
-        }
+        let left = match self.place_in_order() {
+            Some(place) => Left::InOrder(place),
+            None => Left::Nodes(vec![self]),
+        };
+        Walk { left, enter }
     }
 
     /// The same, for one that keeps something between the nodes. `see` gets each node and tells whether to look inside of it.
     pub fn visit(self, see: &mut impl FnMut(Node<'a>) -> Visit) {
-        if see(self) == Visit::Continue {
-            for child in self.children() {
-                child.visit(see);
+        let Some(mut place) = self.place_in_order() else {
+            if see(self) == Visit::Continue {
+                for child in self.children() {
+                    child.visit(see);
+                }
             }
+            return;
+        };
+        while let Some(node) = place.node() {
+            place.go_on(see(node) == Visit::Continue);
         }
     }
 
@@ -854,8 +875,71 @@ impl<'a> List<'a> {
 }
 
 /// See [`Node::walk`].
+/// All nodes of a file that [`Node::children`] leads to, in the order of the code. To go through
+/// this takes far less time than to find the children of each node, and that happens often.
+struct Order {
+    nodes: Vec<u32>,
+    /// For each of those, where the next one is that is not inside of it.
+    ends: Vec<u32>,
+    /// For each node of the file, where it is in `nodes`. [`NOWHERE`] for comments and what is in them.
+    places: Vec<u32>,
+}
+
+const NOWHERE: u32 = u32::MAX;
+
+impl Order {
+    fn of(file: &File) -> Self {
+        let mut order = Self {
+            nodes: vec![],
+            ends: vec![],
+            places: vec![NOWHERE; file.nodes.len()],
+        };
+        order.add(file.root());
+        order
+    }
+
+    fn add(&mut self, node: Node) {
+        let place = self.nodes.len();
+        self.places[node.index() as usize] = place as u32;
+        self.nodes.push(node.index());
+        self.ends.push(0);
+        for child in node.children() {
+            self.add(child);
+        }
+        self.ends[place] = self.nodes.len() as u32;
+    }
+}
+
+/// Goes through a node and everything inside of it.
+struct PlaceInOrder<'a> {
+    file: &'a File,
+    order: &'a Order,
+    at: u32,
+    end: u32,
+}
+
+impl<'a> PlaceInOrder<'a> {
+    fn node(&self) -> Option<Node<'a>> {
+        (self.at < self.end).then(|| self.file.node_at(self.order.nodes[self.at as usize]))
+    }
+
+    fn go_on(&mut self, enters: bool) {
+        self.at = if enters {
+            self.at + 1
+        } else {
+            self.order.ends[self.at as usize]
+        };
+    }
+}
+
+enum Left<'a> {
+    InOrder(PlaceInOrder<'a>),
+    /// For what is in a comment.
+    Nodes(Vec<Node<'a>>),
+}
+
 pub struct Walk<'a, Enter> {
-    left: Vec<Node<'a>>,
+    left: Left<'a>,
     enter: Enter,
 }
 
@@ -863,12 +947,21 @@ impl<'a, Enter: FnMut(Node<'a>) -> bool> Iterator for Walk<'a, Enter> {
     type Item = Node<'a>;
 
     fn next(&mut self) -> Option<Node<'a>> {
-        let node = self.left.pop()?;
-        if (self.enter)(node) {
-            let first = self.left.len();
-            self.left.extend(node.children());
-            self.left[first..].reverse();
+        match &mut self.left {
+            Left::InOrder(place) => {
+                let node = place.node()?;
+                place.go_on((self.enter)(node));
+                Some(node)
+            }
+            Left::Nodes(left) => {
+                let node = left.pop()?;
+                if (self.enter)(node) {
+                    let first = left.len();
+                    left.extend(node.children());
+                    left[first..].reverse();
+                }
+                Some(node)
+            }
         }
-        Some(node)
     }
 }

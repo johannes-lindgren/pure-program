@@ -854,9 +854,6 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
-      tsrs:
-        specifier: ^7.1.0
-        version: 7.1.0
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

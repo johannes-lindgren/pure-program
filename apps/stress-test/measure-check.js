@@ -132,9 +132,9 @@ const setups = {
     finds: [ANY, PROMISE, PURITY],
   },
   "`pure-program check`, without purity": { prepare: withoutPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "`pure-program check --tsrs`, without purity": { prepare: withoutPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check --tsc`, without purity": { prepare: withoutPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
   "`pure-program check`": { prepare: withPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
-  "`pure-program check --tsrs`": { prepare: withPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check --tsc`": { prepare: withPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
 };
 
 /** Limits this process, and with it those that it starts. Returns whether that worked. */

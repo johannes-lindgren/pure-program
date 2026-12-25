@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use pure_correctness::{Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_SPREAD};
-use pure_typescript::{Program, Session, Store, find_executable};
+use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
 
 const FOLDER: &str = "/pure-correctness-test";
@@ -12,8 +12,19 @@ const FOLDER: &str = "/pure-correctness-test";
 /// Code, and the places in it that are reported.
 type Case = (&'static str, &'static [&'static str]);
 
-/// The problems in each text. Each is a module of its own.
+/// The problems in each text. Each is a module of its own. tsrs and the official TypeScript must lead to the same.
 fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
+    let executable = find_executable(&packages).expect("run `pnpm install` first");
+    let expected = problems_with(&Engine::Official(executable), codes, options);
+    let found = problems_with(&Engine::Tsrs, codes, options);
+    for ((code, expected), found) in codes.iter().zip(&expected).zip(&found) {
+        assert_eq!(format!("{found:#?}"), format!("{expected:#?}"), "{code}");
+    }
+    found
+}
+
+fn problems_with(engine: &Engine, codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
     let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [] });
     for (name, value) in options.as_object().expect("it is an object") {
         settings[name] = value.clone();
@@ -29,9 +40,7 @@ fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
         config.clone(),
         json!({ "compilerOptions": settings }).to_string(),
     );
-    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
-    let executable = find_executable(&packages).expect("run `pnpm install` first");
-    let session = Session::start(&executable, "/").expect("TypeScript starts");
+    let session = Session::start(engine, "/").expect("TypeScript starts");
     let store = Store::default();
     let program = Program::open(&store, &session, &config, texts).expect("the project opens");
     let correctness = Correctness::new(program);

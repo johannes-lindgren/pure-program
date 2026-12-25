@@ -128,6 +128,10 @@ impl Direct {
 
     /// What this checker has found that is not about a file.
     pub fn global_errors(&self) -> Vec<Diagnostic> {
+        // Then the project only refers to others, and needs no standard library.
+        if self.program().get_source_files().is_empty() {
+            return vec![];
+        }
         let found = self.with(Checker::get_global_diagnostics);
         let found = found.into_iter().filter(|error| error.file().is_none());
         found.map(diagnostic).collect()
