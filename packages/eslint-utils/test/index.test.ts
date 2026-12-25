@@ -1,3 +1,4 @@
+import { describedIn } from "../../analysis/test/described.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
@@ -195,15 +196,15 @@ write("reexport.ts", `export { add as plus } from "esm";`);
 test("works out purity from the JavaScript of a library", async () => {
   const code = `import main, { add, viaHelper, log, dynamic, Point } from "esm";
     add(1); viaHelper(1); main(1); log(1); dynamic(1); const f = () => new Point(1); f();`;
-  expect(await lint(code, { maxDependencyDepth: 1 })).toEqual(["pure", "pure", "pure", "impure", "unknown", "pure", "pure"]);
-  // Without an effect file, a library is unknown unless the settings say to read its code.
+  expect(await lint(code, { effects: describedIn(directory, ["cjs", "esm"]) })).toEqual(["pure", "pure", "pure", "impure", "pure", "pure", "pure"]);
+  // Without an effect file, a library is unknown.
   expect(await lint(code)).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown"]);
 });
 
 test("reads CommonJS, namespaces and names that pass through another file", async () => {
   const code = `import { add, log } from "cjs"; import * as esm from "esm"; import { plus } from "./reexport";
     add(1); log(1); esm.add(1); esm.log(1); plus(1);`;
-  expect(await lint(code, { maxDependencyDepth: 1 })).toEqual(["pure", "impure", "pure", "impure", "pure"]);
+  expect(await lint(code, { effects: describedIn(directory, ["cjs", "esm"]) })).toEqual(["pure", "impure", "pure", "impure", "pure"]);
 });
 
 test("the settings win over the JavaScript of a library", async () => {

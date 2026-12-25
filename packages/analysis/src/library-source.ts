@@ -3,6 +3,7 @@ import ts from "typescript";
 import { checkerOf } from "./checker.js";
 import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 import { withoutDeadCode } from "./production.js";
+import { addTo } from "./syntax.js";
 
 /** A program that reads the JavaScript of a package instead of its declarations. */
 interface Library {
@@ -15,6 +16,8 @@ interface Library {
    * `"other > package"`.
    */
   dependencies: ReadonlyMap<string, string>;
+  /** The files that it read, with their full paths, by the same imports. `"."` stands for the package itself. */
+  files: ReadonlyMap<string, readonly string[]>;
 }
 
 /** What an expression refers to in a package: `["sortBy"]`, or `["default", "sortBy"]`. */
@@ -106,6 +109,17 @@ interface NavigatorUAData { readonly brands: readonly NavigatorUABrandVersion[];
 interface Navigator { readonly userAgentData?: NavigatorUAData }
 `;
 
+/** The files of a program by the package that they are in, without the types of JavaScript itself. */
+const filesIn = (program: ts.Program, own: readonly string[], pathTo: (folder: string | undefined) => readonly string[]): Map<string, string[]> => {
+  const standard = dirname(ts.getDefaultLibFilePath({})).replaceAll("\\", "/");
+  const found = new Map<string, string[]>();
+  for (const { fileName } of program.getSourceFiles()) {
+    if (own.includes(fileName) || isEmptyModule(fileName) || (fileName.endsWith(".d.ts") && dirname(fileName) === standard)) continue;
+    addTo(found, pathTo(installedAt(fileName)).join(" > ") || ".", fileName);
+  }
+  return found;
+};
+
 /** Reads the JavaScript of a package, starting with these files. */
 export const loadLibrary = (fileNames: readonly string[], { options, target, maxDepth, getSourceFile }: LoadOptions, code = ""): Library => {
   const host = ts.createCompilerHost(options);
@@ -161,7 +175,7 @@ export const loadLibrary = (fileNames: readonly string[], { options, target, max
   }
   const checker = program.getTypeChecker();
   const modules = entry.statements.slice(0, fileNames.length).map((statement) => (ts.isImportDeclaration(statement) ? checker.getSymbolAtLocation(statement.moduleSpecifier) : undefined));
-  return { program, modules, dependencies };
+  return { program, modules, dependencies, files: filesIn(program, [entryName, browserName], (folder) => packages.get(folder)?.path ?? []) };
 };
 
 /**

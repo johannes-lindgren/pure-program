@@ -104,7 +104,7 @@ describe("with the config for React", () => {
 
   test("a component of a package needs an entry in the settings", async () => {
     const code = `${imports}export const a = [<Button />, <Menu.Item />];`;
-    expect(await lint(code)).toEqual([expect.stringContaining("`Button` is used in JSX"), expect.stringContaining("`Menu.Item` is used in JSX")]);
+    expect(await lint(code)).toEqual(["No effects are known for `kit`. Run `pure-program generate kit`. The code here calls `Button`."]);
     const withKit = (functions: object) => ({ ...react, effects: { ...react.effects, kit: { functions } } });
     expect(await lint(code, withKit({ "*": { effects: [] } }))).toEqual([]);
     expect(await lint(code, withKit({ Button: { effects: ["react:hook"] }, "Menu.Item": { effects: ["log"] } }))).toEqual([expect.stringContaining("`Menu.Item` is used in JSX")]);

@@ -5,6 +5,7 @@
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "typescript";
+import type { Missing, Problem } from "./effect-files.js";
 import { covers, effectsAllowedBy, type EffectList, type Requirement, type Tag } from "./effect-list.js";
 import { hasEscapedBefore, keptBy } from "./escapes.js";
 import { checkShapes } from "./shape.js";
@@ -141,6 +142,8 @@ export interface Explanation {
   };
   /** Why it is not known what a package does, as text to go after "which". */
   problem?: string;
+  /** If that is because nothing is known about a library. There can be many functions with the same one, so an app can report it once. */
+  missing?: Missing;
   /** Where the last call or the cause is. */
   location?: { fileName: string; line: number; column: number };
 }
@@ -230,10 +233,11 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     const cause = effects.get(effect);
     const site = cause ?? sites.at(-1);
     const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
-    const problem = isPromise ? `uses \`${codeOf(cause)}\`, a promise that can be rejected` : (effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined;
+    const { text: problem, missing }: Partial<Problem> = isPromise ? { text: `uses \`${codeOf(cause)}\`, a promise that can be rejected` } : ((effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined) ?? {};
     return {
       effect,
       ...(problem !== undefined && { problem }),
+      ...(missing && { missing }),
       ...(imports.length > 0 && { imports }),
       calls: sites.filter((site) => !isImported(site)).map(codeOf),
       ...(cause && !isPromise && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...((isPassed(cause) || isUsedUp(cause)) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
@@ -248,7 +252,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     const target = targets.find((target) => effectsOf(target, mayChangeArguments).includes(effect));
     const problem = effect === "unknown" && !isFunctionDefinition(node) ? context.problemOf(node) : undefined;
     if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
-      return { effect, calls: [codeOf(node)], problem, location: locationOf(node) };
+      return { effect, calls: [codeOf(node)], problem: problem.text, ...(problem.missing && { missing: problem.missing }), location: locationOf(node) };
     }
     if (target?.kind !== "function") return target && { effect, calls: [], cause: { effect, code: codeOf(node), ...(isOutOfTime() && { isOutOfTime: true }) } };
     const explanation = explain(targetId(target, mayChangeArguments), effect);

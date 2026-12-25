@@ -63,7 +63,7 @@ export {};`;
 
 test("lint names the command, and then uses what it wrote", async () => {
   const repo = createMonorepo(uses);
-  expect((await repo.lintApp())[0]).toBe("1: imports `math`, which is not in `effects` of the config: run `pure-program generate math` (src/main.ts:1).");
+  expect((await repo.lintApp())[0]).toBe("1: No effects are known for `math` 1.0.0. Run `pure-program generate math`. The code here imports `math` (src/main.ts:1).");
 
   const output = repo.generate("--all");
   expect(output).toContain("effects: math 1.0.0");
@@ -102,7 +102,7 @@ test("tells apart the import paths of a library", async () => {
 test("keeps the paths that were there when another one is added by name", async () => {
   const repo = createMonorepo(`import { one } from "math/loud"; one();`);
   repo.generate("math");
-  expect(await repo.lintApp()).toContain("1: imports `math/loud`, which is not in `effects` of the config: run `pure-program generate math/loud` (src/main.ts:1).");
+  expect(await repo.lintApp()).toContain("1: No effects are known for `math/loud` 1.0.0. Run `pure-program generate math/loud`. The code here imports `math/loud` (src/main.ts:1).");
   repo.generate("math/loud");
   expect(Object.keys(repo.effects())).toEqual(["math", "math/loud"]);
 }, 60_000);
@@ -110,16 +110,37 @@ test("keeps the paths that were there when another one is added by name", async 
 test.each([
   ["the library", library("math", "1.1.0", math, { exports }, "app/node_modules"), "was described for `math` 1.0.0 instead of 1.1.0"],
   ["what it uses", library("rounding", "2.0.1", rounding, {}, "app/node_modules"), "was described with `rounding` 2.0.0 instead of 2.0.1"],
+  ["the library with the same version", { "app/node_modules/math/index.js": `${math["index.js"] as string}\nconsole.log("patched");` }, "was described with other files of `math` than those that are installed"],
+  ["what it uses with the same version", { "app/node_modules/rounding/index.js": `export const round = (n) => { console.log(n); return n; };` }, "was described with other files of `rounding` than those that are installed"],
+  ["which file counts", library("rounding", "2.0.0", { ...rounding, "other.js": `console.log("other"); export const round = (n) => n;` }, { module: "other.js" }, "app/node_modules"), "was described with other files of `rounding` than those that are installed"],
 ])("a file does not count after an update of %s", async (_, files, problem) => {
   const repo = createMonorepo(`import { add } from "math"; add(1, 2);`);
   repo.generate("--all");
   expect(await repo.lintApp()).toEqual([]);
   repo.write(files);
-  const problems = await repo.lintApp();
-  expect(problems).toHaveLength(2);
-  expect(problems[0]).toContain(`${problem}: run \`pure-program generate math\``);
+  // There is one error, although two statements need it.
+  expect(await repo.lintApp()).toEqual([expect.stringContaining(`The effect file of \`math\` is out of date: it ${problem}. Run \`pure-program generate math\`.`)]);
   expect(repo.generate("--all")).toContain("effects: math");
+  expect((await repo.lintApp()).filter((problem) => problem.includes("out of date"))).toEqual([]);
+}, 60_000);
+
+test("other files in a package, and how lines end, do not matter", async () => {
+  const repo = createMonorepo(`import { add } from "math"; add(1, 2);`);
+  repo.generate("--all");
+  repo.write({
+    "app/node_modules/math/README.md": "New",
+    "app/node_modules/math/loud.js": `console.log("changed");`,
+    "app/node_modules/math/index.js": (math["index.js"] as string).replaceAll("\n", "\r\n"),
+    "app/node_modules/math/package.json": { ...repo.json("app/node_modules/math/package.json"), _resolved: "https://example.com" },
+  });
   expect(await repo.lintApp()).toEqual([]);
+  expect(repo.generate("--all")).toBe("Every effect file is up to date.");
+}, 60_000);
+
+test("reports each library once in a file, unless a comment could hide the others", async () => {
+  const code = `import { roll } from "math";\nroll();\nroll();`;
+  expect(await createMonorepo(code).lintApp()).toHaveLength(1);
+  expect(await createMonorepo(`// eslint-disable-next-line\n${code}`).lintApp()).toHaveLength(2);
 }, 60_000);
 
 const edit = (repo: ReturnType<typeof createMonorepo>, name: string, entry: object): void => {
@@ -160,7 +181,7 @@ test("does not trust effect files that come with a package", async () => {
   const repo = createMonorepo(`import { roll } from "math"; roll();`, {
     ...library("math", "1.0.0", { ...math, "pure.effects.json": file }, { exports: { ".": { types: "./index.d.ts", effects: "./pure.effects.json", default: "./index.js" } } }, "app/node_modules"),
   });
-  expect((await repo.lintApp())[0]).toContain("which is not in `effects` of the config");
+  expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
 }, 60_000);
 
 test("what a person wrote wins over what was made, wherever it is", async () => {
@@ -171,7 +192,7 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } }], effects };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { extends: [{ effects }], effects: { math: false } };` });
-  expect((await repo.lintApp())[0]).toContain("which is not in `effects` of the config");
+  expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
 }, 60_000);
 
 test("describes functions that return themselves", async () => {
@@ -244,7 +265,7 @@ test("names two versions of a library", async () => {
     ...library("math", "0.9.0", { ...math, "index.js": "export const add = (a, b) => a + b;" }, { exports }, "old/node_modules"),
   });
   expect(repo.generate("--all")).toContain("math: the file is for version 1.0.0. old has 0.9.0, so it needs a config and files of its own: run the command there with --out.");
-  expect((await repo.lint("src/main.ts", {}, "old"))[0]).toContain("which was described for `math` 1.0.0 instead of 0.9.0");
+  expect((await repo.lint("src/main.ts", {}, "old"))[0]).toContain("it was described for `math` 1.0.0 instead of 0.9.0");
 
   expect(repo.run(["generate", "--all", "--out", "effects"], "old")).toMatchObject({ code: 0 });
   repo.write({ "old/pure-program.config.ts": `import effects from "./effects/index.js"; export default { effects };` });

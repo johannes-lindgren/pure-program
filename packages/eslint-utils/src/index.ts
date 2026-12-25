@@ -2,7 +2,7 @@ import {
   hasLimit,
   hasLimitInside,
   analyze,
-  describe,
+  describe as describeIn,
   distance,
   EFFECTS,
   isAction,
@@ -24,6 +24,7 @@ import {
   type FunctionList,
   type FunctionNode,
   type KnownEffect,
+  type Missing,
   type NamedEffect,
   type Purity,
   type PuritySettings,
@@ -134,10 +135,44 @@ export const createPurityRule = <MessageIds extends string, Options extends read
   meta,
   create,
 }: PurityRule<MessageIds, Options>): RuleModule<MessageIds, Options> => ({
-  meta,
+  meta: { ...meta, messages: { ...meta.messages, [MISSING]: "{{message}} The code here {{reason}}." } },
   defaultOptions: [] as unknown as Options,
-  create: (context) => create(context, getPurityServices(context)),
+  create: (context) => {
+    const missing = new Map<string, Needed>();
+    return create(reportingOnce(context, missing), servicesFor(context, missing));
+  },
 });
+
+/** The id of the message for a library without effects, which every rule has. */
+const MISSING = "missingEffects";
+
+/** A library without effects, and how the code comes to need them. */
+interface Needed extends Missing {
+  reason: string;
+}
+
+/**
+ * Reports a library without effects once for each file, and not at every function
+ * that uses it, since one command solves all of those. `missing` has the reasons
+ * that are about this.
+ */
+const reportingOnce = <MessageIds extends string, Options extends readonly unknown[]>(
+  context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
+  missing: ReadonlyMap<string, Needed>,
+): Readonly<TSESLint.RuleContext<MessageIds, Options>> => {
+  const reported = new Set<string>();
+  // A comment that turns off the first one would hide the others.
+  const isOnce = !context.sourceCode.text.includes("eslint-disable");
+  const report: typeof context.report = (descriptor) => {
+    const reason = descriptor.data?.reason;
+    const found = typeof reason === "string" ? missing.get(reason) : undefined;
+    if (!found) return context.report(descriptor);
+    if (isOnce && reported.has(found.library)) return;
+    reported.add(found.library);
+    context.report({ ...descriptor, messageId: MISSING as MessageIds, data: { reason: found.reason, message: found.message } });
+  };
+  return Object.create(context, { report: { value: report, enumerable: true } }) as typeof context;
+};
 
 /**
  * Gives an existing rule access to the purity map. All rules in a lint run
@@ -147,7 +182,19 @@ export const createPurityRule = <MessageIds extends string, Options extends read
  */
 export const getPurityServices = <MessageIds extends string, Options extends readonly unknown[]>(
   context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
+): PurityServices => servicesFor(context, new Map());
+
+/** `missing` gets the reasons that are about a library without effects. */
+const servicesFor = <MessageIds extends string, Options extends readonly unknown[]>(
+  context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
+  missing: Map<string, Needed>,
 ): PurityServices => {
+  const describe = (explanation: Explanation): string => {
+    const reason = describeIn(explanation, context.cwd);
+    // The message about the library already says what the problem is.
+    if (explanation.missing) missing.set(reason, { ...explanation.missing, reason: describeIn({ ...explanation, problem: "" }, context.cwd) });
+    return reason;
+  };
   const services = ESLintUtils.getParserServices(context);
   const settings = readSettings(context.settings, context.cwd);
   const analysis = analyze(services.program, settings);
@@ -180,7 +227,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
   };
   const reason = (node: TSESTree.Node, effect?: Effect): string | undefined => {
     const explanation = explain(node, effect);
-    return explanation && describe(explanation, context.cwd);
+    return explanation && describe(explanation);
   };
   const effectsOf = (node: TSESTree.Node): Effect[] => {
     const functionNode = functionNodeFor(node);
@@ -216,7 +263,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       const node = services.esTreeNodeToTSNodeMap.get(statement);
       const [effect] = inOrder(analysis.effectsOfImport(node).filter(isAction));
       const explanation = effect && analysis.explainImport(node, effect);
-      return explanation && describe(explanation, context.cwd);
+      return explanation && describe(explanation);
     },
     restrictedIn: (call) => {
       if (!hasRestricted) return [];
@@ -229,7 +276,7 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
           allow,
           others: inOrder(found.map(({ effect }) => effect)).map((effect) => {
             const explanation = found.find((item) => item.effect === effect)?.explanation;
-            return { effect, reason: explanation ? describe(explanation, context.cwd) : NOT_CHECKED };
+            return { effect, reason: explanation ? describe(explanation) : NOT_CHECKED };
           }),
         }));
     },
@@ -241,12 +288,12 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     tagProblem: (node, required) => {
       const functionNode = functionNodeFor(node);
       const explanation = functionNode && analysis.explainTag(functionNode, required);
-      return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
+      return explanation && { reason: describe(explanation), isCertain: explanation.effect !== "unknown" };
     },
     promiseProblem: (node) => {
       const expression = expressionFor(node);
       const explanation = expression && analysis.explainPromise(expression);
-      return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
+      return explanation && { reason: describe(explanation), isCertain: explanation.effect !== "unknown" };
     },
     tags: () => {
       const program = services.esTreeNodeToTSNodeMap.get(context.sourceCode.ast);

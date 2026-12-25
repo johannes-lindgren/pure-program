@@ -1,4 +1,5 @@
 /** Attempts to get a function that can throw past the checker: errors that `try` around a call does not catch. */
+import { describedIn } from "../../analysis/test/described.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -411,7 +412,8 @@ export const loses = () => { fail(); };
 export const keeps = () => ({ p: fail() });
 export const rejects = () => fail();
 export function* generate() { yield 1; throw 1; }`);
-  const reasons = (code: string) => reasonsFor(`import { throws, loses, keeps, rejects, generate } from "${library}"; need(${code});`, { maxDependencyDepth: 1 });
+  const effects = describedIn(import.meta.dirname, [library]);
+  const reasons = (code: string) => reasonsFor(`import { throws, loses, keeps, rejects, generate } from "${library}"; need(${code});`, { effects });
   for (const code of ["() => { try { throws(); } catch {} }", "() => rejects().catch(() => 1)", "async () => { try { return await rejects(); } catch { return 1; } }"]) expect(reasons(code), code).toEqual([]);
   for (const name of ["loses", "keeps", "rejects", "generate"]) expect(reasons(`() => { try { return ${name}(); } catch { return 1; } }`), name).not.toEqual([]);
 });

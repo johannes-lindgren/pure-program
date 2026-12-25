@@ -1,4 +1,5 @@
 /** An error that can leave a function makes it impure, since its type does not tell. */
+import { describedIn } from "../../analysis/test/described.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -198,7 +199,7 @@ test("knows what an internal function of a library gets, without types", () => {
     "shared/index.js": `${quote} export { quote }; export const f = (o) => Object.keys(o).map((key) => quote(key));`,
     "changed/index.js": `const quote = (text, o) => { text = o; return JSON.stringify(text); }; export const f = (o) => quote("a", o);`,
   });
-  const reasons = (name: string) => reasonsFor(`import { f } from "${name}"; need(() => f({}));`, { maxDependencyDepth: 1 });
+  const reasons = (name: string) => reasonsFor(`import { f } from "${name}"; need(() => f({}));`, { effects: describedIn(import.meta.dirname, [name]) });
   expect(reasons("text")).toEqual([]);
   for (const name of ["any", "shared", "changed"]) expect(reasons(name), name).toEqual([expect.stringContaining("which can throw")]);
 });

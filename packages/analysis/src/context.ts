@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "typescript";
 import { checkerOf } from "./checker.js";
-import { createEffectFiles, entryIn, type EffectFiles, type Written } from "./effect-files.js";
+import { createEffectFiles, entryIn, type EffectFiles, type Problem, type Written } from "./effect-files.js";
 import { createDescriber } from "./describe-library.js";
 import { complete, effectsOfEntry, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
@@ -47,17 +47,17 @@ export interface Context {
   /** The same for the import that a value comes from. */
   hiddenIn(expression: ts.Expression): readonly string[];
   /** Why it is not known what an import, or a function of a package, does. It is text to go after "which". */
-  problemOf(node: ts.Expression): string | undefined;
+  problemOf(node: ts.Expression): Problem | undefined;
   /** The context for a file, which can be a file of a package. */
   contextOf(file: ts.SourceFile): Context;
 }
 
 export const createContext = (program: ts.Program, settings: Settings = { root: program.getCurrentDirectory() }): Context => {
   const checker = checkerOf(program);
-  const { maxDependencyDepth = 0 } = settings;
+  const { readsLibraries = false } = settings;
   const target = targetOf(settings);
-  const libraries = createLibrarySources(program, maxDependencyDepth, target);
-  const effectFiles = createEffectFiles(program.getCompilerOptions(), settings.root, settings.effects ?? [], maxDependencyDepth > 0, target);
+  const libraries = createLibrarySources(program, readsLibraries ? Infinity : 0, target);
+  const effectFiles = createEffectFiles(program.getCompilerOptions(), settings.root, settings.effects ?? [], readsLibraries, target);
   const libraryContexts = new Map<ts.Program, Context>();
   const vueFiles = new Map<string, ts.SourceFile>();
 
@@ -297,7 +297,10 @@ const lookUpEffects = (
     problemOf: (node) => {
       const { fileName } = node.getSourceFile();
       const own = ts.isStringLiteral(node) ? effectFiles.writtenForImport(node.text, fileName) : writtenFor(node);
-      if (own) return problemIn(own);
+      if (own) {
+        const text = problemIn(own);
+        return text === undefined ? undefined : { text };
+      }
       if (ts.isStringLiteral(node)) return isFromLibrary(node) ? effectFiles.problemOf(node.text, fileName) : undefined;
       const expression = unwrap(node);
       const reference = libraries.referenceTo(expression, checker);

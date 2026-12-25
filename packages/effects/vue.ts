@@ -5,7 +5,7 @@ export default {
   package: "vue",
   version: "3.5.48",
   checker: "0.0.0",
-  format: 8,
+  format: 9,
   productionOnly: true,
   platform: "browser",
   dependencies: {
@@ -13,6 +13,28 @@ export default {
     "@vue/runtime-dom > @vue/runtime-core": "3.5.48",
     "@vue/runtime-dom > @vue/shared": "3.5.48",
     "@vue/runtime-dom": "3.5.48",
+  },
+  files: {
+    ".": {
+      digest: "sha256-ZFmyMgsxFxsksMP1IpKVHPaMjmTv2QuTgs94muUaT5A",
+      names: ["dist/vue.runtime.esm-bundler.js"],
+    },
+    "@vue/runtime-dom": {
+      digest: "sha256-ScA9goW8kyUADgzSQkrL_BmlDBSZZwTgGvhGcx7r7Xc",
+      names: ["dist/runtime-dom.esm-bundler.js"],
+    },
+    "@vue/runtime-dom > @vue/runtime-core": {
+      digest: "sha256-1uNk1dK_AtBApgP88TpFo1-x9qO0Nn3AirWu5HPSy9s",
+      names: ["dist/runtime-core.esm-bundler.js"],
+    },
+    "@vue/runtime-dom > @vue/runtime-core > @vue/reactivity": {
+      digest: "sha256-abEduPrYF4NRojIS-j1Stg7bhxl2Mw59RXDkH33Zz7o",
+      names: ["dist/reactivity.esm-bundler.js"],
+    },
+    "@vue/runtime-dom > @vue/shared": {
+      digest: "sha256-6F6WlsDcVsusoAxqS9d-j146uQq7Ksl1VsIpkwuutsQ",
+      names: ["dist/shared.esm-bundler.js"],
+    },
   },
   import: { effects: ["readsMutable", "sideEffect", "unknown"] },
   functions: {

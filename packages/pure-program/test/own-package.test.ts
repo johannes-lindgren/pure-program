@@ -41,9 +41,7 @@ each([1], (n) => console.log(n));`,
 
 test("lint waits for the build, and then uses its files", async () => {
   const repo = createMonorepo();
-  expect((await repo.lint("src/main.ts"))[0]).toBe("1: imports `dates`, which has no effect file yet: build `dates` first (src/main.ts:1).");
-  // Also if it may analyze libraries: the file can say more than the output of a build.
-  expect((await repo.lint("src/main.ts", { maxDependencyDepth: 1 }))[0]).toContain("build `dates` first");
+  expect((await repo.lint("src/main.ts"))[0]).toBe("1: `dates` has no effect file yet. Build `dates` first. The code here imports `dates` (src/main.ts:1).");
 
   expect(repo.run(["generate", "."], "packages/dates")).toEqual({
     code: 0,

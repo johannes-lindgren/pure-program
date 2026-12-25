@@ -5,10 +5,16 @@ export default {
   package: "react",
   version: "19.3.1",
   checker: "0.0.0",
-  format: 8,
+  format: 9,
   productionOnly: true,
   platform: "browser",
   dependencies: {},
+  files: {
+    ".": {
+      digest: "sha256-fsl3dhoGRYUqD97wNd6ndVyt5KMo4Vp1k-us1QKggks",
+      names: ["cjs/react.production.js", "index.js"],
+    },
+  },
   import: { effects: [] },
   commonJs: true,
   functions: {
