@@ -576,7 +576,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
 | Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
 | Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
-| Checks that a [function undoes](#checks-that-a-function-undoes) | `no-unsafe-narrowing` |
+| Checks that a [function or an `await` undoes](#checks-that-a-function-or-an-await-undoes) | `no-unsafe-narrowing` |
 | Methods that [accept too little](#methods-that-accept-too-little) | `no-unsafe-method` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
@@ -663,7 +663,7 @@ Neither rule finds everything:
 - What a template passes to a component, as in Vue.
 - Places that are more than four steps inside of a value.
 
-### Checks that a function undoes
+### Checks that a function or an `await` undoes
 
 After a check, TypeScript believes that a value stays the same until something is assigned to it right there. It does not notice when a function changes the value:
 
@@ -706,10 +706,35 @@ The call itself is fine, and so is a function that only changes other properties
 - properties that tell the type of an object, such as `shape.kind`
 - what an `await` waits for, if that is the call that changes the value
 
+#### During an `await`
+
+While a function waits, other code can run, such as a click handler. So the same goes for a check before an `await` and a use after it:
+
+```ts
+const logOut = () => { session.user = undefined };
+
+if (session.user !== undefined) {
+  await save();
+  session.user.name; // `logOut` could have run
+}
+```
+
+The fixes are the same: check again after the `await`, or save the value in a `const` before it. The rule reports this if some code in the project sets the variable or property to a value that the check ruled out. It does not matter if that code can really run at that moment, since nobody can know. These are fine:
+
+- a `const`, and a variable that only the waiting function itself sets
+- an object that was created in the function, and that nothing else got before the `await`
+- a property that no code in the project changes in that way
+
+For that last one, something else could still change it, such as a library. On the code of 14 packages with about 8,000 uses of `await`, reporting that too would give about 60 errors instead of 11. But `no-unnecessary-condition` accepts it if you check such a property again after an `await`, as in `if (signal.aborted) return`.
+
+#### What it does not find
+
 It does not find everything:
 
 - **Functions that cannot be followed**, such as those of a library. On the code of 25 popular packages, reporting those too gave about 190 further errors, and nearly all of the functions only read the value.
-- **Other code that runs during an `await`**, and code that runs later, as in `setTimeout`.
+- **The same function running twice at once**, if only that function changes the value.
+- **Generators**, where other code runs during a `yield`.
+- **Code that runs later**, as in `setTimeout`, if there is no `await` in between.
 - **Another name for the same object**, as in `const same = user; clearName(same)`.
 - **Getters and setters** that change something.
 - **Files that a content mapper reads**, such as `.vue`.

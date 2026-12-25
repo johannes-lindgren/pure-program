@@ -4,8 +4,16 @@ use pure_typescript::{File, Node, SyntaxKind as K, Type, symbol_flags, type_flag
 
 use crate::context::Context;
 use crate::ownership::is_pattern_target;
-use crate::syntax::{assignment_targets, is_class_like, is_property_or_element, outermost, unwrap};
-use crate::widened::places::{Step, parts_of};
+use crate::syntax::{
+    assignment_targets, is_class_like, is_const, is_property_or_element, outermost, unwrap,
+};
+use crate::widened::places::{Step, parts_of, types_at};
+
+/// Values with nothing inside that can change.
+const PLAIN: u32 = type_flags::STRING_LIKE
+    | type_flags::NUMBER_LIKE
+    | type_flags::BIG_INT_LIKE
+    | type_flags::BOOLEAN_LIKE;
 
 /// What an expression starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,7 +33,48 @@ pub struct Reference<'a> {
     parts: Vec<String>,
 }
 
-impl Reference<'_> {
+/// What TypeScript knows about a value at one place.
+#[derive(Clone, Copy)]
+pub struct Known<'a> {
+    pub r#type: Type<'a>,
+    /// Whether it only knows that there is something, out of everything that it can be.
+    pub is_only_there: bool,
+}
+
+impl<'a> Reference<'a> {
+    /// The objects that each step starts at.
+    pub fn holders(&self) -> Vec<Node<'a>> {
+        let node = self.node;
+        let mut found = vec![];
+        let mut next = if is_property_or_element(node) {
+            Some(unwrap(node.expression()))
+        } else if self.steps.is_empty() {
+            None
+        } else {
+            // `const { name } = user`
+            node.ancestors()
+                .find(|around| around.is(K::VariableDeclaration))
+                .and_then(Node::initializer)
+                .map(unwrap)
+        };
+        while let Some(holder) = next {
+            found.push(holder);
+            next = is_property_or_element(holder).then(|| unwrap(holder.expression()));
+        }
+        found.reverse();
+        found
+    }
+
+    /// A property without the object that has it.
+    pub fn of_property(node: Node<'a>) -> Self {
+        Self {
+            node,
+            root: Root::This(node),
+            steps: vec![],
+            parts: vec![],
+        }
+    }
+
     pub fn text(&self) -> String {
         self.parts.concat()
     }
@@ -242,9 +291,66 @@ impl<'a> Context<'a> {
 
     /// Whether the declared type of a value allows more than what is known about it.
     fn is_less(self, declared: Type<'a>, known: Type<'a>) -> bool {
-        declared != known
-            && !declared.is_any()
-            && !known.is_any()
-            && !self.program.is_assignable(declared, known)
+        if declared == known || declared.is_any() || known.is_any() {
+            return false;
+        }
+        // Comparing types that depend on others can take very long.
+        if declared.has_flags(type_flags::INSTANTIABLE) {
+            return has_nothing(declared.apparent()) && !has_nothing(known.apparent());
+        }
+        if declared.is_union() {
+            let (all, parts) = (declared.members(), known.members());
+            if parts.iter().all(|part| all.contains(part)) {
+                return parts.len() < all.len();
+            }
+        }
+        !self.program.is_assignable(declared, known)
+    }
+
+    pub fn known_about(self, reference: &Reference<'a>) -> Known<'a> {
+        let r#type = self.type_at(reference.node);
+        let declared = match reference.steps.last() {
+            Some(step) => {
+                let holder = reference
+                    .holders()
+                    .last()
+                    .map(|&holder| self.type_at(holder));
+                holder.map_or(vec![], |holder| types_at(&[holder], &[*step]))
+            }
+            None => {
+                let symbol = self.symbol_of(reference.node);
+                symbol.map(|symbol| symbol.r#type()).into_iter().collect()
+            }
+        };
+        let known = r#type.members();
+        let mut parts = declared.iter().flat_map(|each| each.members());
+        Known {
+            r#type,
+            is_only_there: !declared.is_empty()
+                && !has_nothing(r#type)
+                && parts.all(|part| has_nothing(part) || known.contains(&part)),
+        }
+    }
+
+    /// Whether no other code can change what is known about a value: a variable that never gets another one,
+    /// with nothing inside that tells which one of several types it has.
+    pub fn is_fixed(self, reference: &Reference<'a>) -> bool {
+        let Root::Variable(variable) = reference.root else {
+            return false;
+        };
+        let is_kind = |part: &Type<'a>| !part.has_flags(PLAIN);
+        reference.steps.is_empty()
+            && (is_const(variable) || !self.has_assignments(variable))
+            && self.symbol_of(reference.node).is_some_and(|symbol| {
+                let declared = symbol.r#type();
+                let is_own = |part| declared.members().contains(part);
+                // A guard can tell more about what is inside.
+                self.type_at(reference.node).members().iter().all(is_own)
+                    && parts_of(declared)
+                        .iter()
+                        .filter(|part| is_kind(part))
+                        .count()
+                        < 2
+            })
     }
 }

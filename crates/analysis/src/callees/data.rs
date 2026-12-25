@@ -389,6 +389,7 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// Texts, numbers and the like, and lists of them.
     pub fn is_data_type(self, r#type: Type<'a>) -> bool {
         const DATA: u32 = type_flags::STRING_LIKE
             | type_flags::NUMBER_LIKE
@@ -396,15 +397,27 @@ impl<'a> Context<'a> {
             | type_flags::BOOLEAN_LIKE
             | type_flags::UNDEFINED
             | type_flags::NULL;
-        if r#type.is_union() {
-            return r#type.types().iter().all(|&part| self.is_data_type(part));
+        // A type can have itself inside: `type Nested = string | Nested[]`.
+        let mut all = vec![r#type];
+        let mut next = 0;
+        while let Some(&part) = all.get(next) {
+            next += 1;
+            let inner = if part.is_union() {
+                part.types()
+            } else if part.is_array() || part.is_tuple() {
+                part.arguments()
+            } else if part.has_flags(DATA) {
+                continue;
+            } else {
+                return false;
+            };
+            for &each in inner {
+                if !all.contains(&each) {
+                    all.push(each);
+                }
+            }
         }
-        r#type.has_flags(DATA)
-            || ((r#type.is_array() || r#type.is_tuple())
-                && r#type
-                    .arguments()
-                    .iter()
-                    .all(|&part| self.is_data_type(part)))
+        true
     }
 }
 
