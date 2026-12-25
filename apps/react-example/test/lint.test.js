@@ -12,6 +12,8 @@ const lint = async (overrideConfig = {}) => {
 
 const ONLY_HOOKS = "Components and hooks may use other hooks, but have no other effects while they render.";
 
+const RENDERED = "is used in JSX here, which needs a function with no other effects than `react:hook`, `readsReactive`, but it";
+
 test("reports each mistake, and nothing else", async () => {
   assert.deepEqual(await lint(), [
     "Banner.tsx:1: Importing this module must not have side effects, but this imports the styles in `./Banner.css` (src/Banner.tsx:1).",
@@ -31,6 +33,12 @@ test("reports each mistake, and nothing else", async () => {
     `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13). ${ONLY_HOOKS}`,
     "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/people.ts:13).",
     "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7).",
+    // The components with mistakes are also reported where they are rendered.
+    `main.tsx:19: \`People\` ${RENDERED} calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13).`,
+    `main.tsx:20: \`Mistakes\` ${RENDERED} calls \`names.sort\` (src/Mistakes.tsx:18).`,
+    `main.tsx:21: \`FrozenClock\` ${RENDERED} calls \`timeNow\` → \`Date\` (src/Clock.tsx:5).`,
+    `main.tsx:22: \`OpenedCount\` ${RENDERED} reads \`opened\`, which can change (src/Clock.tsx:45).`,
+    `main.tsx:23: \`RefCount\` ${RENDERED} reads \`count.current\`, which can change (src/Clock.tsx:52).`,
     "visits.ts:4: Importing this module must not have side effects, but this calls `Date.now` (src/visits.ts:4).",
     "visits.ts:9: Importing this module must not have side effects, but this calls `listen` → `window.addEventListener` (src/visits.ts:7).",
   ]);

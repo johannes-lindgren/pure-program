@@ -48,6 +48,13 @@ export interface PuritySettings {
    */
   react?: boolean;
   /**
+   * The import path of the module with the function `jsx` that JSX stands for, such
+   * as `react/jsx-runtime`. `<Profile name="Ada" />` is then the same as the call
+   * `jsx(Profile, { name: "Ada" })`, and `effects` says what that does. Without
+   * this, JSX does nothing by itself.
+   */
+  jsx?: string;
+  /**
    * How many milliseconds the analysis may take for each file that is linted,
    * 10,000 if not set. After that, what is not known yet is reported as such.
    */
@@ -168,7 +175,12 @@ const withInner = (parameter: ParameterEffects): readonly ParameterEffects[] => 
 export const hasAllow = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ allow }) => allow !== undefined);
 
 /** Whether that goes for functions that are inside of something that is passed. */
-export const hasAllowInside = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ inside = {} }) => Object.values(inside).some(hasAllowIn));
+export const hasAllowInside = (settings: ParsedSettings): boolean => {
+  const all = parametersIn(settings);
+  // What a function returns is not something that a call passes.
+  const returned = new Set(all.flatMap(({ returns }) => (returns ? withInner(returns) : [])));
+  return all.some((parameter) => !returned.has(parameter) && Object.values(parameter.inside ?? {}).some(hasAllowIn));
+};
 
 const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);
 
@@ -229,7 +241,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   };
 
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, react, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
+  const { effects, reactive, mutable, react, jsx, timeLimit, maxDependencyDepth, productionOnly, platform, ...others } = value;
   rejectOthers(others, "");
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
@@ -243,6 +255,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   const { types, functions, ...otherReactive } = (reactive ?? {}) as Record<string, unknown>;
   rejectOthers(otherReactive, ".reactive");
   if (react !== undefined && typeof react !== "boolean") fail(".react must be true or false");
+  if (jsx !== undefined && !(typeof jsx === "string" && jsx !== "")) fail(".jsx must be the import path of a module, such as `react/jsx-runtime`");
   if (productionOnly !== undefined && typeof productionOnly !== "boolean") fail(".productionOnly must be true or false");
   if (platform !== undefined && platform !== "browser" && platform !== "node") fail('.platform must be "browser" or "node"');
   if (timeLimit !== undefined && !(typeof timeLimit === "number" && timeLimit >= 0)) fail(".timeLimit must be a number of milliseconds");
@@ -258,6 +271,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     },
     mutable: mutable && readList(mutable, "mutable"),
     react,
+    jsx,
     timeLimit,
     maxDependencyDepth,
     productionOnly,
