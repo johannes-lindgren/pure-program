@@ -15,8 +15,7 @@ concurrency:
 
 jobs:
   checks:
-    # Not while the repository is private: minutes cost money then, and nothing can be published.
-    if: ${{ !github.event.repository.private && !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft }}
     uses: $/.github/workflows/code-integration-checks.yml
     with:
       heavy: false

@@ -1,4 +1,10 @@
 import { defineConfig } from "vitest/config";
 
-// The first test of a file waits until TypeScript has read the standard library.
-export default defineConfig({ test: { testTimeout: 30_000 } });
+export default defineConfig({
+  test: {
+    // The first test of a file waits until TypeScript has read the standard library.
+    testTimeout: 30_000,
+    // On CI, typescript-eslint reads each file only once, but the tests write new files as they go.
+    env: { TSESTREE_SINGLE_RUN: "false" },
+  },
+});
