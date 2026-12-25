@@ -1234,6 +1234,8 @@ The versions were TypeScript 6.0.3 and 7.1.2, Oxlint 1.99.0, tsgolint 7.1.2000, 
 
 Measure it again with `pnpm benchmark`, which takes about 5 minutes, or 15 with `pnpm benchmark --eslint`. Without that, it leaves out ESLint. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 50% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
 
+The table is about the program that `pnpm build` makes. The published one is built with the profile `dist` in [`Cargo.toml`](Cargo.toml), which optimizes it together with tsrs. In a comparison of the two, it took 7 to 12% less time. To measure that one, run `pnpm --filter @pure-program/checker build:dist` first, which takes about 4 minutes.
+
 ### tsrs and the official TypeScript
 
 The same runs of `pure-program check`, with [tsrs](#checking-without-eslint), and with the official TypeScript 7.1.2 (`--tsc`):

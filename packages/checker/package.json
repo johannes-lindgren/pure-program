@@ -19,7 +19,8 @@
     "dist"
   ],
   "scripts": {
-    "build": "cargo build --release --locked --package pure-checker && node place-program.mjs && tsc",
+    "build": "cargo build --release --locked --package pure-checker && node place-program.mjs release && tsc",
+    "build:dist": "cargo build --profile dist --locked --package pure-checker && node place-program.mjs dist",
     "test": "vitest run"
   },
   "dependencies": {

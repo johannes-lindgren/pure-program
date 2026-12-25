@@ -62,13 +62,13 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup target add "$TARGET"
-      - run: cargo build --release --locked --package pure-checker --target "$TARGET"
+      - run: cargo build --profile dist --locked --package pure-checker --target "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checker-${{ matrix.system }}
           path: |
-            target/${{ matrix.target }}/release/pure-program
-            target/${{ matrix.target }}/release/pure-program.exe
+            target/${{ matrix.target }}/dist/pure-program
+            target/${{ matrix.target }}/dist/pure-program.exe
           if-no-files-found: error
           retention-days: 1
 

@@ -5,3 +5,10 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
+
+# What gets published: about 10% faster than `release`, but it takes twice as long to build.
+# Building for newer processors, or with a profile of real runs, gained nothing measurable on top.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
