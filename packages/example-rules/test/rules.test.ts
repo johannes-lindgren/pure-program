@@ -8,7 +8,7 @@ RuleTester.it = it;
 
 const tester = new RuleTester({
   languageOptions: {
-    parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname },
+    parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
 });
 
