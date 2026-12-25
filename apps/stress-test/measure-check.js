@@ -83,7 +83,7 @@ const readEslint = (output) => JSON.parse(output).flatMap(({ messages }) => mess
 // Such as `typescript(no-explicit-any)`. A type error has the code of TypeScript.
 const readOxlint = (output) =>
   JSON.parse(output).diagnostics.map(({ code }) => (/TS2322/.test(code) ? "types" : code.replace(/^.*\(|\)$/g, "")));
-const readCheck = (output) => JSON.parse(output).map(({ rule }) => rule);
+const readCheck = (output) => JSON.parse(output).runs[0].results.map(({ ruleId }) => ruleId);
 
 const ESLINT = join(packageFolder("eslint"), "bin/eslint.js");
 const eslint = (config) => (cores) => [
@@ -97,7 +97,7 @@ const oxlint = (config, ...args) => (cores) => [
   join(packageFolder("oxlint"), "bin/oxlint"),
   ...["--config", config, "--no-ignore", "--threads", String(cores), "--format", "json", ...args, "src"],
 ];
-const check = (cores) => [join(packageFolder("pure-program"), "bin/pure-program.js"), "check", "--json", "--workers", String(cores - 1)];
+const check = (cores) => [join(packageFolder("pure-program"), "bin/pure-program.js"), "check", "--format", "sarif", "--workers", String(cores - 1)];
 const TSGOLINT = { OXLINT_TSGOLINT_PATH: join(packageFolder("oxlint-tsgolint"), "bin/tsgolint.js") };
 const TSRS = { OXLINT_TSGOLINT_PATH: join(packageFolder("tsrs"), "bin/tsrs-lint") };
 

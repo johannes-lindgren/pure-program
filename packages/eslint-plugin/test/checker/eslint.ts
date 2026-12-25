@@ -5,7 +5,7 @@
 import { join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { readSettings } from "@pure-program/analysis";
-import { runChecker } from "@pure-program/checker";
+import { runChecker, TYPESCRIPT_OPTIONS } from "@pure-program/checker";
 
 interface Config {
   languageOptions?: { parserOptions?: { project?: string; tsconfigRootDir?: string } };
@@ -40,11 +40,11 @@ export const check = (code: string, fileName: string, config: Config, cwd: strin
     return [name, name === "allowed-effects" ? options : true];
   });
   const chosen = [{ rules: { ...OFF, ...Object.fromEntries(named) } }];
-  const input = { folder: cwd, config: { settings: readSettings(config.settings ?? {}, cwd), check: chosen, folder: cwd }, texts: { [fileName]: code }, files: [fileName] };
-  const result = runChecker([resolve(tsconfigRootDir, project), "--json"], input, "pipe");
+  const input = { folder: cwd, config: { settings: readSettings(config.settings ?? {}, cwd), check: chosen, folder: cwd }, texts: { [fileName]: code }, files: [fileName], isForLinter: true };
+  const result = runChecker([resolve(tsconfigRootDir, project)], input, "pipe");
   if (result.code === 2) throw new Error(result.output);
-  const problems = JSON.parse(result.output) as { message: string; rule: string; line: number }[];
-  return problems.map(({ message, rule, line }) => ({ message: message.replace(/ So does code at \d+ other places?\.$/, ""), ruleId: rule, line }));
+  const { problems } = JSON.parse(result.output) as { problems: { message: string; rule: string; line: number }[] };
+  return problems.filter(({ rule }) => rule !== TYPESCRIPT_OPTIONS).map(({ message, rule, line }) => ({ message: message.replace(/ So does code at \d+ other places?\.$/, ""), ruleId: rule, line }));
 };
 
 const only = (config: Config | Config[]): Config => (Array.isArray(config) ? Object.assign({}, ...config) as Config : config);

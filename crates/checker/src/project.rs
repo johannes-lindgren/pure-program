@@ -53,6 +53,8 @@ pub struct Input {
     pub files: Option<Vec<String>>,
     /// Whether a linter asks, which tells itself what is wrong where. It gets no type errors, and all files that were checked.
     pub is_for_linter: bool,
+    /// What each rule is about, by name.
+    pub descriptions: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -87,6 +89,8 @@ struct Project<'a> {
     purity: Purity<'a>,
     correctness: Correctness<'a>,
     selector: Selector,
+    /// Whether comments can turn off errors.
+    can_ignore: bool,
 }
 
 /// The input is read again for each thread, since threads share nothing.
@@ -94,6 +98,7 @@ fn with_project<Answer>(
     input: &str,
     config_file: &str,
     worker: Worker,
+    can_ignore: bool,
     work: impl FnOnce(&Project) -> Result<Answer, String>,
 ) -> Result<Answer, String> {
     let input = read_input(input)?;
@@ -124,6 +129,7 @@ fn with_project<Answer>(
         purity,
         correctness: Correctness::new(program),
         selector,
+        can_ignore,
     };
     work(&project)
 }
@@ -149,8 +155,19 @@ impl Project<'_> {
         let Some(file) = self.program.file(file_name) else {
             return Ok(vec![]);
         };
-        let rules = self.rules_for(file_name);
-        let mut problems = check_file(file, &self.purity, &self.correctness, &rules)?;
+        // Files without code of ours are here only for their comments.
+        let rules = if is_code(file_name) {
+            self.rules_for(file_name)
+        } else {
+            Rc::new([])
+        };
+        let mut problems = check_file(
+            file,
+            &self.purity,
+            &self.correctness,
+            &rules,
+            self.can_ignore,
+        )?;
         if let Some(VueScript {
             file_name, text, ..
         }) = self.context.vue_script(file_name)
@@ -214,6 +231,8 @@ impl Project<'_> {
             library: None,
             line: 1,
             column: 1,
+            end_line: 1,
+            end_column: 1,
         })
     }
 
@@ -223,8 +242,12 @@ impl Project<'_> {
         let to_problem = |error: Diagnostic| {
             let name = error.file_name.as_deref();
             let file = name.and_then(|name| self.program.file(name));
-            let first_line = (1, error.pos as usize + 1);
-            let (line, column) = file.map_or(first_line, |file| file.line_and_column(error.pos));
+            let place = |position: u32| {
+                let first_line = (1, position as usize + 1);
+                file.map_or(first_line, |file| file.line_and_column(position))
+            };
+            let (line, column) = place(error.pos);
+            let (end_line, end_column) = place(error.end);
             Problem {
                 rule: TYPES.to_owned(),
                 message: format!("{} (TS{})", error.text, error.code),
@@ -234,6 +257,8 @@ impl Project<'_> {
                 library: None,
                 line,
                 column,
+                end_line,
+                end_column,
             }
         };
         errors.into_iter().map(to_problem).collect()
@@ -270,20 +295,21 @@ pub fn check_project(
     input: &str,
     config_file: &str,
     workers: Option<usize>,
+    can_ignore: bool,
 ) -> Result<ProjectResult, String> {
     let worker = Worker {
         count: 1,
         ..Worker::default()
     };
     without_panic(|| {
-        with_project(input, config_file, worker.clone(), |project| {
+        with_project(input, config_file, worker.clone(), can_ignore, |project| {
             let own = read_input(input)?;
             let written = |name: &str| project.context.written_name(name).to_owned();
             let mut names: Vec<String> = project
                 .program
                 .file_names()
                 .iter()
-                .filter(|name| is_code(name))
+                .filter(|name| is_code(name) || (!can_ignore && !name.ends_with(".json")))
                 .cloned()
                 .collect();
             if let Some(files) = &own.files {
@@ -309,7 +335,11 @@ pub fn check_project(
                     };
                     let (taken, names) = (&taken, &names);
                     let check = |project: &Project| project.take_files(taken, names);
-                    move || without_panic(|| with_project(input, config_file, worker, check))
+                    move || {
+                        without_panic(|| {
+                            with_project(input, config_file, worker, can_ignore, check)
+                        })
+                    }
                 };
                 let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
                 let running: Vec<_> = running
@@ -333,7 +363,11 @@ pub fn check_project(
             problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
             Ok(ProjectResult {
                 problems,
-                files: names.iter().map(|name| written(name)).collect(),
+                files: names
+                    .iter()
+                    .filter(|name| is_code(name))
+                    .map(|name| written(name))
+                    .collect(),
             })
         })
     })

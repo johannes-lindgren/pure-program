@@ -8,23 +8,26 @@ use regex::Regex;
 use crate::check::Check;
 use pure_typescript::type_flags;
 
+/// TypeScript also reads `@ts-ignored` as `@ts-ignore`, and `@TS-NOCHECK` as `@ts-nocheck`.
 static TURNS_OFF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^[\s*/]*@ts-(ignore|expect-error|nocheck)\b").expect("it is valid")
+    Regex::new(r"(?m)^[\s*/]*@(ts-ignore|ts-expect-error|(?i:ts-nocheck)\b)").expect("it is valid")
 });
+
+/// What in a comment makes TypeScript hide errors, such as `ts-ignore`.
+pub fn hides_errors(comment: &str) -> Option<&str> {
+    Some(TURNS_OFF.captures(comment)?.get(1)?.as_str())
+}
 
 impl<'a> Check<'_, 'a> {
     /// `// @ts-ignore`
     pub fn comments(&self) {
         for comment in self.file.comments() {
-            if let Some(found) = TURNS_OFF.captures(comment.text) {
+            if let Some(name) = hides_errors(comment.text) {
                 self.report_range(
                     "no-ts-comment",
                     comment.start,
                     comment.end,
-                    format!(
-                        "`@ts-{}` hides type errors. Fix the error instead.",
-                        &found[1]
-                    ),
+                    format!("`@{name}` hides type errors. Fix the error instead."),
                 );
             }
         }

@@ -42,4 +42,15 @@ export const CORRECTNESS_ERRORS = {
   "use-unknown-in-catch-callback-variable": "Require the type `unknown` for the error in `.catch((error) => ...)`",
 } as const;
 
+/** What each rule is about, for tools that show that. */
+export const DESCRIPTIONS: Readonly<Record<string, string>> = {
+  ...CORRECTNESS_ERRORS,
+  "allowed-effects": "Disallow effects in functions that may not have them",
+  ignores: "Disallow comments that turn off errors in the wrong way",
+  "pure-modules": "Disallow side effects when a module is imported",
+  "require-pure": "Require that functions are what their tags say",
+  types: "Errors of TypeScript",
+  "typescript-options": "Require the options of TypeScript without which it accepts code that can fail",
+};
+
 export type CorrectnessError = keyof typeof CORRECTNESS_ERRORS;

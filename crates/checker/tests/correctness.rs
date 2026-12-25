@@ -5,8 +5,17 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-/// Runs the command on a project, and returns the exit code and the lines.
+/// Runs the command on a project, and returns the exit code and what is wrong where.
 fn run(name: &str, files: &[(&str, &str)], check: &Value) -> (i32, Vec<String>) {
+    run_with(name, files, check, &[])
+}
+
+fn run_with(
+    name: &str,
+    files: &[(&str, &str)],
+    check: &Value,
+    args: &[&str],
+) -> (i32, Vec<String>) {
     let folder = std::env::temp_dir().join(format!("pure-checker-{name}-{}", std::process::id()));
     for (path, text) in files {
         let path = folder.join(path);
@@ -22,21 +31,32 @@ fn run(name: &str, files: &[(&str, &str)], check: &Value) -> (i32, Vec<String>) 
         "config": { "folder": folder_name, "settings": {}, "check": check },
     });
     let mut lines = vec![];
-    let code = pure_checker::run(&["--json".to_owned()], &input.to_string(), &mut |line| {
+    let args: Vec<_> = ["--format", "sarif"]
+        .iter()
+        .chain(args)
+        .map(|&arg| arg.to_owned())
+        .collect();
+    let code = pure_checker::run(&args, &input.to_string(), &mut |line| {
         lines.push(line.to_owned());
     });
     fs::remove_dir_all(folder).expect("it can be removed");
     if code != 2 {
-        let problems: Vec<Value> = serde_json::from_str(&lines.concat()).expect("it is JSON");
+        let output: Value = serde_json::from_str(&lines.concat()).expect("it is JSON");
+        let problems = output["runs"][0]["results"]
+            .as_array()
+            .expect("it is a list");
         lines = problems
             .iter()
             .map(|problem| {
-                let file = problem["fileName"].as_str().unwrap_or_default();
+                let place = &problem["locations"][0]["physicalLocation"];
+                let file = place["artifactLocation"]["uri"]
+                    .as_str()
+                    .unwrap_or_default();
                 let file = file.rsplit('/').next().unwrap_or_default();
                 format!(
                     "{file}:{} {}",
-                    problem["line"],
-                    problem["rule"].as_str().unwrap_or_default()
+                    place["region"]["startLine"],
+                    problem["ruleId"].as_str().unwrap_or_default()
                 )
             })
             .collect();
@@ -147,5 +167,36 @@ fn needs_types_in_vue_files() {
     assert_eq!(
         run("vue", &files, &Value::Null).1,
         ["Typed.vue:3 no-unsafe-any"]
+    );
+}
+
+#[test]
+fn can_forbid_all_comments_that_turn_errors_off() {
+    let code = "// pure-program-ignore no-any: why\nexport const a: any = 1;\n// @ts-ignore\nexport const b: string = 1;\nexport const c = '// @ts-ignore';";
+    let files = [
+        ("tsconfig.json", STRICT),
+        ("a.ts", code),
+        (
+            "types.d.ts",
+            "// @ts-expect-error\ndeclare const a: Missing;",
+        ),
+    ];
+    assert_eq!(
+        run("ignores", &files, &Value::Null).1,
+        ["a.ts:3 no-ts-comment"]
+    );
+    let all = [
+        "a.ts:1 ignores",
+        "a.ts:2 no-any",
+        "a.ts:3 ignores",
+        "types.d.ts:1 ignores",
+    ];
+    let forbid = ["--no-ignores"];
+    assert_eq!(run_with("no-ignores", &files, &Value::Null, &forbid).1, all);
+    // The config turns off errors, but not this.
+    let check = json!([{ "rules": { "correctness": false, "allowed-effects": false, "require-pure": false } }]);
+    assert_eq!(
+        run_with("no-ignores-off", &files, &check, &forbid).1,
+        ["a.ts:1 ignores", "a.ts:3 ignores", "types.d.ts:1 ignores"]
     );
 }

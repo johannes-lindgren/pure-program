@@ -6,5 +6,5 @@ pub mod enums;
 mod operators;
 mod promises;
 mod unsafe_any;
-mod unsafe_code;
+pub mod unsafe_code;
 mod written_types;
