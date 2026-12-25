@@ -81,6 +81,7 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
   ...Object.fromEntries(["Document.createComment", "Document.createDocumentFragment", "Document.createRange", "Document.createTextNode", "Document.createTreeWalker", "DOMImplementation.createHTMLDocument", "DOMImplementation.hasFeature", "new EventTarget", "new MessageChannel"].map((name) => [name, { effects: [] }])),
   ...Object.fromEntries(["CSS.escape", "CSS.supports", "FormData.has", "Headers.get", "Headers.has", "URLSearchParams.get", "URLSearchParams.has", "URLSearchParams.toString", "URL.canParse", "URL.toJSON", "URL.toString"].map((name) => [name, { effects: [], returns: "primitive" }])),
   ...Object.fromEntries(["TextEncoder.encode", "URLSearchParams.getAll"].map((name) => [name, { effects: [], returns: "new" }])),
+  ...Object.fromEntries(["FormData", "Headers", "URLSearchParams"].flatMap((name) => ["entries", "keys", "values", "[Symbol.iterator]"].map((method) => [`${name}.${method}`, { effects: [], returns: "new" }]))),
   ...Object.fromEntries(["FormData.append", "FormData.delete", "FormData.set", "Headers.append", "Headers.delete", "Headers.set", "URLSearchParams.append", "URLSearchParams.delete", "URLSearchParams.set", "URLSearchParams.sort"].map((name) => [name, { effects: [], mutates: ["this"], throws: "when what it gets is not valid" }])),
   // It can remember the start of a character for the next call.
   "TextDecoder.decode": { effects: [], mutates: ["this"], returns: "primitive", throws: "when what it gets is not valid" },

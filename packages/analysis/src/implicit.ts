@@ -454,7 +454,14 @@ const iteratedIn = (node: ts.Node): ts.Expression | undefined => {
  */
 export const iteratorsUsedIn = (context: Context, node: ts.Node): readonly ts.Expression[] => {
   const { checker } = context;
-  const isMeant = (object: ts.Expression | undefined): object is ts.Expression => object !== undefined && isIterator(checker, checker.getTypeAtLocation(unwrap(object)));
+  const isMeant = (object: ts.Expression | undefined): object is ts.Expression => {
+    if (!object) return false;
+    const node = unwrap(object);
+    // In JavaScript, `const { items = shared } = {}` has no type.
+    const declaration = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+    const given = declaration && (ts.isBindingElement(declaration) || ts.isParameter(declaration)) ? declaration.initializer : undefined;
+    return [node, given].some((each) => each && isIterator(checker, checker.getTypeAtLocation(each)));
+  };
   const iterated = iteratedIn(node) ?? (ts.isBinaryExpression(node) && ts.isArrayLiteralExpression(unwrap(node.left)) ? node.right : undefined);
   if (iterated) return [iterated].filter(isMeant);
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return [];
@@ -467,6 +474,48 @@ export const iteratorsUsedIn = (context: Context, node: ts.Node): readonly ts.Ex
     const { implicit, rest } = builtinIn(context, node, target.declaration) ?? {};
     return objectsAt(node, implicit?.iterate ?? [], rest).filter(isMeant);
   });
+};
+
+/**
+ * The same for a list pattern that has no expression for what it takes apart:
+ * `[first]` in `const { items: [first] } = box`, or as a parameter.
+ */
+export const usesUpIterator = ({ checker }: Context, node: ts.Node): boolean => {
+  if (ts.isArrayBindingPattern(node)) {
+    const { parent } = node;
+    if (parent.initializer && isIterator(checker, checker.getTypeAtLocation(parent.initializer))) return !ts.isVariableDeclaration(parent);
+    return !(ts.isVariableDeclaration(parent) && parent.initializer) && isIterator(checker, checker.getTypeAtLocation(node));
+  }
+  if (!ts.isArrayLiteralExpression(node)) return false;
+  const { parent } = node;
+  // `[first] = items` has an expression, but not if that is a default inside another pattern.
+  const isWhole = ts.isBinaryExpression(parent) && parent.left === node;
+  return !(isWhole && !isInPattern(parent)) && (takenApartBy(checker, node)?.some((type) => isIterator(checker, type)) ?? false);
+};
+
+const isInPattern = (node: ts.Expression): boolean => {
+  const { parent } = node;
+  if (ts.isForOfStatement(parent)) return parent.initializer === node;
+  if (ts.isBinaryExpression(parent)) return parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  if (ts.isArrayLiteralExpression(parent)) return isInPattern(parent);
+  return ts.isPropertyAssignment(parent) && parent.initializer === node && isInPattern(parent.parent);
+};
+
+/** The types of what a pattern in an assignment takes apart: that of `box.items` for `[first]` in `({ items: [first] } = box)`. Undefined if it is no pattern. */
+const takenApartBy = (checker: ts.TypeChecker, node: ts.Expression): readonly ts.Type[] | undefined => {
+  const { parent } = node;
+  const inside = (types: readonly ts.Type[] | undefined, key: string | undefined): readonly ts.Type[] | undefined =>
+    types?.flatMap((type) => {
+      const property = key === undefined ? undefined : checker.getPropertyOfType(type, key);
+      return (property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(type, ts.IndexKind.Number)) ?? [];
+    });
+  if (ts.isForOfStatement(parent) && parent.initializer === node) return inside([checker.getTypeAtLocation(parent.expression)], undefined);
+  if (ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return [checker.getTypeAtLocation(parent.right), ...((isInPattern(parent) && takenApartBy(checker, parent)) || [])];
+  }
+  if (ts.isArrayLiteralExpression(parent)) return inside(takenApartBy(checker, parent), `${parent.elements.indexOf(node)}`);
+  if (ts.isPropertyAssignment(parent) && parent.initializer === node) return inside(takenApartBy(checker, parent.parent), ts.isComputedPropertyName(parent.name) ? undefined : parent.name.text);
+  return undefined;
 };
 
 /** What JavaScript calls on an iterator. */
