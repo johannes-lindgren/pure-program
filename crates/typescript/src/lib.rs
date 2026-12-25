@@ -19,6 +19,7 @@ mod system;
 mod text;
 mod types;
 mod wire;
+mod written;
 
 pub use ast::{File, List, Node, Visit, Walk};
 pub use channel::{Files, find_executable};
@@ -31,9 +32,10 @@ pub use program::{
     Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,
     ResolvedModule, Store,
 };
-pub use session::{Resolver, ScriptKind, Session, import_mode};
+pub use session::{Resolver, Session, import_mode};
 pub use stack::spawn_deep;
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;
 pub use text::Text;
 pub use types::{IndexInfo, Literal, Signature, SignatureKind, Type};
+pub use written::Written;

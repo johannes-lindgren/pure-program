@@ -16,6 +16,7 @@ use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Type, symbol_flags}
 use crate::context::Context;
 use crate::explain::Analysis;
 use crate::facts::is_jsx;
+use crate::mapped::is_added_by_mapper;
 use crate::syntax::{is_call, is_class_like};
 use follow::{Fact, Followed, Start, Use, Value};
 use places::{accepts, hides_place, is_fixed_list, needs, parts_of, text_of, types_at};
@@ -68,6 +69,10 @@ impl<'a> Analysis<'a> {
     /// What goes wrong because of the wider types that a call, JSX or a variable gives to values.
     pub fn widened_in(&self, node: Node<'a>) -> Vec<Widened<'a>> {
         let context = self.context;
+        // Such as the call that passes the props of a component in a template of Vue.
+        if is_added_by_mapper(node) {
+            return vec![];
+        }
         if !(is_call(node) || is_jsx(node) || is_typed_variable(node) || is_assignment(node)) {
             return vec![];
         }

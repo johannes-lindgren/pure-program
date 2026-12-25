@@ -25,10 +25,11 @@ const visible = computed(() => {
 });
 
 // The setter of a computed property may change things.
-const firstCount = computed({
+const firstCount = computed<number | "">({
   get: () => items.value[0]?.count ?? 0,
+  // An empty input gives "".
   set: (count) => {
-    if (items.value[0]) items.value[0].count = count;
+    if (items.value[0]) items.value[0].count = count || 0;
   },
 });
 </script>

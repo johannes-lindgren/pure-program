@@ -13,6 +13,7 @@ use crate::context::Context;
 use crate::effects::{
     DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Platform, Same, ValueEffects,
 };
+use crate::mapped::ContentMappers;
 use crate::paths::{find_package_file, folder_of, installed_at, package_part};
 use crate::syntax::{is_javascript, is_string_literal_like};
 
@@ -116,6 +117,8 @@ pub struct Settings {
     pub time_limit: Option<f64>,
     pub production_only: Option<bool>,
     pub platform: Option<Platform>,
+    /// What the packages that make TypeScript from other files do not tell.
+    pub content_mappers: ContentMappers,
 }
 
 impl Settings {

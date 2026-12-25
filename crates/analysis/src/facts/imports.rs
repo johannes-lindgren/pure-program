@@ -8,7 +8,6 @@ use super::{Circumstances, Facts, Functions};
 use crate::context::Context;
 use crate::modules::{ImportEffect, asset_effect, import_of, is_inert, is_node_module};
 use crate::syntax::is_javascript;
-use crate::vue::is_plain_definition;
 
 /// The module in `require("module")`, in JavaScript.
 pub fn required_by(node: Node) -> Option<Node> {
@@ -36,17 +35,8 @@ pub fn is_imported(node: Node) -> bool {
 
 impl<'a> Functions<'a> {
     pub(super) fn facts_of_module(&self, context: Context<'a>, module: Node<'a>) -> Facts<'a> {
-        let is_trusted = |specifier: &str, name: &str| {
-            context
-                .find_written_for(specifier, name, &module.file.file_name)
-                .is_some_and(|written| written.effects().is_empty())
-        };
-        let is_untyped = context.is_untyped(module.file);
-        let is_run = |statement: &Node<'a>| {
-            !is_inert(*statement)
-                && !(is_untyped && is_plain_definition(*statement, &is_trusted))
-                && !context.is_setup_code(*statement)
-        };
+        let is_run =
+            |statement: &Node<'a>| !is_inert(*statement) && context.runs_on_import(*statement);
         let statements = module.statements();
         let run = statements.iter().filter(is_run);
         Facts {
@@ -61,19 +51,12 @@ impl<'a> Functions<'a> {
 impl<'a> Search<'a, '_> {
     /// Something that is not in a function: a statement of a module, or a promise.
     pub fn visit_outside(&mut self, unit: Node<'a>) {
-        let is_typed = !self.context.is_untyped(unit.file);
         let is_statement = unit.kind().is_statement();
         let imported = is_statement
-            .then(|| {
-                let options = self.context.program.options();
-                let keeps_all = options["verbatimModuleSyntax"] == true;
-                import_of(is_typed.then_some(self.context), keeps_all, unit)
-            })
+            .then(|| import_of(self.context, unit))
             .flatten();
         if let Some(imported) = imported {
             self.add_import(imported.specifier, imported.has_names);
-        } else if !is_typed {
-            self.add_effect(Effect::Unknown, unit);
         } else if !matches!(unit.kind(), K::ImportDeclaration | K::ExportDeclaration) {
             self.visit(unit);
         }

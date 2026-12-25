@@ -17,7 +17,10 @@ use regress::Regex;
 
 use crate::rule::{Problem, Range};
 
-const IGNORES: &str = "ignores";
+pub const IGNORES: &str = "ignores";
+
+/// The error about comments that hide type errors.
+pub const NO_TS_COMMENT: &str = "no-ts-comment";
 
 static IGNORE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:\/\/|\/\*)[\s*]*pure-program-ignore(-file)?(?![\w-])\s*([^:*\n]*)")
@@ -60,6 +63,14 @@ fn read_ignore<'a>(file: &'a File, comment: Comment<'a>) -> Option<Ignore<'a>> {
 /// For `--no-ignores`: a comment that turns off errors has no effect here, and is an error itself.
 pub fn forbidden(file: &File, mut problems: Vec<Problem>) -> Vec<Problem> {
     for comment in file.comments() {
+        // A content mapper needs such comments for the code that it adds.
+        let is_added = file
+            .written
+            .as_ref()
+            .is_some_and(|written| !written.has_written(&file.text, comment.start..comment.end));
+        if is_added {
+            continue;
+        }
         let hides = hides_errors(comment.text).map(|name| format!("@{name}"));
         let ignores = || {
             IGNORE
@@ -71,7 +82,7 @@ pub fn forbidden(file: &File, mut problems: Vec<Problem>) -> Vec<Problem> {
         };
         // This would say the same.
         problems.retain(|problem| {
-            (problem.rule.as_str(), problem.start) != ("no-ts-comment", comment.start)
+            (problem.rule.as_str(), problem.start) != (NO_TS_COMMENT, comment.start)
         });
         let place = Range {
             start: comment.start,

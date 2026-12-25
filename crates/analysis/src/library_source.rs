@@ -74,7 +74,7 @@ fn resolutions_from<'a>(
         let Some(text) = own.or_else(|| System::read_file(&name)) else {
             continue;
         };
-        let file = session.parse(store, &name, &text, None)?;
+        let file = session.parse(store, &name, &text)?;
         for specifier in file.imports() {
             let mode = import_mode(specifier);
             let to = scripts

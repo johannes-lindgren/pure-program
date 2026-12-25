@@ -23,30 +23,34 @@ struct SessionData {
     count: Cell<usize>,
 }
 
-/// How a file is read. A name such as `Button.vue` does not tell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScriptKind {
-    Ts = 3,
-    Tsx = 4,
-}
-
 impl Session {
     /// Starts TypeScript. Relative paths are from `folder`.
     pub fn start(executable: &Path, folder: &str) -> Result<Self, String> {
-        Self::create(executable, folder, None)
+        Self::create(executable, folder, false, None)
+    }
+
+    /// The same, but the project may choose packages that TypeScript runs, which are content mappers.
+    pub fn start_with_external_code(executable: &Path, folder: &str) -> Result<Self, String> {
+        Self::create(executable, folder, true, None)
     }
 
     /// Starts another one, which sees other files.
     pub fn with_files(&self, files: Box<dyn Files>) -> Result<Self, String> {
-        Self::create(&self.0.executable, &self.0.folder, Some(files))
+        Self::create(&self.0.executable, &self.0.folder, false, Some(files))
     }
 
     fn create(
         executable: &Path,
         folder: &str,
+        runs_external_code: bool,
         files: Option<Box<dyn Files>>,
     ) -> Result<Self, String> {
-        let channel = RefCell::new(Channel::start(executable, folder, files)?);
+        let channel = RefCell::new(Channel::start(
+            executable,
+            folder,
+            runs_external_code,
+            files,
+        )?);
         Ok(Self(Rc::new(SessionData {
             channel,
             executable: executable.to_owned(),
@@ -68,19 +72,14 @@ impl Session {
         self.0.count.get()
     }
 
-    /// Reads code that is not part of a program, so it has no types. Without a `kind`, the name of the file tells how to read it.
+    /// Reads code that is not part of a program, so it has no types.
     pub fn parse<'a>(
         &self,
         store: &'a Store<'a>,
         file_name: &str,
         text: &str,
-        kind: Option<ScriptKind>,
     ) -> Result<&'a File, String> {
-        let options = match kind {
-            Some(kind) => serde_json::json!({ "scriptKind": kind as u8 }),
-            None => serde_json::json!({}),
-        };
-        let question = serde_json::json!({ "fileName": file_name, "sourceText": with_short_numbers(text), "options": options });
+        let question = serde_json::json!({ "fileName": file_name, "sourceText": with_short_numbers(text), "options": {} });
         let answer = self.request("createSourceFile", &question.to_string())?;
         Ok(store.files.alloc(File::new(answer)?))
     }

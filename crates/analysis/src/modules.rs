@@ -70,12 +70,8 @@ enum Names<'a> {
     Some(Vec<Node<'a>>),
 }
 
-/// The import that a statement makes, unless it is left out of the JavaScript. Without `types`, every name could be a value.
-pub fn import_of<'a>(
-    types: Option<Context<'a>>,
-    keeps_all: bool,
-    statement: Node<'a>,
-) -> Option<Import<'a>> {
+/// The import that a statement makes, unless it is left out of the JavaScript.
+pub fn import_of<'a>(context: Context<'a>, statement: Node<'a>) -> Option<Import<'a>> {
     if statement.is(K::ImportEqualsDeclaration) {
         let reference = statement.module_reference();
         if statement.is_type_only() || !reference.is(K::ExternalModuleReference) {
@@ -101,11 +97,9 @@ pub fn import_of<'a>(
         Names::None => false,
         Names::Types => return None,
         Names::Some(names) => {
-            let is_kept = keeps_all
+            let is_kept = context.program.options()["verbatimModuleSyntax"] == true
                 || is_javascript(statement.file)
-                || names
-                    .iter()
-                    .any(|&name| types.is_none_or(|context| is_value(context, name)));
+                || names.iter().any(|&name| is_value(context, name));
             if !is_kept {
                 return None;
             }
@@ -116,14 +110,6 @@ pub fn import_of<'a>(
         specifier,
         has_names,
     })
-}
-
-impl<'a> Context<'a> {
-    /// The import that a statement makes, unless it is left out of the JavaScript.
-    pub fn import_of(self, statement: Node<'a>) -> Option<Import<'a>> {
-        let keeps_all = self.program.options()["verbatimModuleSyntax"] == true;
-        import_of(Some(self), keeps_all, statement)
-    }
 }
 
 /// The names that an import or export takes.
