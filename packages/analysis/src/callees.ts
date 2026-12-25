@@ -139,7 +139,22 @@ export const hiddenValue = (context: Context, { value, targets }: HiddenFunction
   targets ? { targets, captured: [] } : !value ? UNRESOLVED : ts.isFunctionLike(value) ? valueOf(value) : evaluate(context, value as ts.Expression);
 
 /** What a call runs, without the arguments of this call. */
-export const calleeOf = (context: Context, call: Call, env?: Environment): Value => evaluateCallee(context, call, env);
+export const calleeOf = (context: Context, call: Call, env?: Environment): Value =>
+  env ? evaluateCallee(context, call, env) : answerOnce(context, stateOf(context).callees, call, () => evaluateCallee(context, call));
+
+/**
+ * Finds an answer about code once. It is not kept if something was left out of
+ * it, to end a circle or because of the time limit, as it can be better later.
+ */
+export const answerOnce = <Key extends object, Answer extends object>(context: Context, answers: WeakMap<Key, Answer>, key: Key, find: () => Answer): Answer => {
+  const known = answers.get(key);
+  if (known) return known;
+  const state = stateOf(context);
+  const { cuts } = state;
+  const answer = find();
+  if (state.cuts === cuts && !isOutOfTime()) answers.set(key, answer);
+  return answer;
+};
 
 /**
  * What the parameters of a function are in one call, if functions that can be
@@ -1161,6 +1176,8 @@ interface State {
   cutShort: WeakMap<ts.Expression, Value>;
   /** The same for one call, of which the arguments are known. These are never changed once they are used. */
   valuesFor: WeakMap<Environment, WeakMap<ts.Expression, Value>>;
+  /** What each call runs, if its arguments are not known. */
+  callees: WeakMap<Call, Value>;
   inside: WeakMap<ts.Expression, readonly Target[]>;
   insideFor: WeakMap<Environment, WeakMap<ts.Expression, readonly Target[]>>;
   uses: Map<ts.SignatureDeclaration, Uses>;
@@ -1180,7 +1197,7 @@ const states = new WeakMap<Context, State>();
 const stateOf = (context: Context): State => {
   let state = states.get(context);
   if (!state) {
-    state = { values: new WeakMap(), cutShort: new WeakMap(), valuesFor: new WeakMap(), inside: new WeakMap(), insideFor: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), activeInside: new Set(), cuts: 0, steps: 0 };
+    state = { values: new WeakMap(), cutShort: new WeakMap(), valuesFor: new WeakMap(), callees: new WeakMap(), inside: new WeakMap(), insideFor: new WeakMap(), uses: new Map(), calls: new Map(), getsFunctions: new WeakMap(), active: new Set(), activeInside: new Set(), cuts: 0, steps: 0 };
     states.set(context, state);
   }
   return state;
@@ -1205,7 +1222,10 @@ export const evaluate = (context: Context, expression: ts.Expression, env?: Envi
   if (known) return known;
   const isFirst = state.active.size === 0 && state.activeInside.size === 0;
   const cutShort = isFirst && !env ? state.cutShort.get(node) : undefined;
-  if (cutShort) return cutShort;
+  if (cutShort) {
+    state.cuts++;
+    return cutShort;
+  }
   if (isFirst) state.steps = 0;
   if (state.active.has(node) || state.steps++ > MAX_STEPS || isOutOfTime()) {
     state.cuts++;
@@ -5753,6 +5773,16 @@ export const isCallable = (checker: ts.TypeChecker, expression: ts.Expression): 
 
 /** Whether a value of this type is a function, or can be one. The type `Function` has no signature. */
 export const isFunctionType = (checker: ts.TypeChecker, type: ts.Type): boolean => {
+  const known = functionTypes.get(type);
+  if (known !== undefined) return known;
+  const isFunction = findIsFunctionType(checker, type);
+  functionTypes.set(type, isFunction);
+  return isFunction;
+};
+
+const functionTypes = new WeakMap<ts.Type, boolean>();
+
+const findIsFunctionType = (checker: ts.TypeChecker, type: ts.Type): boolean => {
   if (type.isUnion()) return type.types.some((part) => isFunctionType(checker, part));
   if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0) return true;
   return type.symbol?.name === "Function" && type.symbol.declarations?.some((declaration) => /\/lib\.[^/]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) === true;
