@@ -161,6 +161,14 @@ export const isFunctionDefinition = (node: ts.Node): node is FunctionDefinition 
   ts.isConstructorDeclaration(node);
 
 const analyses = new WeakMap<ts.Program, Map<string, ProgramAnalysis>>();
+const keys = new WeakMap<Settings, string>();
+
+/** The settings as text. Each rule asks for each file, mostly with the same object. */
+const keyOfSettings = (settings: Settings): string => {
+  const key = keys.get(settings) ?? JSON.stringify(settings);
+  keys.set(settings, key);
+  return key;
+};
 
 /**
  * Rules run once per file; the analysis is shared by all files of a program
@@ -170,7 +178,7 @@ export const analyze = (program: ts.Program, settings: Settings): ProgramAnalysi
   const bySettings = analyses.get(program) ?? new Map<string, ProgramAnalysis>();
   analyses.set(program, bySettings);
 
-  const key = JSON.stringify(settings);
+  const key = keyOfSettings(settings);
   const known = bySettings.get(key);
   if (known) return known;
   checkShapes(program, settings);
@@ -990,6 +998,8 @@ const factsOf = (
     errorUnit = outer;
   };
 
+  const file = unit.getSourceFile();
+  const mistaken = isVueFile(file.fileName) ? new Set<string>() : mistakenForGlobal(program, file);
   const visit = (node: ts.Node): void => {
     // Defining a function does not run it. It gets its own facts when called.
     if (ts.isFunctionLike(node)) {
@@ -1003,7 +1013,7 @@ const factsOf = (
       visit(node.name);
       return;
     }
-    if (ts.isIdentifier(node) && !isVueFile(unit.getSourceFile().fileName) && !isNameOfProperty(node) && mistakenForGlobal(program, unit.getSourceFile()).has(node.text)) addEffect("unknown", node);
+    if (ts.isIdentifier(node) && mistaken.has(node.text) && !isNameOfProperty(node)) addEffect("unknown", node);
     if (isJsx(node) || ts.isJsxOpeningFragment(node)) addJsx(node);
     if (ts.isPropertyDeclaration(node)) addDecorated(node);
     // `class Box extends Base {}`, with a decorator that gives another `Base`.
