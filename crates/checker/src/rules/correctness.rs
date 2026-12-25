@@ -1,10 +1,10 @@
 //! Code that TypeScript accepts, but that is probably a mistake. Each kind of mistake is an error
 //! with a name of its own, which the config can turn off.
 
-use pure_correctness::Problem;
+use pure_correctness::{Problem, UNSAFE_NARROWING};
 use pure_typescript::Node;
 
-use super::widened;
+use super::{narrowed, widened};
 use crate::rule::{Checked, FileContext, Range, Rule};
 
 /// The name in the config that stands for all of the errors.
@@ -25,16 +25,19 @@ impl Rule for Correctness {
     }
 
     fn check_file(&self, context: &FileContext) -> Checked {
-        for problem in context.correctness.check(context.file) {
+        let mut problems = context.correctness.check(context.file);
+        problems.retain(|problem| self.errors.contains(&problem.name));
+        if self.errors.contains(&UNSAFE_NARROWING) {
+            narrowed::check(context, &mut problems);
+        }
+        for problem in problems {
             let Problem {
                 name,
                 start,
                 end,
                 message,
             } = problem;
-            if self.errors.contains(&name) {
-                context.report_error(name, Range { start, end }, message);
-            }
+            context.report_error(name, Range { start, end }, message);
         }
         Ok(())
     }

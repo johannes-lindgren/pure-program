@@ -1,0 +1,81 @@
+//! Checks that no longer count, because a function changed the value since.
+//! This error belongs to `correctness`, but needs to know what functions do.
+
+use pure_analysis::{Checked, Narrowed, code_of};
+use pure_correctness::{Problem, UNNECESSARY_CONDITION, UNSAFE_NARROWING};
+use pure_typescript::Node;
+
+use crate::rule::FileContext;
+
+/// Leaves out the conditions that only seem to be unnecessary: they check again what a function changed.
+pub fn check(context: &FileContext<'_, '_>, problems: &mut Vec<Problem>) {
+    let conditions: Vec<_> = problems
+        .iter()
+        .filter(|problem| problem.name == UNNECESSARY_CONDITION)
+        .map(|problem| problem.start..problem.end)
+        .collect();
+    let found = context.purity.narrowed_in(context.file, &conditions);
+    let mut is_needed = found.is_needed.into_iter();
+    problems.retain(|problem| {
+        problem.name != UNNECESSARY_CONDITION || !is_needed.next().unwrap_or(false)
+    });
+    for narrowed in &found.errors {
+        let message = message_of(narrowed, context);
+        context.report_error(UNSAFE_NARROWING, narrowed.value, message);
+    }
+}
+
+fn line_of(node: Node<'_>) -> usize {
+    node.file.written_line_and_column(node).0
+}
+
+fn message_of<'a>(narrowed: &Narrowed<'a>, context: &FileContext<'_, 'a>) -> String {
+    let Narrowed {
+        value: _,
+        code,
+        r#type,
+        changed,
+        is_inside,
+        call,
+        site,
+        checked,
+    } = narrowed;
+    let place = if site == call {
+        String::new()
+    } else {
+        format!(", in {}", context.purity.code_at(*site))
+    };
+    let what = match checked {
+        Some(Checked::Condition(node)) => format!("the check on line {}", line_of(*node)),
+        Some(Checked::Assignment(node)) => format!("what line {} assigns", line_of(*node)),
+        None => "what was known about it".to_owned(),
+    };
+    let after = format!(
+        "`{}` (line {}) may have changed `{changed}`{place}, so {what} no longer counts. Here, `{code}` can be `{type}`.",
+        code_of(*call),
+        line_of(*call),
+    );
+    if *is_inside {
+        return format!(
+            "{after} Check `{changed}` again after the call, or read what you need from `{code}` before the call."
+        );
+    }
+    let name = name_for(code);
+    format!(
+        "{after} Check `{code}` again after the call, or save it before the call and use that: `const {name} = {code}`."
+    )
+}
+
+/// A name for a variable with this value: `name` for `user.name`.
+fn name_for(code: &str) -> &str {
+    let last = code.rsplit('.').next().unwrap_or(code);
+    let is_name = |text: &str| {
+        text.chars()
+            .all(|each| each.is_alphanumeric() || each == '_' || each == '$')
+    };
+    if last != code && is_name(last) && !last.starts_with(|first: char| first.is_ascii_digit()) {
+        last
+    } else {
+        "saved"
+    }
+}
