@@ -1,8 +1,17 @@
 /** What is known about standard JavaScript and browsers, by name. This is apart from the analysis, because the settings need it too. */
-import catalog from "@pure-program/builtins/catalog.json" with { type: "json" };
-import platform from "@pure-program/builtins/platform.json" with { type: "json" };
+import { createRequire } from "node:module";
+import type catalog from "@pure-program/builtins/catalog.json";
 import type { Effect } from "@pure-program/core/effects";
 import type { FunctionEffects } from "./effects.js";
+
+type Entry = Omit<Builtin, "name">;
+
+/** Most settings say nothing about these, so that nothing has to be read. */
+const once = <Value>(make: () => Value): (() => Value) => {
+  let made: { value: Value } | undefined;
+  return () => (made ??= { value: make() }).value;
+};
+const read = createRequire(import.meta.url);
 
 /** The position of an argument, or the object that a method is called on. */
 export type Place = number | "this";
@@ -54,21 +63,25 @@ export const DEFAULT_NAMES = {
 const TOUCHED: Readonly<Record<string, string>> = { clock: DEFAULT_NAMES.time, random: DEFAULT_NAMES.random };
 
 /** Gives the side effect a name, if that says all of it. */
-const named = (entry: Omit<Builtin, "name">): Omit<Builtin, "name"> => {
+const named = (entry: Entry): Entry => {
   const names = entry.touches?.map((touched) => TOUCHED[touched]) ?? [];
   if (names.length === 0 || names.includes(undefined)) return entry;
   return { ...entry, effects: entry.effects.flatMap((effect) => (effect === "sideEffect" ? (names as string[]) : [effect])) };
 };
 
-export const standard = new Map(Object.entries({ ...catalog.withoutTypeScriptName, ...catalog.functions } as unknown as Record<string, Omit<Builtin, "name">>).map(([name, entry]) => [name, named(entry)]));
-
-/** What browsers and Node.js add to JavaScript. Both declare some of these. */
-const LISTED = platform as unknown as Record<string, Omit<Builtin, "name">>;
+export const standard = once(() => {
+  const { withoutTypeScriptName, functions } = read("@pure-program/builtins/catalog.json") as typeof catalog;
+  return new Map(Object.entries({ ...withoutTypeScriptName, ...functions } as unknown as Record<string, Entry>).map(([name, entry]) => [name, named(entry)]));
+});
 
 /** They can turn what they get into text, and read its properties. */
 const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };
 
-export const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) => [name, { ...READS_ARGUMENTS, ...entry }]));
+/** What browsers and Node.js add to JavaScript. Both declare some of these. */
+export const platform = once(() => {
+  const listed = read("@pure-program/builtins/platform.json") as Record<string, Entry>;
+  return Object.fromEntries(Object.entries(listed).map(([name, entry]) => [name, { ...READS_ARGUMENTS, ...entry }]));
+});
 
 /** `Window` and every kind of element have these. */
 export const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
@@ -76,11 +89,8 @@ export const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEv
 /** What `globals` calls something of the platform: `console.log`, and `addEventListener` for every object that has it. */
 export const globalNameOf = (name: string): string => IMPURE.exec(name)?.[2] ?? name.replace(/^(?:Console|Performance)\./, (type) => type.toLowerCase());
 
-/** All that an entry in `globals` can be about. More than one can have the same name, such as `Function.prototype.call`. */
-const byGlobalName = new Map<string, Omit<Builtin, "name">[]>();
-for (const [name, entry] of [...[...standard.values()].map((entry) => [entry.js, entry] as const), ...Object.entries(PLATFORM).map(([name, entry]) => [globalNameOf(name), entry] as const)]) {
-  if (name !== undefined) byGlobalName.set(name, [...(byGlobalName.get(name) ?? []), entry]);
-}
+/** All that an entry in `globals` can be about. */
+const globalNames = once(() => new Set([...[...standard().values()].map(({ js }) => js), ...Object.keys(platform()).map(globalNameOf)]));
 
 /** Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that. */
 export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>
@@ -88,4 +98,4 @@ export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" |
 
 /** What is wrong with the name of an entry. */
 export const mistakeInGlobal = (name: string): string | undefined =>
-  byGlobalName.has(name) || /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;
+  globalNames().has(name) || /^(?:console\.\w+|(?:add|remove)EventListener|dispatchEvent)$/.test(name) ? undefined : `there is no function "${name}", or nothing is known about it`;

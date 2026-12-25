@@ -1,6 +1,6 @@
 /** `pure-program check`. It reads the config, and leaves the rest to the checker. */
 import { readConfig, runChecker } from "@pure-program/checker";
-import { closeAll } from "@pure-program/typescript/seven";
+import { closeAll } from "@pure-program/typescript/small";
 
 /** Returns the exit code: 1 for problems in the code, 2 if it could not be checked. With `print`, what it says does not go to the terminal. */
 export const check = (args: readonly string[], folder: string, print?: (text: string) => void): number => {

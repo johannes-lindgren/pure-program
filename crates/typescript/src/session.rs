@@ -151,6 +151,12 @@ impl Session {
         Ok(store.files.alloc(Arc::new(File::new(answer)?)))
     }
 
+    /// Makes JavaScript of the code of one file. The question and the answer are JSON, as in the API of TypeScript.
+    pub fn transpile(&self, question: &str) -> Result<String, String> {
+        let answer = self.request("transpileModule", question)?;
+        String::from_utf8(answer).map_err(|error| error.to_string())
+    }
+
     /// Reads a `tsconfig.json`, which can have comments.
     pub fn parse_config(&self, file_name: &str, text: &str) -> Result<serde_json::Value, String> {
         #[derive(Deserialize)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Has to be first: it decides which TypeScript the rest gets.
-await import("@pure-program/typescript/seven");
 const [command, ...others] = process.argv.slice(2);
+// Has to be first: it decides which TypeScript the rest gets. A check only reads the config here.
+await (command === "check" ? import("@pure-program/checker/start") : import("@pure-program/typescript/seven"));
 
 // Without this, it would seem as if the project used no libraries.
 if (process.versions.pnp !== undefined && (command === "check" || command === "generate")) {

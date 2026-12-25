@@ -2,7 +2,7 @@
 import type { Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { initialValue, nameOf } from "./callees.js";
-import { DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, PLATFORM, standard, type Builtin, type Place } from "./catalog.js";
+import { DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, platform, standard, type Builtin, type Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
 import { isPrimitive } from "./ownership.js";
@@ -85,8 +85,8 @@ export const builtinOf = ({ program, checker, settings }: Context, declaration: 
     // `window.atob` is the same as `atob`.
     const short = name.replace(/^Window(?:OrWorkerGlobalScope)?\./, "");
     const entry =
-      (isStandard ? standard.get(name) : undefined) ??
-      (isPlatform && Object.hasOwn(PLATFORM, short) ? PLATFORM[short] : undefined) ??
+      (isStandard ? standard().get(name) : undefined) ??
+      (isPlatform && Object.hasOwn(platform(), short) ? platform()[short] : undefined) ??
       (IMPURE.test(name) ? { effects: [name.startsWith("Console.") ? DEFAULT_NAMES.log : DEFAULT_NAMES.dom] } : undefined);
     // A function of the project with the same name is not the one that `globals` is about.
     found = entry ? { ...entry, name, ...(isPlatform && { global: entry.js ?? globalNameOf(short) }) } : "none";

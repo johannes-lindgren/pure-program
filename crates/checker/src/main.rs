@@ -10,6 +10,17 @@ fn run() -> i32 {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut out = std::io::stdout().lock();
+    if args == ["--transpile"] {
+        // Node.js asks this to read the config.
+        let answer = pure_checker::transpile(&input);
+        return match answer {
+            Ok(answer) => i32::from(writeln!(out, "{answer}").is_err()),
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     // Without a reader, as in `| head`, there is nobody to tell.
     let code = pure_checker::run(&args, &input, &mut |line| {
         let _ = writeln!(out, "{line}");
