@@ -172,6 +172,86 @@ const UNSAFE: &[(&str, &[Case])] = &[
                 "declare global { namespace JSX { interface IntrinsicElements { p: { title: string } } interface Element {} } } export const a = <p title={data} />; export const b = <p {...data} />;",
                 &["data", "data"],
             ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; let a: User = { name: "" }; export const f = async () => { a = await load(); return a; };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; const use = (user: User) => user; export const f = async () => use(await load());"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<{ user: User }> => ({ user: await load() });"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => await load();"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => load();"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return load(); };"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => { return await load(); };"#,
+                &[r#"await load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean): Promise<User> => (ok ? load() : { name: "" });"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = (): Promise<User> => Promise.resolve().then<User>(() => load());"#,
+                &[r#"load()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (ok: boolean) => { const a: User = await (ok ? load() : load()); return a; };"#,
+                &[r#"await (ok ? load() : load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: User = await JSON.parse(""); return a; };"#,
+                &[r#"JSON.parse("")"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: string[] = await (async (): Promise<any[]> => [])(); return a; };"#,
+                &[r#"await (async (): Promise<any[]> => [])()"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => (await load()).name;"#,
+                &[r#"(await load())"#],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a = await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<unknown> => load(); export const g = async (): Promise<unknown> => await load();"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async () => { const a: unknown = await load(); await load(); return a; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async <T,>(is: (a: unknown) => a is T) => { const a: unknown = await load(); return is(a) ? a : undefined; };"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<User> => Promise.resolve({ name: "" });"#,
+                &[],
+            ),
+            (
+                r#"declare const load: () => Promise<any>; export const f = async (): Promise<void> => { await load(); };"#,
+                &[],
+            ),
             ("export const a = data; export const f = () => data;", &[]),
             (
                 "const f = (x: unknown) => x; f(data); export const a: unknown = data;",

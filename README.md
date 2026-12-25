@@ -568,7 +568,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
@@ -655,7 +655,7 @@ configure({ name: input.name }); // Fine
 
 Neither rule finds everything:
 
-- A function that keeps the list, or returns it, and code that changes it after that.
+- A function that [keeps the list](#known-exceptions), or returns it, and code that changes it after that.
 - A wider type that comes from elsewhere: the type of what a function returns, a property that is assigned, or a type assertion.
 - Properties that no type shows, such as those of what a library returns, or of parsed JSON.
 - Spreads in functions that cannot be followed.
@@ -685,6 +685,48 @@ It does not find everything:
 - A type of a library that does not fit to another type of a library, since you cannot change those. `Box<Dog>` as `Box<Animal>` is still checked.
 - Constructors, and what a function passes to a callback.
 - What is more than four steps inside of a value. Of what its functions return, only the first 100 properties are compared.
+
+### Known exceptions
+
+Two kinds of mistakes are not reported on purpose, because they are rare, or because a rule would also report much correct code.
+
+**Fields that are used before they are set.** Fields get their values from top to bottom, and those of a parent class come first. TypeScript reports `total = this.names.length` here, but not when a method reads the field:
+
+```ts
+class Shop {
+  total = this.count(); // This would crash: `names` is not set yet
+  names = ["a"];
+  count() { return this.names.length; }
+}
+```
+
+The same happens if the constructor of a parent class calls a method that reads a field of the child class. Set the fields first, or do not call methods while the object is being created.
+
+**Lists that are kept, and changed later.** [`no-unsafe-mutation`](#wider-types) looks at one call at a time. Here, the call that gets `dogs` changes nothing, and the call that changes something does not get `dogs`:
+
+```ts
+class Kennel {
+  constructor(private animals: Animal[]) {}
+  add(animal: Animal) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs);
+kennel.add(cat); // Now `dogs` has a cat
+```
+
+If the class should share the list, let it remember the type:
+
+```ts
+class Kennel<T extends Animal> {
+  constructor(private animals: T[]) {}
+  add(animal: T) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs); // A `Kennel<Dog>`
+kennel.add(cat); // Error: a cat is not a `Dog`
+```
+
+`new Kennel<Animal>(dogs)` still gets around that. If the class should have a list of its own, copy it: `this.animals = [...animals]`. If it only reads the list, take a `readonly Animal[]`.
 
 ### Options of TypeScript
 
