@@ -1,14 +1,15 @@
 //! Syntax trees, as TypeScript sends them: a flat list of nodes, in which each one
 //! knows its parent and the next one on the same level.
 
-use std::cell::OnceCell;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use crate::comments::Comments;
 use crate::generated::{PROTOCOL_VERSION, Part, SyntaxKind, modifier_flags, node_flags};
 use crate::text::Text;
+use crate::tsrs::Tree;
 use crate::written::Written;
 
 /// Bytes at the start, before anything else.
@@ -61,8 +62,10 @@ pub struct File {
     imports: Vec<u32>,
     /// If a content mapper made this, the file that it is made from.
     pub written: Option<Written>,
-    line_starts: OnceCell<Vec<u32>>,
+    line_starts: OnceLock<Vec<u32>>,
     pub(crate) comments: Comments,
+    /// The same nodes in the memory of tsrs, if that is asked directly.
+    pub(crate) tree: Option<Tree>,
 }
 
 /// Where the parts of the data start.
@@ -157,8 +160,9 @@ impl File {
             nodes,
             strings,
             data,
-            line_starts: OnceCell::new(),
+            line_starts: OnceLock::new(),
             comments: Comments::default(),
+            tree: None,
         })
     }
 

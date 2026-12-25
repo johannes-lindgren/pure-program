@@ -5,29 +5,45 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use indexmap::IndexMap;
+use tsrs_ast::{Symbol as RawSymbol, escape_symbol_name, get_symbol_id};
+use tsrs_checker::Checker;
+use tsrs_core::P;
+use tsrs_core::stringutil::js_string_for_json;
 
 use crate::ast::Node;
 use crate::generated::symbol_flags;
 use crate::javascript::{declaration_in, flags_of, is_placeholder};
-use crate::program::{Memory, Program, location, parse};
+use crate::program::{Memory, Program, location, parse, raw_node};
+use crate::tsrs::{in_order, sort};
 use crate::types::Type;
-use crate::wire::{FileReference, Reference, SymbolId, SymbolResponse};
+use crate::wire::{FileReference, Handle, Reference, SymbolId, SymbolResponse};
 
 /// Symbols by the name that TypeScript uses inside, in the order of the code.
 pub type SymbolTable<'a> = IndexMap<&'a str, Symbol<'a>>;
 
-pub(crate) struct SymbolData<'a> {
-    program: &'a Program<'a>,
+/// What a TypeScript in another process says about a symbol.
+struct Sent<'a> {
     file: Option<&'a FileReference<'static>>,
     kind: u8,
     snapshot: Option<u64>,
     project: Option<u64>,
-    id: u64,
-    escaped_name: Box<str>,
-    raw_flags: u32,
     declarations: Box<[Box<str>]>,
     value_declaration: Option<Box<str>>,
     parent_id: Option<SymbolId>,
+}
+
+enum Origin<'a> {
+    Sent(Sent<'a>),
+    /// In the memory of tsrs.
+    Direct(P<RawSymbol>),
+}
+
+pub(crate) struct SymbolData<'a> {
+    program: &'a Program<'a>,
+    origin: Origin<'a>,
+    id: u64,
+    escaped_name: Box<str>,
+    raw_flags: u32,
 
     flags: OnceCell<u32>,
     found_declarations: OnceCell<Vec<Node<'a>>>,
@@ -57,18 +73,44 @@ impl<'a> SymbolData<'a> {
             id,
             ..
         } = response.reference;
-        Self {
-            program,
+        let sent = Sent {
             file,
             kind,
             snapshot,
             project,
-            id,
-            escaped_name: response.name.into(),
-            raw_flags: response.flags,
             declarations: response.declarations.into_iter().map(Into::into).collect(),
             value_declaration: response.value_declaration.map(Into::into),
             parent_id: response.parent.map(|parent| parent.id()),
+        };
+        let name = response.name.into();
+        Self::with(program, Origin::Sent(sent), id, name, response.flags)
+    }
+
+    pub fn direct(program: &'a Program<'a>, raw: P<RawSymbol>) -> Self {
+        let name = escape_symbol_name(&js_string_for_json(raw.name()));
+        let id = get_symbol_id(raw).0;
+        Self::with(
+            program,
+            Origin::Direct(raw),
+            id,
+            name.into(),
+            raw.flags().bits(),
+        )
+    }
+
+    fn with(
+        program: &'a Program<'a>,
+        origin: Origin<'a>,
+        id: u64,
+        escaped_name: Box<str>,
+        raw_flags: u32,
+    ) -> Self {
+        Self {
+            program,
+            origin,
+            id,
+            escaped_name,
+            raw_flags,
             flags: OnceCell::new(),
             found_declarations: OnceCell::new(),
             found_value_declaration: OnceCell::new(),
@@ -108,6 +150,13 @@ impl fmt::Debug for Symbol<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "symbol {}", self.0.escaped_name)
     }
+}
+
+fn to_table<'a>(symbols: impl IntoIterator<Item = Symbol<'a>>) -> SymbolTable<'a> {
+    let symbols = symbols.into_iter();
+    symbols
+        .map(|symbol| (symbol.escaped_name(), symbol))
+        .collect()
 }
 
 impl<'a> Symbol<'a> {
@@ -164,30 +213,86 @@ impl<'a> Symbol<'a> {
         self.0.raw_flags & symbol_flags::ALIAS != 0
     }
 
-    /// The declaration that gives the value, as TypeScript names it.
-    pub(crate) fn raw_value_declaration(self) -> Option<&'a str> {
-        self.0.value_declaration.as_deref()
+    /// The kind of the declaration that gives the value.
+    pub(crate) fn kind_of_value_declaration(self) -> Option<u32> {
+        match &self.0.origin {
+            Origin::Sent(sent) => {
+                let handle = sent.value_declaration.as_deref()?;
+                Some(Handle::parse(handle).kind)
+            }
+            Origin::Direct(raw) => {
+                let find = || raw.value_declaration().map(|found| found.kind() as u32);
+                self.program().direct().with(|_| find())
+            }
+        }
     }
 
-    /// The declaration as TypeScript gives it.
-    pub(crate) fn resolve_raw(self, handle: &str) -> Option<Node<'a>> {
-        self.program().resolve(handle)
+    /// The declaration that gives the value, as TypeScript gives it.
+    pub(crate) fn raw_value_declaration(self) -> Option<Node<'a>> {
+        let program = self.program();
+        match &self.0.origin {
+            Origin::Sent(sent) => program.resolve(sent.value_declaration.as_deref()?),
+            Origin::Direct(raw) => {
+                let found = program.direct().with(|_| raw.value_declaration())?;
+                program.place_of(found)
+            }
+        }
     }
 
-    fn resolve(self, handle: &str) -> Option<Node<'a>> {
-        self.program()
-            .resolve(handle)
-            .map(|declaration| declaration_in(self, declaration))
+    fn raw_declarations(self) -> Vec<Node<'a>> {
+        let program = self.program();
+        match &self.0.origin {
+            Origin::Sent(sent) => {
+                let handles = sent.declarations.iter();
+                handles
+                    .filter_map(|handle| program.resolve(handle))
+                    .collect()
+            }
+            Origin::Direct(raw) => {
+                let found = program.direct().with(|_| raw.declarations().to_vec());
+                found
+                    .into_iter()
+                    .filter_map(|declaration| program.place_of(declaration))
+                    .collect()
+            }
+        }
+    }
+
+    fn count_of_declarations(self) -> usize {
+        match &self.0.origin {
+            Origin::Sent(sent) => sent.declarations.len(),
+            Origin::Direct(raw) => self.program().direct().with(|_| raw.declarations().len()),
+        }
+    }
+
+    /// Symbols that tsrs finds with this one, if it is asked directly.
+    fn direct_symbols(
+        self,
+        find: impl FnOnce(&mut Checker, P<RawSymbol>) -> Vec<P<RawSymbol>>,
+    ) -> Option<Vec<Symbol<'a>>> {
+        let Origin::Direct(raw) = self.0.origin else {
+            return None;
+        };
+        let program = self.program();
+        let found = program.direct().with(|checker| find(checker, raw));
+        let found = found.into_iter().map(|each| program.direct_symbol(each));
+        Some(found.collect())
+    }
+
+    pub(crate) fn raw(self) -> Option<P<RawSymbol>> {
+        match self.0.origin {
+            Origin::Sent(_) => None,
+            Origin::Direct(raw) => Some(raw),
+        }
     }
 
     /// Everywhere that it is declared, which is nowhere for some symbols of TypeScript itself.
     pub fn declarations(self) -> &'a [Node<'a>] {
         self.0.found_declarations.get_or_init(|| {
             let found: Vec<Node<'a>> = self
-                .0
-                .declarations
-                .iter()
-                .filter_map(|handle| self.resolve(handle))
+                .raw_declarations()
+                .into_iter()
+                .map(|declaration| declaration_in(self, declaration))
                 .collect();
             let real: Vec<Node<'a>> = found
                 .iter()
@@ -201,7 +306,7 @@ impl<'a> Symbol<'a> {
     /// Where it gets its value, if it has one. Types have none.
     pub fn value_declaration(self) -> Option<Node<'a>> {
         *self.0.found_value_declaration.get_or_init(|| {
-            let found = self.resolve(self.0.value_declaration.as_deref()?)?;
+            let found = declaration_in(self, self.raw_value_declaration()?);
             if is_placeholder(found) {
                 self.declarations().first().copied()
             } else {
@@ -212,20 +317,15 @@ impl<'a> Symbol<'a> {
 
     /// How questions name it.
     fn reference(self) -> String {
-        let SymbolData {
-            file,
-            kind,
-            snapshot,
-            project,
-            id,
-            ..
-        } = *self.0;
+        let Origin::Sent(sent) = &self.0.origin else {
+            panic!("{self:?} was not sent");
+        };
         let reference = Reference {
-            kind,
-            file: file.cloned(),
-            snapshot,
-            project,
-            id,
+            kind: sent.kind,
+            file: sent.file.cloned(),
+            snapshot: sent.snapshot,
+            project: sent.project,
+            id: self.0.id,
         };
         serde_json::to_string(&reference).expect("this can always be written")
     }
@@ -241,31 +341,42 @@ impl<'a> Symbol<'a> {
         let found = parse::<Option<Vec<SymbolResponse<'_>>>>(method, &answer)
             .into_iter()
             .flatten();
-        found
-            .map(|response| self.program().symbol(response))
-            .map(|symbol| (symbol.escaped_name(), symbol))
-            .collect()
+        to_table(found.map(|response| self.program().symbol(response)))
     }
 
     /// What a module exports, and the static members of a class.
     pub fn exports(self) -> &'a SymbolTable<'a> {
-        self.0
-            .exports
-            .get_or_init(|| self.table("getExportsOfSymbol"))
+        self.0.exports.get_or_init(|| {
+            let found = self.direct_symbols(|checker, raw| {
+                let found = raw.exports().map(|table| table.values());
+                in_order(checker, raw, found.unwrap_or_default())
+            });
+            found.map_or_else(|| self.table("getExportsOfSymbol"), to_table)
+        })
     }
 
     /// The members of a class or an interface.
     pub fn members(self) -> &'a SymbolTable<'a> {
-        self.0
-            .members
-            .get_or_init(|| self.table("getMembersOfSymbol"))
+        self.0.members.get_or_init(|| {
+            let found = self.direct_symbols(|checker, raw| {
+                let found = raw.members().map(|table| table.values());
+                in_order(checker, raw, found.unwrap_or_default())
+            });
+            found.map_or_else(|| self.table("getMembersOfSymbol"), to_table)
+        })
     }
 
     /// The module, class or namespace that has it.
     pub fn parent(self) -> Option<Symbol<'a>> {
         *self.0.parent.get_or_init(|| {
-            let id = self.0.parent_id?;
-            self.program().symbols.known(&id).or_else(|| {
+            let sent = match &self.0.origin {
+                Origin::Sent(sent) => sent,
+                Origin::Direct(raw) => {
+                    let parent = self.program().direct().with(|_| raw.parent())?;
+                    return Some(self.program().direct_symbol(parent));
+                }
+            };
+            self.program().symbols.known(&sent.parent_id?).or_else(|| {
                 let method = "getParentOfSymbol";
                 let answer = self
                     .program()
@@ -289,6 +400,13 @@ impl<'a> Symbol<'a> {
 
     fn raw_aliased(self) -> Symbol<'a> {
         *self.0.aliased.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                let program = self.program();
+                let found = program
+                    .direct()
+                    .with(|checker| checker.get_aliased_symbol(raw));
+                return program.direct_symbol(found);
+            }
             let found = self.program().ask_symbol("getAliasedSymbol", &self.field());
             found.expect("an alias leads to something, even if it is unknown")
         })
@@ -302,7 +420,7 @@ impl<'a> Symbol<'a> {
             let is_other = found != self
                 && found.name() == "export="
                 && found.is_alias()
-                && found.0.declarations.len() == 1;
+                && found.count_of_declarations() == 1;
             if is_other { found.raw_aliased() } else { found }
         })
     }
@@ -310,6 +428,13 @@ impl<'a> Symbol<'a> {
     /// The same, but only one step.
     pub fn nearest_aliased(self) -> Option<Symbol<'a>> {
         *self.0.nearest_aliased.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                let program = self.program();
+                let found = program
+                    .direct()
+                    .with(|checker| checker.get_immediate_aliased_symbol_exported(raw));
+                return found.map(|found| program.direct_symbol(found));
+            }
             self.program()
                 .ask_symbol("getImmediateAliasedSymbol", &self.field())
         })
@@ -318,6 +443,11 @@ impl<'a> Symbol<'a> {
     /// The type of its value.
     pub fn r#type(self) -> Type<'a> {
         *self.0.r#type.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                return self
+                    .program()
+                    .direct_type(|checker| checker.get_type_of_symbol_exported(raw));
+            }
             self.program()
                 .ask_some_type("getTypeOfSymbol", &self.field())
         })
@@ -326,6 +456,11 @@ impl<'a> Symbol<'a> {
     /// The type that a class, an interface or a type alias stands for.
     pub fn declared_type(self) -> Type<'a> {
         *self.0.declared_type.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                return self
+                    .program()
+                    .direct_type(|checker| checker.get_declared_type_of_symbol_exported(raw));
+            }
             self.program()
                 .ask_some_type("getDeclaredTypeOfSymbol", &self.field())
         })
@@ -335,6 +470,13 @@ impl<'a> Symbol<'a> {
     pub fn type_at(self, node: Node<'a>) -> Type<'a> {
         let program = self.program();
         let ask = || {
+            if let Some(raw) = self.raw() {
+                let place = Some(raw_node(node));
+                let found = program.direct_type_or_none(|checker| {
+                    checker.get_type_of_symbol_at_location(raw, place)
+                });
+                return found.unwrap_or_else(|| panic!("TypeScript has no type for {self:?}"));
+            }
             program.ask_some_type(
                 "getTypeOfSymbolAtLocation",
                 &format!(r#"{},"location":{}"#, self.field(), location(node)),
@@ -346,6 +488,14 @@ impl<'a> Symbol<'a> {
     /// Everything that a module exports, also with `export * from`.
     pub fn module_exports(self) -> &'a [Symbol<'a>] {
         self.0.module_exports.get_or_init(|| {
+            let found = self.direct_symbols(|checker, raw| {
+                let mut found = checker.get_exports_of_module_exported(raw);
+                sort(checker, &mut found);
+                found
+            });
+            if let Some(found) = found {
+                return found;
+            }
             self.program()
                 .ask_symbols("getExportsOfModule", &self.field())
         })
@@ -354,8 +504,12 @@ impl<'a> Symbol<'a> {
     /// The name with those of the modules and namespaces around it.
     pub fn qualified_name(self) -> &'a str {
         let method = "getFullyQualifiedName";
-        self.0
-            .qualified_name
-            .get_or_init(|| parse(method, &self.program().ask(method, &self.field())))
+        self.0.qualified_name.get_or_init(|| match self.raw() {
+            Some(raw) => {
+                let direct = self.program().direct();
+                direct.with(|checker| checker.get_fully_qualified_name_exported(raw))
+            }
+            None => parse(method, &self.program().ask(method, &self.field())),
+        })
     }
 }

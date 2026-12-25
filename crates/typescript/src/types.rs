@@ -5,11 +5,18 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use serde::de::DeserializeOwned;
+use tsrs_checker::{
+    Checker, ObjectFlags, Signature as RawSignature, SignatureKind as RawKind, Type as RawType,
+    TypeFlags, is_tuple_type_exported, is_tuple_type_target,
+};
+use tsrs_core::P;
+use tsrs_core::stringutil::encode_js_string;
 
 use crate::ast::Node;
 use crate::generated::{object_flags, type_flags};
 use crate::program::{Program, parse, quote};
 use crate::symbols::Symbol;
+use crate::tsrs::{literal, text_of};
 use crate::wire::{IndexInfoResponse, SignatureResponse, SymbolId, TypeResponse};
 
 /// The value of a type such as `"text"` or `1`.
@@ -59,6 +66,19 @@ pub struct IndexInfo<'a> {
     pub declaration: Option<Node<'a>>,
 }
 
+/// Where the other types and symbols that belong to a type come from.
+enum TypeOrigin {
+    /// The numbers of those that a TypeScript in another process has named.
+    Sent {
+        target: Option<u32>,
+        symbol: Option<SymbolId>,
+        alias_symbol: Option<SymbolId>,
+        alias_arguments: Box<[u32]>,
+    },
+    /// In the memory of tsrs.
+    Direct(P<RawType>),
+}
+
 pub(crate) struct TypeData<'a> {
     program: &'a Program<'a>,
     id: u32,
@@ -67,10 +87,7 @@ pub(crate) struct TypeData<'a> {
     is_tuple: bool,
     element_flags: Box<[u32]>,
     value: Option<Literal>,
-    target_id: Option<u32>,
-    symbol_id: Option<SymbolId>,
-    alias_symbol_id: Option<SymbolId>,
-    alias_arguments_ids: Box<[u32]>,
+    origin: TypeOrigin,
 
     symbol: OnceCell<Option<Symbol<'a>>>,
     alias_symbol: OnceCell<Option<Symbol<'a>>>,
@@ -108,18 +125,48 @@ impl<'a> TypeData<'a> {
             alias_symbol,
             alias_type_arguments,
         } = response;
+        let origin = TypeOrigin::Sent {
+            target,
+            symbol: symbol.map(|link| link.id()),
+            alias_symbol: alias_symbol.map(|link| link.id()),
+            alias_arguments: alias_type_arguments.unwrap_or_default().into(),
+        };
         Self {
-            program,
-            id,
-            flags,
             object_flags,
             is_tuple: is_tuple_type,
             element_flags: element_flags.unwrap_or_default().into(),
             value: value.and_then(|value| Literal::read(value, flags)),
-            target_id: target,
-            symbol_id: symbol.map(|link| link.id()),
-            alias_symbol_id: alias_symbol.map(|link| link.id()),
-            alias_arguments_ids: alias_type_arguments.unwrap_or_default().into(),
+            ..Self::with(program, origin, id, flags)
+        }
+    }
+
+    pub fn direct(program: &'a Program<'a>, raw: P<RawType>) -> Self {
+        let flags = raw.flags();
+        let mut data = Self::with(program, TypeOrigin::Direct(raw), raw.id().0, flags.bits());
+        if flags.intersects(TypeFlags::Literal) {
+            data.value = raw.as_literal_type().value().map(literal);
+        } else if flags.intersects(TypeFlags::Object) {
+            // The others are only for tsrs itself.
+            data.object_flags = (raw.object_flags() - ObjectFlags::WeakTypeMemo).bits();
+            data.is_tuple = is_tuple_type_exported(raw);
+            if is_tuple_type_target(raw) {
+                let flags = raw.as_tuple_type().element_flags();
+                data.element_flags = flags.iter().map(|flags| flags.bits()).collect();
+            }
+        }
+        data
+    }
+
+    fn with(program: &'a Program<'a>, origin: TypeOrigin, id: u32, flags: u32) -> Self {
+        Self {
+            program,
+            id,
+            flags,
+            object_flags: 0,
+            is_tuple: false,
+            element_flags: Box::default(),
+            value: None,
+            origin,
             symbol: OnceCell::new(),
             alias_symbol: OnceCell::new(),
             alias_arguments: OnceCell::new(),
@@ -278,6 +325,39 @@ impl<'a> Type<'a> {
         }
     }
 
+    pub(crate) fn raw(self) -> Option<P<RawType>> {
+        match self.0.origin {
+            TypeOrigin::Sent { .. } => None,
+            TypeOrigin::Direct(raw) => Some(raw),
+        }
+    }
+
+    /// A type that tsrs finds with this one, or `None` if it is not asked directly.
+    fn direct(self, find: impl FnOnce(&mut Checker, P<RawType>) -> P<RawType>) -> Option<Type<'a>> {
+        let raw = self.raw()?;
+        Some(self.program().direct_type(|checker| find(checker, raw)))
+    }
+
+    /// The same for questions that can have no answer.
+    fn direct_or_none(
+        self,
+        find: impl FnOnce(&mut Checker, P<RawType>) -> Option<P<RawType>>,
+    ) -> Option<Option<Type<'a>>> {
+        let raw = self.raw()?;
+        Some(
+            self.program()
+                .direct_type_or_none(|checker| find(checker, raw)),
+        )
+    }
+
+    fn direct_list(
+        self,
+        find: impl FnOnce(&mut Checker, P<RawType>) -> &'static [P<RawType>],
+    ) -> Option<Vec<Type<'a>>> {
+        let raw = self.raw()?;
+        Some(self.program().direct_types(|checker| find(checker, raw)))
+    }
+
     fn field(self) -> String {
         format!(r#","type":{}"#, self.0.id)
     }
@@ -293,8 +373,14 @@ impl<'a> Type<'a> {
     pub fn symbol(self) -> Option<Symbol<'a>> {
         let program = self.program();
         *self.0.symbol.get_or_init(|| {
+            let id = match &self.0.origin {
+                TypeOrigin::Sent { symbol, .. } => *symbol,
+                TypeOrigin::Direct(raw) => {
+                    return program.direct_symbol_or_none(|_| raw.symbol());
+                }
+            };
             find(
-                self.0.symbol_id,
+                id,
                 |id| program.symbols.known(id),
                 || program.ask_symbol("getSymbolOfType", &self.object()),
             )
@@ -305,8 +391,14 @@ impl<'a> Type<'a> {
     pub fn alias_symbol(self) -> Option<Symbol<'a>> {
         let program = self.program();
         *self.0.alias_symbol.get_or_init(|| {
+            let id = match &self.0.origin {
+                TypeOrigin::Sent { alias_symbol, .. } => *alias_symbol,
+                TypeOrigin::Direct(raw) => {
+                    return program.direct_symbol_or_none(|_| raw.alias()?.symbol());
+                }
+            };
             find(
-                self.0.alias_symbol_id,
+                id,
                 |id| program.symbols.known(id),
                 || program.ask_symbol("getAliasSymbolOfType", &self.object()),
             )
@@ -314,12 +406,14 @@ impl<'a> Type<'a> {
     }
 
     pub fn alias_arguments(self) -> &'a [Type<'a>] {
-        self.0.alias_arguments.get_or_init(|| {
-            self.program().types_with(
-                &self.0.alias_arguments_ids,
-                "getAliasTypeArgumentsOfType",
-                self.0.id,
-            )
+        let program = self.program();
+        self.0.alias_arguments.get_or_init(|| match &self.0.origin {
+            TypeOrigin::Sent {
+                alias_arguments, ..
+            } => program.types_with(alias_arguments, "getAliasTypeArgumentsOfType", self.0.id),
+            TypeOrigin::Direct(raw) => {
+                program.direct_types(|_| raw.alias().map_or(&[], |alias| alias.type_arguments()))
+            }
         })
     }
 
@@ -327,7 +421,8 @@ impl<'a> Type<'a> {
     pub fn types(self) -> &'a [Type<'a>] {
         self.0.types.get_or_init(|| {
             if self.is_union_or_intersection() {
-                self.program().ask_types("getTypesOfType", &self.object())
+                self.direct_list(|_, raw| raw.types())
+                    .unwrap_or_else(|| self.program().ask_types("getTypesOfType", &self.object()))
             } else {
                 Vec::new()
             }
@@ -350,8 +445,14 @@ impl<'a> Type<'a> {
             if !(self.is_reference() || self.is_tuple()) {
                 return None;
             }
+            let id = match &self.0.origin {
+                TypeOrigin::Sent { target, .. } => *target,
+                TypeOrigin::Direct(raw) => {
+                    return program.direct_type_or_none(|_| raw.target());
+                }
+            };
             find(
-                self.0.target_id,
+                id,
                 |id| program.types.known(id),
                 || program.ask_type("getTargetOfType", &self.object()),
             )
@@ -361,7 +462,8 @@ impl<'a> Type<'a> {
     pub fn arguments(self) -> &'a [Type<'a>] {
         self.0.arguments.get_or_init(|| {
             if self.is_reference() || self.is_tuple() {
-                self.program().ask_types("getTypeArguments", &self.field())
+                self.direct_list(Checker::get_type_arguments_exported)
+                    .unwrap_or_else(|| self.program().ask_types("getTypeArguments", &self.field()))
             } else {
                 Vec::new()
             }
@@ -372,7 +474,8 @@ impl<'a> Type<'a> {
     pub fn base_types(self) -> &'a [Type<'a>] {
         self.0.base_types.get_or_init(|| {
             if self.is_class_or_interface() {
-                self.program().ask_types("getBaseTypes", &self.field())
+                self.direct_list(Checker::get_base_types_exported)
+                    .unwrap_or_else(|| self.program().ask_types("getBaseTypes", &self.field()))
             } else {
                 Vec::new()
             }
@@ -386,6 +489,17 @@ impl<'a> Type<'a> {
             &self.0.construct_signatures
         };
         known.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                let kind = match kind {
+                    SignatureKind::Call => RawKind::Call,
+                    SignatureKind::Construct => RawKind::Construct,
+                };
+                let direct = self.program().direct();
+                let found =
+                    direct.with(|checker| checker.get_signatures_of_type_exported(raw, kind));
+                let to_signature = |&each: &P<RawSignature>| self.program().direct_signature(each);
+                return found.iter().map(to_signature).collect();
+            }
             let answer = self.program().ask(
                 "getSignaturesOfType",
                 &format!(r#"{},"kind":{}"#, self.field(), kind as u8),
@@ -408,6 +522,11 @@ impl<'a> Type<'a> {
 
     pub fn properties(self) -> &'a [Symbol<'a>] {
         self.0.properties.get_or_init(|| {
+            if let Some(raw) = self.raw() {
+                return self
+                    .program()
+                    .direct_symbols(|checker| checker.get_properties_of_type_exported(raw));
+            }
             self.program()
                 .ask_symbols("getPropertiesOfType", &self.field())
         })
@@ -424,6 +543,12 @@ impl<'a> Type<'a> {
     pub fn property(self, name: &str) -> Option<Symbol<'a>> {
         let program = self.program();
         program.properties.get((self, name.to_owned()), || {
+            if let Some(raw) = self.raw() {
+                let name = encode_js_string(name);
+                return program.direct_symbol_or_none(|checker| {
+                    checker.get_property_of_type_exported(raw, &name)
+                });
+            }
             program.ask_symbol(
                 "getPropertyOfType",
                 &format!(r#"{},"name":{}"#, self.field(), quote(name)),
@@ -434,6 +559,9 @@ impl<'a> Type<'a> {
     pub fn index_infos(self) -> &'a [IndexInfo<'a>] {
         self.0.index_infos.get_or_init(|| {
             let (program, method) = (self.program(), "getIndexInfosOfType");
+            if let Some(raw) = self.raw() {
+                return program.direct_index_infos(raw);
+            }
             let answer = program.ask(method, &self.field());
             let found = parse::<Option<Vec<IndexInfoResponse<'_>>>>(method, &answer)
                 .into_iter()
@@ -481,45 +609,63 @@ impl<'a> Type<'a> {
             return self;
         }
         *self.0.apparent.get_or_init(|| {
-            self.program()
-                .ask_some_type("getApparentType", &self.object())
+            self.direct(Checker::get_apparent_type_exported)
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_some_type("getApparentType", &self.object())
+                })
         })
     }
 
     /// What `await` gives.
     pub fn awaited(self) -> Option<Type<'a>> {
-        *self
-            .0
-            .awaited
-            .get_or_init(|| self.program().ask_type("getAwaitedType", &self.field()))
+        *self.0.awaited.get_or_init(|| {
+            self.direct_or_none(Checker::get_awaited_type_exported)
+                .unwrap_or_else(|| self.program().ask_type("getAwaitedType", &self.field()))
+        })
     }
 
     /// Without `null` and `undefined`.
     pub fn non_nullable(self) -> Type<'a> {
         *self.0.non_nullable.get_or_init(|| {
-            self.program()
-                .ask_some_type("getNonNullableType", &self.object())
+            self.direct(Checker::get_non_nullable_type)
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_some_type("getNonNullableType", &self.object())
+                })
         })
     }
 
     /// What a type parameter has to extend.
     pub fn constraint(self) -> Option<Type<'a>> {
         *self.0.constraint.get_or_init(|| {
-            self.program()
-                .ask_type("getBaseConstraintOfType", &self.field())
+            self.direct_or_none(Checker::get_base_constraint_of_type_exported)
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_type("getBaseConstraintOfType", &self.field())
+                })
         })
     }
 
     /// `string` for `"text"`, and the type itself if it is of no literal.
     pub fn base_of_literal(self) -> Type<'a> {
         *self.0.base_of_literal.get_or_init(|| {
-            self.program()
-                .ask_some_type("getBaseTypeOfLiteralType", &self.field())
+            self.direct(Checker::get_base_type_of_literal_type_exported)
+                .unwrap_or_else(|| {
+                    self.program()
+                        .ask_some_type("getBaseTypeOfLiteralType", &self.field())
+                })
         })
     }
 
     pub fn is_array(self) -> bool {
-        *self.0.is_array.get_or_init(|| self.ask("isArrayType"))
+        *self.0.is_array.get_or_init(|| match self.raw() {
+            Some(raw) => {
+                let direct = self.program().direct();
+                direct.with(|checker| checker.is_array_type_exported(raw))
+            }
+            None => self.ask("isArrayType"),
+        })
     }
 
     pub(crate) fn know_is_array(self, answer: bool) {
@@ -527,15 +673,24 @@ impl<'a> Type<'a> {
     }
 
     pub fn is_array_like(self) -> bool {
-        *self
-            .0
-            .is_array_like
-            .get_or_init(|| self.ask("isArrayLikeType"))
+        *self.0.is_array_like.get_or_init(|| match self.raw() {
+            Some(raw) => {
+                let direct = self.program().direct();
+                direct.with(|checker| checker.is_array_like_type_exported(raw))
+            }
+            None => self.ask("isArrayLikeType"),
+        })
     }
 
     /// The type as TypeScript shows it in an error.
     pub fn text(self) -> &'a str {
-        self.0.text.get_or_init(|| self.ask("typeToString"))
+        self.0.text.get_or_init(|| match self.raw() {
+            Some(raw) => self
+                .program()
+                .direct()
+                .with(|checker| text_of(checker, raw)),
+            None => self.ask("typeToString"),
+        })
     }
 
     /// Of the type of one symbol, such as `Symbol.iterator`: the name of properties with it.
@@ -550,12 +705,21 @@ impl<'a> Type<'a> {
     }
 }
 
+enum SignatureOrigin {
+    /// What a TypeScript in another process has named.
+    Sent {
+        id: u32,
+        declaration: Option<Box<str>>,
+        type_parameters: Box<[u32]>,
+        parameters: Box<[SymbolId]>,
+    },
+    /// In the memory of tsrs.
+    Direct(P<RawSignature>),
+}
+
 pub(crate) struct SignatureData<'a> {
     program: &'a Program<'a>,
-    id: u32,
-    declaration: Option<Box<str>>,
-    type_parameters_ids: Box<[u32]>,
-    parameter_ids: Box<[SymbolId]>,
+    origin: SignatureOrigin,
 
     found_declaration: OnceCell<Option<Node<'a>>>,
     type_parameters: OnceCell<Vec<Type<'a>>>,
@@ -565,17 +729,24 @@ pub(crate) struct SignatureData<'a> {
 
 impl<'a> SignatureData<'a> {
     pub fn new(program: &'a Program<'a>, response: SignatureResponse<'_>) -> Self {
-        Self {
-            program,
+        let parameters = response.parameters.unwrap_or_default();
+        let origin = SignatureOrigin::Sent {
             id: response.id,
             declaration: response.declaration.map(Into::into),
-            type_parameters_ids: response.type_parameters.unwrap_or_default().into(),
-            parameter_ids: response
-                .parameters
-                .unwrap_or_default()
-                .iter()
-                .map(|link| link.id())
-                .collect(),
+            type_parameters: response.type_parameters.unwrap_or_default().into(),
+            parameters: parameters.iter().map(|link| link.id()).collect(),
+        };
+        Self::with(program, origin)
+    }
+
+    pub fn direct(program: &'a Program<'a>, raw: P<RawSignature>) -> Self {
+        Self::with(program, SignatureOrigin::Direct(raw))
+    }
+
+    fn with(program: &'a Program<'a>, origin: SignatureOrigin) -> Self {
+        Self {
+            program,
+            origin,
             found_declaration: OnceCell::new(),
             type_parameters: OnceCell::new(),
             parameters: OnceCell::new(),
@@ -614,33 +785,42 @@ impl<'a> Signature<'a> {
     }
 
     pub fn declaration(self) -> Option<Node<'a>> {
+        let program = self.0.program;
         *self
             .0
             .found_declaration
-            .get_or_init(|| self.0.program.resolve(self.0.declaration.as_deref()?))
+            .get_or_init(|| match &self.0.origin {
+                SignatureOrigin::Sent { declaration, .. } => {
+                    program.resolve(declaration.as_deref()?)
+                }
+                SignatureOrigin::Direct(raw) => {
+                    program.place_of(program.direct().with(|_| raw.declaration())?)
+                }
+            })
     }
 
     pub fn type_parameters(self) -> &'a [Type<'a>] {
-        let SignatureData {
-            program,
-            type_parameters_ids,
-            id,
-            ..
-        } = self.0;
-        self.0.type_parameters.get_or_init(|| {
-            program.types_with(type_parameters_ids, "getTypeParametersOfSignature", *id)
+        let program = self.0.program;
+        self.0.type_parameters.get_or_init(|| match &self.0.origin {
+            SignatureOrigin::Sent {
+                type_parameters,
+                id,
+                ..
+            } => program.types_with(type_parameters, "getTypeParametersOfSignature", *id),
+            SignatureOrigin::Direct(raw) => program.direct_types(|_| raw.type_parameters()),
         })
     }
 
     pub fn parameters(self) -> &'a [Symbol<'a>] {
-        let SignatureData {
-            program,
-            parameter_ids,
-            id,
-            ..
-        } = self.0;
+        let program = self.0.program;
         self.0.parameters.get_or_init(|| {
-            let known: Option<Vec<Symbol<'a>>> = parameter_ids
+            let (parameters, id) = match &self.0.origin {
+                SignatureOrigin::Sent { parameters, id, .. } => (parameters, id),
+                SignatureOrigin::Direct(raw) => {
+                    return program.direct_symbols(|_| raw.parameters());
+                }
+            };
+            let known: Option<Vec<Symbol<'a>>> = parameters
                 .iter()
                 .map(|id| program.symbols.known(id))
                 .collect();
@@ -651,16 +831,40 @@ impl<'a> Signature<'a> {
     }
 
     pub fn return_type(self) -> Type<'a> {
-        *self.0.return_type.get_or_init(|| {
-            self.0.program.ask_some_type(
-                "getReturnTypeOfSignature",
-                &format!(r#","objectId":{}"#, self.0.id),
-            )
+        let program = self.0.program;
+        *self.0.return_type.get_or_init(|| match &self.0.origin {
+            SignatureOrigin::Sent { id, .. } => {
+                program.ask_some_type("getReturnTypeOfSignature", &format!(r#","objectId":{id}"#))
+            }
+            SignatureOrigin::Direct(raw) => {
+                program.direct_type(|checker| checker.get_return_type_of_signature_exported(*raw))
+            }
         })
     }
 }
 
 impl<'a> Program<'a> {
+    fn direct_index_infos(&'a self, raw: P<RawType>) -> Vec<IndexInfo<'a>> {
+        let infos = self.direct().with(|checker| {
+            let infos = checker.get_index_infos_of_type_exported(raw).iter();
+            infos
+                .map(|info| {
+                    let types = (info.key_type(), info.value_type());
+                    (types, info.is_readonly(), info.declaration())
+                })
+                .collect::<Vec<_>>()
+        });
+        infos
+            .into_iter()
+            .map(|((key, value), is_readonly, declaration)| IndexInfo {
+                key: self.direct_type(|_| key),
+                value: self.direct_type(|_| value),
+                is_readonly,
+                declaration: declaration.and_then(|found| self.place_of(found)),
+            })
+            .collect()
+    }
+
     /// The types with these numbers, or what TypeScript answers if some are not known yet.
     fn types_with(&'a self, ids: &[u32], method: &str, object: u32) -> Vec<Type<'a>> {
         let known: Option<Vec<Type<'a>>> = ids.iter().map(|id| self.types.known(id)).collect();

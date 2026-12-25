@@ -8,7 +8,7 @@ use serde_json::value::RawValue;
 
 use crate::ast::{File, Node};
 use crate::generated::{SyntaxKind, type_flags};
-use crate::program::{Memory, Program, at, location, parse};
+use crate::program::{Memory, Program, at, location, parse, raw_node};
 use crate::symbols::Symbol;
 use crate::types::{Signature, Type};
 use crate::wire::{SignatureResponse, SymbolResponse, TypeResponse};
@@ -133,7 +133,8 @@ impl<'a> Program<'a> {
             !node.is_made(),
             "TypeScript does not know functions that are not in the code"
         );
-        if self.counts.are_enough(node, question) {
+        // tsrs in this process needs no text for a question, so it takes no longer to ask one by one.
+        if !self.is_direct() && self.counts.are_enough(node, question) {
             prepare(&unknown_in(node.file, known, is_common));
         }
         known.get(node, ask)
@@ -141,7 +142,9 @@ impl<'a> Program<'a> {
 
     /// Finds the types of all values in a file at once. That is only faster if most of them are needed.
     pub fn prepare_types(&'a self, file: &'a File) {
-        self.ask_types_at(&unknown_in(file, &self.types_at, has_type));
+        if !self.is_direct() {
+            self.ask_types_at(&unknown_in(file, &self.types_at, has_type));
+        }
     }
 
     /// What TypeScript itself says about a name.
@@ -152,7 +155,15 @@ impl<'a> Program<'a> {
             &self.names_at,
             has_symbol,
             |nodes| self.ask_names(nodes),
-            || self.ask_symbol("getSymbolAtLocation", &at(node)),
+            || {
+                if self.is_direct() {
+                    let raw = raw_node(node);
+                    return self.direct_symbol_or_none(|checker| {
+                        checker.get_symbol_at_location_exported(raw)
+                    });
+                }
+                self.ask_symbol("getSymbolAtLocation", &at(node))
+            },
         )
     }
 
@@ -167,7 +178,13 @@ impl<'a> Program<'a> {
             &self.types_at,
             has_type,
             |nodes| self.ask_types_at(nodes),
-            || self.ask_some_type("getTypeAtLocation", &at(node)),
+            || {
+                if self.is_direct() {
+                    let raw = raw_node(node);
+                    return self.direct_type(|checker| checker.get_type_at_location(raw));
+                }
+                self.ask_some_type("getTypeAtLocation", &at(node))
+            },
         )
     }
 
@@ -191,12 +208,24 @@ impl<'a> Program<'a> {
             &self.signatures_at,
             is_call,
             prepare,
-            || self.signature(parse(method, &self.ask(method, &at(node)))),
+            || {
+                if self.is_direct() {
+                    let raw = raw_node(node);
+                    let direct = self.direct();
+                    return self.direct_signature(
+                        direct.with(|checker| checker.get_resolved_signature_exported(raw)),
+                    );
+                }
+                self.signature(parse(method, &self.ask(method, &at(node))))
+            },
         )
     }
 
     /// Finds the symbols of many names at once, which is faster than asking for them one by one later.
     pub fn prepare_symbols(&'a self, names: &[Node<'a>]) {
+        if self.is_direct() {
+            return;
+        }
         let nodes: Vec<Node<'a>> = names
             .iter()
             .copied()
@@ -207,6 +236,9 @@ impl<'a> Program<'a> {
 
     /// Finds the types that are expected at many places at once, which is faster than asking for them one by one later.
     pub fn prepare_contextual_types(&'a self, places: impl Iterator<Item = Node<'a>>) {
+        if self.is_direct() {
+            return;
+        }
         let method = "getContextualType";
         let nodes = unknown(places, |node| !self.contextual_types.is_known(&node));
         self.ask_together(
