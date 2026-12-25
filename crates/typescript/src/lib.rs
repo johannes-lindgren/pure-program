@@ -7,10 +7,12 @@
 mod ast;
 mod batches;
 mod channel;
+mod comments;
 mod generated;
 mod javascript;
 mod program;
 mod session;
+mod short_numbers;
 mod symbols;
 mod system;
 mod text;
@@ -19,6 +21,7 @@ mod wire;
 
 pub use ast::{File, List, Node, Visit, Walk};
 pub use channel::{Files, find_executable};
+pub use comments::Comment;
 pub use generated::{
     Part, SyntaxKind, VERSION, modifier_flags, node_flags, object_flags, symbol_flags, type_flags,
 };

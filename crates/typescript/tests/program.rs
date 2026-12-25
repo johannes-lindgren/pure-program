@@ -156,3 +156,27 @@ fn does_not_take_a_missing_answer_for_a_fact() {
         program.resolved_signature(declaration);
     });
 }
+
+#[test]
+fn finds_comments() {
+    let code = "// é\nconst a = 'http://b'; /* c */ const d = <p> // e {/* f */}</p>;\n/g\\//; `// ${1 /* h */}`";
+    let files = [("a.tsx", code), ("b.ts", "let a = 1e20;")];
+    with_files(&files, |program| {
+        let found: Vec<_> = file(program, "a.tsx")
+            .comments()
+            .map(|comment| (comment.start, comment.text))
+            .collect();
+        let expected = [
+            (0, "// é"),
+            (27, "/* c */"),
+            (55, "/* f */"),
+            (84, "/* h */"),
+        ];
+        assert_eq!(found, expected);
+        // TypeScript itself would stop at this one.
+        assert_eq!(
+            nodes(file(program, "b.ts"), SyntaxKind::NumericLiteral).len(),
+            1
+        );
+    });
+}

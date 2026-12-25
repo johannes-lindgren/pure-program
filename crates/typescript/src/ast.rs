@@ -6,6 +6,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
+use crate::comments::Comments;
 use crate::generated::{PROTOCOL_VERSION, Part, SyntaxKind, modifier_flags, node_flags};
 use crate::text::Text;
 
@@ -58,6 +59,7 @@ pub struct File {
     is_common_js: bool,
     imports: Vec<u32>,
     line_starts: OnceCell<Vec<u32>>,
+    pub(crate) comments: Comments,
 }
 
 /// Where the parts of the data start.
@@ -140,6 +142,7 @@ impl File {
             strings,
             data,
             line_starts: OnceCell::new(),
+            comments: Comments::default(),
         })
     }
 

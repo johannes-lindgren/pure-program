@@ -1,5 +1,6 @@
 //! A program: the files that a `tsconfig.json` names, all that they import, and what TypeScript knows about them.
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::hash::Hash;
@@ -12,6 +13,7 @@ use typed_arena::Arena;
 use crate::ast::{File, Node};
 use crate::batches::Counts;
 use crate::session::Session;
+use crate::short_numbers::{may_have_long_number, with_short_numbers};
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
 use crate::types::{Signature, SignatureData, Type, TypeData};
@@ -234,7 +236,38 @@ impl<'a> Program<'a> {
         Self::create(store, session, question, texts)
     }
 
+    /// Creates a program in which the syntax tree of each file can be read.
     fn create(
+        store: &'a Store<'a>,
+        session: &Session,
+        question: serde_json::Value,
+        mut texts: BTreeMap<String, String>,
+    ) -> Result<&'a Self, String> {
+        for text in texts.values_mut() {
+            if let Cow::Owned(safe) = with_short_numbers(text) {
+                *text = safe;
+            }
+        }
+        let program = Self::create_from(store, session, question.clone(), texts)?;
+        let changed: BTreeMap<_, _> = program
+            .own_file_names()
+            .filter(|&name| !program.texts.contains_key(name) && may_have_long_number(name))
+            .filter_map(|name| {
+                let text = System::read_file(name)?;
+                match with_short_numbers(&text) {
+                    Cow::Owned(safe) => Some((name.to_owned(), safe)),
+                    Cow::Borrowed(_) => None,
+                }
+            })
+            .collect();
+        if changed.is_empty() {
+            return Ok(program);
+        }
+        let texts = program.texts.clone().into_iter().chain(changed).collect();
+        Self::create_from(store, session, question, texts)
+    }
+
+    fn create_from(
         store: &'a Store<'a>,
         session: &Session,
         mut question: serde_json::Value,

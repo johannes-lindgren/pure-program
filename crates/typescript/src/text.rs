@@ -29,7 +29,7 @@ impl Text {
         &self.text
     }
 
-    fn byte(&self, position: u32) -> usize {
+    pub(crate) fn byte(&self, position: u32) -> usize {
         match &self.offsets {
             None => (position as usize).min(self.text.len()),
             Some(offsets) => offsets
@@ -38,7 +38,7 @@ impl Text {
         }
     }
 
-    fn position(&self, byte: usize) -> u32 {
+    pub(crate) fn position(&self, byte: usize) -> u32 {
         match &self.offsets {
             None => byte as u32,
             Some(offsets) => offsets.partition_point(|&offset| (offset as usize) < byte) as u32,

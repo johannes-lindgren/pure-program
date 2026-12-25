@@ -9,7 +9,8 @@ use serde::Deserialize;
 use crate::ast::{File, Node};
 use crate::channel::{Channel, Files};
 use crate::generated::SyntaxKind;
-use crate::program::{Memory, ResolvedModule, Store};
+use crate::program::{Diagnostic, Memory, ResolvedModule, Store};
+use crate::short_numbers::with_short_numbers;
 
 /// Cheap to copy. The process ends with the last copy.
 #[derive(Clone)]
@@ -79,10 +80,24 @@ impl Session {
             Some(kind) => serde_json::json!({ "scriptKind": kind as u8 }),
             None => serde_json::json!({}),
         };
-        let question =
-            serde_json::json!({ "fileName": file_name, "sourceText": text, "options": options });
+        let question = serde_json::json!({ "fileName": file_name, "sourceText": with_short_numbers(text), "options": options });
         let answer = self.request("createSourceFile", &question.to_string())?;
         Ok(store.files.alloc(File::new(answer)?))
+    }
+
+    /// Reads a `tsconfig.json`, which can have comments.
+    pub fn parse_config(&self, file_name: &str, text: &str) -> Result<serde_json::Value, String> {
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            config: serde_json::Value,
+            error: Option<Diagnostic>,
+        }
+        let question = serde_json::json!({ "fileName": file_name, "jsonText": text });
+        let answer = self.request("parseConfigFileTextToJson", &question.to_string())?;
+        let Answer { config, error } =
+            serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
+        error.map_or(Ok(config), |error| Err(error.text))
     }
 }
 
