@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use pure_typescript::{File, Memory, Node, SyntaxKind as K, Walk, symbol_flags};
+use pure_typescript::{File, Memory, Node, SyntaxKind as K, Visit, symbol_flags};
 use regex::Regex;
 
 use super::writes::ByName;
@@ -178,13 +178,13 @@ impl<'a> Context<'a> {
     pub fn shares_exports(self, file: &'a File) -> bool {
         self.memory().sharing.get(file.root(), || {
             let mut is_shared = false;
-            file.root().walk(&mut |node| {
+            file.root().visit(&mut |node| {
                 let is_it = node.is(K::Identifier) && matches!(node.text(), "exports" | "module");
                 is_shared = is_shared || (is_it && shares(node));
                 if is_shared {
-                    Walk::Skip
+                    Visit::Skip
                 } else {
-                    Walk::Continue
+                    Visit::Continue
                 }
             });
             is_shared
@@ -205,7 +205,7 @@ impl<'a> Context<'a> {
     fn values_of_module(self, file: Node<'a>) -> Rc<[Node<'a>]> {
         self.memory().module_values.get(file, || {
             let mut values: Vec<Node<'a>> = vec![];
-            file.walk(&mut |node| {
+            file.visit(&mut |node| {
                 for target in assignment_targets(node) {
                     let target = unwrap(target);
                     let is_exports = self.is_module_exports(target)
@@ -226,7 +226,7 @@ impl<'a> Context<'a> {
                         values.push(value);
                     }
                 }
-                Walk::Continue
+                Visit::Continue
             });
             values.into()
         })
@@ -306,7 +306,7 @@ impl<'a> Context<'a> {
     pub fn exported_by(self, file: Node<'a>) -> Rc<Values<'a>> {
         self.memory().exported.get(file, || {
             let mut found = Values::default();
-            file.walk(&mut |node| {
+            file.visit(&mut |node| {
                 for target in assignment_targets(node) {
                     let target = unwrap(target);
                     let name = Some(target)
@@ -322,7 +322,7 @@ impl<'a> Context<'a> {
                         add_to(&mut found, name.text(), value.unwrap_or(target));
                     }
                 }
-                Walk::Continue
+                Visit::Continue
             });
             Rc::new(found)
         })
@@ -442,7 +442,7 @@ impl<'a> Context<'a> {
     fn uses_of_exports(self, file: Node<'a>) -> Rc<Values<'a>> {
         self.memory().uses.get(file, || {
             let mut found = Values::default();
-            file.walk(&mut |node| {
+            file.visit(&mut |node| {
                 if node.is(K::PropertyAccessExpression) && node.expression().code() == "exports" {
                     let parent = node.outer();
                     let is_target = parent.is(K::BinaryExpression) && parent.left() == node;
@@ -450,7 +450,7 @@ impl<'a> Context<'a> {
                         add_to(&mut found, name.text(), node);
                     }
                 }
-                Walk::Continue
+                Visit::Continue
             });
             Rc::new(found)
         })

@@ -1,11 +1,11 @@
 //! What all calls of a function give it.
 
+use crate::syntax::{call_in_place};
+use super::{is_deferred};
 use indexmap::IndexMap;
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use rustc_hash::FxBuildHasher;
 
-use super::is_deferred;
-use crate::callees::call_in_place;
 use crate::context::Context;
 use crate::syntax::{
     assignment_targets, function_around, is_function_literal, unwrap,
@@ -263,7 +263,7 @@ impl<'a> Context<'a> {
                             && parent.name().is_some_and(|name| name.text() == "prototype");
                     }
                     if parent.is(K::CallExpression) {
-                        for to in own.parameters_getting(parent, reference) {
+                        for to in own.parameters_with(parent, reference) {
                             reached.entry(to).or_insert_with(|| own.context_of(to.file));
                         }
                     }
@@ -285,7 +285,7 @@ impl<'a> Context<'a> {
     }
 
     /// The parameters that get an argument of a call.
-    fn parameters_getting(self, call: Node<'a>, argument: Node<'a>) -> Vec<Node<'a>> {
+    fn parameters_with(self, call: Node<'a>, argument: Node<'a>) -> Vec<Node<'a>> {
         let Some(index) = call.arguments().position(argument) else {
             return vec![];
         };

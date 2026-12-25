@@ -1,11 +1,14 @@
 //! Whose object an expression is, by its syntax.
 
+use crate::syntax::{call_in_place};
+use super::this::is_in_generator;
+use super::{is_pattern_target};
 use std::rc::Rc;
 
-use pure_typescript::{Node, SyntaxKind as K, Walk};
+use pure_typescript::{List, Node, SyntaxKind as K, Visit};
 
-use super::{Owners, Question, created, is_pattern_target};
-use crate::callees::{Given, call_in_place, is_loop_variable};
+use super::{Owners, Question, created, };
+use crate::callees::{Given, is_loop_variable};
 use crate::context::Context;
 use crate::effects::ValueEffects;
 use crate::syntax::{
@@ -148,13 +151,13 @@ impl<'a> Context<'a> {
         // Nothing may set it to something else after that.
         let is_set = |argument: Node<'a>| {
             let mut is_found = false;
-            argument.walk(&mut |part| {
+            argument.visit(&mut |part| {
                 is_found = is_found
                     || assignment_targets(part).into_iter().any(|target| {
                         let target = unwrap(target);
                         target.is(K::Identifier) && target.code() == node.text()
                     });
-                if is_found { Walk::Skip } else { Walk::Continue }
+                if is_found { Visit::Skip } else { Visit::Continue }
             });
             is_found
         };
@@ -206,11 +209,11 @@ impl<'a> Context<'a> {
         let function = parameter.outer();
         let call = function.parent()?;
         let has_spread =
-            |arguments: &mut dyn Iterator<Item = Node<'a>>| arguments.any(|each| each.is(K::SpreadElement));
+            |arguments: List<'a>, count: usize| arguments.iter().take(count).any(|each| each.is(K::SpreadElement));
         if !is_function_literal(function)
             || parameter.dot_dot_dot_token().is_some()
             || !call.is(K::CallExpression)
-            || has_spread(&mut call.arguments().iter())
+            || has_spread(call.arguments(), usize::MAX)
         {
             return None;
         }
@@ -237,7 +240,7 @@ impl<'a> Context<'a> {
             let parent = reference.outer();
             if !parent.is(K::CallExpression)
                 || parent.expression() != reference
-                || has_spread(&mut parent.arguments().iter().take(index + 1))
+                || has_spread(parent.arguments(), index + 1)
             {
                 return None;
             }
@@ -342,7 +345,7 @@ impl<'a> Question<'a, '_> {
                 if let Some(given) = self.owners_of_given(node) {
                     return Some(given);
                 }
-                if !is_within(declaration, run) || context.is_in_generator(declaration) {
+                if !is_within(declaration, run) || is_in_generator(declaration) {
                     return None;
                 }
                 // `group` in `for (const [name, group] of Object.entries(styles))`
@@ -364,7 +367,7 @@ impl<'a> Question<'a, '_> {
         }
         if !declaration.is(K::VariableDeclaration)
             || !is_within(declaration, run)
-            || context.is_in_generator(declaration)
+            || is_in_generator(declaration)
         {
             return None;
         }

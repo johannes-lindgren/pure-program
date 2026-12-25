@@ -1,10 +1,12 @@
 //! Whose object something inside of another object is.
 
+use super::this::is_in_generator;
+use super::{Write, Written};
 use pure_typescript::{Node, SyntaxKind as K, type_flags};
 
 use super::contents::{contents_of, is_without_prototype};
 use super::prototypes::may_have_static;
-use super::{Owners, Question, Write, Written, created};
+use super::{Owners, Question, created};
 use crate::context::Context;
 use crate::inherited::is_inherited;
 use crate::syntax::{
@@ -226,7 +228,7 @@ impl<'a> Question<'a, '_> {
         let declaration = context.symbol_of(root)?.value_declaration()?;
         if !declaration.is(K::VariableDeclaration)
             || !is_within(declaration, run)
-            || context.is_in_generator(declaration)
+            || is_in_generator(declaration)
         {
             return None;
         }

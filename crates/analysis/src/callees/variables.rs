@@ -1,12 +1,14 @@
 //! What a variable or a property holds.
 
-use pure_typescript::{Node, SyntaxKind as K, Walk, modifier_flags};
+use crate::syntax::{call_in_place};
+use pure_typescript::{Node, SyntaxKind as K, Visit, modifier_flags};
 
+use super::is_generic;
 use super::homes::method_around;
 use super::standard::symbol_name;
 use super::writes::ReplacingWrite;
 use super::{
-    Environment, ParameterTarget, Target, Value, call_in_place, changes_list, extended_by,
+    Environment, ParameterTarget, Target, Value, changes_list, extended_by,
     is_data_method, is_loop_variable,
 };
 use crate::context::Context;
@@ -18,14 +20,14 @@ use crate::syntax::{
 /// Whether a function uses `arguments`, `this` or the variables of another one around it.
 fn uses_outside<'a>(context: Context<'a>, inner: Node<'a>, outer: Node<'a>) -> bool {
     let mut is_used = false;
-    inner.walk(&mut |node| {
+    inner.visit(&mut |node| {
         if is_used {
-            return Walk::Skip;
+            return Visit::Skip;
         }
         let is_name = node.is(K::Identifier);
         if node.is(K::ThisKeyword) || (is_name && node.text() == "arguments") {
             is_used = inner.is(K::ArrowFunction);
-            return Walk::Skip;
+            return Visit::Skip;
         }
         if is_name {
             is_used = context
@@ -35,7 +37,7 @@ fn uses_outside<'a>(context: Context<'a>, inner: Node<'a>, outer: Node<'a>) -> b
                     is_within(declaration, outer) && !is_within(declaration, inner)
                 });
         }
-        Walk::Continue
+        Visit::Continue
     });
     is_used
 }
@@ -123,7 +125,7 @@ impl<'a> Context<'a> {
         }
         // JavaScript does not tell what is a function.
         let can_be_called = self.is_callable(node)
-            || self.is_generic(node)
+            || is_generic(self.type_at(node))
             || (is_javascript(node.file) && self.may_be_function(node));
         if can_be_called {
             Value::from([ParameterTarget::of(parameter, false).into()])
@@ -246,13 +248,13 @@ impl<'a> Context<'a> {
     /// Whether a value depends on nothing of a call of the function that it is in. A new function may use its own parameters.
     fn is_fixed_outside(self, value: Node<'a>, function: Node<'a>) -> bool {
         let mut is_fixed = true;
-        value.walk(&mut |node| {
+        value.visit(&mut |node| {
             if !is_fixed {
-                return Walk::Skip;
+                return Visit::Skip;
             }
             if node.kind().is_function_like() {
                 is_fixed = !uses_outside(self, node, function);
-                return Walk::Skip;
+                return Visit::Skip;
             }
             if node.is(K::Identifier) {
                 let parent = node.outer();
@@ -262,7 +264,7 @@ impl<'a> Context<'a> {
                         .symbol_of(node)
                         .and_then(|symbol| symbol.value_declaration())
                         .is_some_and(|declaration| is_within(declaration, function));
-                return Walk::Skip;
+                return Visit::Skip;
             }
             let is_plain_bind = || {
                 node.arguments().is_empty()
@@ -277,7 +279,7 @@ impl<'a> Context<'a> {
                 K::NewExpression | K::ThisKeyword => false,
                 _ => true,
             };
-            Walk::Continue
+            Visit::Continue
         });
         is_fixed
     }
@@ -486,7 +488,7 @@ impl<'a> Context<'a> {
             }
             let value = self.inside(object, env);
             return match symbol_name(node) {
-                Some(symbol) => value.with_name(self.text(&symbol)),
+                Some(symbol) => value.with_name(self.shared.text(&symbol)),
                 None => value,
             };
         };
@@ -568,7 +570,7 @@ impl<'a> Context<'a> {
                 return target.clone();
             };
             let own = if target.is_new && changes_list(name) {
-                self.text(&format!("{name} of a new list"))
+                self.shared.text(&format!("{name} of a new list"))
             } else {
                 name
             };
@@ -635,7 +637,7 @@ impl<'a> Context<'a> {
         let is_old = |declaration: &Node<'a>| {
             declaration.is(K::MethodSignature)
                 && declaration.question_token().is_none()
-                && is_old_library(&declaration.file.name)
+                && is_old_library(&declaration.file.file_name)
         };
         is_global
             && self.symbol_of(node).is_some_and(|symbol| {

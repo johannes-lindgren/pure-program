@@ -280,7 +280,7 @@ impl<'a> Search<'a, '_> {
             }
         }
         for info in r#type.index_infos() {
-            self.visit_type(info.r#type, None, &seen, true);
+            self.visit_type(info.value, None, &seen, true);
         }
     }
 

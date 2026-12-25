@@ -242,6 +242,13 @@ impl fmt::Debug for Node<'_> {
     }
 }
 
+/// What to do with what is inside of a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visit {
+    Continue,
+    Skip,
+}
+
 /// Parts that a node can be without.
 macro_rules! optional_parts {
     ($($name:ident: $part:ident,)*) => {
@@ -306,7 +313,9 @@ parts! {
     condition: Condition,
     declaration_list: DeclarationList,
     expression: Expression,
+    head: Head,
     left: Left,
+    literal: Literal,
     module_reference: ModuleReference,
     opening_element: OpeningElement,
     operand: Operand,
@@ -523,6 +532,15 @@ impl<'a> Node<'a> {
         Walk {
             left: vec![self],
             enter,
+        }
+    }
+
+    /// The same, for one that keeps something between the nodes. `see` gets each node and tells whether to look inside of it.
+    pub fn visit(self, see: &mut impl FnMut(Node<'a>) -> Visit) {
+        if see(self) == Visit::Continue {
+            for child in self.children() {
+                child.visit(see);
+            }
         }
     }
 

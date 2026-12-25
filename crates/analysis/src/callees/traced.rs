@@ -1,6 +1,8 @@
 //! Follows an object through the program, to find out whether something puts a
 //! function in it.
 
+use crate::syntax::{call_in_place};
+use crate::ownership::{Write, Written};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -10,7 +12,7 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::alike::Member;
 use super::writes::{Copy, ReplacingWrite, writes_properties};
-use super::{Target, Value, Write, Written, changes_list, is_data_method};
+use super::{Target, Value, changes_list, is_data_method};
 use crate::context::Context;
 use crate::syntax::{
     arguments_of, assignment_targets, callee_of, is_called, is_indirect,
@@ -51,7 +53,7 @@ impl<'a> Trace<'_, 'a> {
         // What is assigned to a method of the standard library is not looked at elsewhere.
         let is_first = !self.is_standard
             && (self.seen.is_empty()
-                || (variable.is(K::Parameter) && super::call_in_place(variable.outer()).is_some()));
+                || (variable.is(K::Parameter) && call_in_place(variable.outer()).is_some()));
         self.seen.insert(variable);
         let references = context.references_to(variable);
         references
@@ -319,7 +321,7 @@ impl<'a> Context<'a> {
         // Who gets the object depends on which functions are called. If one of those is
         // replaced as well, its own call tells that, so do not go on forever here.
         if memory.is_tracing.get() {
-            self.evaluation.cut();
+            self.callees.evaluation.cut();
             return false;
         }
         memory.is_tracing.set(true);

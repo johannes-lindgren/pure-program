@@ -12,7 +12,7 @@ use crate::syntax::{
 impl<'a> Context<'a> {
     /// The same as `may_be_object_with` for JavaScript, where the types do not tell what
     /// an object can be. What a function gets is only known from its calls.
-    fn may_be_object_in_javascript(
+    pub fn may_be_object_in_javascript(
         self,
         object: Node<'a>,
         property: Symbol<'a>,

@@ -1,11 +1,12 @@
 //! Whether something really is a function of the standard library, as its type says.
 
+use crate::ownership::{is_deferred, Written, is_pattern_target};
 use std::borrow::Cow;
 
 use pure_typescript::{Node, SignatureKind, Symbol, SyntaxKind as K, type_flags};
 
 use super::writes::ReplacingWrite;
-use super::{Target, Value, Written, extended_by, is_deferred, is_name_of_property, is_pattern_target};
+use super::{Target, Value, extended_by, is_name_of_property, };
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, function_around, is_class_like, is_function_literal, is_indirect,
@@ -117,7 +118,7 @@ impl<'a> Context<'a> {
                 return Some(vec![]);
             };
             let assignments = self.assignments_in(variable.file);
-            let Some(assigned) = assignments.get(&variable) else {
+            let Some(assigned) = assignments.variables.get(&variable) else {
                 return Some(vec![]);
             };
             if self
@@ -450,6 +451,7 @@ impl<'a> Context<'a> {
             })
         };
         self.assignments_in(variable.file)
+            .variables
             .get(&variable)
             .is_none_or(|values| values.iter().all(is_unused))
     }

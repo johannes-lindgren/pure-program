@@ -1,12 +1,14 @@
 //! Objects that JavaScript builds in place: compiled namespaces and enums, and
 //! what a CommonJS module exports.
 
+use crate::syntax::{call_in_place};
+use crate::ownership::{is_deferred};
 use std::rc::Rc;
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 
 use super::writes::ByName;
-use super::{Value, call_in_place, is_assigned_to, is_deferred};
+use super::{Value, is_assigned_to, };
 use crate::context::Context;
 use crate::syntax::{
     add_to, assignment_targets, function_around, is_function_literal, is_indirect, is_javascript,
@@ -23,9 +25,9 @@ pub struct NamespaceMemory<'a> {
 
 fn uses_this(node: Node) -> bool {
     let mut is_used = false;
-    node.walk(&mut |node| {
+    node.visit(&mut |node| {
         is_used |= node.is(K::ThisKeyword);
-        if is_used { Walk::Skip } else { Walk::Continue }
+        if is_used { Visit::Skip } else { Visit::Continue }
     });
     is_used
 }
@@ -391,7 +393,7 @@ impl<'a> Context<'a> {
     pub fn only_export(self, file: Node<'a>) -> Option<Node<'a>> {
         self.shared.callees.namespaces.only_exports.get(file, || {
             let mut values = vec![];
-            file.walk(&mut |node| {
+            file.visit(&mut |node| {
                 for target in assignment_targets(node) {
                     let target = unwrap(target);
                     if self.is_exports(target) {
@@ -400,7 +402,7 @@ impl<'a> Context<'a> {
                         values.push(is_plain.then(|| node.right()));
                     }
                 }
-                Walk::Continue
+                Visit::Continue
             });
             match values[..] {
                 [value] => value,

@@ -1,5 +1,7 @@
 //! What a call passes, and what the function that is called does with that.
 
+use crate::ownership::{receiver_of};
+use super::{LazyReceivers};
 use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Type};
@@ -347,7 +349,7 @@ impl<'a> Context<'a> {
             if self.may_be_function(argument) && !argument.is(K::SpreadElement) {
                 targets.extend(self.functions_of(argument, None).iter().cloned());
             }
-            targets.extend(self.functions_inside(argument, None));
+            targets.extend(self.functions_inside(argument, None).iter().cloned());
         }
         let mut found = Receivers::Harmless;
         for target in &targets {
@@ -405,7 +407,7 @@ impl<'a> Context<'a> {
         let receiver = if is_indirect(call) {
             None
         } else {
-            self.receiver_of(call)
+            receiver_of(call)
         };
         let others = arguments
             .into_iter()
@@ -418,7 +420,7 @@ impl<'a> Context<'a> {
                 if Some(data) != receiver && self.may_be_function(data) {
                     known.extend(self.functions_of(data, None).iter().cloned());
                 }
-                known.extend(self.functions_inside(data, None));
+                known.extend(self.functions_inside(data, None).iter().cloned());
                 known.retain(|target| !target.is_unresolved());
                 // For data without a type, it would only be a guess that there are functions in it.
                 let is_typed = || {

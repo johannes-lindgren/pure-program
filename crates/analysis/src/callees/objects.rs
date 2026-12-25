@@ -1,8 +1,10 @@
 //! Whether an object that gets a property can be the one that a method belongs to.
 
+use crate::syntax::{call_in_place};
+use crate::ownership::{receiver_of};
 use std::sync::LazyLock;
 
-use pure_typescript::{Node, Symbol, SyntaxKind as K, Type, Walk, modifier_flags, type_flags};
+use pure_typescript::{Node, Symbol, SyntaxKind as K, Type, Visit, modifier_flags, type_flags};
 use regex::Regex;
 
 use super::homes::{may_include, method_around};
@@ -32,9 +34,9 @@ pub fn is_of_any_object<'a>(context: Context<'a>, access: Node<'a>) -> bool {
 /// Whether a part of the code uses `this`.
 fn uses_this(node: Node) -> bool {
     let mut is_used = false;
-    node.walk(&mut |node| {
+    node.visit(&mut |node| {
         is_used |= node.is(K::ThisKeyword);
-        if is_used { Walk::Skip } else { Walk::Continue }
+        if is_used { Visit::Skip } else { Visit::Continue }
     });
     is_used
 }
@@ -375,7 +377,7 @@ impl<'a> Context<'a> {
                 return None;
             }
             let others = call.arguments().iter().filter(|&each| each != function);
-            return Some(others.chain(self.receiver_of(call)).collect());
+            return Some(others.chain(receiver_of(call)).collect());
         };
         let mut found = vec![];
         let names = self.unclear_writes().names.get(own_name.text());
@@ -467,13 +469,13 @@ impl<'a> Context<'a> {
         let mut functions = object
             .ancestors()
             .filter(|outer| outer.kind().is_function_like());
-        functions.any(|function| super::call_in_place(function).is_none() && has_no_owner(function))
+        functions.any(|function| call_in_place(function).is_none() && has_no_owner(function))
             || (object.file.root() != module && has_no_owner(object.file.root()))
     }
 }
 
-fn has_property(r#type: Type, property: Symbol) -> bool {
-    let has = |part: Type| {
+fn has_property<'a>(r#type: Type<'a>, property: Symbol<'a>) -> bool {
+    let has = |part: Type<'a>| {
         part.property(property.name()).is_some_and(|same| {
             let declaration = same.value_declaration();
             same == property

@@ -1,6 +1,6 @@
 //! What the use of a variable puts in its object.
 
-use pure_typescript::{Node, SyntaxKind as K, Walk};
+use pure_typescript::{Node, SyntaxKind as K, Visit};
 
 use crate::builtins::{Builtin, Returns};
 use crate::callees::{Target, changes_list};
@@ -126,9 +126,9 @@ fn described_properties(descriptions: Node) -> Option<Vec<Write>> {
 /// Whether a method can get at the object that it is called on.
 fn uses_this(declaration: Node) -> bool {
     let mut is_used = false;
-    declaration.walk(&mut |node| {
+    declaration.visit(&mut |node| {
         is_used = is_used || matches!(node.kind(), K::ThisKeyword | K::SuperKeyword);
-        if is_used { Walk::Skip } else { Walk::Continue }
+        if is_used { Visit::Skip } else { Visit::Continue }
     });
     is_used
 }

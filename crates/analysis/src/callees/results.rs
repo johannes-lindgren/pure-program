@@ -408,7 +408,7 @@ impl<'a> Context<'a> {
         if env.is_some() {
             return self.evaluate_callee(call, env);
         }
-        self.answer_once(&self.evaluation.callees, call, || {
+        self.answer_once(&self.callees.evaluation.callees, call, || {
             self.evaluate_callee(call, None)
         })
     }

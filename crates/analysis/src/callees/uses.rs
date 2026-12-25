@@ -1,12 +1,13 @@
 //! What a function does with what was passed to it, or to a function around it.
 
+use crate::ownership::{object_of_call};
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use indexmap::IndexSet;
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::data::list_changed_by;
@@ -233,7 +234,7 @@ impl<'a> Context<'a> {
     }
 
     fn does(self, declaration: Node<'a>, key: Wanted<'a>) -> bool {
-        let known = &self.data().uses.calls;
+        let known = &self.data().callees.uses.calls;
         if let Some(&result) = known.borrow().get(&(declaration, key)) {
             return result;
         }
@@ -326,7 +327,7 @@ impl<'a> Context<'a> {
     }
 
     fn uses_of(self, declaration: Node<'a>) -> Rc<Uses<'a>> {
-        let known = &self.data().uses.uses;
+        let known = &self.data().callees.uses.uses;
         if let Some(known) = known.known(&declaration) {
             return known;
         }
@@ -406,7 +407,7 @@ impl<'a> Context<'a> {
         };
         let mut is_only_raised = true;
         let around = function_around(variable).unwrap_or_else(|| variable.file.root());
-        around.walk(&mut |node| {
+        around.visit(&mut |node| {
             for target in assignment_targets(node).into_iter().map(unwrap) {
                 let is_it = target.is(K::Identifier)
                     && self
@@ -419,7 +420,7 @@ impl<'a> Context<'a> {
                             && node.operator() == K::PlusPlusToken;
                 }
             }
-            Walk::Continue
+            Visit::Continue
         });
         if is_only_raised { first } else { 0 }
     }
@@ -724,7 +725,7 @@ impl<'a> Search<'a> {
         }
         self.add_called(&callee.all());
         let receivers = Rc::new(LazyReceivers::new(context, call, &callee));
-        if let Some(receiver) = context.object_of_call(call) {
+        if let Some(receiver) = object_of_call(call) {
             for target in callee.targets.iter().filter(|target| target.has_body()) {
                 if let Some(declaration) = target.declaration() {
                     self.add_passed(receiver, declaration, declaration);

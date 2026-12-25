@@ -17,7 +17,7 @@ mod text;
 mod types;
 mod wire;
 
-pub use ast::{File, List, Node, Walk};
+pub use ast::{File, List, Node, Visit, Walk};
 pub use channel::{Files, find_executable};
 pub use generated::{
     Part, SyntaxKind, VERSION, modifier_flags, node_flags, object_flags, symbol_flags, type_flags,

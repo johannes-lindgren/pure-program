@@ -1,14 +1,14 @@
 //! Lists that never change, as bundlers write them.
 
+use crate::syntax::{call_in_place};
 use std::cell::RefCell;
 
 use indexmap::IndexMap;
-use pure_typescript::{Node, SyntaxKind as K, Walk, modifier_flags};
+use pure_typescript::{Node, SyntaxKind as K, Visit, modifier_flags};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::contents::contents_of;
 use super::later::created_just_before;
-use crate::callees::call_in_place;
 use crate::context::Context;
 use crate::inherited::{Prototype, is_inherited};
 use crate::syntax::{
@@ -22,7 +22,7 @@ fn uses_own_this(declaration: Node) -> bool {
         return false;
     }
     let mut is_used = false;
-    declaration.walk(&mut |node| {
+    declaration.visit(&mut |node| {
         let is_other = node != declaration
             && matches!(
                 node.kind(),
@@ -32,9 +32,9 @@ fn uses_own_this(declaration: Node) -> bool {
             || matches!(node.kind(), K::ThisKeyword | K::SuperKeyword)
             || (node.is(K::Identifier) && node.text() == "eval");
         if is_used || is_other {
-            Walk::Skip
+            Visit::Skip
         } else {
-            Walk::Continue
+            Visit::Continue
         }
     });
     is_used

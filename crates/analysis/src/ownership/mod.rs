@@ -6,6 +6,7 @@
 //! whoever keeps it for later has a side effect of its own.
 
 use std::cell::{Cell, RefCell};
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
@@ -54,6 +55,13 @@ fn created<'a>() -> Owners<'a> {
 enum About<'a> {
     Run(Node<'a>),
     Call(Environment<'a>),
+}
+
+/// What is remembered for one program.
+#[derive(Default)]
+pub struct ProgramOwners<'a> {
+    inherited_names: OnceCell<Rc<[&'a str]>>,
+    new_prototypes: Memory<bool, bool>,
 }
 
 #[derive(Default)]

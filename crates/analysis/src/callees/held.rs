@@ -1,9 +1,10 @@
 //! Methods of objects that a call passes or returns.
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 
 use super::program_types::may_have;
 use super::writes::ReplacingWrite;
+use super::is_arguments_element;
 use super::{Environment, Target, Value, is_assigned_to, is_loop_variable};
 use crate::context::Context;
 use crate::syntax::{
@@ -29,9 +30,9 @@ fn is_own(node: Node) -> bool {
 /// Whether nothing changes the list `arguments` of a function or takes it somewhere else.
 fn only_reads_arguments(function: Node) -> bool {
     let mut is_only_read = true;
-    function.walk(&mut |node| {
+    function.visit(&mut |node| {
         if !is_only_read || (node != function && is_own(node)) {
-            return Walk::Skip;
+            return Visit::Skip;
         }
         if node.is(K::Identifier) && node.text() == "arguments" {
             let parent = node.outer();
@@ -48,7 +49,7 @@ fn only_reads_arguments(function: Node) -> bool {
                 _ => false,
             };
         }
-        Walk::Continue
+        Visit::Continue
     });
     is_only_read
 }
@@ -57,7 +58,7 @@ impl<'a> Context<'a> {
     /// The parameters that `arguments[index]` can be. A function that a call passes
     /// for no parameter counts as not known there, so that is not looked at here.
     pub fn parameters_in_arguments(self, node: Node<'a>) -> Option<Vec<Node<'a>>> {
-        if !self.is_arguments_element(node) {
+        if !is_arguments_element(node) {
             return None;
         }
         let run = find_ancestor(node, is_own)?;
@@ -220,7 +221,7 @@ impl<'a> Context<'a> {
 
     /// Whether anything in the program may put a function under this name in an object that can have it, after that object was made.
     fn is_put_anywhere(self, name: &str) -> bool {
-        let known = &self.data().held.put_anywhere;
+        let known = &self.data().callees.held.put_anywhere;
         known.get(name.into(), || {
             let writes = self.unclear_writes();
             let is_function = |write: &ReplacingWrite<'a>| {

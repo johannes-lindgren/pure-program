@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use pure_typescript::{File, Memory, Node, SyntaxKind as K, Walk};
+use pure_typescript::{File, Memory, Node, SyntaxKind as K, Visit};
 use rustc_hash::FxHashSet;
 
 use crate::context::Context;
@@ -60,7 +60,7 @@ impl<'a> Context<'a> {
     /// Only for variables with names that are meant.
     fn find_changes(self, file: &'a File, is_meant: &dyn Fn(Node<'a>) -> bool) -> Changed<'a> {
         let mut changed = Changed::default();
-        file.root().walk(&mut |node| {
+        file.root().visit(&mut |node| {
             // Either can be the one that is changed. This does not need types yet.
             let may_change = node.is(K::CallExpression)
                 && is_mutator_name(node)
@@ -98,7 +98,7 @@ impl<'a> Context<'a> {
                     changed.later.insert(declaration);
                 }
             }
-            Walk::Continue
+            Visit::Continue
         });
         changed
     }

@@ -298,7 +298,7 @@ impl<'a> Context<'a> {
     }
 
     /// Everywhere that a variable is declared.
-    fn declarations_of(self, declaration: Node<'a>) -> &'a [Node<'a>] {
+    fn all_declarations_of(self, declaration: Node<'a>) -> &'a [Node<'a>] {
         declaration
             .name()
             .and_then(|name| self.symbol_at(name))
@@ -312,7 +312,7 @@ impl<'a> Context<'a> {
         }
         // `var` can declare the same variable again, with another value.
         let is_repeated = self
-            .declarations_of(declaration)
+            .all_declarations_of(declaration)
             .iter()
             .filter(|each| each.is(K::VariableDeclaration))
             .count()
@@ -337,7 +337,7 @@ impl<'a> Context<'a> {
         }
         let file = declaration.file;
         // Outside of a function, other scripts could assign to it.
-        if self.declarations_of(declaration).len() > 1
+        if self.all_declarations_of(declaration).len() > 1
             || (!file.is_external_module() && !is_javascript(file))
         {
             return false;
@@ -409,7 +409,7 @@ impl<'a> Context<'a> {
     }
 
     /// What declares the name `exports` or `module` around this place, if anything does.
-    fn declaration_named(self, name: Node<'a>) -> Option<Node<'a>> {
+    fn exports_declared_for(self, name: Node<'a>) -> Option<Node<'a>> {
         let file = name.file;
         let declared = self
             .shared
@@ -425,7 +425,7 @@ impl<'a> Context<'a> {
 
     /// Whether `exports` or `module` is what the file gets, and not a parameter or variable that is called the same.
     pub fn is_of_module(self, name: Node<'a>) -> bool {
-        self.declaration_named(name).is_none()
+        self.exports_declared_for(name).is_none()
     }
 
     /// TypeScript takes `exports` in `exports.x = 1`, and `module`, for those of the file, also if a parameter is called that.
@@ -436,7 +436,7 @@ impl<'a> Context<'a> {
             && node.outer().is(K::PropertyAccessExpression)
             && node.outer().expression() == node;
         if may_be {
-            self.declaration_named(node)
+            self.exports_declared_for(node)
         } else {
             None
         }
@@ -847,6 +847,16 @@ pub fn is_object_element(node: Node) -> bool {
 pub fn function_around(node: Node) -> Option<Node> {
     node.ancestors()
         .find(|&outer| outer != node && outer.kind().is_function_like())
+}
+
+/// The call in `(function () { ... })()`.
+pub fn call_in_place(node: Node) -> Option<Node> {
+    if !is_function_literal(node) {
+        return None;
+    }
+    let expression = outermost(node);
+    let parent = expression.outer();
+    (parent.is(K::CallExpression) && parent.expression() == expression).then_some(parent)
 }
 
 /// Whether this is a call of the function with this name, such as `Object.assign`.

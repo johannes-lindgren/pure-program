@@ -1,10 +1,11 @@
 //! Whose object the prototype of a function or class is.
 
-use pure_typescript::{Node, SyntaxKind as K, Walk};
+use super::{is_deferred, Written};
+use pure_typescript::{Node, SyntaxKind as K, Visit};
 
 use super::fields::run_around;
-use super::{Owners, Question, Written, created};
-use crate::callees::{Target, extended_by, is_deferred};
+use super::{Owners, Question, created};
+use crate::callees::{Target, extended_by, };
 use crate::context::Context;
 use crate::syntax::{
     arguments_of, assignment_targets, is_class_like, is_function_literal, is_string_literal_like,
@@ -225,7 +226,7 @@ impl<'a> Context<'a> {
     /// is a new object, as in `child.prototype = Object.create(parent.prototype)`.
     /// With `by_any_name`, also those that it gives to a function under its own name.
     pub fn gives_new_prototypes(self, by_any_name: bool) -> bool {
-        let known = &self.data().new_prototypes;
+        let known = &self.data().owners.new_prototypes;
         if let Some(known) = known.known(&by_any_name) {
             return known;
         }
@@ -233,9 +234,9 @@ impl<'a> Context<'a> {
         known.know(by_any_name, false);
         let mut is_new = true;
         for file in self.program.code_files() {
-            file.root().walk(&mut |node| {
+            file.root().visit(&mut |node| {
                 is_new = is_new && !self.gives_other_prototype(node, by_any_name);
-                if is_new { Walk::Continue } else { Walk::Skip }
+                if is_new { Visit::Continue } else { Visit::Skip }
             });
         }
         known.know(by_any_name, is_new);

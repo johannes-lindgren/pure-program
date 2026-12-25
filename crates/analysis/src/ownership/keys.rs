@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use indexmap::IndexSet;
-use pure_typescript::{Node, SyntaxKind as K, Type, Walk, type_flags};
+use pure_typescript::{Node, SyntaxKind as K, Type, Visit, type_flags};
 use rustc_hash::FxBuildHasher;
 
 use super::prototypes::is_compared;
@@ -113,7 +113,7 @@ impl<'a> Context<'a> {
                         && parent.argument_expression() == node)
             };
             for file in self.program.code_files() {
-                file.root().walk(&mut |node| {
+                file.root().visit(&mut |node| {
                     // `for (const key in { push: 1 })`
                     if node.kind().is_object_literal_element_like() {
                         let name = node.name().filter(|name| name.is(K::Identifier));
@@ -123,12 +123,12 @@ impl<'a> Context<'a> {
                     if is_string_literal_like(node) && is_action(node.text()) && is_name(node) {
                         names.insert(node.text());
                     }
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             names.into_iter().collect()
         };
-        self.data().inherited_names.get_or_init(find).clone()
+        self.data().owners.inherited_names.get_or_init(find).clone()
     }
 
     /// Every name that a computed one can stand for, if that is a parameter and each

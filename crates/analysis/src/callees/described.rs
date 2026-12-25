@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Type, symbol_flags, type_flags};
 
+use super::is_generic;
 use super::{
     Binding, Bindings, Environment, ObjectPart, Passed, Target, Targets, Value, position_of, unique,
 };
@@ -237,7 +238,7 @@ impl<'a> DescribedCall<'a> {
         let is_held =
             |part: Type<'a>| context.is_function_type(part) || context.holds_functions(part, true);
         let is_missing = r#type.is_any()
-            || r#type.index_infos().iter().any(|info| is_held(info.r#type))
+            || r#type.index_infos().iter().any(|info| is_held(info.value))
             || r#type.properties().iter().any(|property| {
                 !has(property.name())
                     && !property.has_flags(symbol_flags::METHOD)
@@ -834,14 +835,14 @@ impl<'a> Context<'a> {
         let found = self.given_for(node, env)?;
         let parameter = declaration.filter(|declaration| declaration.is(K::Parameter));
         let itself = match parameter {
-            Some(parameter) if self.is_callable(node) || self.is_generic(node) => {
+            Some(parameter) if self.is_callable(node) || is_generic(self.type_at(node)) => {
                 Value::from([super::ParameterTarget::of(parameter, false).into()])
             }
             _ => Value::unresolved(),
         };
         // A value of any type can only be a function that the caller of this function passed.
         let is_of_any_type =
-            parameter.is_some() && !self.is_callable(node) && self.is_generic(node);
+            parameter.is_some() && !self.is_callable(node) && is_generic(self.type_at(node));
         let value = Value::merge(found.iter().map(|item| {
             if matches!(item, Given::Undescribed) && is_of_any_type {
                 itself.clone()

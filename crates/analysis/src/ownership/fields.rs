@@ -1,6 +1,6 @@
 //! Whose object a property is.
 
-use pure_typescript::{Node, SyntaxKind as K, Walk};
+use pure_typescript::{Node, SyntaxKind as K, Visit};
 
 use super::{Key, Owners, Question};
 use crate::context::Context;
@@ -78,7 +78,7 @@ impl<'a> Context<'a> {
             return false;
         }
         let mut is_always_new = true;
-        field.outer().walk(&mut |node| {
+        field.outer().visit(&mut |node| {
             for target in assignment_targets(node).into_iter().map(unwrap) {
                 let is_field = target.is(K::PropertyAccessExpression)
                     && target.name().is_some_and(|own| {
@@ -91,9 +91,9 @@ impl<'a> Context<'a> {
                             && is_new(node.right(), node)));
             }
             if is_always_new {
-                Walk::Continue
+                Visit::Continue
             } else {
-                Walk::Skip
+                Visit::Skip
             }
         });
         is_always_new

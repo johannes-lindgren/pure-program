@@ -1,10 +1,10 @@
 //! The functions inside of objects and lists.
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk, modifier_flags};
+use crate::ownership::{is_deferred, Written};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
 
 use super::{
-    Environment, NamesCalled, Target, Targets, Value, Written, is_accessor, is_deferred,
-};
+    Environment, NamesCalled, Target, Targets, Value, is_accessor, };
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
@@ -86,9 +86,9 @@ pub fn has_copy<'a>(file: Node<'a>, is_known: impl Fn(Node<'a>) -> bool) -> bool
             }
     };
     let mut is_found = false;
-    file.walk(&mut |node| {
+    file.visit(&mut |node| {
         is_found = is_found || is_copy(node);
-        if is_found { Walk::Skip } else { Walk::Continue }
+        if is_found { Visit::Skip } else { Visit::Continue }
     });
     is_found
 }
@@ -151,7 +151,7 @@ impl<'a> Context<'a> {
             }
         }
         // Only its own file is searched for the code of a package.
-        if files.len() > 1 && files.iter().any(|file| installed_at(&file.name).is_some()) {
+        if files.len() > 1 && files.iter().any(|file| installed_at(&file.file_name).is_some()) {
             return None;
         }
         let is_set = files
@@ -187,12 +187,12 @@ impl<'a> Context<'a> {
     /// The same as `has_copy` for all files of the project, or for one of a package.
     fn may_copy_into(self, file: Node<'a>) -> bool {
         let one = [file];
-        let files = if installed_at(&file.file.name).is_some() {
+        let files = if installed_at(&file.file.file_name).is_some() {
             &one
         } else {
             self.own_files()
         };
-        let known = &self.shared.callees.contents.copies;
+        let known = &self.data().callees.contents.copies;
         files
             .iter()
             .any(|&other| known.get(other, || has_copy(other, |_| false)))
@@ -225,7 +225,7 @@ impl<'a> Context<'a> {
         let targets = if is_literal {
             self.functions_inside(node, env)
         } else {
-            self.functions_behind(node, env)
+            self.functions_behind(node, env).into()
         };
         if targets.is_empty() {
             Value::unresolved()
@@ -263,7 +263,7 @@ impl<'a> Context<'a> {
         expression: Node<'a>,
         env: Option<&Environment<'a>>,
     ) -> Targets<'a> {
-        let memory = &self.data().contents;
+        let memory = &self.data().callees.contents;
         let known = match env {
             Some(env) => memory.inside_for.known(&(env.clone(), expression)),
             None => memory.inside.known(&expression),
@@ -271,7 +271,7 @@ impl<'a> Context<'a> {
         if let Some(known) = known {
             return known;
         }
-        let state = &self.evaluation;
+        let state = &self.callees.evaluation;
         if state.is_idle() {
             state.start();
         }
@@ -426,7 +426,7 @@ impl<'a> Context<'a> {
         if let Some(branches) = self.branches_of(node) {
             return branches.into_iter().flat_map(inside).collect();
         }
-        match self.descriptors_in(node) {
+        match self.accessors_put_in(node) {
             Some(Descriptors::Unknown) => return vec![Target::Unresolved],
             Some(Descriptors::These(values)) if seen.len() < 5 => {
                 let seen = [seen, &[node]].concat();
@@ -476,7 +476,7 @@ impl<'a> Context<'a> {
 
     /// What a variable stands for, and what it gets later, by name:
     /// `var item = items[i]; item.writable = true;`. `None` if it is not such a variable.
-    fn descriptors_in(self, variable: Node<'a>) -> Option<Descriptors<'a>> {
+    fn accessors_put_in(self, variable: Node<'a>) -> Option<Descriptors<'a>> {
         if !variable.is(K::Identifier) {
             return None;
         }

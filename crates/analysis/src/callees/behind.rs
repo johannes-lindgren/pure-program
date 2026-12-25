@@ -1,11 +1,11 @@
 //! The functions in the object or list that an expression stands for or comes from.
 
+use crate::ownership::{is_deferred};
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::data::call_with;
 use super::{
-    Binding, BoundArgument, Environment, ParameterTarget, Target, Value, is_deferred,
-    is_run_in_place, unique,
+    Binding, BoundArgument, Environment, ParameterTarget, Target, Value, is_run_in_place, unique,
 };
 use crate::context::Context;
 use crate::syntax::{
@@ -202,7 +202,7 @@ impl<'a> Context<'a> {
         let Some(initializer) = declaration.initializer().filter(|_| is_fixed) else {
             return unresolved();
         };
-        self.evaluation
+        self.callees.evaluation
             .during(initializer, || self.functions_inside(initializer, env))
             .map_or_else(unresolved, |targets| targets.to_vec())
     }
@@ -223,7 +223,7 @@ impl<'a> Context<'a> {
         {
             return None;
         }
-        self.evaluation.during(call, || {
+        self.callees.evaluation.during(call, || {
             let found: Vec<_> = callee
                 .targets
                 .iter()

@@ -1,5 +1,7 @@
 //! Finds the functions that an expression can evaluate to.
 
+use crate::ownership::{is_deferred};
+use super::{is_global_getter};
 use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -82,16 +84,16 @@ impl<'a> Context<'a> {
         if let Some(known) = answers.known(&key) {
             return known;
         }
-        let cuts = self.evaluation.cuts.get();
+        let cuts = self.callees.evaluation.cuts.get();
         let answer = find();
-        if self.evaluation.cuts.get() == cuts && !self.is_out_of_time() {
+        if self.callees.evaluation.cuts.get() == cuts && !self.is_out_of_time() {
             answers.know(key, answer.clone());
         }
         answer
     }
 
     pub fn evaluate(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
-        let state = &self.evaluation;
+        let state = &self.callees.evaluation;
         let node = unwrap(expression);
         let known = match env {
             Some(env) => state.values_for.known(&(env.clone(), node)),
@@ -185,7 +187,7 @@ impl<'a> Context<'a> {
         }
         let r#type = self.type_at(node);
         if node.is(K::CallExpression) {
-            if self.is_global_getter(node.expression()) {
+            if is_global_getter(node.expression()) {
                 return Value::unresolved();
             }
             return self
@@ -470,6 +472,7 @@ impl<'a> Context<'a> {
         let own = self.context_of(definition.file);
         let assignments = own.assignments_in(definition.file);
         let values = assignments
+            .variables
             .get(&definition)
             .map(Vec::as_slice)
             .unwrap_or_default();

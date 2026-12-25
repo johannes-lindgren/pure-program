@@ -8,14 +8,18 @@ use pure_core::Effect;
 use pure_typescript::{
     File, Memory, Node, Program, Resolver, Session, Store, Symbol, SyntaxKind as K,
 };
+use rustc_hash::FxHashSet;
 use serde_json::Value;
 use typed_arena::Arena;
 
 use crate::builtins::BuiltinMemory;
+use crate::callees::{CalleeMemory, ProgramCallees};
 use crate::checker::CheckerMemory;
 use crate::effect_files::{EffectFiles, Problem, Written};
 use crate::effects::{Completed, FunctionEffects, ImportEffects, is_action};
+use crate::implicit::ImplicitMemory;
 use crate::library_source::{LibraryMemory, Reference};
+use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
 use crate::resolve::{Target, library_options};
 use crate::scopes::ScopeMemory;
@@ -34,6 +38,14 @@ pub struct ContextData<'a> {
     pub shared: &'a Shared<'a>,
     is_library: bool,
     found: Found<'a>,
+    pub callees: ProgramCallees<'a>,
+    pub owners: ProgramOwners<'a>,
+}
+
+impl std::fmt::Debug for Context<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Context")
+    }
 }
 
 impl<'a> Deref for Context<'a> {
@@ -74,9 +86,14 @@ pub struct Shared<'a> {
     contexts: Arena<ContextData<'a>>,
     main: OnceCell<Context<'a>>,
     library_contexts: RefCell<Vec<Context<'a>>>,
+    texts: RefCell<FxHashSet<&'a str>>,
+    text_room: Arena<String>,
     pub builtins: BuiltinMemory<'a>,
+    pub callees: CalleeMemory<'a>,
     pub checker: CheckerMemory<'a>,
+    pub implicit: ImplicitMemory<'a>,
     pub libraries: LibraryMemory<'a>,
+    pub owners: OwnerMemory<'a>,
     pub scopes: ScopeMemory<'a>,
     pub syntax: SyntaxMemory<'a>,
     pub vue: VueMemory<'a>,
@@ -114,9 +131,14 @@ impl<'a> Room<'a> {
             contexts: Arena::new(),
             main: OnceCell::new(),
             library_contexts: RefCell::default(),
+            texts: RefCell::default(),
+            text_room: Arena::new(),
             builtins: BuiltinMemory::default(),
+            callees: CalleeMemory::default(),
             checker: CheckerMemory::default(),
+            implicit: ImplicitMemory::default(),
             libraries: LibraryMemory::default(),
+            owners: OwnerMemory::default(),
             scopes: ScopeMemory::default(),
             syntax: SyntaxMemory::default(),
             vue: VueMemory::with(scripts),
@@ -135,7 +157,19 @@ impl<'a> Shared<'a> {
             shared: self,
             is_library,
             found: Found::default(),
+            callees: ProgramCallees::default(),
+            owners: ProgramOwners::default(),
         }))
+    }
+
+    /// Keeps a text, so that it lives as long as the code.
+    pub fn text(&'a self, text: &str) -> &'a str {
+        let known = self.texts.borrow().get(text).copied();
+        known.unwrap_or_else(|| {
+            let kept = self.text_room.alloc(text.to_owned()).as_str();
+            self.texts.borrow_mut().insert(kept);
+            kept
+        })
     }
 
     pub fn main(&self) -> Context<'a> {
@@ -161,6 +195,10 @@ impl<'a> Shared<'a> {
 const JSX: &str = "jsx";
 
 impl<'a> Context<'a> {
+    pub fn data(self) -> &'a ContextData<'a> {
+        self.0
+    }
+
     pub fn settings(self) -> &'a Settings {
         &self.0.shared.settings
     }
@@ -262,7 +300,7 @@ impl<'a> Context<'a> {
     }
 
     /// For a method, the class or interface that its object has as its type, and the package where that is from.
-    fn class_of(self, expression: Node<'a>) -> Option<(Symbol<'a>, String)> {
+    fn library_class_of(self, expression: Node<'a>) -> Option<(Symbol<'a>, String)> {
         if !expression.is(K::PropertyAccessExpression) {
             return None;
         }
@@ -278,7 +316,7 @@ impl<'a> Context<'a> {
 
     /// A class can have another name in its file than the one that it is exported with.
     fn method_of(self, expression: Node<'a>) -> Option<Rc<FunctionEffects>> {
-        let (class, package_name) = self.class_of(expression)?;
+        let (class, package_name) = self.library_class_of(expression)?;
         let from_file = &expression.file.file_name;
         let files = &self.shared.effect_files;
         files
@@ -286,7 +324,7 @@ impl<'a> Context<'a> {
             .iter()
             .find_map(|(specifier, library)| {
                 let exported = self
-                    .exports_of(specifier, from_file)
+                    .exports_of_module(specifier, from_file)
                     .iter()
                     .find(|&&symbol| without_alias(symbol) == class)?;
                 let path = [
@@ -307,7 +345,7 @@ impl<'a> Context<'a> {
         })
     }
 
-    fn exports_of(self, specifier: &str, from_file: &str) -> &'a [Symbol<'a>] {
+    fn exports_of_module(self, specifier: &str, from_file: &str) -> &'a [Symbol<'a>] {
         self.module_of(specifier, from_file)
             .map_or(&[], Symbol::module_exports)
     }
@@ -435,7 +473,7 @@ impl<'a> Context<'a> {
             &names,
             from_file,
             |specifier| {
-                self.exports_of(specifier, from_file)
+                self.exports_of_module(specifier, from_file)
                     .iter()
                     .any(|&exported| without_alias(exported).name() == class)
             },
@@ -473,7 +511,7 @@ impl<'a> Context<'a> {
             &names,
             from_file,
             |specifier| {
-                self.exports_of(specifier, from_file)
+                self.exports_of_module(specifier, from_file)
                     .iter()
                     .any(|&exported| without_alias(exported) == alias)
             },
@@ -588,7 +626,7 @@ impl<'a> Context<'a> {
             } = &reference;
             return files.problem_of(specifier, from_file, Some(path));
         }
-        let (class, package_name) = self.class_of(expression)?;
+        let (class, package_name) = self.library_class_of(expression)?;
         installed_at(&class.declarations().first()?.file.file_name)?;
         let path = [
             class.name().to_owned(),

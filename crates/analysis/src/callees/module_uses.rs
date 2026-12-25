@@ -2,7 +2,7 @@
 
 use std::cell::OnceCell;
 
-use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Walk, symbol_flags};
+use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Visit, symbol_flags};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::is_assigned_to;
@@ -79,7 +79,7 @@ impl<'a> Search<'a, '_> {
         }
     }
 
-    fn visit(&mut self, node: Node<'a>) -> Walk {
+    fn visit(&mut self, node: Node<'a>) -> Visit {
         match node.kind() {
             K::ImportDeclaration => {
                 let clause = node.import_clause();
@@ -96,7 +96,7 @@ impl<'a> Search<'a, '_> {
                         _ => false,
                     };
                 if is_unused {
-                    return Walk::Skip;
+                    return Visit::Skip;
                 }
                 let is_safe = name.is_none_or(|name| self.is_name_only_read(name))
                     && !bindings.is_some_and(|bindings| {
@@ -130,7 +130,7 @@ impl<'a> Search<'a, '_> {
             }
             _ => {}
         }
-        Walk::Continue
+        Visit::Continue
     }
 
     fn visit_name(&mut self, node: Node<'a>) {
@@ -282,15 +282,15 @@ fn gives_this(declaration: Node) -> bool {
         return false;
     }
     let mut is_given = false;
-    declaration.walk(&mut |node| {
+    declaration.visit(&mut |node| {
         let is_other = node != declaration
             && ((node.kind().is_function_like() && !node.is(K::ArrowFunction))
                 || is_class_like(node));
         if is_given || is_other {
-            return Walk::Skip;
+            return Visit::Skip;
         }
         is_given = node.is(K::ThisKeyword) && !is_this_only_read(node);
-        Walk::Continue
+        Visit::Continue
     });
     is_given
 }
@@ -307,11 +307,11 @@ pub fn is_name_of_property(node: Node) -> bool {
 
 fn identifiers_of(file: Node) -> Names {
     let mut found = Names::default();
-    file.walk(&mut |node| {
+    file.visit(&mut |node| {
         if node.is(K::Identifier) {
             found.entry(node.text()).or_default().push(node);
         }
-        Walk::Continue
+        Visit::Continue
     });
     found
 }
@@ -345,7 +345,7 @@ impl<'a> Context<'a> {
     }
 
     fn uses_of_modules(self) -> &'a Exports<'a> {
-        self.data().modules.exports.get_or_init(|| {
+        self.data().callees.modules.exports.get_or_init(|| {
             let mut found = Exports::default();
             for file in self.program.code_files() {
                 let file = file.root();
@@ -355,7 +355,7 @@ impl<'a> Context<'a> {
                     names: identifiers_of(file),
                     found: &mut found,
                 };
-                file.walk(&mut |node| search.visit(node));
+                file.visit(&mut |node| search.visit(node));
                 // `exports.self = function () { return this; }`
                 let module = Some(file)
                     .filter(|file| is_javascript(file.file))
@@ -448,17 +448,17 @@ impl<'a> Context<'a> {
         if files.any(|other| other != Some(file)) {
             return None;
         }
-        let is_replaced = self.data().modules.replaced_exports.get(file, || {
+        let is_replaced = self.data().callees.modules.replaced_exports.get(file, || {
             let mut is_replaced = false;
-            file.walk(&mut |node| {
+            file.visit(&mut |node| {
                 is_replaced = is_replaced
                     || assignment_targets(node)
                         .into_iter()
                         .any(|target| self.is_exports(unwrap(target)));
                 if is_replaced {
-                    Walk::Skip
+                    Visit::Skip
                 } else {
-                    Walk::Continue
+                    Visit::Continue
                 }
             });
             is_replaced
@@ -468,14 +468,14 @@ impl<'a> Context<'a> {
 
     /// Whether a function is in a module that some code uses as an object.
     pub fn is_in_escaped_module(self, declaration: Node<'a>) -> bool {
-        let escaped = self.data().modules.escaped.get_or_init(|| {
+        let escaped = self.data().callees.modules.escaped.get_or_init(|| {
             let mut exported = FxHashSet::default();
             for file in self.program.code_files() {
-                file.root().walk(&mut |node| {
+                file.root().visit(&mut |node| {
                     if let Some(name) = self.whole_module_in(node) {
                         exported.extend(self.exports_named(name));
                     }
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             exported

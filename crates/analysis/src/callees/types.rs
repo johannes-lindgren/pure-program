@@ -62,7 +62,7 @@ impl<'a> Context<'a> {
                 || (declaration.is(K::MethodDeclaration)
                     && !declaration.outer().is(K::ObjectLiteralExpression))
         };
-        r#type.index_infos().iter().any(|info| is_held(info.r#type))
+        r#type.index_infos().iter().any(|info| is_held(info.value))
             || r#type.properties().iter().any(|property| {
                 let declarations = property.declarations();
                 let is_only_method =
@@ -258,7 +258,7 @@ impl<'a> Context<'a> {
 
     /// Whether a value of this type is a function, or can be one. The type `Function` has no signature.
     pub fn is_function_type(self, r#type: Type<'a>) -> bool {
-        self.data().function_types.get(r#type, || {
+        self.data().callees.function_types.get(r#type, || {
             if r#type.is_union() {
                 return r#type
                     .types()
@@ -273,7 +273,7 @@ impl<'a> Context<'a> {
                         symbol
                             .declarations()
                             .iter()
-                            .any(|declaration| is_standard_file(&declaration.file.name))
+                            .any(|declaration| is_standard_file(&declaration.file.file_name))
                     })
         })
     }
@@ -287,7 +287,7 @@ fn is_standard_file(name: &str) -> bool {
 }
 
 /// Whether it is a type parameter that a function fits.
-fn is_generic(r#type: Type) -> bool {
+pub fn is_generic(r#type: Type) -> bool {
     if !r#type.has_flags(type_flags::INSTANTIABLE) {
         return false;
     }

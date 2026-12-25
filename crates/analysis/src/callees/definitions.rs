@@ -200,7 +200,7 @@ impl<'a> Context<'a> {
             _ => return "",
         };
         if matches!(declaration.kind(), K::ConstructSignature | K::Constructor) {
-            self.shared.text(format!("new {name}"))
+            self.shared.text(&format!("new {name}"))
         } else {
             name
         }

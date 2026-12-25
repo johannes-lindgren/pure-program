@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_typescript::{
-    Memory, Node, SyntaxKind as K, Type, Walk, modifier_flags, type_flags,
+    Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags, type_flags,
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
@@ -54,7 +54,7 @@ fn is_only_called(field: Node) -> bool {
         return false;
     };
     let mut is_only_called = true;
-    field.outer().walk(&mut |node| {
+    field.outer().visit(&mut |node| {
         if node.is(K::PrivateIdentifier) && node != name && node.text() == name.text() {
             let access = node.outer();
             let call = access.outer();
@@ -63,9 +63,9 @@ fn is_only_called(field: Node) -> bool {
                 && call.expression() == access;
         }
         if is_only_called {
-            Walk::Continue
+            Visit::Continue
         } else {
-            Walk::Skip
+            Visit::Skip
         }
     });
     is_only_called
@@ -73,12 +73,12 @@ fn is_only_called(field: Node) -> bool {
 
 impl<'a> Context<'a> {
     pub fn types_in_program(self) -> &'a TypesOfProgram<'a> {
-        self.data().whole.types.get_or_init(|| {
+        self.data().callees.whole.types.get_or_init(|| {
             let mut found = TypesOfProgram::default();
             for file in self.program.code_files() {
-                file.root().walk(&mut |node| {
+                file.root().visit(&mut |node| {
                     self.add_types(node, &mut found);
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             found
@@ -129,7 +129,7 @@ impl<'a> Context<'a> {
     /// it can get one in a way that does not show: from a prototype, a getter, a copy
     /// of another object, or under a name that is computed.
     pub fn values_under(self, name: &str) -> Option<Rc<[Node<'a>]>> {
-        let known = &self.data().whole.values_under;
+        let known = &self.data().callees.whole.values_under;
         known.get(name.into(), || {
             self.find_values_under(name).map(Into::into)
         })

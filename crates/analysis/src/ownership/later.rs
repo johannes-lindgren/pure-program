@@ -1,9 +1,10 @@
 //! Whether code runs before or after other code.
 
+use crate::syntax::{call_in_place};
+use super::{is_deferred};
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 
-use super::is_deferred;
-use crate::callees::{call_in_place, is_run_in_place};
+use crate::callees::{is_run_in_place};
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, is_class_like, is_first, is_iteration_statement, is_property_or_element,

@@ -5,7 +5,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
-use pure_typescript::{Memory, Node, SyntaxKind as K, Type, Walk, modifier_flags};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags};
 use rustc_hash::FxBuildHasher;
 
 use super::extended_by;
@@ -60,11 +60,11 @@ fn value_of_member(member: Node) -> Option<Node> {
 impl<'a> Context<'a> {
     /// The files of the project, without those of packages. If there are only packages, their files.
     pub fn own_files(self) -> &'a [Node<'a>] {
-        self.data().alike.own_files.get_or_init(|| {
+        self.data().callees.alike.own_files.get_or_init(|| {
             let all = self.program.code_files().iter().map(|file| file.root());
             let own: Vec<_> = all
                 .clone()
-                .filter(|file| installed_at(&file.file.name).is_none())
+                .filter(|file| installed_at(&file.file.file_name).is_none())
                 .collect();
             if own.is_empty() { all.collect() } else { own }
         })
@@ -72,20 +72,20 @@ impl<'a> Context<'a> {
 
     /// The classes in the project that extend a class. For the code of a package, those in the packages it uses.
     pub fn subclasses(self) -> &'a IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher> {
-        self.data().alike.subclasses.get_or_init(|| {
+        self.data().callees.alike.subclasses.get_or_init(|| {
             let mut known = IndexMap::default();
             let base_of = |node: Node<'a>| {
                 let base = extended_by(node).filter(|base| base.is(K::Identifier))?;
                 self.symbol_of(base)?.value_declaration()
             };
             for &file in self.own_files() {
-                file.walk(&mut |node| {
+                file.visit(&mut |node| {
                     if is_class_like(node)
                         && let Some(extended) = base_of(node)
                     {
                         add_to(&mut known, extended, node);
                     }
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             known
@@ -131,7 +131,7 @@ impl<'a> Context<'a> {
         if !may_have {
             return Rc::default();
         }
-        let known = &self.shared.callees.alike.lookalikes;
+        let known = &self.data().callees.alike.lookalikes;
         known.get((parent, name.into()), || {
             Rc::new(self.find_lookalikes(parent, name))
         })
@@ -212,12 +212,12 @@ impl<'a> Context<'a> {
 
     /// Everything with this name that the objects, classes and modules of the project have.
     pub fn members_named(self, name: &str) -> &'a [Member<'a>] {
-        let members = self.data().alike.members.get_or_init(|| {
+        let members = self.data().callees.alike.members.get_or_init(|| {
             let mut members = ByName::default();
             for &file in self.own_files() {
-                file.walk(&mut |node| {
+                file.visit(&mut |node| {
                     self.add_members(node, &mut members);
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             members

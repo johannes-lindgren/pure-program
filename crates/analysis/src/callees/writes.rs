@@ -2,7 +2,7 @@
 //! that is written in its class.
 
 use indexmap::{IndexMap, IndexSet};
-use pure_typescript::{Node, SyntaxKind as K, Walk};
+use pure_typescript::{Node, SyntaxKind as K, Visit};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use super::homes::Homes;
@@ -560,7 +560,7 @@ impl<'a> Search<'a> {
 impl<'a> Context<'a> {
     /// Everything in the program that can give an object another method.
     pub fn unclear_writes(self) -> &'a UnclearWrites<'a> {
-        self.data().whole.writes.get_or_init(|| {
+        self.data().callees.whole.writes.get_or_init(|| {
             let mut search = Search {
                 context: self,
                 found: UnclearWrites::default(),
@@ -572,9 +572,9 @@ impl<'a> Context<'a> {
                 waiting: vec![],
             };
             for file in self.program.code_files() {
-                file.root().walk(&mut |node| {
+                file.root().visit(&mut |node| {
                     search.visit(node);
-                    Walk::Continue
+                    Visit::Continue
                 });
             }
             search.finish()

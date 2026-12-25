@@ -1,12 +1,13 @@
 //! Whether a value is a text, a number or a list of those, of which all methods are built in.
 
+use crate::ownership::{is_deferred};
 use std::cell::RefCell;
 
 use indexmap::IndexSet;
 use pure_typescript::{Node, SyntaxKind as K, Type, type_flags};
 use rustc_hash::FxBuildHasher;
 
-use super::{Environment, Target, is_deferred, is_loop_variable, is_run_in_place};
+use super::{Environment, Target, is_loop_variable, is_run_in_place};
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, function_around, is_function_literal, is_property_or_element,

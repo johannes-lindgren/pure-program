@@ -1,14 +1,15 @@
 //! What a file writes to the properties of objects, and whether an object can
 //! get other functions after it was created.
 
+use crate::ownership::{Written};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk, modifier_flags};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::writes::ByName;
-use super::{Written, added_by, is_only_asked};
+use super::{added_by, is_only_asked};
 use crate::context::Context;
 use crate::syntax::{
     add_to, assignment_targets, is_function_literal, is_property_or_element,
@@ -59,11 +60,11 @@ pub struct ChangeMemory<'a> {
 
 impl<'a> Context<'a> {
     pub fn property_writes(self, file: &'a pure_typescript::File) -> Rc<PropertyWrites<'a>> {
-        self.data().changes.writes.get(file.root(), || {
+        self.data().callees.changes.writes.get(file.root(), || {
             let mut found = PropertyWrites::default();
-            file.root().walk(&mut |node| {
+            file.root().visit(&mut |node| {
                 self.add_writes(node, &mut found);
-                Walk::Continue
+                Visit::Continue
             });
             Rc::new(found)
         })
@@ -130,12 +131,12 @@ impl<'a> Context<'a> {
                 self.may_be_function(value) && !self.is_bound_to_itself(value, name)
             })
         };
-        let is_named = if file.name.contains("/node_modules/") {
+        let is_named = if file.file_name.contains("/node_modules/") {
             let writes = self.property_writes(file);
             let values = writes.by_name.get(name);
             values.is_some_and(|values| values.iter().any(|value| is_other(name, value)))
         } else {
-            let rewritten = self.data().changes.rewritten.get_or_init(|| {
+            let rewritten = self.data().callees.changes.rewritten.get_or_init(|| {
                 let mut found = FxHashSet::default();
                 for file in self.own_files() {
                     for (&name, values) in &self.property_writes(file.file).by_name {
@@ -172,7 +173,7 @@ impl<'a> Context<'a> {
         let Some(declaration) = declaration else {
             return false;
         };
-        let known = &self.data().changes.untouched;
+        let known = &self.data().callees.changes.untouched;
         if let Some(known) = known.known(&declaration) {
             return known;
         }
@@ -240,12 +241,12 @@ impl<'a> Context<'a> {
 
     /// Whether functions can be added to the object or list in a variable after it was created.
     pub fn gets_functions(self, declaration: Node<'a>) -> bool {
-        let known = &self.data().changes.gets_functions;
+        let known = &self.data().callees.changes.gets_functions;
         let answer = known.borrow().get(&declaration).copied();
         match answer {
             Some(Some(answer)) => return answer,
             Some(None) => {
-                self.evaluation.cut();
+                self.callees.evaluation.cut();
                 return true;
             }
             None => {}
@@ -305,9 +306,9 @@ impl<'a> Context<'a> {
 fn is_without_this_inside(object: Node) -> bool {
     let uses_this = |node: Node| {
         let mut is_used = false;
-        node.walk(&mut |node| {
+        node.visit(&mut |node| {
             is_used |= matches!(node.kind(), K::ThisKeyword | K::SuperKeyword);
-            if is_used { Walk::Skip } else { Walk::Continue }
+            if is_used { Visit::Skip } else { Visit::Continue }
         });
         is_used
     };

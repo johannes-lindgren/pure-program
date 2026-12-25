@@ -1,6 +1,6 @@
 //! Which parameter gets which argument, also with `arguments` and `call` or `apply`.
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Walk};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
 
 use super::{FunctionTarget, is_arguments_element};
 use crate::context::Context;
@@ -15,16 +15,16 @@ pub struct ArgumentsMemory<'a> {
 /// Whether some node in a function passes a test, without the functions inside that have `arguments` of their own.
 fn has_in_function<'a>(declaration: Node<'a>, test: impl Fn(Node<'a>) -> bool) -> bool {
     let mut is_found = false;
-    declaration.walk(&mut |node| {
+    declaration.visit(&mut |node| {
         if is_found
             || (node != declaration
                 && node.kind().is_function_like()
                 && !node.is(K::ArrowFunction))
         {
-            return Walk::Skip;
+            return Visit::Skip;
         }
         is_found = test(node);
-        Walk::Continue
+        Visit::Continue
     });
     is_found
 }

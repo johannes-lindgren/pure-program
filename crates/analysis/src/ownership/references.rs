@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use pure_typescript::{File, Memory, Node, Symbol, SyntaxKind as K, Walk, symbol_flags};
+use pure_typescript::{File, Memory, Node, Symbol, SyntaxKind as K, Visit, symbol_flags};
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use crate::context::Context;
@@ -100,7 +100,7 @@ impl<'a> Context<'a> {
     pub fn assignments_in(self, file: &'a File) -> Rc<Assignments<'a>> {
         self.reference_memory().assignments.get(file.root(), || {
             let mut found = Assignments::default();
-            file.root().walk(&mut |node| {
+            file.root().visit(&mut |node| {
                 for target in assignment_targets(node) {
                     let name = unwrap(target);
                     let is_plain = node.is(K::BinaryExpression) && unwrap(node.left()) == name;
@@ -115,7 +115,7 @@ impl<'a> Context<'a> {
                         found.variables.entry(declaration).or_default().push(value);
                     }
                 }
-                Walk::Continue
+                Visit::Continue
             });
             Rc::new(found)
         })
@@ -136,11 +136,11 @@ impl<'a> Context<'a> {
     fn identifiers_in(self, file: &'a File) -> Rc<ByName<'a>> {
         self.reference_memory().identifiers.get(file.root(), || {
             let mut by_name = ByName::default();
-            file.root().walk(&mut |node| {
+            file.root().visit(&mut |node| {
                 if node.is(K::Identifier) {
                     add_to(&mut by_name, node.text(), node);
                 }
-                Walk::Continue
+                Visit::Continue
             });
             Rc::new(by_name)
         })

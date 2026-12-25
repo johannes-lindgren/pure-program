@@ -1,9 +1,10 @@
 //! What an object holds when it is created.
 
+use super::{is_deferred};
 use pure_typescript::{Node, SyntaxKind as K, Type, type_flags};
 
 use super::Question;
-use crate::callees::{is_accessor, is_deferred};
+use crate::callees::{is_accessor, };
 use crate::context::Context;
 use crate::syntax::{function_around, unwrap};
 

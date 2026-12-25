@@ -495,18 +495,18 @@ impl<'a> Context<'a> {
 
 /// Goes to each `this` in a function that is the `this` of that function.
 pub fn walk_own_this<'a>(declaration: Node<'a>, visit: &mut impl FnMut(Node<'a>)) {
-    use pure_typescript::Walk;
+    use pure_typescript::Visit;
 
-    declaration.walk(&mut |node| {
+    declaration.visit(&mut |node| {
         let is_other = node != declaration
             && ((node.kind().is_function_like() && !node.is(K::ArrowFunction))
                 || is_class_like(node));
         if is_other {
-            return Walk::Skip;
+            return Visit::Skip;
         }
         if node.is(K::ThisKeyword) {
             visit(node);
         }
-        Walk::Continue
+        Visit::Continue
     });
 }
