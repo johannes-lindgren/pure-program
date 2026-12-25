@@ -16,7 +16,7 @@ type Case = (&'static str, &'static [&'static str]);
 
 /// The problems in each text. Each is a module of its own.
 fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
-    let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [] });
+    let mut settings = json!({ "strict": true, "target": "esnext", "module": "esnext", "lib": ["esnext", "dom"], "jsx": "preserve", "types": [], "moduleResolution": "bundler" });
     for (name, value) in options.as_object().expect("it is an object") {
         settings[name] = value.clone();
     }
@@ -31,6 +31,10 @@ fn problems_in(codes: &[String], options: &Value) -> Vec<Vec<Problem>> {
         config.clone(),
         json!({ "compilerOptions": settings }).to_string(),
     );
+    let library = format!("{FOLDER}/node_modules/library");
+    let package = json!({ "name": "library", "version": "1.0.0", "types": "index.d.ts" });
+    texts.insert(format!("{library}/package.json"), package.to_string());
+    texts.insert(format!("{library}/index.d.ts"), LIBRARY.to_owned());
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
     let executable = find_executable(&packages).expect("run `pnpm install` first");
     let session = Session::start(&executable, "/").expect("TypeScript starts");
@@ -1056,6 +1060,336 @@ const METHODS: &[(&str, &[Case])] = &[(
     ],
 )];
 
+/// The types of a library that the code of [`CLAIMS`] can use.
+const LIBRARY: &str = r#"
+export interface Schema<T> { parse(data: unknown): T }
+export interface Answer<T, D = any> { data: T; status: number; config: Options<D> }
+export interface Options<D = any> { url?: string; body?: D }
+export interface Client {
+    get<T = any, R = Answer<T>, D = any>(url: string, options?: Options<D>): Promise<R>;
+    <T = any, R = Answer<T>, D = any>(options: Options<D>): Promise<R>;
+}
+export declare const client: Client;
+export interface Config { port: number }
+export declare function get<T>(url: string): T;
+export declare function load<T>(url: string): Promise<T>;
+export declare function loadAny<T = any>(url: string): Promise<T>;
+export declare function getConfig<T = Config>(): T;
+export declare function getObject<T extends object>(name: string): T;
+export declare function parse<T>(schema: Schema<T>, data: unknown): T;
+export declare function parseWith<S extends Schema<T>, T>(schema: S, data: unknown): T;
+export declare function parseMaybe<T>(data: string, schema?: Schema<T>): T;
+export declare function find<T>(name: string): T | null;
+export declare function all<T>(name: string): T[];
+export declare function either<T, S>(value: S): T | S;
+export declare function neither<T, S>(value: string): T | Promise<S>;
+export declare function pair<T>(name: string): [string, T];
+export declare function maybePair<T>(name: string): [string, T?];
+export declare function wrapped<T>(name: string): { value: T; name: string };
+export declare function optional<T>(name: string): { value?: T };
+export declare function marked<T>(name: string): { _type: T; name: string };
+export declare function later<T>(name: string): () => T;
+export declare function fail<T = never>(reason: unknown): Promise<T>;
+export declare function defer<T>(): { promise: Promise<T>; resolve: (value: T) => void };
+export declare function listen<T>(name: string, handler: (value: T) => void): void;
+export declare function request<T>(name: string, handler: (value: T) => void): T;
+export declare function compute<T>(name: string, make: () => T): T;
+export declare function transform<T>(name: string, use: (give: (value: T) => void) => void): T;
+export declare function keyed<T>(key: keyof T): T;
+export declare function many<T>(name: string, ...schemas: Schema<T>[]): T;
+export declare function awaited<T>(name: string): Promise<Awaited<T>>;
+export declare function branded<T>(name: string): T & { id: string };
+export declare function over(name: "a"): string;
+export declare function over<T>(name: string): T;
+export declare function sql<T = unknown>(texts: TemplateStringsArray, ...values: unknown[]): Promise<T>;
+export declare function sqlOf<T>(texts: TemplateStringsArray, ...values: Schema<T>[]): Promise<T>;
+export interface Task<T> extends Promise<T> { cancel(): void }
+export declare function start<T>(url: string): Task<T>;
+export declare class Holder<T> { constructor(name: string); readonly value: T }
+export declare class Child<T> extends Holder<T> {}
+export declare class Cell<T> { constructor(value?: T); value: T }
+export declare class Slot<T> { value: T; set(value: T): void }
+export declare class Hidden<T> { private value; protected other: T; get(): T }
+export declare class Reply<B = unknown> { json<J = B>(): Promise<J>; self<T>(this: Schema<T>): T }
+export declare function send<B>(url: string): Promise<Reply<B>>;
+export interface Repository<E> { first(): Promise<E>; raw<T = E>(query: string): Promise<T> }
+declare const none: unique symbol;
+export interface None { readonly [none]: true }
+type Result<T, R> = R extends None ? Answer<T> : R;
+export declare function fetchIt<T = any, R = None>(url: string): Promise<Result<T, R>>;
+type Mapped<R extends string, T> = R extends "text" ? string : T;
+export declare function fetchAs<T = any, R extends string = "json">(url: string, as?: R): Promise<Mapped<R, T>>;
+export declare function present<T = any>(name: string): Exclude<T, undefined>;
+type Shown<T> = T extends string ? T : { shown?: T };
+export declare function show<T>(name: string): Shown<T>;
+export declare const users: Repository<{ name: string }>;
+"#;
+
+/// Types and values that the code of [`CLAIMS`] can use.
+const BEFORE_CLAIMS: &str = r#"import * as lib from "library"; interface User { name: string } declare const schema: lib.Schema<User>; declare const user: User; declare function use(user: User): void; "#;
+
+const CLAIMS: &[(&str, &[Case])] = &[(
+    "no-unsafe-type-argument",
+    &[
+        // The type is written.
+        (r#"lib.get<User>("/a");"#, &["User"]),
+        (r#"lib.get<string>("/a");"#, &["string"]),
+        (r#"lib.get<User[]>("/a");"#, &["User[]"]),
+        (
+            r#"lib.get<{ name: unknown }>("/a");"#,
+            &["{ name: unknown }"],
+        ),
+        (
+            r#"lib.get<unknown>("/a"); lib.get<any>("/a"); lib.get("/a");"#,
+            &[],
+        ),
+        (r#"void lib.load<void>("/a");"#, &[]),
+        (r#"void lib.load<User>("/a");"#, &["User"]),
+        (
+            r#"const f = <T,>(url: string) => lib.load<T>(url);"#,
+            &["T"],
+        ),
+        (r#"const { get } = lib; get<User>("/a");"#, &["User"]),
+        (
+            r#"const a: { b?: typeof lib } = {}; a.b?.get<User>("/a");"#,
+            &["User"],
+        ),
+        // The type is the one that is expected.
+        (r#"const a: User = lib.get("/a");"#, &[r#"lib.get("/a")"#]),
+        (r#"const a: unknown = lib.get("/a");"#, &[]),
+        (r#"let a: User; a = lib.get("/a");"#, &[r#"lib.get("/a")"#]),
+        (r#"use(lib.get("/a"));"#, &[r#"lib.get("/a")"#]),
+        (
+            r#"const f = (): User => lib.get("/a");"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const f = (): User => { return lib.get("/a"); };"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const f = (): Promise<User> => lib.load("/a");"#,
+            &[r#"lib.load("/a")"#],
+        ),
+        (
+            r#"const f = async (): Promise<User> => lib.load("/a");"#,
+            &[r#"lib.load("/a")"#],
+        ),
+        (
+            r#"const a: User = await lib.load("/a");"#,
+            &[r#"lib.load("/a")"#],
+        ),
+        (
+            r#"const f = async (): Promise<User> => { const a: User = await lib.loadAny("/a"); return a; };"#,
+            &[r#"lib.loadAny("/a")"#],
+        ),
+        (
+            r#"const a: { user: User } = { user: lib.get("/a") };"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const a: User[] = [lib.get("/a")];"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const a = lib.get("/a") satisfies User;"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const f = (a: User = lib.get("/a")) => a;"#,
+            &[r#"lib.get("/a")"#],
+        ),
+        (
+            r#"const a = await lib.load("/a"); void lib.load("/b"); const b = lib.get("/c");"#,
+            &[],
+        ),
+        (
+            r#"const { b } = lib.getObject("/a") as { b?: unknown };"#,
+            &[],
+        ),
+        // Defaults, and what a type parameter extends.
+        (
+            "lib.getConfig(); const a: lib.Config = lib.getConfig();",
+            &[],
+        ),
+        (
+            "lib.getConfig<lib.Config>(); lib.getConfig<{ port: number }>();",
+            &[],
+        ),
+        (
+            "lib.getConfig<{ port: number; host: string }>();",
+            &["{ port: number; host: string }"],
+        ),
+        ("const a: User = lib.getConfig<User>();", &["User"]),
+        (
+            r#"lib.getObject("a"); const a: object = lib.getObject("a");"#,
+            &[],
+        ),
+        (r#"lib.getObject<User>("a");"#, &["User"]),
+        (
+            r#"const f = (): Promise<User> => lib.fail(new Error()); void lib.fail<User>(1);"#,
+            &[],
+        ),
+        (
+            r#"const f = (): Promise<User> => Promise.reject(new Error()); void Promise.reject<User>(new Error());"#,
+            &[],
+        ),
+        // As in axios.
+        (r#"void lib.client.get<User>("/a");"#, &["User"]),
+        (
+            r#"void lib.client.get<User>("/a", { body: 1 });"#,
+            &["User"],
+        ),
+        (r#"void lib.client<User>({ url: "/a" });"#, &["User"]),
+        (
+            r#"void lib.client.get("/a"); void lib.client.get<unknown>("/a"); const { data } = await lib.client.get("/a");"#,
+            &[],
+        ),
+        (r#"void lib.client.get<User, User>("/a");"#, &["User"]),
+        (
+            r#"void lib.client.get<unknown, lib.Answer<User>>("/a");"#,
+            &["lib.Answer<User>"],
+        ),
+        (
+            r#"void lib.client.get<unknown, lib.Answer<unknown>>("/a");"#,
+            &[],
+        ),
+        (
+            r#"const a: User = await lib.client.get("/a");"#,
+            &[r#"lib.client.get("/a")"#],
+        ),
+        (
+            r#"const a: lib.Answer<User> = await lib.client.get("/a");"#,
+            &[r#"lib.client.get("/a")"#],
+        ),
+        (
+            r#"const a: lib.Answer<unknown> = await lib.client.get("/a");"#,
+            &[],
+        ),
+        // The function gets something that can have such a value.
+        (
+            "lib.parse(schema, 1); lib.parse<User>(schema, 1); const a: User = lib.parse(schema, 1);",
+            &[],
+        ),
+        ("lib.parseWith<lib.Schema<User>, User>(schema, 1);", &[]),
+        (r#"lib.parseMaybe<User>("a", schema);"#, &[]),
+        (r#"lib.parseMaybe<User>("a");"#, &["User"]),
+        (
+            r#"lib.many<User>("a", schema); lib.many<User>(...(["a", schema] as const));"#,
+            &[],
+        ),
+        (r#"lib.many<User>("a");"#, &["User"]),
+        (
+            r#"lib.compute<User>("a", () => user); lib.transform<User>("a", (give) => give(user));"#,
+            &[],
+        ),
+        (r#"lib.request<User>("a", (user) => use(user));"#, &["User"]),
+        (r#"lib.keyed<User>("name");"#, &["User"]),
+        (r#"lib.listen<User>("a", (user) => use(user));"#, &[]),
+        (
+            "structuredClone<User>(user); new Promise<User>((resolve) => resolve(user));",
+            &[],
+        ),
+        // The type can be true.
+        (
+            r#"lib.find<User>("a"); lib.all<User>("a"); lib.optional<User>("a"); lib.maybePair<User>("a"); lib.later<User>("a");"#,
+            &[],
+        ),
+        (
+            r#"document.querySelector<HTMLInputElement>("a"); new Set<User>(); new Map<string, User>(); new Array<User>(); Promise.withResolvers<User>();"#,
+            &[],
+        ),
+        (
+            r#"lib.either<User, string>("a"); lib.defer<User>(); lib.marked<User>("a");"#,
+            &[],
+        ),
+        (r#"lib.neither<User, User>("a");"#, &["User"]),
+        // The value is inside of the result.
+        (r#"lib.pair<User>("a");"#, &["User"]),
+        (
+            r#"const [a, b]: [string, User] = lib.pair("a");"#,
+            &[r#"lib.pair("a")"#],
+        ),
+        (r#"lib.wrapped<User>("a");"#, &["User"]),
+        (
+            r#"const a: { value: User } = lib.wrapped("a");"#,
+            &[r#"lib.wrapped("a")"#],
+        ),
+        (r#"void lib.awaited<User>("a");"#, &["User"]),
+        (r#"lib.branded<User>("a");"#, &["User"]),
+        (r#"void lib.start<User>("a");"#, &["User"]),
+        (
+            r#"const a: User = await lib.start("a");"#,
+            &[r#"lib.start("a")"#],
+        ),
+        // Several ways to call it.
+        (r#"lib.over("a"); const a: string = lib.over("a");"#, &[]),
+        (r#"lib.over<User>("b");"#, &["User"]),
+        // Templates.
+        ("void lib.sql<User[]>`a ${1}`;", &["User[]"]),
+        ("void lib.sql`a`; void lib.sqlOf<User>`a ${schema}`;", &[]),
+        ("void lib.sqlOf<User>`a`;", &["User"]),
+        // Classes.
+        (r#"new lib.Holder<User>("a");"#, &["User"]),
+        (
+            r#"const a: lib.Holder<User> = new lib.Holder("a");"#,
+            &[r#"new lib.Holder("a")"#],
+        ),
+        (r#"new lib.Holder("a"); new lib.Holder<unknown>("a");"#, &[]),
+        ("new lib.Cell<User>();", &["User"]),
+        (
+            "new lib.Cell<User>(user); new lib.Cell(user); new lib.Slot<User>(); new lib.Hidden<User>();",
+            &[],
+        ),
+        // Methods.
+        (
+            r#"const a = await lib.send<User>("a"); void a.json<string>(); a.self.call(schema);"#,
+            &["string"],
+        ),
+        (r#"void lib.users.first(); void lib.users.raw("a");"#, &[]),
+        (
+            r#"void lib.users.raw<User & { age: number }>("a");"#,
+            &["User & { age: number }"],
+        ),
+        // Types that depend on others.
+        (r#"void lib.fetchIt<User>("a");"#, &["User"]),
+        (r#"void lib.fetchIt<User, User>("a");"#, &["User"]),
+        (r#"void lib.fetchIt<unknown, User>("a");"#, &["User"]),
+        (
+            r#"const a: User = await lib.fetchIt("a");"#,
+            &[r#"lib.fetchIt("a")"#],
+        ),
+        (
+            r#"const a: lib.Answer<User> = await lib.fetchIt("a");"#,
+            &[r#"lib.fetchIt("a")"#],
+        ),
+        (
+            r#"const { data } = await lib.fetchIt("a"); void lib.fetchIt("a"); void lib.fetchIt<unknown>("a");"#,
+            &[],
+        ),
+        (r#"void lib.fetchAs<User>("a");"#, &["User"]),
+        (
+            r#"void lib.fetchAs("a"); void lib.fetchAs("a", "text"); void lib.fetchAs<User, "text">("a", "text");"#,
+            &[],
+        ),
+        (r#"lib.present<string>("a");"#, &["string"]),
+        (
+            r#"lib.show<User>("a"); lib.show<string>("a"); lib.present("a");"#,
+            &[],
+        ),
+        // The function itself gets the error.
+        (
+            r#"declare const get: <T>(url: string) => T; get<User>("/a");"#,
+            &[],
+        ),
+    ],
+)];
+
+#[test]
+fn finds_types_that_nothing_checks() {
+    check_all(CLAIMS, BEFORE_CLAIMS, &json!({}));
+}
+
 /// Types and values that the code of [`GUARDS`] can use.
 const BEFORE_GUARDS: &str = r#"interface User { name: string; age?: number } type Circle = { kind: "circle"; radius: number }; type Square = { kind: "square"; side: number }; type Shape = Circle | Square; const TAGS = ["a", "b"] as const; type Tag = (typeof TAGS)[number]; declare const TAG_LIST: readonly string[]; type Email = string & { readonly __brand: "email" }; declare function isOther(value: unknown): value is bigint; declare function isUser(value: unknown): value is User; "#;
 
@@ -1389,6 +1723,7 @@ fn tests_all_errors() {
         .chain(UNSAFE)
         .chain(GUARDS)
         .chain(METHODS)
+        .chain(CLAIMS)
         .map(|(name, _)| *name)
         // The tests of these are in `crates/checker/tests`.
         .chain([UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD])

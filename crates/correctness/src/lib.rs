@@ -17,6 +17,7 @@ use pure_typescript::{File, Program};
 pub use rules::unsafe_code::hides_errors;
 
 use crate::check::Check;
+use crate::rules::claimed_types::KnownClaims;
 use crate::rules::enums::KnownEnums;
 use crate::rules::methods::KnownMethods;
 use crate::types::{Answers, Types};
@@ -72,6 +73,7 @@ pub const NAMES: &[&str] = &[
     UNSAFE_MUTATION,
     UNSAFE_NARROWING,
     UNSAFE_SPREAD,
+    "no-unsafe-type-argument",
     "no-unsafe-type-guard",
     "no-unsafe-type-parameter",
     "no-unsafe-unary-minus",
@@ -95,6 +97,7 @@ pub struct Correctness<'a> {
     answers: Answers<'a>,
     enums: KnownEnums<'a>,
     methods: KnownMethods<'a>,
+    claims: KnownClaims<'a>,
     options: Options,
 }
 
@@ -115,6 +118,7 @@ impl<'a> Correctness<'a> {
             answers: Answers::default(),
             enums: KnownEnums::default(),
             methods: KnownMethods::default(),
+            claims: KnownClaims::default(),
             options: Options {
                 has_strict_null_checks: option("strictNullChecks")
                     .or_else(|| option("strict"))
@@ -130,7 +134,14 @@ impl<'a> Correctness<'a> {
             program: self.program,
             answers: &self.answers,
         };
-        let check = Check::new(types, file, &self.enums, &self.methods, self.options);
+        let check = Check::new(
+            types,
+            file,
+            &self.enums,
+            &self.methods,
+            &self.claims,
+            self.options,
+        );
         check.run();
         let mut problems = check.problems.into_inner();
         problems.sort_by_key(|problem| (problem.start, problem.end, problem.name));

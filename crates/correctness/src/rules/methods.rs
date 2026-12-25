@@ -539,7 +539,7 @@ impl<'a> Check<'_, 'a> {
         None
     }
 
-    fn is_of_library(&self, place: Node<'a>) -> bool {
+    pub fn is_of_library(&self, place: Node<'a>) -> bool {
         let metadata = self.types.program.metadata(place.file);
         metadata.is_default_library || metadata.is_from_external_library
     }

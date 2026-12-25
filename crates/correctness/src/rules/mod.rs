@@ -1,5 +1,6 @@
 //! What each error is about.
 
+pub mod claimed_types;
 mod classes;
 mod conditions;
 pub mod enums;
