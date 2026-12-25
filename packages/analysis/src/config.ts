@@ -92,7 +92,8 @@ export const readForCommand = (folder: string): { fileName?: string; files: read
   const { value, files } = loadConfig(fileName, true);
   const parts = partsOf(value).filter(isRecord) as PuritySettings[];
   const { productionOnly, platform } = Object.assign({}, ...parts) as PuritySettings;
-  return { fileName, files, target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), ...(platform && { platform }) }) };
+  const named = partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)));
+  return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), ...(platform && { platform }) }) };
 };
 
 /**

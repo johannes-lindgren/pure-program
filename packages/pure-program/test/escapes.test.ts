@@ -1,5 +1,5 @@
 /** Which arguments `pure-program generate` finds that a function keeps, and what the linter then does with that. */
-import { loadConfig, type LibraryEffects } from "@pure-program/analysis";
+import type { LibraryEffects } from "@pure-program/analysis";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
@@ -46,7 +46,7 @@ const repo = createRepo({
 
 describe("generate", () => {
   repo.generate("keeper", "box");
-  const { keeper, box } = loadConfig(join(repo.root, "effects/index.ts")).value as Record<"keeper" | "box", LibraryEffects>;
+  const { keeper, box } = repo.json("effects/index.json") as Record<"keeper" | "box", LibraryEffects>;
   const placesOf = (name: string, library = keeper): unknown[] => library.functions![name]!.effects!.filter((effect) => typeof effect === "object");
 
   test.each(functions)("%s: %s", (name, _, __, effects) => {

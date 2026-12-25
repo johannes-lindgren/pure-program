@@ -87,15 +87,6 @@ export const addDependencies = (folder: string, dependencies: Readonly<Record<st
   return true;
 };
 
-/** Sets paths that start with `#`, which are only for the package itself. */
-export const setImports = (folder: string, imports: Readonly<Record<string, string>>): void => {
-  const { imports: old = {} } = readPackage(folder) as { imports?: Record<string, unknown> };
-  if (Object.entries(imports).every(([key, value]) => old[key] === value)) return;
-  changePackage(folder, (content) => {
-    content.imports = { ...old, ...imports };
-  });
-};
-
 const changePackage = (folder: string, change: (content: Record<string, unknown>) => void): void => {
   const fileName = join(folder, "package.json");
   const text = readFileSync(fileName, "utf8");

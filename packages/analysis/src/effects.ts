@@ -202,8 +202,11 @@ export interface MadeEffects extends EntryPoint, Origin {
  */
 export type GlobalEffects = Readonly<Record<string, Pick<FunctionEffects, "effects">>>;
 
+/** The declaration of a library, or if a repository has several versions of it, one for each. */
+export type VersionedEffects = LibraryEffects | readonly LibraryEffects[];
+
 /** Declarations by import path, without the globals. */
-export type Libraries = Readonly<Record<string, LibraryEffects | false>>;
+export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
 
 /**
  * Declarations by import path, exactly as in the import: `react/jsx-runtime` is
@@ -211,13 +214,15 @@ export type Libraries = Readonly<Record<string, LibraryEffects | false>>;
  * config takes it.
  *
  * - `false` takes back what came before, such as from `extends`.
+ * - A list has several versions of one library, each with its `version`. The one
+ *   that is installed counts, or if there is none, the first.
  * - In a path, `*` stands for any text: `{ "*.css": { import: { effects: [] } } }`.
  * - A function of the project itself goes under the path of its file, from the
  *   folder of the config: `{ "src/memo.ts": { functions: { memo: { effects: [] } } } }`.
  * - `globals` is not an import path. It has what JavaScript and the platform have.
  */
 export interface Effects {
-  readonly [path: string]: LibraryEffects | GlobalEffects | false | undefined;
+  readonly [path: string]: VersionedEffects | GlobalEffects | false | undefined;
   readonly globals?: GlobalEffects;
 }
 
@@ -229,6 +234,11 @@ export const isRecord = (value: unknown): value is Record<string, unknown> => ty
 
 /** Whether `pure-program generate` made it, and not a person. */
 export const isMade = (library: LibraryEffects): library is MadeEffects => library.checker !== undefined;
+
+export const hasVersions = (library: VersionedEffects): library is readonly LibraryEffects[] => Array.isArray(library);
+
+/** The declarations for all versions. */
+export const versionsOf = (library: VersionedEffects | false): readonly LibraryEffects[] => (library === false ? [] : hasVersions(library) ? library : [library]);
 
 /** Whether a value is right, or if it is not, where in it the mistake is. */
 type Check = (value: unknown) => boolean | string;
@@ -605,11 +615,16 @@ export const parseGlobalEffects = (value: unknown, where: string): GlobalEffects
 /**
  * Changes what a declaration says about the import, or about some functions, and
  * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
- * have `reviewed`.
+ * have `reviewed`. In a list, each version is changed.
  *
  *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
  */
-export const withChanges = (library: LibraryEffects, { import: imported, functions = {} }: Pick<EntryPoint, "import" | "functions">): LibraryEffects => {
+export const withChanges = <Library extends VersionedEffects>(library: Library, changes: Pick<EntryPoint, "import" | "functions">): Library extends readonly unknown[] ? readonly LibraryEffects[] : LibraryEffects => {
+  const changed = hasVersions(library) ? library.map((version) => changeVersion(version, changes)) : changeVersion(library as LibraryEffects, changes);
+  return changed as ReturnType<typeof withChanges<Library>>;
+};
+
+const changeVersion = (library: LibraryEffects, { import: imported, functions = {} }: Pick<EntryPoint, "import" | "functions">): LibraryEffects => {
   const { hidden } = library.import ?? {};
   const changed = Object.entries(functions).map(([name, entry]) => {
     const old = library.functions && Object.hasOwn(library.functions, name) ? library.functions[name] : undefined;
@@ -628,14 +643,16 @@ export const withChanges = (library: LibraryEffects, { import: imported, functio
 /** What `pure-program generate` found for a function, if a person changed the entry or not. */
 export const generatedIn = (entry: WrittenEffects | undefined): FunctionEffects | undefined => (entry?.reviewed === undefined ? (entry as FunctionEffects | undefined) : entry.generated);
 
-/** Writes each function on a line of its own, to make changes easy to review. `end` goes after the last one. */
-export const writeLines = (value: unknown, { keyOf = JSON.stringify, end = "" }: { keyOf?: (key: string) => string; end?: string } = {}): string => {
+/** Writes each function on a line of its own, to make changes easy to review. */
+export const writeLines = (value: unknown): string => {
   const format = (value: unknown, path: readonly string[]): string => {
     const isEntry = path.at(-2) === "functions" || path.at(-1) === "import";
-    if (isEntry || !isRecord(value) || Object.keys(value).length === 0) return spaced(value, keyOf);
     const indent = "  ".repeat(path.length + 1);
-    const lines = Object.entries(value).map(([key, item]) => `${indent}${keyOf(key)}: ${format(item, [...path, key])}`);
-    return `{\n${lines.join(",\n")}${end}\n${"  ".repeat(path.length)}}`;
+    // The versions of a library.
+    if (Array.isArray(value) && value.some(isRecord) && !isEntry) return `[\n${value.map((item) => indent + format(item, [...path, ""])).join(",\n")}\n${indent.slice(2)}]`;
+    if (isEntry || !isRecord(value) || Object.keys(value).length === 0) return spaced(value, JSON.stringify);
+    const lines = Object.entries(value).filter(([, item]) => item !== undefined).map(([key, item]) => `${indent}${JSON.stringify(key)}: ${format(item, [...path, key])}`);
+    return `{\n${lines.join(",\n")}\n${indent.slice(2)}}`;
   };
   return format(value, []);
 };

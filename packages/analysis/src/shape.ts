@@ -4,8 +4,10 @@ import ts from "@pure-program/typescript";
 import { codeFilesOf, ownFilesOf } from "./program-files.js";
 import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
-import { fits, packageNameOf } from "./effect-files.js";
-import { escapingIn, isMade, mutatedBy, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type WrittenEffects } from "./effects.js";
+import { fits, installedOf, packageNameOf } from "./effect-files.js";
+import { escapingIn, isMade, mutatedBy, versionsOf, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
+import { libraryOptions } from "./library-source.js";
+import { targetOf } from "./resolve.js";
 import { isJavaScript, addTo } from "./syntax.js";
 import { packageOf, type ParsedSettings } from "./trust.js";
 
@@ -15,13 +17,15 @@ import { packageOf, type ParsedSettings } from "./trust.js";
  * program imports, since other types are not there. A library without types has
  * nothing to compare with.
  */
-export const checkShapes = (program: ts.Program, { effects = [] }: ParsedSettings): void => {
-  const written = writtenIn(effects);
+export const checkShapes = (program: ts.Program, settings: ParsedSettings): void => {
+  const written = writtenIn(settings.effects ?? []);
   if (written.length === 0) return;
   const checker = checkerOf(program);
-  let imports: ReadonlyMap<string, ts.Symbol> | undefined;
+  const target = targetOf(settings);
+  const options = libraryOptions(target, program.getCompilerOptions());
+  let imports: ReturnType<typeof importsOf> | undefined;
 
-  for (const { key, library, functions } of written) {
+  for (const { key, declared, library, functions } of written) {
     const own = program.getSourceFile(key);
     const check = (path: string, module: ts.Symbol | undefined, files: () => readonly ts.SourceFile[]): void => {
       const find = createFinder(checker, module, files);
@@ -37,10 +41,12 @@ export const checkShapes = (program: ts.Program, { effects = [] }: ParsedSetting
       continue;
     }
     imports ??= importsOf(program, checker);
-    for (const [specifier, module] of imports) {
+    for (const [specifier, { module, fromFile }] of imports) {
       if (!fits(withoutNode(key), withoutNode(specifier))) continue;
       const file = module.declarations?.[0]?.getSourceFile();
       if (!file || checked.get(library)?.has(file)) continue;
+      // The types are those of one version.
+      if (installedOf(declared, specifier, fromFile, options, target) !== library) continue;
       const packageName = packageNameOf(specifier);
       check(specifier, module, () => ownFilesOf(program, (name) => packageOf(name) === packageName).filter(({ isDeclarationFile }) => isDeclarationFile));
       // A mistake is reported each time.
@@ -54,27 +60,29 @@ const checked = new WeakMap<LibraryEffects, WeakSet<ts.SourceFile>>();
 
 const withoutNode = (specifier: string): string => specifier.replace(/^node:/, "");
 
-type Written = { key: string; library: LibraryEffects; functions: readonly [string, WrittenEffects][] };
+type Written = { key: string; declared: VersionedEffects; library: LibraryEffects; functions: readonly [string, WrittenEffects][] };
 
 /** What people wrote. What was made comes from the code, which can have more than its types tell. */
 const writtenIn = (layers: NonNullable<ParsedSettings["effects"]>): Written[] => {
   const removed = new Set<string>();
   return layers.toReversed().flatMap((layer) =>
-    Object.entries(layer).flatMap(([key, library]): Written[] => {
+    Object.entries(layer).flatMap(([key, declared]): Written[] => {
       if (removed.has(key)) return [];
-      if (library === false) {
+      if (declared === false) {
         removed.add(key);
         return [];
       }
-      const functions = Object.entries(library.functions ?? {}).filter(([name, entry]) => name !== "*" && (!isMade(library) || entry.reviewed !== undefined));
-      return functions.length > 0 ? [{ key, library, functions }] : [];
+      return versionsOf(declared).flatMap((library) => {
+        const functions = Object.entries(library.functions ?? {}).filter(([name, entry]) => name !== "*" && (!isMade(library) || entry.reviewed !== undefined));
+        return functions.length > 0 ? [{ key, declared, library, functions }] : [];
+      });
     }),
   );
 };
 
-/** The modules with types that the project imports. */
-const importsOf = (program: ts.Program, checker: ts.TypeChecker): ReadonlyMap<string, ts.Symbol> => {
-  const found = new Map<string, ts.Symbol>();
+/** The modules with types that the project imports, each with a file that does. */
+const importsOf = (program: ts.Program, checker: ts.TypeChecker): ReadonlyMap<string, { module: ts.Symbol; fromFile: string }> => {
+  const found = new Map<string, { module: ts.Symbol; fromFile: string }>();
   for (const file of codeFilesOf(program)) {
     if (program.isSourceFileFromExternalLibrary(file)) continue;
     for (const statement of file.statements) {
@@ -87,7 +95,7 @@ const importsOf = (program: ts.Program, checker: ts.TypeChecker): ReadonlyMap<st
       if (!specifier || !ts.isStringLiteral(specifier) || specifier.text.startsWith(".") || found.has(specifier.text)) continue;
       const module = checker.getSymbolAtLocation(specifier);
       const declaration = module?.declarations?.[0];
-      if (module && declaration && !isJavaScript(declaration.getSourceFile())) found.set(specifier.text, module);
+      if (module && declaration && !isJavaScript(declaration.getSourceFile())) found.set(specifier.text, { module, fromFile: file.fileName });
     }
   }
   return found;

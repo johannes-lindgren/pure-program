@@ -76,8 +76,8 @@ test("describes what a library passes to a callback", async () => {
     ...library("nested", "1.0.0", { "index.js": code, "index.d.ts": types }),
   });
   repo.generate("--all");
-  const written = repo.read("effects/nested.ts");
-  const entryOf = (name: string): string => new RegExp(`^ *${name}: (.*),$`, "m").exec(written)![1]!;
+  const written = repo.read("effects/index.json");
+  const entryOf = (name: string): string => new RegExp(`^ *"${name}": (.*?),?$`, "m").exec(written)![1]!.replaceAll(/"(\w+)":/g, "$1:");
   expect(["withLoud", "withQuiet", "withLock", "through", "deep", "each", "both", "some", "spread", "applied", "mixed", "same", "keep", "repeat", "steps"].map((name) => `${name}: ${entryOf(name)}`)).toMatchInlineSnapshot(`
     [
       "withLoud: { effects: ["log"], params: { 0: { runs: "now", params: { 0: { effects: ["log"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",

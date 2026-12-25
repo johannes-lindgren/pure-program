@@ -1,85 +1,91 @@
-/** Reads and writes the package that has a file for each library, and an index with all of them. */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+/** Reads and writes the package that has the effects of all libraries, in one JSON file. */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { isMade, loadConfig, parseLibraryEffects, writeLines, type MadeEffects } from "@pure-program/analysis";
-import ts from "@pure-program/typescript";
-import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, setImports, VERSION, type Print } from "./workspace.js";
+import { isMade, parseLibraryEffects, readForCommand, writeLines, type LibraryEffects, type MadeEffects } from "@pure-program/analysis";
+import { addDependencies, addToWorkspace, foldersOf, isRecord, managerOf, readPackage, VERSION, type Print } from "./workspace.js";
 
-const MARK = "// Made by `pure-program generate`";
 const NAME = "@repo/effects";
-/** Node.js and TypeScript both read this, so that the index needs no paths with an extension, on which they do not agree. */
-const IMPORTS = { "#*": "./*.ts" };
+export const INDEX = "index.json";
+const TYPES = "index.d.ts";
+const SCHEMA = "effects.schema.json";
+
+type Fields = Readonly<Record<string, unknown>>;
 
 /** The folder of the index among these files. */
-export const findOut = (files: readonly string[]): string[] => files.filter((name) => /[\\/]index\.ts$/.test(name) && ts.sys.readFile(name)?.startsWith(MARK)).map((name) => dirname(name).replaceAll("\\", "/"));
+export const findOut = (files: readonly string[]): string[] =>
+  files.filter((name) => /[\\/]index\.json$/.test(name) && existsSync(name) && /"checker"\s*:/.test(readFileSync(name, "utf8"))).map((name) => dirname(name).replaceAll("\\", "/"));
 
-const fileOf = (out: string, specifier: string): string => join(out, `${specifier}.ts`);
-
-/** The import paths that have a file. */
-export const describedIn = (out: string): string[] =>
-  (existsSync(out) ? ts.sys.readDirectory(out, [".ts"], ["**/node_modules"], ["**/*"]) : [])
-    .filter((name) => ts.sys.readFile(name)?.startsWith(MARK))
-    .map((name) => relative(out, name).replaceAll("\\", "/").slice(0, -".ts".length))
-    .filter((name) => name !== "index")
-    .sort();
-
-export const readFile = (out: string, specifier: string): MadeEffects | undefined => {
-  const fileName = fileOf(out, specifier);
-  if (!existsSync(fileName)) return undefined;
-  let value: unknown;
+/** What the index has for each import path, which can also be something that a person wrote. */
+export const readIndex = (out: string): Fields => {
+  const fileName = join(out, INDEX);
+  if (!existsSync(fileName)) return {};
+  let content: unknown;
   try {
-    ({ value } = loadConfig(fileName));
+    content = JSON.parse(readFileSync(fileName, "utf8").replace(/^\uFEFF/, ""));
   } catch (error) {
     throw new Error(`${fileName} cannot be read: ${(error as Error).message}`);
   }
-  const library = parseLibraryEffects(value, fileName);
-  if (!isMade(library)) throw new Error(`${fileName} was not made by this command, so it is left as it is`);
-  return library;
+  if (!isRecord(content)) throw new Error(`${fileName} must have an object with the effects by import path`);
+  return content;
 };
 
-export const writeFile = (out: string, specifier: string, library: MadeEffects): void => {
-  const fileName = fileOf(out, specifier);
-  const code = writeLines(library, { keyOf, end: "," });
-  mkdirSync(dirname(fileName), { recursive: true });
-  writeFileSync(fileName, `${MARK}. An entry that you change needs \`reviewed\`, or it is written over.\nimport type { LibraryEffects } from "pure-program";\n\nexport default ${code} satisfies LibraryEffects;\n`);
-};
+const itemsOf = (entry: unknown): readonly unknown[] => (Array.isArray(entry) ? entry : [entry]);
 
-const isName = (key: string): boolean => /^[a-z_$][\w$]*$/i.test(key);
-const keyOf = (key: string): string => ((isName(key) && key !== "__proto__") || /^(?:0|[1-9]\d*)$/.test(key) ? key : JSON.stringify(key));
+/** The import paths that this command wrote an entry for. */
+export const describedIn = (index: Fields): string[] => Object.keys(index).filter((specifier) => itemsOf(index[specifier]).some((item) => isRecord(item) && item.checker !== undefined)).sort();
 
-const writeIndex = (out: string): void => {
-  const specifiers = describedIn(out);
-  const names = new Set<string>();
-  const imported = specifiers.map((specifier) => {
-    const words = specifier.split(/[^a-z0-9]+/i).filter(Boolean);
-    const start = words.map((word, index) => (index === 0 ? word : word[0]!.toUpperCase() + word.slice(1))).join("");
-    let name = isName(start) && ts.identifierToKeywordKind(ts.factory.createIdentifier(start)) === undefined ? start : `_${start}`;
-    while (names.has(name)) name += "_";
-    names.add(name);
-    return { specifier, name };
+/** The entries for an import path, one for each version. */
+export const entriesFor = (index: Fields, specifier: string, out: string): MadeEffects[] => {
+  if (!Object.hasOwn(index, specifier)) return [];
+  const where = `${join(out, INDEX)}["${specifier}"]`;
+  return itemsOf(index[specifier]).map((item) => {
+    const library = item === false ? {} : parseLibraryEffects(item, where);
+    if (!isMade(library)) throw new Error(`${where} was not made by this command, so it is left as it is`);
+    return library;
   });
-  const lines = [
-    `${MARK}, which writes over it. Your own changes go in pure-program.config.ts.`,
-    `import type { Effects } from "pure-program";`,
-    ...imported.map(({ specifier, name }) => `import ${name} from ${JSON.stringify(`#${specifier}`)};`),
-    "",
-    "export default {",
-    ...imported.map(({ specifier, name }) => `  ${specifier === name ? name : `${keyOf(specifier)}: ${name}`},`),
-    "} satisfies Effects;",
-  ];
-  writeFileSync(join(out, "index.ts"), `${lines.join("\n")}\n`);
 };
 
-/** Writes the index, and makes the folder a package of the repository. Says what is left to do. */
+/** The path from a folder to the JSON Schema in the package `pure-program`, by which an editor explains and checks a file. */
+export const schemaFor = (folder: string): string => {
+  let up = ".";
+  for (let current = folder; ; current = dirname(current), up = up === "." ? ".." : `${up}/..`) {
+    const path = `node_modules/pure-program/${SCHEMA}`;
+    if (existsSync(join(current, path))) return `${up}/${path}`;
+    // The package gets it when it is installed.
+    if (dirname(current) === current) return `./${path}`;
+  }
+};
+
+/** Writes the index, with the types that go with it. Returns whether something changed. */
+export const writeIndex = (out: string, { $schema = schemaFor(out), ...index }: Fields, changes: ReadonlyMap<string, readonly LibraryEffects[]>): boolean => {
+  const changed = [...changes].flatMap(([specifier, versions]) => (versions.length === 0 ? [] : [[specifier, versions.length === 1 ? versions[0] : versions] as const]));
+  const all = Object.entries({ ...index, ...Object.fromEntries(changed) }).sort(([a], [b]) => (a < b ? -1 : 1));
+  mkdirSync(out, { recursive: true });
+  const isNew = writeText(join(out, INDEX), `${writeLines({ $schema, ...Object.fromEntries(all) })}\n`);
+  return writeText(join(out, TYPES), typesFor(all)) || isNew;
+};
+
+const writeText = (fileName: string, text: string): boolean => {
+  if (existsSync(fileName) && readFileSync(fileName, "utf8").replaceAll("\r\n", "\n") === text) return false;
+  writeFileSync(fileName, text);
+  return true;
+};
+
+/** From JSON alone, TypeScript only knows that `"primitive"` is some text. */
+const typesFor = (all: readonly (readonly [string, unknown])[]): string => {
+  const typeOf = (specifier: string, entry: unknown): string => (entry === false ? "false" : specifier === "globals" ? "GlobalEffects" : Array.isArray(entry) ? "readonly LibraryEffects[]" : "LibraryEffects");
+  const names = all.some(([specifier]) => specifier === "globals") ? "GlobalEffects, LibraryEffects" : "LibraryEffects";
+  const fields = all.map(([specifier, entry]) => `  readonly ${JSON.stringify(specifier)}: ${typeOf(specifier, entry)};\n`);
+  return `// Made by \`pure-program generate\`: the types of ${INDEX}.\nimport type { ${names} } from "pure-program";\n\ndeclare const effects: {\n${fields.join("")}};\nexport default effects;\n`;
+};
+
+/** Makes the folder a package of the repository. Says what is left to do. */
 export const finish = ({ root, scope, out, config }: { root: string; scope: string; out: string; config?: string }, print: Print): void => {
-  writeIndex(out);
   const manager = managerOf(root);
   const isNew = readPackage(out) === undefined;
   if (isNew) {
-    writeJson(out, "package.json", { name: NAME, version: "0.0.0", private: true, type: "module", exports: "./index.ts", imports: IMPORTS });
-    writeJson(out, "tsconfig.json", { compilerOptions: { module: "NodeNext", noEmit: true, strict: true, skipLibCheck: true, types: [] } });
+    writeJson(out, "package.json", { name: NAME, version: "0.0.0", private: true, type: "module", exports: { types: `./${TYPES}`, default: `./${INDEX}` } });
   }
-  setImports(out, IMPORTS);
 
   const { name = NAME } = readPackage(out) as { name?: string };
   // Files for one package stay a part of it.
@@ -93,14 +99,14 @@ export const finish = ({ root, scope, out, config }: { root: string; scope: stri
     addDependencies(user, { [name]: manager === "npm" || manager === "yarn 1" ? "*" : "workspace:*" });
     print(`Now run \`${manager.split(" ")[0]} install\`, so that your packages can import ${name}.`);
   }
-  const isUsed = config !== undefined && findOut(loadConfig(config, true).files).includes(out);
+  const isUsed = config !== undefined && findOut(readForCommand(dirname(config)).files).includes(out);
   if (!isUsed) {
-    print(`Then import them in ${relative(root, config ?? join(scope, "pure-program.config.ts")).replaceAll("\\", "/")}:
-
-import effects from "${isInWorkspace ? name : `./${path}/index.js`}";
-import { defineConfig } from "pure-program";
-
-export default defineConfig({ effects });`);
+    const where = relative(root, config ?? join(scope, "pure-program.config.ts")).replaceAll("\\", "/");
+    print(
+      isInWorkspace
+        ? `Then import them in ${where}:\n\nimport effects from "${name}";\nimport { defineConfig } from "pure-program";\n\nexport default defineConfig({ effects });`
+        : `Then name the file in ${where}:\n\nimport { defineConfig } from "pure-program";\n\nexport default defineConfig({ effects: "./${path}/${INDEX}" });`,
+    );
   }
 };
 

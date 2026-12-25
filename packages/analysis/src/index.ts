@@ -11,6 +11,7 @@ export {
   isRecord,
   madeWith,
   parseLibraryEffects,
+  versionsOf,
   withChanges,
   writeLines,
   type DeclaredEffect,
@@ -26,6 +27,7 @@ export {
   type ObjectEffects,
   type ParameterEffects,
   type ValueEffects,
+  type VersionedEffects,
   type WrittenEffects,
 } from "./effects.js";
 export { stripPts, STRIPPED } from "./pts.js";
@@ -34,7 +36,7 @@ export { distance } from "./spelling.js";
 export { labelOf, mistakeIn, TAGS, type EffectList, type Requirement, type Tag } from "./effect-list.js";
 export { taggedIn, tagNamesIn, type RequiredTag, type Tagged } from "./tags.js";
 export { DEFAULT_TARGET, targetOf, type Platform, type Target } from "./resolve.js";
-export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
+export { findLibrary, installedAt, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";
 export type { Call } from "./syntax.js";
 export { checkEffects, hasLimit, hasLimitInside, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
