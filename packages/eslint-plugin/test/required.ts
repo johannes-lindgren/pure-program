@@ -15,7 +15,7 @@ export const reasonsFor = (code: string, settings: object = {}): string[] => {
     code.startsWith("///") ? code.replace("\n", setup) : setup + code,
     {
       files: ["**/*.ts"],
-      languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } },
+      languageOptions: { parser, parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } },
       plugins: { "pure-program": plugin },
       rules: { "pure-program/require-pure": "error" },
       settings: { "pure-program": settings },

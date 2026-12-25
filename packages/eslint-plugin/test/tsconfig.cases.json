@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  // Only the code of the test cases: the checker looks through all files of a project, for every case.
+  "include": ["file.ts", "library.d.ts"]
+}

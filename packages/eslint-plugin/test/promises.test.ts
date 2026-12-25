@@ -237,7 +237,7 @@ describe("a parameter that needs a promise that is never rejected", () => {
   test("once, also with two tags", () => expect(reasonsFor(`${setup} const f = (/** @noThrow @pure */ p: Promise<number>) => 1; f(load());`)).toHaveLength(1));
 });
 
-const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
+const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
 const imports = `declare const flag: boolean; import { run, memo } from "library"; const load = async (): Promise<number> => { throw 1; }; const fine = async (): Promise<number> => 1;\n`;
 const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
 const never = settings({ run: { effects: [], params: { 0: { runs: "later", promise: { effects: [] } } } } });

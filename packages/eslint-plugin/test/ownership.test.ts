@@ -36,7 +36,7 @@ const lint = (code: string, rule: "require-pure" | "pure-modules" = "require-pur
     setup + code,
     {
       files: ["**/*.ts"],
-      languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } },
+      languageOptions: { parser, parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } },
       plugins: { "pure-program": plugin },
       rules: { [`pure-program/${rule}`]: "error" },
     } as unknown as Linter.Config,
