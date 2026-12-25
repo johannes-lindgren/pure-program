@@ -22,7 +22,7 @@ mod wire;
 mod written;
 
 pub use ast::{File, List, Node, Visit, Walk};
-pub use channel::{Files, find_executable};
+pub use channel::{Files, find_executable, find_tsrs};
 pub use comments::Comment;
 pub use generated::{
     Part, SyntaxKind, VERSION, element_flags, modifier_flags, node_flags, object_flags,

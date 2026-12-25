@@ -484,6 +484,15 @@ With `pure-program check --no-ignores`, no comment can turn off an error. `pure-
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
+**With tsrs.** [tsrs](https://github.com/oxc-project/tsrs) is a port of TypeScript 7.1 to Rust, by the makers of Oxlint. If your project installs it, the command can ask it in the place of TypeScript, which takes [25 to 40% less time](#with-tsrs):
+
+```sh
+pnpm add -D tsrs@~7.1.0
+pnpm pure-program check --tsrs
+```
+
+It found the same problems as TypeScript in all our tests, also in Vue files. But it is a port, so it could find something else in your code. To be sure, let CI run the command without `--tsrs`.
+
 **Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
 
 ### Vue, Svelte and others
@@ -939,6 +948,19 @@ The versions were TypeScript 6.0.3 and 7.1.2, Oxlint 1.99.0, tsgolint 7.1.2000, 
 
 Measure it again with `pnpm benchmark`, which takes about 20 minutes. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 45% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
 
+### With tsrs
+
+`pure-program check` on the same app, with TypeScript 7.1.2 and with `--tsrs` (tsrs 7.1.0). These are medians of 5 runs in seconds, on another machine than the table above, so only compare them with each other:
+
+| | 1 core | 4 cores |
+| --- | ---: | ---: |
+| Without purity | 11.6 | 4.4 |
+| Without purity, `--tsrs` | 7.8 | 3.3 |
+| All rules | 17.4 | 6.6 |
+| All rules, `--tsrs` | 10.5 | 4.5 |
+
+Both gave exactly the same output in each run. With four cores, single runs with tsrs took between 2.7 and 6.1 s without purity, so its times vary more.
+
 ### Correctness in ESLint
 
 The rules about [correctness](#correctness) check all files at once when ESLint asks for the second one. If a file is linted again, as in an editor, only that one is checked. These are the seconds for ESLint on the same app, on another machine and in one run, so only compare them with each other:
@@ -1263,6 +1285,7 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | --- | --- |
 | `--workers <number>` | How many processes to use besides the first one. The default depends on the number of files and the computer |
 | `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
+| `--tsrs` | Uses [tsrs](#checking-without-eslint), a faster port of TypeScript, which your project has to install. It fails if that is missing or not version 7.1 |
 | `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
 | `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
