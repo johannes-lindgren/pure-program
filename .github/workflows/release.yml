@@ -1,12 +1,16 @@
 # Publishes main to npm as the next beta, under the tag `next`.
 #
+# Only a dry run, unless the repository is public and the variable NPM_PUBLISH is `true`: the code on npm is public, and
+# npm only attests where a package comes from when the repository is public too. The variable is in
+# Settings > Secrets and variables > Actions > Variables.
+#
 # npm trusts this file by its name, so renaming it means setting up npm again: see scripts/set-up-npm.mjs.
 name: Release
 
 on:
   push:
     branches: [main]
-  # To try again by hand.
+  # To try again by hand, or for a dry run of everything.
   workflow_dispatch:
 
 permissions:
@@ -19,9 +23,10 @@ concurrency:
 
 jobs:
   checks:
-    # The code on npm is public, and npm only attests where a package comes from when the repository is public too.
-    # The variable is the switch: Settings > Secrets and variables > Actions > Variables.
-    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && vars.NPM_PUBLISH == 'true' }}
+    # A merge only runs this when publishing is on: the pull request has had the same dry run, and minutes cost money.
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch'
+      || vars.NPM_PUBLISH == 'true' && !github.event.repository.private) }}
     uses: $/.github/workflows/code-integration-checks.yml
     with:
       heavy: true
@@ -66,8 +71,12 @@ jobs:
         with:
           name: packages
           path: packed
-      - name: Publish
+      - name: Publish, or only try
+        env:
+          IS_REAL: ${{ vars.NPM_PUBLISH == 'true' && !github.event.repository.private }}
         run: |
+          options=(--dry-run)
+          if [ "$IS_REAL" = true ]; then options=(--provenance); fi
           # The numbers in the file names put a package after the ones it needs.
           for file in ./packed/*.tgz; do
             id=$(tar -xzOf "$file" package/package.json | jq -r '"\(.name)@\(.version)"')
@@ -75,6 +84,6 @@ jobs:
             if npm view "$id" version >/dev/null 2>&1; then
               echo "$id is already on npm"
             else
-              npm publish "$file" --access public --tag next --provenance
+              npm publish "$file" --access public --tag next "${options[@]}"
             fi
           done
