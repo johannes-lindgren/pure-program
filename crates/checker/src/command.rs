@@ -14,7 +14,7 @@ use crate::sarif::sarif;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
                           [--format sarif] [--workers <number>]
-                          [--runExternalCode]
+                          [--runExternalCode] [--tsrs]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
@@ -27,7 +27,9 @@ assertions. "check" in pure-program.config.ts says which rules run where.
                       can read.
   --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
                       tsconfig.json, which read files such as .vue. The same as
-                      for tsc."#;
+                      for tsc.
+  --tsrs              Uses the package tsrs, a faster port of TypeScript to Rust,
+                      if your project has installed it."#;
 
 #[derive(Default)]
 struct Options {
@@ -36,6 +38,7 @@ struct Options {
     is_sarif: bool,
     forbids_ignores: bool,
     runs_external_code: bool,
+    uses_tsrs: bool,
     is_help: bool,
 }
 
@@ -50,6 +53,7 @@ fn read_options(args: &[String]) -> Result<Options, String> {
         match (name, value) {
             ("--help" | "-h", None) => options.is_help = true,
             ("--runExternalCode", None) => options.runs_external_code = true,
+            ("--tsrs", None) => options.uses_tsrs = true,
             ("--no-ignores", None) => options.forbids_ignores = true,
             ("--format", value) => {
                 let value = value.or_else(|| rest.next());
@@ -173,10 +177,17 @@ fn text_of(problem: &Problem, folder: &str) -> String {
     }
 }
 
-/// The input, with what an argument adds to it.
-fn with_external_code(input: &str) -> Result<String, String> {
+/// The input, with what the arguments add to it.
+fn with_options(input: &str, options: &Options) -> Result<String, String> {
     let mut input: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
-    input["runsExternalCode"] = Value::Bool(true);
+    for (name, is_on) in [
+        ("runsExternalCode", options.runs_external_code),
+        ("usesTsrs", options.uses_tsrs),
+    ] {
+        if is_on {
+            input[name] = Value::Bool(true);
+        }
+    }
     Ok(input.to_string())
 }
 
@@ -246,11 +257,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         return Ok(0);
     }
     let start = Instant::now();
-    let input = &if options.runs_external_code {
-        with_external_code(input)?
-    } else {
-        input.to_owned()
-    };
+    let input = &with_options(input, &options)?;
     let own = read_input(input)?;
     let folder = &own.folder;
     let mut configs = IndexSet::new();

@@ -19,6 +19,8 @@ const BINARY_16: u8 = 0xc5;
 const BINARY_32: u8 = 0xc6;
 const NUMBER_8: u8 = 0xcc;
 
+const TSRS_VERSION: &str = "7.1";
+
 /// The files that TypeScript sees, instead of those on the disk.
 pub trait Files {
     fn exists(&self, path: &str) -> bool;
@@ -203,8 +205,8 @@ fn write_binary(message: &mut Vec<u8>, content: &[u8]) {
     message.extend(content);
 }
 
-/// Where the executable of TypeScript 7 is, starting from the folder of a package that depends on it.
-pub fn find_executable(folder: &Path) -> Option<PathBuf> {
+/// The names that npm packages have for this system and processor.
+fn system() -> (&'static str, &'static str) {
     let system = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
@@ -215,6 +217,12 @@ pub fn find_executable(folder: &Path) -> Option<PathBuf> {
         "aarch64" => "arm64",
         other => other,
     };
+    (system, processor)
+}
+
+/// Where the executable of TypeScript 7 is, starting from the folder of a package that depends on it.
+pub fn find_executable(folder: &Path) -> Option<PathBuf> {
+    let (system, processor) = system();
     let typescript = ["typescript7", "typescript"]
         .into_iter()
         .find_map(|name| find_package(folder, name))?;
@@ -226,6 +234,40 @@ pub fn find_executable(folder: &Path) -> Option<PathBuf> {
         .join("lib")
         .join(if cfg!(windows) { "tsc.exe" } else { "tsc" });
     executable.is_file().then_some(executable)
+}
+
+/// Where the executable of tsrs is, a port of TypeScript 7 to Rust that answers the same questions.
+/// The project in `folder` installs it itself.
+pub fn find_tsrs(folder: &Path) -> Result<PathBuf, String> {
+    let tsrs = find_package(folder, "tsrs").ok_or_else(|| {
+        format!(
+            "--tsrs needs the package `tsrs`, version {TSRS_VERSION}, which is not installed in {}",
+            folder.display()
+        )
+    })?;
+    let version = version_of(&tsrs).unwrap_or_default();
+    // The questions and the numbers in the answers can change with each version.
+    if !version.starts_with(&format!("{TSRS_VERSION}.")) {
+        return Err(format!(
+            "--tsrs needs version {TSRS_VERSION} of `tsrs`, but {version} is installed"
+        ));
+    }
+    let (system, processor) = system();
+    let library = if system == "linux" { "-gnu" } else { "" };
+    let name = format!("@tsrs/{system}-{processor}{library}");
+    let program = if cfg!(windows) { "tsrs.exe" } else { "tsrs" };
+    find_package(&tsrs, &name)
+        .map(|package| package.join(program))
+        .filter(|executable| executable.is_file())
+        .ok_or_else(|| {
+            format!("The package {name} is missing. Install again with optional dependencies")
+        })
+}
+
+fn version_of(package: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(package.join("package.json")).ok()?;
+    let content: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(content.get("version")?.as_str()?.to_owned())
 }
 
 fn find_package(folder: &Path, name: &str) -> Option<PathBuf> {

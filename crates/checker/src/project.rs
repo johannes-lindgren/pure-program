@@ -13,7 +13,8 @@ use pure_analysis::{
 };
 use pure_correctness::Correctness;
 use pure_typescript::{
-    Diagnostic, File, Node, Program, Session, Store, Written, find_executable, spawn_deep,
+    Diagnostic, File, Node, Program, Session, Store, Written, find_executable, find_tsrs,
+    spawn_deep,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -60,6 +61,8 @@ pub struct Input {
     pub is_for_linter: bool,
     /// Whether TypeScript may start the content mappers that a `tsconfig.json` names. That runs code of packages.
     pub runs_external_code: bool,
+    /// Whether tsrs, which the project has installed, answers in the place of TypeScript.
+    pub uses_tsrs: bool,
     /// What each rule is about, by name.
     pub descriptions: BTreeMap<String, String>,
 }
@@ -82,8 +85,12 @@ pub fn read_input(input: &str) -> Result<Input, String> {
 
 impl Input {
     pub fn start_typescript(&self) -> Result<Session, String> {
-        let executable = find_executable(Path::new(&self.typescript))
-            .ok_or("TypeScript 7 is not installed for this computer")?;
+        let executable = if self.uses_tsrs {
+            find_tsrs(Path::new(&self.folder))?
+        } else {
+            find_executable(Path::new(&self.typescript))
+                .ok_or("TypeScript 7 is not installed for this computer")?
+        };
         let start = if self.runs_external_code {
             Session::start_with_external_code
         } else {
