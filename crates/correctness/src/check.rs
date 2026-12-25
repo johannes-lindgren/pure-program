@@ -131,6 +131,7 @@ impl<'c, 'a> Check<'c, 'a> {
                 self.enum_arguments(node);
             }
             K::AwaitExpression => {
+                self.any_value(node);
                 self.awaited(node);
                 self.void_expression(node);
             }
