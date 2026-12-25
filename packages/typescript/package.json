@@ -11,6 +11,7 @@
   "type": "module",
   "exports": {
     ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./small": { "types": "./dist/small.d.ts", "default": "./dist/small.js" },
     "./seven": { "types": "./dist/seven.d.ts", "default": "./dist/seven.js" }
   },
   "files": ["dist", "index.js", "index.d.ts"],

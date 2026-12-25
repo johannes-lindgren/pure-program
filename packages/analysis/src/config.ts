@@ -55,6 +55,9 @@ interface ReadConfig {
 }
 
 const NO_SETTINGS: ParsedSettings = {};
+// `ts.ModuleKind` would load all of TypeScript 7.
+const COMMON_JS: ts.ModuleKind.CommonJS = 1;
+const ES2023: ts.ScriptTarget.ES2023 = 10;
 const configs = new Map<string, { config: Config; changed: string; checked: number } & ReadConfig>();
 
 /** Each rule asks for the settings of each file that is linted. */
@@ -158,7 +161,7 @@ export const loadConfig = (fileName: string, isPartial = false): Config => {
     }
     const { outputText } = ts.transpileModule(text, {
       fileName,
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, esModuleInterop: true, allowJs: true },
+      compilerOptions: { module: COMMON_JS, target: ES2023, esModuleInterop: true, allowJs: true },
     });
     const run = compileFunction(outputText, ["exports", "require", "module", "__filename", "__dirname"], { filename: fileName });
     run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName));
@@ -189,7 +192,12 @@ const find = (specifier: string, fromFile: string): string => {
   try {
     return createRequire(fromFile).resolve(specifier);
   } catch (error) {
-    // TypeScript also finds `./effects` and `./effects.js` if that is `effects.ts`.
+    // TypeScript also finds `./effects` and `./effects.js` if that is `effects.ts`. It looks for these two first.
+    if (/^\.\.?\//.test(specifier)) {
+      const path = resolve(dirname(fromFile), specifier);
+      const first = [`${path}.ts`, path.replace(/\.js$/, ".ts")].find((name) => ts.sys.fileExists(name));
+      if (first) return first;
+    }
     const options: ts.CompilerOptions = { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, resolveJsonModule: true, allowJs: true };
     const found = ts.resolveModuleName(specifier, fromFile, options, ts.sys).resolvedModule?.resolvedFileName;
     if (found === undefined || /\.d\.[cm]?ts$/.test(found)) throw error;
