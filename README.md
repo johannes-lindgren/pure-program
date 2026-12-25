@@ -785,7 +785,7 @@ Object.assign(form, { age: "old" }); // Error: This gives `age` a value of the t
 
 It does not find everything:
 
-- A call such as `update(form, key, value)` where `key` is a `keyof Form` and `value` is a `string | number`. TypeScript accepts that for `K extends keyof Form`, although the two do not have to belong together.
+- A call that passes a key and a value that do not belong together, see [Known exceptions](#known-exceptions).
 - An object such as `{ [key]: value }` that is first kept in a variable, and gets its type later.
 - Keys with a template type, such as `` `on${string}` ``.
 - `Object.assign` with a list of arguments (`...sources`), or with a value of a type such as `Record<string, string>` for an object with other properties.
@@ -831,6 +831,15 @@ kennel.add(cat); // Error: a cat is not a `Dog`
 ```
 
 `new Kennel<Animal>(dogs)` still gets around that. If the class should have a list of its own, copy it: `this.animals = [...animals]`. If it only reads the list, take a `readonly Animal[]`.
+
+**A key and a value that do not belong together.** With the `update` from [above](#values-that-do-not-fit-their-property), TypeScript reports `update(form, "age", "old")`, but not a call where the key can be one of several names:
+
+```ts
+const onChange = (key: keyof Form, value: string | number) =>
+  update(form, key, value); // `key` can be `age` while `value` is a text
+```
+
+Make `onChange` generic in the same way as `update`: `<K extends keyof Form>(key: K, value: Form[K])`.
 
 **Rare ones.** Each of these can crash too:
 
