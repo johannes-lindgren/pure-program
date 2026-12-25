@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
-use pure_analysis::{Analysis, Context, Room, Settings, VueScript, vue_scripts};
+use pure_analysis::{Analysis, Context, Room, Settings, VueScript, Worker, vue_scripts};
 use pure_typescript::{Diagnostic, Program, Session, Store, find_executable, spawn_deep};
 use regex::Regex;
 use serde::Deserialize;
@@ -75,6 +75,7 @@ impl Input {
 
 /// Answers something about a project, with all that this needs.
 struct Project<'a> {
+    worker: Worker,
     context: Context<'a>,
     program: &'a Program<'a>,
     purity: Purity<'a>,
@@ -85,6 +86,7 @@ struct Project<'a> {
 fn with_project<Answer>(
     input: &str,
     config_file: &str,
+    worker: Worker,
     work: impl FnOnce(&Project) -> Result<Answer, String>,
 ) -> Result<Answer, String> {
     let input = read_input(input)?;
@@ -104,11 +106,12 @@ fn with_project<Answer>(
         return Err(error);
     }
     settings.time_limit.get_or_insert(TIME_LIMIT);
-    let context = room.context(&store, &session, program, settings, scripts)?;
+    let context = room.context(&store, &session, program, settings, scripts, worker.clone())?;
     context.check_shapes()?;
     let purity = Purity::new(Analysis::new(context), &input.folder);
     let selector = Selector::new(check.as_ref(), &folder, &purity.named_effects)?;
     let project = Project {
+        worker,
         context,
         program,
         purity,
@@ -140,21 +143,21 @@ impl Project<'_> {
         Ok(problems)
     }
 
-    /// Takes files until there are none left. All workers have them in the same order.
-    fn take_files(&self, next: &AtomicUsize, names: &[String]) -> Result<Vec<Problem>, String> {
+    /// Takes files until there are none left. `taken` is about each part of them.
+    fn take_files(&self, taken: &[AtomicBool], names: &[String]) -> Result<Vec<Problem>, String> {
         let mut problems = vec![];
-        loop {
-            let start = next.fetch_add(CHUNK, Ordering::Relaxed);
-            let Some(names) = names.get(start..) else {
-                return Ok(problems);
-            };
-            if names.is_empty() {
-                return Ok(problems);
-            }
-            for name in names.iter().take(CHUNK) {
-                problems.extend(self.check(name)?);
+        let mut parts: Vec<_> = names.chunks(CHUNK).zip(taken).collect();
+        // Another thread starts elsewhere, and in the end they help each other.
+        let first = self.worker.first_of(parts.len());
+        parts.rotate_left(first);
+        for (names, is_taken) in parts {
+            if !is_taken.swap(true, Ordering::Relaxed) {
+                for name in names {
+                    problems.extend(self.check(name)?);
+                }
             }
         }
+        Ok(problems)
     }
 
     /// Types depend on the template too, so `vue-tsc` has to check these.
@@ -231,9 +234,12 @@ pub fn check_project(
     config_file: &str,
     workers: Option<usize>,
 ) -> Result<ProjectResult, String> {
-    let next = AtomicUsize::new(0);
+    let worker = Worker {
+        count: 1,
+        ..Worker::default()
+    };
     without_panic(|| {
-        with_project(input, config_file, |project| {
+        with_project(input, config_file, worker.clone(), |project| {
             let own = read_input(input)?;
             let names = own.files.clone().unwrap_or_else(|| {
                 let names = project.program.file_names().iter();
@@ -248,15 +254,20 @@ pub fn check_project(
                     fitting.saturating_sub(1)
                 }
             });
+            let parts = names.len().div_ceil(CHUNK);
+            let taken: Vec<_> = (0..parts).map(|_| AtomicBool::default()).collect();
             let mut problems = thread::scope(|scope| {
-                let work = || {
-                    without_panic(|| {
-                        with_project(input, config_file, |project| {
-                            project.take_files(&next, &names)
-                        })
-                    })
+                let work = |index: usize| {
+                    let worker = Worker {
+                        index,
+                        count: others + 1,
+                        ..worker.clone()
+                    };
+                    let (taken, names) = (&taken, &names);
+                    let check = |project: &Project| project.take_files(taken, names);
+                    move || without_panic(|| with_project(input, config_file, worker, check))
                 };
-                let running = (0..others).map(|_| spawn_deep(scope, work));
+                let running = (1..=others).map(|index| spawn_deep(scope, work(index)));
                 let running: Vec<_> = running
                     .collect::<Result<_, _>>()
                     .map_err(|error| format!("a thread did not start: {error}"))?;
@@ -265,7 +276,7 @@ pub fn check_project(
                 } else {
                     vec![]
                 };
-                problems.extend(project.take_files(&next, &names)?);
+                problems.extend(project.take_files(&taken, &names)?);
                 for thread in running {
                     problems.extend(thread.join().map_err(|_| "a thread stopped")??);
                 }

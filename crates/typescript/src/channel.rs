@@ -51,6 +51,10 @@ impl Channel {
             ))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
+        if std::env::var_os("GOGC").is_none() {
+            // TypeScript runs on Go, which spends a sixth of the time on taking memory back otherwise.
+            command.env("GOGC", "300");
+        }
         if files.is_some() {
             command.arg("--callbacks=writeFile:noop,removeFile:noop,readFile,fileExists");
         }

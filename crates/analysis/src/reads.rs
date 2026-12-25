@@ -14,6 +14,7 @@ use crate::syntax::{
     arguments_of, assignment_targets, function_around, is_class_like, is_property_or_element,
     is_within, unwrap,
 };
+use crate::together::Address;
 use crate::trust::FunctionList;
 
 #[derive(Default)]
@@ -25,12 +26,22 @@ pub struct ReadMemory<'a> {
 #[derive(Default)]
 pub struct OtherFiles<'a>(OnceCell<UsesInOtherFiles<'a>>);
 
+#[derive(Default)]
 struct UsesInOtherFiles<'a> {
     /// The variables that they assign to, or to something in them.
     changed: FxHashSet<Node<'a>>,
     /// Where they use a variable.
     references: IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher>,
 }
+
+/// What one file does with those, for all threads.
+pub struct UsesInFile {
+    changed: Vec<Address>,
+    references: Vec<(Address, Vec<Address>)>,
+}
+
+/// How many files a thread looks at before it tells the others.
+const PART: usize = 16;
 
 fn is_called(node: Node) -> bool {
     let parent = node.outer();
@@ -164,15 +175,39 @@ impl<'a> Context<'a> {
 
     fn uses_in_other_files(self) -> &'a UsesInOtherFiles<'a> {
         self.data().other_files.0.get_or_init(|| {
-            let files = self.own_files();
-            UsesInOtherFiles {
-                changed: files
-                    .iter()
-                    .flat_map(|file| self.changed_elsewhere(file.file))
-                    .collect(),
-                references: self.imported_in(files.iter().map(|file| file.file)),
+            let parts: Vec<_> = self.own_files().chunks(PART).collect();
+            let uses_in =
+                |part: usize| -> Vec<_> { parts[part].iter().map(|&f| self.uses_in(f)).collect() };
+            // Each of these questions is about one file, so threads can divide them.
+            let worker = &self.shared.worker;
+            let all = if self.is_main() {
+                let first = worker.first_of(parts.len());
+                worker.together.other_files.all(parts.len(), first, uses_in)
+            } else {
+                (0..parts.len()).map(|part| uses_in(part).into()).collect()
+            };
+            let mut found = UsesInOtherFiles::default();
+            let find = |address: &Address| address.find(self.program);
+            for file in all.iter().flat_map(|part| part.iter()) {
+                found.changed.extend(file.changed.iter().map(find));
+                for (declaration, places) in &file.references {
+                    let known = found.references.entry(find(declaration)).or_default();
+                    known.extend(places.iter().map(find));
+                }
             }
+            found
         })
+    }
+
+    fn uses_in(self, file: Node<'a>) -> UsesInFile {
+        let addresses = |nodes: Vec<Node<'a>>| nodes.into_iter().map(Address::of).collect();
+        let references = self.imported_in([file.file]).into_iter();
+        UsesInFile {
+            changed: addresses(self.changed_elsewhere(file.file)),
+            references: references
+                .map(|(declaration, places)| (Address::of(declaration), addresses(places)))
+                .collect(),
+        }
     }
 
     /// Whether code that runs later than the declaration changes a variable, or the object in it.

@@ -30,6 +30,7 @@ use crate::scopes::ScopeMemory;
 use crate::syntax::{SyntaxMemory, is_class_like, unwrap, without_alias};
 use crate::tags::{ProgramTags, TagMemory};
 use crate::time_limit::TimeLimit;
+use crate::together::Worker;
 use crate::trust::{FunctionList, PackageNames, Settings};
 use crate::vue::{VueMemory, VueScripts, is_vue_file};
 
@@ -89,6 +90,8 @@ pub struct Shared<'a> {
     pub resolver: Resolver,
     pub effect_files: EffectFiles,
     pub packages: PackageNames,
+    /// Which of the threads this is.
+    pub worker: Worker,
     pub time_limit: TimeLimit,
     contexts: Arena<ContextData<'a>>,
     main: OnceCell<Context<'a>>,
@@ -124,6 +127,7 @@ impl<'a> Room<'a> {
         program: &'a Program<'a>,
         settings: Settings,
         scripts: VueScripts,
+        worker: Worker,
     ) -> Result<Context<'a>, String> {
         let target = Target {
             production_only: settings.production_only.unwrap_or(true),
@@ -139,6 +143,7 @@ impl<'a> Room<'a> {
             library_options,
             settings,
             packages: PackageNames::default(),
+            worker,
             time_limit: TimeLimit::default(),
             contexts: Arena::new(),
             main: OnceCell::new(),
@@ -164,6 +169,13 @@ impl<'a> Room<'a> {
         Ok(*shared
             .main
             .get_or_init(|| shared.create_context(program, false)))
+    }
+}
+
+impl<'a> Context<'a> {
+    /// Whether this is about the project itself.
+    pub fn is_main(self) -> bool {
+        self.shared.main.get() == Some(&self)
     }
 }
 

@@ -33,6 +33,7 @@ mod syntax;
 mod tags;
 mod throws;
 mod time_limit;
+mod together;
 mod trust;
 mod vue;
 
@@ -44,5 +45,6 @@ pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom};
 pub use paths::{folder_of, join, relative};
 pub use spelling::distance;
 pub use tags::{RequiredTag, Tagged, tag_names_in};
+pub use together::Worker;
 pub use trust::Settings;
 pub use vue::{VueScript, VueScripts, vue_scripts};
