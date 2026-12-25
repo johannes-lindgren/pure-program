@@ -37,7 +37,6 @@ export { DEFAULT_TARGET, targetOf, type Platform, type Target } from "./resolve.
 export { findLibrary, libraryOptions, packageIdOf } from "./library-source.js";
 export { importOf } from "./modules.js";
 export type { Call } from "./syntax.js";
-export { DEFAULT_NAMES } from "./builtins.js";
 export { checkEffects, hasLimit, hasLimitInside, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
 export { analyze, isFunctionDefinition, type Explanation, type FunctionNode, type RestrictingCall } from "./typescript-host.js";
-export { isInSetup, isSetupCode, isVueFile, readVueFile, resolveVueFile, vueScriptFor, vueScriptOf, writtenName, type VueScript } from "./vue.js";
+export { isInSetup, isVueFile, readVueFile } from "./vue.js";

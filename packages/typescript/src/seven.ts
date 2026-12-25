@@ -11,4 +11,3 @@ import { seven } from "./seven/index.js";
 choose(seven);
 
 export { closeAll } from "./seven/session.js";
-export { openProject, type OpenProject } from "./seven/program.js";

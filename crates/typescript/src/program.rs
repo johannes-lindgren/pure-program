@@ -113,7 +113,7 @@ pub struct FileMetadata {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostic {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "name_unless_empty")]
     pub file_name: Option<String>,
     #[serde(default, deserialize_with = "position")]
     pub pos: u32,
@@ -121,6 +121,15 @@ pub struct Diagnostic {
     pub end: u32,
     pub text: String,
     pub code: u32,
+}
+
+/// The name is empty if an error is not about a file.
+fn name_unless_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let name = Option::<String>::deserialize(deserializer)?;
+    Ok(name.filter(|name| !name.is_empty()))
 }
 
 /// TypeScript says -1 if an error is not about a place in a file.

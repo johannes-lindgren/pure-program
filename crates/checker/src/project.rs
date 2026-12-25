@@ -222,14 +222,14 @@ impl Project<'_> {
         let mut errors = self.program.diagnostics();
         errors.retain(|error| !self.is_about_vue(error));
         let to_problem = |error: Diagnostic| {
-            let name = error.file_name.unwrap_or_default();
-            let file = self.program.file(&name).filter(|_| !name.is_empty());
+            let name = error.file_name.as_deref();
+            let file = name.and_then(|name| self.program.file(name));
             let first_line = (1, error.pos as usize + 1);
             let (line, column) = file.map_or(first_line, |file| file.line_and_column(error.pos));
             Problem {
                 rule: TYPES.to_owned(),
                 message: format!("{} (TS{})", error.text, error.code),
-                file_name: name,
+                file_name: error.file_name.unwrap_or_default(),
                 start: error.pos,
                 end: error.end,
                 library: None,

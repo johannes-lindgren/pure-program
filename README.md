@@ -481,6 +481,8 @@ const user = data as User;
 
 **Next to ESLint.** The command brings its own TypeScript 7.1, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type.
 
+**Systems.** The checker is a program of its own, for Linux with glibc (x64 and arm64), macOS and Windows (x64). It does not run on Alpine Linux yet.
+
 ### Correctness
 
 These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does. You turn them on or off together, with `correctness`. Each kind of mistake is an error with a name of its own, which a comment can accept in one place.
@@ -678,11 +680,14 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | --- | --- |
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
 | `crates/correctness` | The rule `correctness`, in Rust, on the types of TypeScript 7.1 |
+| `crates/typescript` | Syntax, types and symbols from the official TypeScript 7.1, which runs next to it |
+| `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
+| `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
 | `packages/pure-program` | `pure-program`: the command that [checks a project](#checking-without-eslint) and makes [effect files](#effect-files), and `defineConfig` |
-| `packages/checker` | `@pure-program/checker`: the rules of `pure-program check`, for one file or a whole project. The command only prints what it finds, so an editor could use it too |
+| `packages/checker` | `@pure-program/checker`: reads the config, and runs the program from `crates/checker`. The packages `checker-linux-x64` and so on have that program, one for each system |
 | `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
@@ -1131,10 +1136,11 @@ Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
 
 ```sh
 pnpm install
-pnpm build            # Rust to WebAssembly, then the TypeScript packages
+pnpm build            # The programs in Rust, then the TypeScript packages
 pnpm test             # after a build
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
+pnpm benchmark        # `pure-program check` next to `tsc` and ESLint, on 1,000 files. Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
