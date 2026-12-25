@@ -11,6 +11,10 @@ use crate::syntax::{inside, is_access};
 /// `any` and `unknown`: nothing is known about the value.
 pub const ANYTHING: u32 = type_flags::ANY | type_flags::UNKNOWN;
 
+/// How many types to follow into each other. Some never end, as in `type Lists<T> = T | Lists<T[]>[]`,
+/// where each is another type than the ones before.
+pub const MOST_INSIDE: usize = 8;
+
 /// The parts of an intersection, or the type itself.
 pub fn intersected(r#type: Type<'_>) -> Vec<Type<'_>> {
     if r#type.is_intersection() {
