@@ -3,8 +3,7 @@
 use std::cell::OnceCell;
 
 use pure_typescript::{
-    Memory, Node, Program, Signature, SyntaxKind as K, Type, element_flags, symbol_flags,
-    type_flags,
+    Memory, Node, Program, SyntaxKind as K, Type, element_flags, symbol_flags, type_flags,
 };
 use rustc_hash::FxHashSet;
 
@@ -13,7 +12,7 @@ use crate::syntax::{
     binary_operator, declared_name, function_around, heritage, inside, is_ambient, is_async,
     is_bitwise_assignment, is_comparison, is_pattern, is_plain_assignment, logical_operator,
 };
-use crate::types::{ANYTHING, Types, constrained, is_number_like, is_rest, is_string_like};
+use crate::types::{ANYTHING, Parameters, Types, constrained, is_number_like, is_string_like};
 
 const ASSIGNED: &str = "no-unsafe-enum-assignment";
 
@@ -122,64 +121,6 @@ fn value_of(node: Node<'_>) -> Option<Value> {
             }))
         }
         _ => None,
-    }
-}
-
-/// The parameters that are left for the next arguments.
-struct Parameters<'a> {
-    types: Vec<Type<'a>>,
-    rest: Rest<'a>,
-    next: usize,
-    are_places_known: bool,
-}
-
-enum Rest<'a> {
-    None,
-    Each(Type<'a>),
-    Tuple(&'a [Type<'a>]),
-}
-
-impl<'a> Parameters<'a> {
-    fn new(signature: Signature<'a>) -> Self {
-        let mut types = Vec::new();
-        let mut rest = Rest::None;
-        for &parameter in signature.parameters() {
-            let r#type = parameter.r#type();
-            if is_rest(parameter) {
-                let list = constrained(r#type);
-                rest = if list.is_tuple() {
-                    Rest::Tuple(list.arguments())
-                } else {
-                    Rest::Each(list.number_index_type().unwrap_or(list))
-                };
-                break;
-            }
-            types.push(r#type);
-        }
-        Self {
-            types,
-            rest,
-            next: 0,
-            are_places_known: true,
-        }
-    }
-
-    fn next(&mut self) -> Option<Type<'a>> {
-        let position = self.next;
-        self.next += 1;
-        if let Some(&found) = self.types.get(position).filter(|_| self.are_places_known) {
-            return Some(found);
-        }
-        match self.rest {
-            Rest::None => None,
-            Rest::Each(each) => Some(each),
-            Rest::Tuple(parts) => position
-                .checked_sub(self.types.len())
-                .filter(|_| self.are_places_known)
-                .and_then(|place| parts.get(place))
-                .or(parts.last())
-                .copied(),
-        }
     }
 }
 

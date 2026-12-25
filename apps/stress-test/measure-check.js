@@ -97,7 +97,10 @@ const oxlint = (config, ...args) => (cores) => [
   join(packageFolder("oxlint"), "bin/oxlint"),
   ...["--config", config, "--no-ignore", "--threads", String(cores), "--format", "json", ...args, "src"],
 ];
-const check = (cores) => [join(packageFolder("pure-program"), "bin/pure-program.js"), "check", "--format", "sarif", "--workers", String(cores - 1)];
+const check = (...args) => (cores) => [
+  join(packageFolder("pure-program"), "bin/pure-program.js"),
+  ...["check", "--format", "sarif", "--workers", String(cores - 1), ...args],
+];
 const TSGOLINT = { OXLINT_TSGOLINT_PATH: join(packageFolder("oxlint-tsgolint"), "bin/tsgolint.js") };
 const TSRS = { OXLINT_TSGOLINT_PATH: join(packageFolder("tsrs"), "bin/tsrs-lint") };
 
@@ -128,8 +131,10 @@ const setups = {
     read: readEslint,
     finds: [ANY, PROMISE, PURITY],
   },
-  "`pure-program check`, without purity": { prepare: withoutPurity, args: check, read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "`pure-program check`": { prepare: withPurity, args: check, read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check`, without purity": { prepare: withoutPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check --tsrs`, without purity": { prepare: withoutPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check`": { prepare: withPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check --tsrs`": { prepare: withPurity, args: check("--tsrs"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
 };
 
 /** Limits this process, and with it those that it starts. Returns whether that worked. */

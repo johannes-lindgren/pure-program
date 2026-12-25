@@ -18,6 +18,7 @@ pub use rules::unsafe_code::hides_errors;
 
 use crate::check::Check;
 use crate::rules::enums::KnownEnums;
+use crate::rules::methods::KnownMethods;
 use crate::types::{Answers, Types};
 
 /// Something that is probably a mistake.
@@ -67,6 +68,7 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-enum-assignment",
     "no-unsafe-enum-comparison",
     "no-unsafe-function-type",
+    "no-unsafe-method",
     UNSAFE_MUTATION,
     UNSAFE_NARROWING,
     UNSAFE_SPREAD,
@@ -92,6 +94,7 @@ pub struct Correctness<'a> {
     program: &'a Program<'a>,
     answers: Answers<'a>,
     enums: KnownEnums<'a>,
+    methods: KnownMethods<'a>,
     options: Options,
 }
 
@@ -111,6 +114,7 @@ impl<'a> Correctness<'a> {
             program,
             answers: Answers::default(),
             enums: KnownEnums::default(),
+            methods: KnownMethods::default(),
             options: Options {
                 has_strict_null_checks: option("strictNullChecks")
                     .or_else(|| option("strict"))
@@ -126,7 +130,7 @@ impl<'a> Correctness<'a> {
             program: self.program,
             answers: &self.answers,
         };
-        let check = Check::new(types, file, &self.enums, self.options);
+        let check = Check::new(types, file, &self.enums, &self.methods, self.options);
         check.run();
         let mut problems = check.problems.into_inner();
         problems.sort_by_key(|problem| (problem.start, problem.end, problem.name));
