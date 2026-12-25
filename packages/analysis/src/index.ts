@@ -39,5 +39,5 @@ export { importOf } from "./modules.js";
 export type { Call } from "./syntax.js";
 export { DEFAULT_NAMES } from "./builtins.js";
 export { checkEffects, hasAllow, hasAllowInside, namesIn, readSettings, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
-export { analyze, isFunctionDefinition, type Explanation, type FunctionNode } from "./typescript-host.js";
+export { analyze, isFunctionDefinition, type Explanation, type FunctionNode, type RestrictingCall } from "./typescript-host.js";
 export { isInSetup, isVueFile, readVueFile } from "./vue.js";

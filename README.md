@@ -186,7 +186,7 @@ If that does not tell either, it is unknown, and an unknown function could do an
 
 **It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
 
-The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions are ignored.
+The rule `allowed-effects` reports what `allow` does not have. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`.
 
 A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only `allow` counts: what the function does stays unknown, because any function could be given that type.
 
@@ -260,7 +260,7 @@ export default [
 ];
 ```
 
-This turns on `allowed-effects`, for two things. The first is what is passed to `useMemo`, `useReducer`, `useState` and state setters, which has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
+This turns on `allowed-effects`, for three things. The first is what is passed to `useMemo`, `useReducer`, `useState` and state setters, which has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
 
 ```ts
 useMemo(() => todos.sort(), [todos]); // Error: changes `todos`
@@ -278,12 +278,40 @@ Components and hooks go by their name, as in React's own plugin: a function whos
 { files: ["src/app/**/route.ts"], rules: { "pure-program/allowed-effects": "off" } },
 ```
 
-To allow more, change the options that `configs.react` has:
+The third is [what is rendered](#jsx). `<Profile />` is an error if `Profile` does more than a component may, whatever its name is, and wherever it comes from:
+
+```tsx
+const Clock = () => <p>{Date.now()}</p>;
+
+export const Page = () => <Clock />; // Error: `Clock` is used in JSX here, but it calls `Date.now`
+```
+
+The two checks of components overlap, and each finds something that the other one misses:
+
+| | By name | Where it is rendered |
+| --- | --- | --- |
+| A component that this code exports, but does not render | Yes | No |
+| A hook | Yes | Only as a part of the component |
+| A component with a name in lower case, such as `ui.button`, or without a name | No | Yes |
+| A class | No | Yes, its constructor, `render` and `shouldComponentUpdate` |
+| A component of a package | No | Yes. It needs [an entry in `effects`](#functions-of-others) |
+| A component that comes from props, as in `as={Link}` | No | Always an error, because it cannot be followed |
+| Another function with a capital letter, such as `GET` | Yes, by mistake | No |
+
+To allow more for the functions that go by their name, change the options that `configs.react` has:
 
 ```js
 const [level, components] = purity.configs.react.rules["pure-program/allowed-effects"];
 
 { rules: { "pure-program/allowed-effects": [level, { ...components, allow: [...components.allow, "log"] }] } },
+```
+
+For what is rendered, the list is in the settings:
+
+```js
+effects: {
+  "react/jsx-runtime": { functions: { jsx: { params: { 0: { allow: ["react:hook", "readsReactive", "log"] } } } } },
+},
 ```
 
 What the rule knows about React is in [`packages/presets`](packages/presets/src/react.ts), as ordinary settings. The checker itself makes no exception for any library, so without `configs.react`, React is checked like every other package. Add your own for other libraries:
@@ -303,6 +331,41 @@ What the rule knows about React is in [`packages/presets`](packages/presets/src/
 ```
 
 React has its own plugin, `eslint-plugin-react-hooks`. Version 7.1.1 has rules for some of the same mistakes, such as `purity`, `globals` and `refs`. In our tests, those mostly found what happens directly in one component, while the rules here also follow calls to other functions and files. React's plugin has rules that are missing here, such as `rules-of-hooks`, `exhaustive-deps` and `set-state-in-render`, so use both.
+
+### JSX
+
+JSX is a short notation for a call: compilers turn `<Profile name="Ada" />` into `jsx(Profile, { name: "Ada" })`. The setting `jsx` says in which module that function is, and `effects` says what it does, as for every other function. This is in `configs.react`, somewhat shortened:
+
+```ts
+jsx: "react/jsx-runtime",
+effects: {
+  "react/jsx-runtime": {
+    functions: {
+      jsx: {
+        effects: [],
+        params: {
+          0: {
+            runs: "later",
+            allow: ["react:hook", "readsReactive"],
+            returns: { runs: "later", inside: { render: { runs: "later", allow: ["react:hook", "readsReactive"] } } },
+          },
+          "*": { runs: "later" },
+        },
+      },
+    },
+  },
+},
+```
+
+So the rule `allowed-effects` reports `<Profile />` if `Profile` has other effects than those. Nothing in the checker is about React, and the same goes for `createElement(Profile)`. If a library runs a component at once, say `runs: "now"`. What the component does is then a part of the function around it. Without the setting `jsx`, JSX does nothing by itself.
+
+- **Tags of HTML**, such as `<div>`, and variables that hold a text are ignored.
+- **`memo`, `forwardRef` and context** are followed, because the settings say what they return.
+- **`lazy`** has the same `allow` for what its `import()` gives. So that component is checked where `lazy` is called.
+- **Classes** are called with `new`. `allow` is then about creating the object, and `inside` of `returns` is about its methods. This works for every function with `allow`. A class in `memo` cannot be followed.
+- **A component that is a parameter** is an error, unless the parameter has [a tag](#tags): `const withBorder = (/** @effects react:hook */ Inner: ComponentType) => ...`. The rule `require-pure` then checks what is passed for it. There is no tag for a component inside of props.
+- **A component of a package** is an error until `effects` says what it does. To accept all of them: `"my-ui-library": { functions: { "*": { effects: [] } } }`.
+- In JSX, `allow` only works for what is rendered, and not for props.
 
 ### Pure modules
 
@@ -794,6 +857,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `reactive.functions` | `{}` | Functions that read a reactive value and do nothing else |
 | `mutable` | `{}` | [Types of objects that can change at any time](#react): `{ react: ["RefObject"] }` |
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
+| `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`. Only in `pure-program.config.ts` |
 
 `configs.react` and `configs.vue` of the ESLint plugin contain the same settings as `react` and `vue`.
@@ -803,7 +867,7 @@ The rules have options of their own, in the config of ESLint:
 | Rule | Option | Default | What it does |
 | --- | --- | --- | --- |
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
-| `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `allow`](#functions-of-others) |
+| `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `allow`](#functions-of-others), also [with JSX](#jsx) |
 | `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
 
 The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
@@ -849,7 +913,7 @@ This is an ordinary ESLint rule with one more argument, which has:
 | `effectsOf(node)` | Everything that a function does, see [Effects](#effects) |
 | `effectsBesides(node, allowed)` | The effects that are not in this list, each with its reason |
 | `namedEffects` | The names that effects have by default or in the settings, such as `react:hook` |
-| `restrictedIn(call)` | The functions that a call passes to where only some effects are [allowed](#functions-of-others) |
+| `restrictedIn(call)` | The functions that a call, or JSX, passes to where only some effects are [allowed](#functions-of-others) |
 | `reason(node, effect?)` | Why a function is not pure, or has this effect, as text for a message. Undefined if it is pure, or does not have it |
 | `explain(node, effect?)` | The same as data |
 | `importReason(statement)` | Why a statement at the top level of a module is not pure, as text for a message |

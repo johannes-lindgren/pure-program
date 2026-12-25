@@ -35,13 +35,20 @@ import {
   passedBy,
   type Value,
   type Target,
+  all as functionsIn,
+  constructorOf,
+  extendedBy,
+  functionsInProps,
+  isClass,
+  renderedBy,
   restrictedIn,
+  restrictedInJsx,
   passedAt,
   usesWhatItGets,
 } from "./callees.js";
 import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import { createContext, type Context } from "./context.js";
-import { effectsOfEntry } from "./effects.js";
+import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
 import { givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn } from "./implicit.js";
@@ -69,6 +76,11 @@ import { callbackBeyond, changeOfArgument, isInsideArgument, isInsideThis, isTag
 import { isListed, type FunctionList, type Settings } from "./trust.js";
 import { isPlainDefinition, isSetupCode, isUntyped, isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
+/** JSX stands for a call, see `jsx` in the settings. */
+export type RestrictingCall = ts.CallExpression | ts.NewExpression | ts.JsxOpeningLikeElement;
+
+const isJsx = (node: ts.Node): node is ts.JsxOpeningLikeElement => ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node);
+
 export interface ProgramAnalysis {
   /** Purity of the function that the node defines or refers to. */
   purityOf(node: FunctionNode): Purity;
@@ -82,13 +94,15 @@ export interface ProgramAnalysis {
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
   /** What a call passes that may only have some effects, because the settings have `allow` for it, and what else it does. */
-  restrictedIn(call: ts.CallExpression | ts.NewExpression): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
+  restrictedIn(call: RestrictingCall): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Requirement[];
   /** Everything that function does besides returning a value. */
   effectsOf(node: FunctionNode): Effect[];
   /** Whether the expression is a function. */
   isFunction(expression: ts.Expression): boolean;
+  /** Whether the expression is a class. */
+  isClass(expression: ts.Expression): boolean;
   /** Whether the expression, or the name of its type, refers to one of these. */
   refersTo(expression: ts.Expression, functions: FunctionList): boolean;
   /** Why that function has an effect, or undefined if it does not. */
@@ -341,6 +355,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       ]);
     }),
     isFunction: (expression) => isCallable(checker, expression),
+    isClass: (expression) => isClass(checker, expression),
     refersTo: (expression, functions) => {
       const { aliasSymbol } = checker.getTypeAtLocation(expression);
       return (
@@ -351,10 +366,12 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     explain: limited((node: FunctionNode, effect: Effect) => explainFunction(node, effect)),
     explainTag: limited(explainTag),
     tagsRequiredBy: (call) => tagsRequiredBy(context, call),
-    restrictedIn: limited((call: ts.CallExpression | ts.NewExpression) =>
-      restrictedIn(context, call).map(({ argument, targets, allow }) => {
-        const effects = new Set(targets.flatMap((target) => effectsOf(target)).filter((effect) => !allow.includes(effect)));
-        return { argument, allow, found: [...effects].map((effect) => ({ effect, explanation: explainTargets(argument, targets, effect) })) };
+    restrictedIn: limited((call: RestrictingCall) =>
+      (isJsx(call) ? restrictedInJsx(context, call) : restrictedIn(context, call)).map(({ argument, targets, created, allow }) => {
+        const id = created && idOf(created, { isCreation: true });
+        const all = id === undefined ? targets.flatMap((target) => effectsOf(target)) : analyzer.effectsOf(id);
+        const effects = new Set(all.filter((effect) => !allow.includes(effect)));
+        return { argument, allow, found: [...effects].map((effect) => ({ effect, explanation: id === undefined ? explainTargets(argument, targets, effect) : explain(id, effect) })) };
       }),
     ),
     tagsLostAt: (expression) => tagsLostAt(context, expression),
@@ -414,7 +431,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
   const functions: Variant[] = [];
   const sites = new Map<number, Sites>();
 
-  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isThrowCaught = false, isPromiseCaught = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, mayChangeThis = false, run, env } = {}) => {
+  const idOf: IdOf = (declaration, { isOnOwnObject = false, cannotThrow = false, isThrowCaught = false, isPromiseCaught = false, isExcepted = false, isCreated = false, isCalled = false, mayChange = false, mayChangeInside = false, mayChangeThis = false, isCreation = false, run, env } = {}) => {
     // These only matter to some functions. The others are analyzed once.
     const isFunction = ts.isFunctionLike(declaration) && hasBody(declaration);
     const isVariable = isFunction && callsInside(context.contextOf(declaration.getSourceFile()), declaration);
@@ -430,11 +447,12 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       mayChange: mayChange && isFunction,
       mayChangeInside: mayChangeInside && isFunction,
       mayChangeThis: mayChangeThis && isFunction,
+      isCreation: isCreation && ts.isClassLike(declaration),
       ...(run && isFunction && { run }),
       ...(env && isFunction && { env }),
     };
     const { isOnOwnObject: isOwn, isExcepted: d, isCreated: a, isCalled: b, mayChange: c } = variant;
-    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.mayChangeThis, variant.cannotThrow, variant.isThrowCaught, variant.isPromiseCaught, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
+    const key = [isOwn, a, b, c, d, variant.mayChangeInside, variant.mayChangeThis, variant.isCreation, variant.cannotThrow, variant.isThrowCaught, variant.isPromiseCaught, variant.run ? `${variant.run.pos}-${variant.run.end}` : "", variant.env ? numberOf(variant.env) : ""].join();
     const known = ids.get(declaration) ?? new Map<string, number>();
     ids.set(declaration, known);
     let id = known.get(key);
@@ -495,7 +513,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
  * Something that runs as a whole. For the core, these are all functions: a
  * module is a function that calls each of its statements.
  */
-type Unit = ts.SignatureDeclaration | ts.SourceFile | ts.Statement;
+type Unit = ts.SignatureDeclaration | ts.SourceFile | ts.Statement | ts.ClassExpression;
 
 const hasBody = (unit: Unit): boolean => !ts.isFunctionLike(unit) || bodyOf(unit) !== undefined;
 
@@ -525,6 +543,8 @@ interface Circumstances {
   mayChangeThis?: boolean;
   /** What its parameters are in this call. */
   env?: Environment;
+  /** For a class: this is about creating an object with it, instead of defining it. */
+  isCreation?: boolean;
   /** What this call is a part of, if the function is defined in there and so can use its variables. */
   run?: Run;
 }
@@ -589,7 +609,7 @@ const factsOf = (
   context: Context,
   idOf: IdOf,
   isUnclear: IsUnclear,
-  { declaration: unit, isOnOwnObject, cannotThrow, isThrowCaught, isPromiseCaught, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, run: outerRun, env }: Variant,
+  { declaration: unit, isOnOwnObject, cannotThrow, isThrowCaught, isPromiseCaught, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, isCreation, run: outerRun, env }: Variant,
   isHiddenApart: boolean,
 ): { facts: FunctionFacts } & Sites => {
   const { program, checker } = context;
@@ -604,7 +624,7 @@ const factsOf = (
     return { facts: { callees: [...calls.keys()], effects: [] }, calls, effects: new Map() };
   }
   /** Where the variables are that belong to what runs. */
-  const declaration = ts.isFunctionLike(unit) ? unit : unit.getSourceFile();
+  const declaration = ts.isFunctionLike(unit) || (isCreation && ts.isClassLike(unit)) ? unit : unit.getSourceFile();
   if (ts.isFunctionLike(declaration) && !bodyOf(declaration)) {
     const builtin = builtinOf(context, declaration);
     const own = (isExcepted ? builtin?.unless?.find(({ effects }) => effects)?.effects : undefined) ?? builtin?.effects ?? ["unknown"];
@@ -796,6 +816,41 @@ const factsOf = (
     }
   };
 
+  /** What JSX does is what the function does that it stands for, if the settings say which one that is. */
+  const addJsx = (node: ts.JsxOpeningLikeElement | ts.JsxOpeningFragment): void => {
+    if (context.settings.jsx === undefined) return;
+    const entry = context.findJsx(node);
+    const site = isJsx(node) ? node.tagName : node;
+    if (!entry) return addEffect("unknown", site);
+    for (const effect of effectsOfEntry(entry)) addEffect(effect, site);
+    // The props are a new object.
+    if (mutatedBy(entry).some((place) => place !== 1)) addEffect("sideEffect", site);
+    if (!isJsx(node)) return;
+    if (isRunAt(entry, 0) !== false) {
+      const { targets, classes } = renderedBy(context, node, env);
+      for (const target of targets) addTarget(target, site, {});
+      for (const created of classes) calls.set(idOf(created, { isCreation: true }), site);
+    }
+    if (isRunAt(entry, 1) !== false || isInsideRunAt(entry, 1) !== false) for (const target of functionsInProps(context, node, env)) addTarget(target, site, {});
+  };
+
+  /** What `new` does with a class of the project. */
+  const addCreation = (created: ts.ClassLikeDeclaration): void => {
+    const [constructor] = created.members.filter(ts.isConstructorDeclaration).filter(bodyOf);
+    const site = created.name ?? created;
+    if (constructor) {
+      const mayChange = constructor.parameters.every((parameter) => !changes(context, constructor, parameter));
+      calls.set(idOf(constructor, { mayChange }), site);
+      return;
+    }
+    for (const member of created.members) if (isInitializedField(member)) visitField(member, false);
+    const base = extendedBy(created);
+    if (!base) return;
+    const found = classOf(checker, base);
+    if (found && !found.getSourceFile().isDeclarationFile) calls.set(idOf(found, { isCreation: true }), base);
+    else addCallees(functionsIn(constructorOf(context, base)), base);
+  };
+
   const visited = new Set<ts.Node>();
   const visitFunction = (node: ts.SignatureDeclaration): void => {
     if (visited.has(node)) return;
@@ -831,6 +886,7 @@ const factsOf = (
       visit(node.name);
       return;
     }
+    if (isJsx(node) || ts.isJsxOpeningFragment(node)) addJsx(node);
     if (ts.isDecorator(node)) addCallees(functionsOf(context, node.expression), node.expression);
     const required = requiredBy(node);
     if (required) {
@@ -920,9 +976,11 @@ const factsOf = (
       // These run too, but are not part of the constructor's body.
       for (const member of unit.parent.members) if (isInitializedField(member)) visit(member.initializer);
     }
+  } else if (isCreation && ts.isClassLike(unit)) {
+    addCreation(unit);
   } else {
     const isTyped = !isUntyped(unit.getSourceFile());
-    const imported = importOf({ ...(isTyped && { checker }), options: program.getCompilerOptions() }, unit);
+    const imported = ts.isStatement(unit) ? importOf({ ...(isTyped && { checker }), options: program.getCompilerOptions() }, unit) : undefined;
     if (imported) addImport(imported.specifier, imported.hasNames);
     else if (!isTyped) addEffect("unknown", unit);
     else if (!ts.isImportDeclaration(unit) && !ts.isExportDeclaration(unit)) visit(unit);
@@ -951,9 +1009,6 @@ const fieldsWithoutConstructor = (checker: ts.TypeChecker, expression: ts.Expres
   const inherited = fieldsWithoutConstructor(checker, base);
   return inherited && [...inherited, ...own];
 };
-
-const extendedBy = (declaration: ts.ClassLikeDeclaration | undefined): ts.Expression | undefined =>
-  declaration?.heritageClauses?.find(({ token }) => token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
 
 /**
  * Whether this is an object of a library that can have a `toString` or getter

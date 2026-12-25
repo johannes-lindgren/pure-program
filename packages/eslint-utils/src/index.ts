@@ -28,6 +28,7 @@ import {
   type Purity,
   type PuritySettings,
   type Requirement,
+  type RestrictingCall,
   type Tag,
 } from "@pure-program/analysis";
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
@@ -80,9 +81,10 @@ export interface PurityServices {
   /**
    * The functions that a call passes to where only some effects are allowed. That
    * is what `allow` says in the settings, for a callback of the called function.
-   * `others` are the effects that it has besides those, with the reasons.
+   * `others` are the effects that it has besides those, with the reasons. For JSX,
+   * it is about the call that the settings say it stands for.
    */
-  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression): { argument: TSESTree.Node; allow: readonly Effect[]; others: { effect: Effect; reason: string }[] }[];
+  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.JSXOpeningElement): { argument: TSESTree.Node; allow: readonly Effect[]; others: { effect: Effect; reason: string }[] }[];
   /** Whether an expression is a function. */
   isFunction(node: TSESTree.Node): boolean;
   /**
@@ -162,6 +164,10 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     const expression = expressionFor(node);
     return expression !== undefined && analysis.isFunction(expression);
   };
+  const isFunctionOrClass = (node: TSESTree.Node): boolean => {
+    const expression = expressionFor(node);
+    return expression !== undefined && (analysis.isFunction(expression) || analysis.isClass(expression));
+  };
   const explain = (node: TSESTree.Node, effect?: Effect): Explanation | undefined => {
     const functionNode = functionNodeFor(node);
     if (!functionNode) return undefined;
@@ -210,9 +216,10 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       return explanation && describe(explanation, context.cwd);
     },
     restrictedIn: (call) => {
-      if (!hasRestricted || !(hasRestrictedInside || call.arguments.some((argument) => isFunction(argument)))) return [];
+      if (!hasRestricted) return [];
+      if (call.type === AST_NODE_TYPES.JSXOpeningElement ? settings.jsx === undefined : !(hasRestrictedInside || call.arguments.some(isFunctionOrClass))) return [];
       return analysis
-        .restrictedIn(services.esTreeNodeToTSNodeMap.get(call) as ts.CallExpression | ts.NewExpression)
+        .restrictedIn(services.esTreeNodeToTSNodeMap.get(call) as RestrictingCall)
         .map(({ argument, allow, found }) => ({
           argument: services.tsNodeToESTreeNodeMap.get(argument) as TSESTree.Node,
           allow,
