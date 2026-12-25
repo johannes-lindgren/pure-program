@@ -8,12 +8,6 @@
     "url": "git+https://github.com/johannes-lindgren/pure-program.git",
     "directory": "packages/checker-win32-x64"
   },
-  "os": [
-    "win32"
-  ],
-  "cpu": [
-    "x64"
-  ],
   "files": [
     "pure-program.exe"
   ]

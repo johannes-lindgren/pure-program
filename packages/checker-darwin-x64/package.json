@@ -8,12 +8,6 @@
     "url": "git+https://github.com/johannes-lindgren/pure-program.git",
     "directory": "packages/checker-darwin-x64"
   },
-  "os": [
-    "darwin"
-  ],
-  "cpu": [
-    "x64"
-  ],
   "files": [
     "pure-program"
   ],

@@ -8,15 +8,6 @@
     "url": "git+https://github.com/johannes-lindgren/pure-program.git",
     "directory": "packages/checker-linux-arm64"
   },
-  "os": [
-    "linux"
-  ],
-  "cpu": [
-    "arm64"
-  ],
-  "libc": [
-    "glibc"
-  ],
   "files": [
     "pure-program"
   ],

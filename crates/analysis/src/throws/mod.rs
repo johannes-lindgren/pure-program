@@ -157,7 +157,7 @@ fn takes_locale(name: &str, values: &[Value]) -> bool {
         ("Date", "toLocaleDateString") => are_valid(Formatter::Date, locales, options),
         ("Date", "toLocaleTimeString") => are_valid(Formatter::Time, locales, options),
         ("Date", _) => are_valid(Formatter::DateTime, locales, options),
-        ("String", "localeCompare") => are_valid(Formatter::Collator, options, values.get(2)),
+        ("String", "localeCompare") => are_valid(Formatter::Collator, locales, options),
         ("String", _) | (_, "getCanonicalLocales") => is_locale_list(locales),
         _ => {
             let name = if r#type == "Intl" { method } else { r#type };
@@ -214,9 +214,13 @@ impl<'a> Context<'a> {
                     is_in_range(method, first)
                 }
             }),
-            "the locale and options are valid" => self
-                .values_in(arguments)
-                .is_some_and(|values| takes_locale(name, &values)),
+            "the locale and options are valid" => {
+                // These come after the text that is compared.
+                let is_compared = name == "String.localeCompare";
+                let arguments = arguments.get(usize::from(is_compared)..);
+                self.values_in(arguments.unwrap_or_default())
+                    .is_some_and(|values| takes_locale(name, &values))
+            }
             "the arguments are valid" => {
                 let is_plain = |argument: Node<'a>| {
                     if name == "BigIntConstructor" {

@@ -26,8 +26,17 @@ export const publishedPackages = () => {
   return [...sorted];
 };
 
+/**
+ * Where the checker in a package runs, which npm uses to install only the right one. It is not in the package.json
+ * itself, because pnpm would then warn about the other systems in each command.
+ */
+export const systemOf = ({ name }) => {
+  const [, os, cpu] = /^@pure-program\/checker-(\w+)-(\w+)$/.exec(name) ?? [];
+  return os && { os: [os], cpu: [cpu], ...(os === "linux" && { libc: ["glibc"] }) };
+};
+
 /** Whether this is the checker for another system, which only the release workflow builds. */
-export const isWithoutProgram = ({ folder, manifest }) => manifest.os !== undefined && !manifest.files.every((name) => existsSync(join(folder, name)));
+export const isWithoutProgram = ({ folder, manifest }) => systemOf(manifest) !== undefined && !manifest.files.every((name) => existsSync(join(folder, name)));
 
 /** The versions of a package on npm. None when the package does not exist. */
 export const publishedVersions = async (name) => {

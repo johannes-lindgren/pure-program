@@ -8,12 +8,6 @@
     "url": "git+https://github.com/johannes-lindgren/pure-program.git",
     "directory": "packages/checker-darwin-arm64"
   },
-  "os": [
-    "darwin"
-  ],
-  "cpu": [
-    "arm64"
-  ],
   "files": [
     "pure-program"
   ],
