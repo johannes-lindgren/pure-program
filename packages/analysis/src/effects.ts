@@ -22,8 +22,11 @@ export interface ParameterEffects {
    * says when, it is now.
    */
   runs?: "now" | "later";
-  /** The only effects that it may have, now or later, for the rule `allowed-effects`. Without this, it can do anything. */
-  allow?: readonly Effect[];
+  /**
+   * The only effects that it may have, now or later, for the rule `allowed-effects`.
+   * With an empty list, it has to be pure. Without a list, it can do anything.
+   */
+  effects?: readonly Effect[];
   /** What it gets, by position. `"*"` stands for all others. A function that it gets is unknown if it is not described. */
   params?: Positions<ValueEffects>;
   /** What the library does with a function that it returns. If nothing is known about that, it runs too. */
@@ -268,7 +271,7 @@ const isValue: Check = (value) => {
 
 const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
   runs: optional((value) => value === "now" || value === "later"),
-  allow: optional(listOf(isText)),
+  effects: optional(listOf(isText)),
   params: optional(positionsOf(isValue)),
   returns: optional(isParameter),
   inside: optional(namesOf(isParameter)),
@@ -502,8 +505,8 @@ export const parameterAt = ({ params, rest }: FunctionEffects, index: number): P
 export const givenAt = ({ params }: ParameterEffects, index: number): ValueEffects | undefined => at(params, index);
 
 /** Whether some function in it may only have some effects. */
-export const hasAllowIn = (parameter: ParameterEffects): boolean =>
-  parameter.allow !== undefined || (parameter.returns !== undefined && hasAllowIn(parameter.returns)) || Object.values(parameter.inside ?? {}).some(hasAllowIn);
+export const hasLimitIn = (parameter: ParameterEffects): boolean =>
+  parameter.effects !== undefined || (parameter.returns !== undefined && hasLimitIn(parameter.returns)) || Object.values(parameter.inside ?? {}).some(hasLimitIn);
 
 /** What is said about something inside, by its name. */
 export const insideAt = <Item>(inside: Readonly<Record<string, Item>> = {}, name: string | undefined): Item | undefined =>
@@ -534,7 +537,7 @@ export const isInsideRun = ({ runs, inside }: ParameterEffects): IsRun =>
 /** The same for functions inside of the argument. */
 export const isInsideRunAt = (entry: FunctionEffects, index: number | undefined): IsRun => isRunIn(entry, index, isInsideRun);
 
-const hintFor = (mistake: string): string => (/(^|\.)(throws|mutates|escapes)$/.test(mistake) ? '. It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]' : /(^|\.)effects$/.test(mistake) ? '. It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets' : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
+const hintFor = (mistake: string): string => (/^params\.[^.]+(\.returns|\.inside\.[^.]+)*\.effects$/.test(mistake) ? '. For a function that is passed, it is a list of names, such as ["log"], which is empty if it has to be pure' : /(^|\.)allow$/.test(mistake) ? ". What a function that is passed may do is in `effects` too: { runs: \"now\", effects: [] }" : /(^|\.)(throws|mutates|escapes)$/.test(mistake) ? '. It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]' : /(^|\.)effects$/.test(mistake) ? '. It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets' : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
 
 /** Checks a declaration, where `where` is what to call it in an error. */
 export const parseLibraryEffects = (value: unknown, where: string): LibraryEffects => {

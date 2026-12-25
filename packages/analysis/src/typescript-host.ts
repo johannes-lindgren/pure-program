@@ -93,7 +93,7 @@ export interface ProgramAnalysis {
   explainTag(node: FunctionNode, required: Requirement): Explanation | undefined;
   /** The arguments that must be functions with these tags, because the function that is called has them on its parameters. */
   tagsRequiredBy(call: Call): RequiredTag[];
-  /** What a call passes that may only have some effects, because the settings have `allow` for it, and what else it does. */
+  /** What a call passes that may only have some effects, because the settings limit it, and what else it does. */
   restrictedIn(call: RestrictingCall): { argument: ts.Expression; allow: readonly Effect[]; found: { effect: Effect; explanation: Explanation | undefined }[] }[];
   /** The tags on parameters that get lost, because the type that is expected of this function does not have them. */
   tagsLostAt(expression: ts.Expression): Requirement[];

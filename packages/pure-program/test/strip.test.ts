@@ -13,7 +13,7 @@ test("the rules check what the facts say, on the same lines", async () => {
       export const roll = (sides: number)
         ⊨ { effects: [] }
         => Math.random() * sides;
-      export function computed<T>(getter: () ⊨ { allow: [] } => T) { return getter; }
+      export function computed<T>(getter: () ⊨ { effects: [] } => T) { return getter; }
       computed(() => add(1, 2));
       computed(() => roll(6));
     `,
@@ -41,7 +41,7 @@ test("a list allows what is in it, and nothing else", async () => {
       export const add = (list: number[], item: number) ⊨ { effects: [{ mutates: 0 }] } => { list.push(item); };
       export const wrong = (list: number[], other: number[]) ⊨ { effects: [{ mutates: 0 }] } => { other.push(1); };
       export class Box { n = 0; set(n: number) ⊨ { effects: [{ mutates: "this" }] } { this.n = n; } }
-      export function run<T>(callback: () ⊨ { allow: ["random"] } => T) { return callback(); }
+      export function run<T>(callback: () ⊨ { effects: ["random"] } => T) { return callback(); }
       run(() => Math.random());
       run(() => Date.now());
       export const far = (a: number[]) ⊨ { effects: [{ mutates: 3 }] } => a.length;

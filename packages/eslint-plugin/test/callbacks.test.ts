@@ -11,7 +11,7 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
-const PURE = { runs: "now", allow: [] } as const;
+const PURE = { runs: "now", effects: [] } as const;
 const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
 const restricted = settings({
   memo: { effects: [], params: { 0: PURE } },
@@ -27,7 +27,7 @@ import { memo as otherMemo } from "other";
 const valid = (name: string, code: string, own = restricted) => ({ name, code: use + code, settings: own });
 const invalid = (name: string, code: string, messageId: "impure" | "unknown" = "impure", own = restricted) => ({ name, code: use + code, settings: own, errors: [{ messageId }] });
 
-const only = settings({ memo: { effects: ["cache"], params: { "*": { runs: "later", allow: ["cache", "random"] } } } });
+const only = settings({ memo: { effects: ["cache"], params: { "*": { runs: "later", effects: ["cache", "random"] } } } });
 
 new RuleTester({ languageOptions }).run("allowed-effects for callbacks", plugin.rules["allowed-effects"], {
   valid: [
@@ -36,7 +36,7 @@ new RuleTester({ languageOptions }).run("allowed-effects for callbacks", plugin.
     valid("the same name in another package", `otherMemo(() => Math.random());`),
     valid("not a function", `const [, set] = state<number>(); set(Math.random());`),
     valid("a type of the project with the same name", `type Setter = (f: () => number) => void; declare const set: Setter; set(() => Math.random());`),
-    valid("without `allow`", `memo(() => Math.random());`, settings({ memo: { effects: [], params: { 0: { runs: "now" } } } })),
+    valid("without a list", `memo(() => Math.random());`, settings({ memo: { effects: [], params: { 0: { runs: "now" } } } })),
     valid("an effect that is allowed", `memo(() => Math.random());`, only),
   ],
   invalid: [
@@ -110,10 +110,14 @@ it.each([
   [{ 0: "now" }, "params.0 is missing or not valid in the entry for memo"],
   [{ 0: { runs: "never" } }, "params.0.runs is missing or not valid"],
   [{ 0: { runs: "now", allowed: [] } }, "params.0.allowed is missing or not valid"],
+  [{ 0: { runs: "now", allow: [] } }, "params.0.allow is missing or not valid in the entry for memo. What a function that is passed may do is in `effects` too"],
+  [{ 0: { runs: "now", returns: { allow: [] } } }, "What a function that is passed may do is in `effects` too"],
+  [{ 0: { effects: [{ mutates: 0 }] } }, "params.0.effects is missing or not valid in the entry for memo. For a function that is passed, it is a list of names"],
+  [{ 0: { effects: "log" } }, "params.0.effects is missing or not valid"],
   [{ first: { runs: "now" } }, "params.first is missing or not valid"],
   [{ "-1": { runs: "now" } }, "params.-1 is missing or not valid"],
   [[{ runs: "later" }], "params is missing or not valid"],
-  [{ 0: { runs: "now", allow: ["radnom"] } }, 'allows a callback to have the effect "radnom", but nothing in the settings has it'],
+  [{ 0: { runs: "now", effects: ["radnom"] } }, 'allows a callback to have the effect "radnom", but nothing in the settings has it'],
   // The same, deeper inside.
   [{ 0: { runs: "now", params: { 0: { effect: ["lock"] } } } }, "params.0.params.0.effect is missing or not valid"],
   [{ 0: { runs: "now", params: { 0: { effects: ["sideEfect"] } } } }, "params.0.params.0.effects is missing or not valid"],
@@ -123,8 +127,8 @@ it.each([
   [{ 0: { runs: "now", returns: "new" } }, "params.0.returns is missing or not valid"],
   [{ 0: { runs: "now", inside: "now" } }, "params.0.inside is missing or not valid"],
   [{ 0: { runs: "now", inside: { done: { runs: "soon" } } } }, "params.0.inside.done.runs is missing or not valid"],
-  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { runs: "later", allow: ["radnom"] } } } } } }, 'allows a callback to have the effect "radnom"'],
-  [{ 0: { runs: "later", inside: { done: { runs: "later", returns: { runs: "later", allow: ["radnom"] } } } } }, 'allows a callback to have the effect "radnom"'],
+  [{ 0: { runs: "now", params: { 0: { effects: [], params: { 0: { runs: "later", effects: ["radnom"] } } } } } }, 'allows a callback to have the effect "radnom"'],
+  [{ 0: { runs: "later", inside: { done: { runs: "later", returns: { runs: "later", effects: ["radnom"] } } } } }, 'allows a callback to have the effect "radnom"'],
 ])("reports %j as a mistake in the config", (params, message) => {
   expect(() => verify({ memo: { effects: [], params } })).toThrow(message);
 });

@@ -9,7 +9,7 @@ const functionsIn = (text: string): unknown => (read(`module "lib" {\n${text}\n}
 test.each<[string, object]>([
   [`add(a, b) ⊨ { effects: [] }`, { add: { effects: [] } }],
   [`sort(items) ⊨ { effects: [{ mutates: 0 }] }`, { sort: { effects: [{ mutates: 0 }] } }],
-  [`load(id, onDone: (user) ⊨ { runs: "later", allow: ["dom"] }) ⊨ { effects: ["network", "throws"] }`, { load: { effects: ["network", "throws"], params: { 1: { runs: "later", allow: ["dom"] } } } }],
+  [`load(id, onDone: (user) ⊨ { runs: "later", effects: ["dom"] }) ⊨ { effects: ["network", "throws"] }`, { load: { effects: ["network", "throws"], params: { 1: { runs: "later", effects: ["dom"] } } } }],
   [`makeCounter() => () ⊨ { effects: [{ mutates: "this" }] }`, { makeCounter: { returns: { effects: [{ mutates: "this" }] } } }],
   // Without a signature, for something that can be no function.
   [`on(name, f ⊨ { runs: "later" }) ⊨ { effects: [] }`, { on: { effects: [], params: { 1: { runs: "later" } } } }],
@@ -146,7 +146,7 @@ test("writing and reading gives the same again, for anything", () => {
   const effects = (): unknown[] => Array.from({ length: Math.floor(random() * 3) }, () => pick<unknown>(["network", "throws", "react:hook", `odd"'\\`, { mutates: place() }, { escapes: place() }]));
   const passed = (depth: number): object => ({
     ...maybe(0.7, () => ({ runs: pick(["now", "later"]) })),
-    ...maybe(0.3, () => ({ allow: effects() })),
+    ...maybe(0.3, () => ({ effects: effects() })),
     ...(depth > 0 && { ...maybe(0.4, () => notEmpty("params", some(3, positions, () => given(depth - 1)))), ...maybe(0.2, () => ({ returns: passed(depth - 1) })), ...maybe(0.2, () => ({ inside: some(3, () => pick(NAMES), () => passed(depth - 1)) })) }),
   });
   /** No parameters are the same as nothing about them. */

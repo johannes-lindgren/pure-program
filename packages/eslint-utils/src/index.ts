@@ -1,6 +1,6 @@
 import {
-  hasAllow,
-  hasAllowInside,
+  hasLimit,
+  hasLimitInside,
   analyze,
   describe,
   distance,
@@ -80,7 +80,7 @@ export interface PurityServices {
   importReason(statement: TSESTree.ProgramStatement): string | undefined;
   /**
    * The functions that a call passes to where only some effects are allowed. That
-   * is what `allow` says in the settings, for a callback of the called function.
+   * is what `effects` says in the settings, for a callback of the called function.
    * `others` are the effects that it has besides those, with the reasons. For JSX,
    * it is about the call that the settings say it stands for.
    */
@@ -149,8 +149,8 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
   const settings = readSettings(context.settings, context.cwd);
   const analysis = analyze(services.program, settings);
   const namedEffects = namesIn(settings);
-  const hasRestricted = hasAllow(settings);
-  const hasRestrictedInside = hasAllowInside(settings);
+  const hasRestricted = hasLimit(settings);
+  const hasRestrictedInside = hasLimitInside(settings);
 
   const functionNodeFor = (node: TSESTree.Node): FunctionNode | undefined => {
     const tsNode = services.esTreeNodeToTSNodeMap.get(node);

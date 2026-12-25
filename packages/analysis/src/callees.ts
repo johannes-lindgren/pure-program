@@ -10,7 +10,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
 import type { Context } from "./context.js";
-import { givenAt, hasAllowIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, type HiddenFunction } from "./implicit.js";
 import { assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
@@ -370,7 +370,7 @@ export const restrictedIn = (context: Context, call: ts.CallExpression | ts.NewE
     argumentsOf(call).flatMap((argument) => {
       const index = positionOf(call, argument);
       const parameter = index === undefined ? undefined : parameterAt(entry, index);
-      if (!parameter || !hasAllowIn(parameter)) return [];
+      if (!parameter || !hasLimitIn(parameter)) return [];
       return restrictedBy(context, argument, givenAsArgument(context, argument, env), parameter, { context, call, entry, env });
     }),
   );
@@ -386,25 +386,25 @@ interface Passable {
 const restrictedBy = (context: Context, argument: ts.Expression, passed: Passable, parameter: ParameterEffects, run?: DescribedCall): Restricted[] => {
   const found: Restricted[] = [];
   const visit = (argument: ts.Expression, { targets, classes }: Passable, parameter: ParameterEffects): void => {
-    if (!hasAllowIn(parameter)) return;
+    if (!hasLimitIn(parameter)) return;
     const functions = targets.map((target) => (run ? withGiven(run, target, parameter) : target));
-    const { allow, returns } = parameter;
+    const { effects: allow, returns } = parameter;
     if (allow) {
       found.push({ argument, targets: functions, allow });
       for (const created of classes) found.push({ argument, targets: [], created, allow });
     }
-    if (returns && hasAllowIn(returns)) {
+    if (returns && hasLimitIn(returns)) {
       const { inside } = returns;
       visit(argument, { targets: functions.flatMap((target) => returnedFrom(context, target, argument)), classes: [] }, { ...returns, inside: undefined } as ParameterEffects);
       // Calling a class with `new` gives an object with its methods.
       for (const [name, part] of Object.entries(inside ?? {})) {
-        if (!hasAllowIn(part)) continue;
+        if (!hasLimitIn(part)) continue;
         for (const target of functions) visit(argument, insideReturned(context, target, argument, name), part);
         for (const declaration of classes) visit(argument, memberOf(context, declaration, name), part);
       }
     }
     if (!parameter.inside) return;
-    if (classes.length > 0 && Object.values(parameter.inside).some(hasAllowIn)) visit(argument, UNCLEAR, { ...Object.values(parameter.inside).find(hasAllowIn), inside: undefined } as ParameterEffects);
+    if (classes.length > 0 && Object.values(parameter.inside).some(hasLimitIn)) visit(argument, UNCLEAR, { ...Object.values(parameter.inside).find(hasLimitIn), inside: undefined } as ParameterEffects);
     if (classes.length === 0) visitInside(argument, parameter);
   };
   const visitInside = (argument: ts.Expression, parameter: ParameterEffects): void => {
@@ -418,7 +418,7 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
     }
     for (const { name, value } of parts) {
       const part = partOf(parameter, name);
-      if (!part || !hasAllowIn(part)) continue;
+      if (!part || !hasLimitIn(part)) continue;
       if (!ts.isExpression(value)) visit(argument, { targets: value.name && ts.isAccessor(value) ? UNRESOLVED.targets : valueOf(value).targets, classes: [] }, part);
       else visit(value, givenAsArgument(context, value, env), part);
     }
@@ -588,10 +588,10 @@ export const renderedBy = (context: Context, element: JsxElement, env?: Environm
 export const restrictedInJsx = (context: Context, element: JsxElement, env?: Environment): Restricted[] => {
   const entry = context.findJsx(element);
   const parameter = entry && parameterAt(entry, 0);
-  if (entry && Object.entries(entry.params ?? {}).some(([key, other]) => key !== "0" && hasAllowIn(other as ParameterEffects))) {
-    throw new Error(`The entry for \`jsx\` of \`${context.settings.jsx}\` in \`effects\` of the config has \`allow\` for another parameter than \`0\`. In JSX, that is only checked for what is rendered`);
+  if (entry && Object.entries(entry.params ?? {}).some(([key, other]) => key !== "0" && hasLimitIn(other as ParameterEffects))) {
+    throw new Error(`The entry for \`jsx\` of \`${context.settings.jsx}\` in \`effects\` of the config has \`effects\` for another parameter than \`0\`. In JSX, that is only checked for what is rendered`);
   }
-  if (!parameter || !hasAllowIn(parameter)) return [];
+  if (!parameter || !hasLimitIn(parameter)) return [];
   return restrictedBy(context, element.tagName as ts.Expression, renderedBy(context, element, env), parameter);
 };
 
