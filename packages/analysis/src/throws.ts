@@ -1,6 +1,6 @@
 /** Tells whether a call of a standard function can throw. The catalog says when, and here, the arguments can rule that out. */
 import ts from "@pure-program/typescript";
-import { mayThrow, type Builtin } from "./builtins.js";
+import { mayThrow, type Builtin } from "./catalog.js";
 import type { Context } from "./context.js";
 import { isPrimitive, referencesTo } from "./ownership.js";
 import { argumentsOf, assignmentTargets, isIndirect, keepsInitialValue, symbolOf, unwrap, type Call } from "./syntax.js";

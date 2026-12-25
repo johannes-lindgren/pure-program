@@ -9,7 +9,10 @@
     "directory": "packages/core"
   },
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./effects": { "types": "./dist/effects.d.ts", "default": "./dist/effects.js" }
+  },
   "files": ["dist", "wasm"],
   "scripts": {
     "build": "pnpm build:wasm && tsc",

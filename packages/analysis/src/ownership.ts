@@ -10,7 +10,8 @@ import ts from "@pure-program/typescript";
 import { isOfFile } from "./scopes.js";
 import { askTogether, codeFilesOf } from "./program-files.js";
 import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder, classOf, constructorOf, extendedBy } from "./callees.js";
-import { builtinIn, isAt, isCallbackAt, objectsAt, type Builtin, type Place } from "./builtins.js";
+import { builtinIn, isAt, isCallbackAt, objectsAt } from "./builtins.js";
+import type { Builtin, Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import {
   accessedName,

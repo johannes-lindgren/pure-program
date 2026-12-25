@@ -1,9 +1,11 @@
 /** The checker is a program of its own, written in Rust. Only the config is read here, since that is JavaScript. */
 import { dirname } from "node:path";
-import { findConfig, readRunOptions, readSettings } from "@pure-program/analysis";
+// Not the whole analysis, which takes longer to load than some projects take to check.
+import { findConfig, readRunOptions } from "@pure-program/analysis/config";
+import { readSettings } from "@pure-program/analysis/settings";
 import { slashed, type Config } from "./run.js";
 
-export { mayRunExternalCode } from "@pure-program/analysis";
+export { mayRunExternalCode } from "@pure-program/analysis/settings";
 export { CORRECTNESS_ERRORS, DESCRIPTIONS, type CorrectnessError } from "./correctness.js";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { runChecker, type Config, type Input } from "./run.js";

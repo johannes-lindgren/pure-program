@@ -53,7 +53,8 @@ import {
   passedAt,
   usesWhatItGets,
 } from "./callees.js";
-import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt, type Place } from "./builtins.js";
+import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt } from "./builtins.js";
+import type { Place } from "./catalog.js";
 import { createContext, type Context } from "./context.js";
 import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
 import { mayReplaceThis, givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";

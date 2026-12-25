@@ -3,8 +3,8 @@
  * `effects` in the config has this for each library, and `pure-program generate`
  * writes it.
  */
-import { EFFECTS, type Effect } from "@pure-program/core";
-import type { Place } from "./builtins.js";
+import { EFFECTS, type Effect } from "@pure-program/core/effects";
+import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
 import type { Platform, Target } from "./resolve.js";
@@ -262,8 +262,16 @@ const isSimilar = (name: string, effect: string): boolean => distance(lettersOf(
 /** The effects that are about an argument. */
 const ABOUT_ARGUMENTS = ["mutates", "escapes"] as const;
 /** An effect can have any name, but `"unknow"` is a mistake, and so is `"mutates"` without telling what. */
-const isName: Check = (value) =>
-  typeof value === "string" && /^[^\s,()]+$/.test(value) && EFFECTS.every((effect) => effect === value || !isSimilar(value, effect)) && !ABOUT_ARGUMENTS.some((effect) => isSimilar(value, effect));
+const isNameOfEffect = (name: string): boolean =>
+  /^[^\s,()]+$/.test(name) && EFFECTS.every((effect) => effect === name || !isSimilar(name, effect)) && !ABOUT_ARGUMENTS.some((effect) => isSimilar(name, effect));
+/** Effect files have the same few names thousands of times. */
+const knownNames = new Map<string, boolean>();
+const isName: Check = (value) => {
+  if (typeof value !== "string") return false;
+  const isRight = knownNames.get(value) ?? isNameOfEffect(value);
+  knownNames.set(value, isRight);
+  return isRight;
+};
 const isEffect: Check = (value) =>
   isRecord(value) ? Object.keys(value).length === 1 && ABOUT_ARGUMENTS.some((effect) => Object.hasOwn(value, effect) && isPlace(value[effect]) === true) : isName(value);
 const isEffects = listOf(isEffect);

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core";
+import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effects";
 import ts from "@pure-program/typescript";
-import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
+import { mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
 import { changesOf, readConfigFile, readRunOptions, rootOf } from "./config.js";
 import { readDpts } from "./dpts.js";
 import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
