@@ -17,7 +17,7 @@ const placeSchema = (name: "mutates" | "escapes"): JSONSchema.JSONSchema4 => ({
   additionalProperties: false,
 });
 
-export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "impure" | "unknown", Allowed[]>({
+export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "impure" | "unknown" | "rendered", Allowed[]>({
   meta: {
     type: "problem",
     docs: { description: "Allow certain functions to have only certain effects" },
@@ -25,6 +25,7 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
       notAllowed: "{{name}} {{reason}}. {{message}}",
       impure: "`{{callee}}` needs {{needed}}, but this {{reason}}.",
       unknown: "`{{callee}}` needs {{needed}}, but that cannot be determined: this {{reason}}.",
+      rendered: "`{{name}}` is used in JSX here, which needs {{needed}}, but it {{reason}}.",
       notFunction: "The effects of this cannot be checked, because it is not a function. Change the selector in the config: {{selector}}",
     },
     schema: {
@@ -71,8 +72,19 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
     const checkPassed = (call: TSESTree.CallExpression | TSESTree.NewExpression): void => {
       for (const { argument, allow, others: [first] } of purity.restrictedIn(call)) {
         if (!first) continue;
-        const needed = allow.length === 0 ? "a pure function" : `a function with no other effects than ${namesOf(allow)}`;
-        context.report({ node: argument, messageId: first.effect === "unknown" ? "unknown" : "impure", data: { callee: context.sourceCode.getText(call.callee), needed, reason: first.reason } });
+        context.report({ node: argument, messageId: first.effect === "unknown" ? "unknown" : "impure", data: { callee: context.sourceCode.getText(call.callee), needed: neededFor(allow), reason: first.reason } });
+      }
+    };
+
+    /** The same for JSX, which stands for a call. */
+    const checkRendered = (element: TSESTree.JSXOpeningElement): void => {
+      const reported = new Set<string>();
+      for (const { allow, others } of purity.restrictedIn(element)) {
+        const [first] = others;
+        // More than one function of a class can be to blame.
+        if (!first || reported.has(first.reason)) continue;
+        reported.add(first.reason);
+        context.report({ node: element.name, messageId: "rendered", data: { name: context.sourceCode.getText(element.name), needed: neededFor(allow), reason: first.reason } });
       }
     };
 
@@ -87,9 +99,11 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
       ]),
     );
     // Written like this, they are other selectors than what someone would write in the options.
-    return { ...listeners, ":matches(CallExpression)": checkPassed, ":matches(NewExpression)": checkPassed };
+    return { ...listeners, ":matches(CallExpression)": checkPassed, ":matches(NewExpression)": checkPassed, ":matches(JSXOpeningElement)": checkRendered };
   },
 });
+
+const neededFor = (allow: readonly Effect[]): string => (allow.length === 0 ? "a pure function" : `a function with no other effects than ${namesOf(allow)}`);
 
 const namesOf = (effects: readonly string[]): string => effects.map((name) => `\`${name}\``).join(", ");
 

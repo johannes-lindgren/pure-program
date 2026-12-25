@@ -1,4 +1,4 @@
-import { react as settings } from "@pure-program/presets";
+import { DURING_RENDER, react as settings } from "@pure-program/presets";
 
 /** A capital letter means a component, and `use` a hook. React's own plugin for ESLint goes by these names too. */
 const NAMED = "[id.name=/^(?:[A-Z]|use(?:[A-Z0-9]|$))/]";
@@ -24,8 +24,7 @@ export const react = {
       "error",
       {
         selector: COMPONENTS_AND_HOOKS,
-        // `readsReactive` is what hooks of other packages have, because of `react: true` in the settings.
-        allow: ["react:hook", "readsReactive"],
+        allow: DURING_RENDER,
         message: "Components and hooks may use other hooks, but have no other effects while they render.",
       },
     ],

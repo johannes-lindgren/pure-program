@@ -12,6 +12,20 @@ const HOOK: WrittenEffects = { ...PURE, effects: ["react:hook"] };
 /** It keeps what it gets, or calls it after the render. */
 const LATER: WrittenEffects["params"] = { "*": { runs: "later" } };
 
+/**
+ * What a component may do while it renders. `readsReactive` is what hooks of other
+ * packages have, because of `react` in the settings.
+ */
+export const DURING_RENDER = ["react:hook", "readsReactive"] as const;
+
+const RENDERED = { runs: "later", allow: DURING_RENDER } as const;
+
+/** A component that is passed. React calls the function, or creates an object with the class and calls `render` on that. */
+const RENDERS = { ...RENDERED, returns: { runs: "later", inside: { render: RENDERED, shouldComponentUpdate: { runs: "later", allow: [] } } } } as const;
+
+/** What creates an element. That does not run the component yet, but says that React will. */
+const ELEMENT: WrittenEffects = { ...PURE, params: { 0: RENDERS, "*": { runs: "later" } } };
+
 /** Rendering what these return runs the component that was passed, and nothing else. */
 const COMPONENT = { effects: [], keeps: [0], keepsInside: [] } as const;
 
@@ -48,16 +62,29 @@ export const react: PuritySettings = {
         Dispatch: { ...PURE, effects: ["sideEffect"], params: { 0: { runs: "later", allow: [] } } },
         // For `pure-modules`: a module can create these when it is imported.
         createContext: { ...PURE, returns: { ...COMPONENT, keeps: [], optional: true, inside: { Provider: { ...COMPONENT, keeps: [] }, Consumer: { ...COMPONENT, keeps: [] } } } }, // Since version 19, the context itself is a component too.
-        createElement: { ...PURE, params: LATER }, // Like JSX, this only passes the props on.
+        createElement: ELEMENT,
         forwardRef: { ...PURE, params: LATER, returns: COMPONENT },
-        lazy: { ...PURE, params: LATER, returns: COMPONENT },
+        // The component is checked here, and not where it is rendered.
+        lazy: { ...PURE, params: { 0: { runs: "later", returns: { runs: "later", inside: { default: RENDERS } } } }, returns: { ...COMPONENT, keeps: [] } },
         memo: { ...PURE, params: LATER, returns: COMPONENT },
+        // The classes that components can extend.
+        Component: PURE,
+        PureComponent: PURE,
+        // The components that React has.
+        Activity: PURE,
+        Fragment: PURE,
+        Profiler: PURE,
+        StrictMode: PURE,
+        Suspense: PURE,
       },
     },
+    "react/jsx-runtime": { import: IMPORT, functions: { jsx: ELEMENT, jsxs: ELEMENT } },
+    "react/jsx-dev-runtime": { import: IMPORT, functions: { jsxDEV: ELEMENT } },
     "react/*": { import: IMPORT },
     "react-dom": { import: IMPORT },
     "react-dom/*": { import: IMPORT },
   },
   react: true,
+  jsx: "react/jsx-runtime",
   mutable: { react: ["MutableRefObject", "RefObject"] },
 };

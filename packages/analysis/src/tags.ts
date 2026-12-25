@@ -4,7 +4,7 @@
  * and on a parameter, what is passed for it.
  */
 import ts from "typescript";
-import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
+import { calleeOf, calls, changes, changesMadeIn, classOf, isChanged, isClass, isFunctionType, isRunInPlace, keyOf, listChangedBy, listOfCallback } from "./callees.js";
 import { covers, parseList, resolveList, TAGS, type Requirement, type Tag, type WrittenList } from "./effect-list.js";
 import { builtinIn, effectsIn, isCallbackAt, type Builtin } from "./builtins.js";
 import type { Context } from "./context.js";
@@ -209,7 +209,7 @@ export const tagsRequiredBy = ({ program, checker }: Context, call: Call): Requi
       tags.flatMap((required): RequiredTag[] => {
         const isClear = !ts.isSpreadElement(argument);
         // `undefined` for a callback that can be left out.
-        return isClear && !(checker.getTypeAtLocation(argument).flags & ts.TypeFlags.Any) && !isFunctionType(checker, checker.getTypeAtLocation(argument)) ? [] : [{ ...required, argument, isClear }];
+        return isClear && !(checker.getTypeAtLocation(argument).flags & ts.TypeFlags.Any) && !isFunctionType(checker, checker.getTypeAtLocation(argument)) && !isClass(checker, argument) ? [] : [{ ...required, argument, isClear }];
       }),
     );
   });

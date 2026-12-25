@@ -34,6 +34,8 @@ export interface Context {
   findWrittenByType(expression: ts.Expression): FunctionEffects | undefined;
   /** The same for a function that is imported under this name. */
   findWrittenFor(specifier: string, name: string, fromFile: string): FunctionEffects | undefined;
+  /** What the function does that JSX stands for, according to the settings. Undefined if nothing says that. */
+  findJsx(node: ts.Node): FunctionEffects | undefined;
   /** What the effect file of a package says about a function, or the constructor of a class. */
   findEffects(expression: ts.Expression): FunctionEffects | undefined;
   /** What a person wrote about importing something. */
@@ -131,6 +133,9 @@ export const createContext = (program: ts.Program, settings: Settings = { root: 
   return main;
 };
 
+/** Compilers call this function of the module for JSX, and `jsxs` or `jsxDEV`, which do the same. */
+const JSX = "jsx";
+
 /** Looks up what an import leads to in the effect files. That works in the same way for a file of the project and of a package. */
 const lookUpEffects = (
   program: ts.Program,
@@ -138,7 +143,7 @@ const lookUpEffects = (
   effectFiles: EffectFiles,
   settings: Settings,
   contextOfProgram: () => Context,
-): Pick<Context, "findEffects" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
+): Pick<Context, "findEffects" | "findJsx" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
   const checker = checkerOf(program);
 
   const isFromLibrary = (specifier: ts.StringLiteral): boolean => {
@@ -254,6 +259,13 @@ const lookUpEffects = (
     return { all, ...(place.packageName !== undefined && { specifier: place.packageName }) };
   };
 
+  const findWrittenFor: Context["findWrittenFor"] = (specifier, name, fromFile) => {
+    const reference = { specifier, fromFile, path: [name] };
+    return completeWith(effectFiles.writtenFor(reference, [name]), () => effectFiles.find(reference))?.entry;
+  };
+  /** By folder, since each can have another version of a package. */
+  const jsxIn = new Map<string, FunctionEffects | undefined>();
+
   return {
     findWritten: (expression) => writtenFor(expression)?.entry,
     findWrittenByType: (expression) => {
@@ -265,9 +277,14 @@ const lookUpEffects = (
       const names = new Set(place.names.flatMap((name) => [name, name.split(".").at(-1)!]));
       return completeWith(effectFiles.writtenAt(place, [...names], fileName, (specifier) => exportsOf(specifier, fileName).some((exported) => withoutAlias(exported) === aliasSymbol)), () => undefined)?.entry;
     },
-    findWrittenFor: (specifier, name, fromFile) => {
-      const reference = { specifier, fromFile, path: [name] };
-      return completeWith(effectFiles.writtenFor(reference, [name]), () => effectFiles.find(reference))?.entry;
+    findWrittenFor,
+    findJsx: (node) => {
+      const { jsx } = settings;
+      const { fileName } = node.getSourceFile();
+      if (jsx === undefined) return undefined;
+      const folder = dirname(fileName);
+      if (!jsxIn.has(folder)) jsxIn.set(folder, findWrittenFor(jsx, JSX, fileName) ?? effectFiles.find({ specifier: jsx, fromFile: fileName, path: [JSX] }));
+      return jsxIn.get(folder);
     },
     findWrittenImport: (specifier, module) => effectFiles.writtenForImport(specifier.text, specifier.getSourceFile().fileName, module?.fileName)?.entry,
     findEffects,
