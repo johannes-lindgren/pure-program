@@ -242,7 +242,7 @@ export default {
     "vShow.mounted": { effects: ["readsMutable", "unknown"] },
     "vShow.updated": { effects: ["readsMutable", "unknown"] },
     warn: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 1 }], passesOn: [0, 1], passesOnInside: [0, 1], rest: 1, returns: "primitive" },
-    watch: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 0 }, { escapes: 1 }, { escapes: 2 }], params: { 1: { runs: "now" }, "*": { runs: "later" } }, returns: { effects: ["unknown"], new: true, returns: "primitive" } },
+    watch: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 0 }, { escapes: 1 }, { escapes: 2 }], params: { 1: { runs: "now", params: { "*": { effects: ["unknown"] } } }, "*": { runs: "later" } }, passesOn: [1], passesOnInside: [1], returns: { effects: ["unknown"], new: true, returns: "primitive" } },
     watchEffect: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 0 }, { escapes: 1 }], returns: { effects: ["unknown"], new: true, returns: "primitive" } },
     watchPostEffect: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 0 }, { escapes: 1 }], returns: { effects: ["unknown"], new: true, returns: "primitive" } },
     watchSyncEffect: { effects: ["log", "readsMutable", "sideEffect", "throws", "unknown", { escapes: 0 }, { escapes: 1 }], returns: { effects: ["unknown"], new: true, returns: "primitive" } },

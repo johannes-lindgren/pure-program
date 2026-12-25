@@ -209,6 +209,7 @@ const TYPES_IN_COMMON_JS: ReadonlyMap<string, string> = new Map([["exports", "ob
 const STANDARD: ReadonlyMap<string, string> = new Map([
   ...["globalThis", "Reflect", "Math", "JSON", "Intl"].map((name) => [name, "object"] as const),
   ...["Object", "Function", "Array", "String", "Number", "Boolean", "Symbol", "BigInt", "Date", "RegExp", "Error", "Promise", "Proxy", "Map", "Set", "WeakMap", "WeakSet"].map((name) => [name, "function"] as const),
+  ...["atob", "btoa", "URL", "URLSearchParams", "TextEncoder", "TextDecoder", "AbortController", "queueMicrotask", "setTimeout", "clearTimeout", "setInterval", "clearInterval"].map((name) => [name, "function"] as const),
   ...["ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array"].map((name) => [name, "function"] as const),
 ]);
 

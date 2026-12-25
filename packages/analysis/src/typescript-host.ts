@@ -28,6 +28,7 @@ import {
   scopedTo,
   keepsArguments,
   laterValue,
+  directCallee,
   nameOf,
   givenToCallbacks,
   evaluate,
@@ -60,7 +61,7 @@ import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, usesUpIterator } f
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
-import { ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
+import { isNewOf, ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
 import { isOutOfTime, withTimeLimit } from "./time-limit.js";
 import { isHookName, nameNodeOf } from "./react.js";
 import {
@@ -79,7 +80,7 @@ import {
   decoratorsOf,
   mistakenForGlobal,
 } from "./syntax.js";
-import { callbackBeyond, changeOfArgument, isInsideArgument, isInsideThis, isTagged, outerCallbackIn, tagsLostAt, tagsOf, tagsRequiredBy, takesObjects, type RequiredTag } from "./tags.js";
+import { callbackBeyond, changeOfArgument, givesBackArgument, isInsideArgument, isInsideThis, isTagged, mayUseInherited, outerCallbackIn, tagsLostAt, tagsOf, tagsRequiredBy, takesObjects, type RequiredTag } from "./tags.js";
 import { isListed, type FunctionList, type Settings } from "./trust.js";
 import { isPlainDefinition, isSetupCode, isUntyped, isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
@@ -747,6 +748,28 @@ const factsOf = (
     });
   };
 
+  /** Whether nothing else has what is inside of the arguments, as in `sums([[1, 2], [3]])`. */
+  const passesOnlyNew = (call: Call): boolean => {
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(unwrap(call.expression)) || isIndirect(call)) return false;
+    const isFixed = (value: ts.Expression): boolean => isPrimitive(checker, value) && !mayHoldObject(context, value) && !isGuessed(context, value);
+    const isNew = (value: ts.Expression): boolean => {
+      const node = unwrap(value);
+      if (ts.isArrayLiteralExpression(node)) return node.elements.every(isNew);
+      if (ts.isObjectLiteralExpression(node)) return node.properties.every((property) => ts.isPropertyAssignment(property) && !ts.isComputedPropertyName(property.name) && property.name.text !== "__proto__" && isNew(property.initializer));
+      if (ts.isNewExpression(node)) return isNewOf(context, node, /^(Map|Set)$/) && (node.arguments ?? []).every(isNew);
+      const called = ts.isCallExpression(node) && ts.isIdentifier(unwrap(node.expression)) ? calleeOf(context, node).targets : [];
+      if (called.length === 1) return called[0]!.kind === "function" && !called[0]!.isBound && bodyOf(called[0]!.declaration) !== undefined && givesBackArgument(context, called[0]!.declaration) && argumentsOf(node as ts.CallExpression).every(isNew);
+      return isFixed(node);
+    };
+    // Most calls pass nothing with something inside, and then this does not matter.
+    const hasInside = (value: ts.Expression): boolean => {
+      const node = unwrap(value);
+      const parts = ts.isArrayLiteralExpression(node) ? node.elements : ts.isObjectLiteralExpression(node) ? node.properties.flatMap((property) => (ts.isPropertyAssignment(property) ? [property.initializer] : [])) : [];
+      return parts.some((part) => ts.isArrayLiteralExpression(unwrap(part)) || ts.isObjectLiteralExpression(unwrap(part)));
+    };
+    return call.arguments.some(hasInside) && call.arguments.every(isNew);
+  };
+
   const addEffect = (effect: Effect, site: ts.Node): void => {
     if (!effects.has(effect)) effects.set(effect, site);
   };
@@ -1019,7 +1042,7 @@ const factsOf = (
           // Name what it changes, and not only the function that does.
           if (builtin?.described) for (const object of objectsAt(node, builtin.mutates ?? [], builtin.rest)) if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
           const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
-          addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), isExcepted: target.kind === "function" && builtin !== undefined && builtin.effects !== builtinOf(context, target.declaration)?.effects, isCalled: true, mayChange }, { call: node, as: "callee" });
+          addCallees([target], callee, { isOnOwnObject, cannotThrow: !canThrow(context, builtin, node), isExcepted: target.kind === "function" && builtin !== undefined && builtin.effects !== builtinOf(context, target.declaration)?.effects, isCalled: true, mayChange, mayChangeInside: mayChange && target.kind === "function" && !target.isBound && passesOnlyNew(node) && !mayUseInherited(context, target.declaration) }, { call: node, as: "callee" });
         }
         // What it keeps was looked at together with it, if that was possible.
         const isSeen = isKnownWithKept(value, node) ? isOnlyCalledBy(context, value.targets[0]!) : () => false;
@@ -1180,7 +1203,6 @@ const isLocalVariable = (
   return ts.findAncestor(variable ?? symbolOf(checker, node)?.valueDeclaration, (ancestor) => ancestor === declaration) !== undefined;
 };
 
-/** Whether a function replaces itself here by one that does the same. */
 /**
  * Whether a function that was passed to the one around a closure is only called
  * there, and not passed on, so that the calls of it tell everything.
@@ -1199,7 +1221,10 @@ const isOnlyCalledBy = (context: Context, closure: Target): ((kept: Target) => b
     }
     const { parent } = node;
     if (!ts.isCallExpression(parent)) return false;
-    return parent.expression === node || (node === reference && parent.expression.getText() === "Object.keys");
+    if (parent.expression === node) return true;
+    // `var __getOwnPropNames = Object.getOwnPropertyNames`, which bundlers write, only gives names too.
+    const callee = node === reference ? directCallee(context.contextOf(parent.getSourceFile()), parent) : undefined;
+    return callee !== undefined && isStandardLibrary(context.program, callee) && /^ObjectConstructor\.(keys|getOwnPropertyNames)$/.test(nameOf(context.checker, callee));
   };
   return (kept) => {
     if (kept.kind !== "function" || !env) return false;
@@ -1209,6 +1234,7 @@ const isOnlyCalledBy = (context: Context, closure: Target): ((kept: Target) => b
   };
 };
 
+/** Whether a function replaces itself here by one that does the same. */
 const isOwnReplacement = (context: Context, target: ts.Expression): boolean => {
   const declaration = ts.isIdentifier(target) ? symbolOf(context.checker, target)?.valueDeclaration : undefined;
   return declaration !== undefined && (ts.isVariableDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && laterValue(context, declaration) !== undefined;

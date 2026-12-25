@@ -88,6 +88,11 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
   ...Object.fromEntries(["new Blob", "new CustomEvent", "new DOMParser", "new Event", "new File", "new FormData", "new Request", "new Response", "new WebAssembly.Module", "new XMLSerializer", "WebAssembly.validate"].map((name) => [name, { effects: [], throws: "when what it gets is not valid" }])),
   ...Object.fromEntries(["Element.closest", "Element.getAttribute", "Element.hasAttribute", "Element.matches", "Node.contains", "ParentNode.querySelector", "ParentNode.querySelectorAll", "getComputedStyle", "matchMedia"].map((name) => [name, { effects: ["readsMutable"] }])),
   "Document.createElement": { effects: ["unknown"], unless: [{ when: "argument 0 is the name of an element of HTML", effects: [] }] },
+  // Nothing in a document made this way runs or is loaded.
+  "DOMParser.parseFromString": { effects: [], throws: "when what it gets is not valid" },
+  "new ReadableStream": { effects: ["unknown"], unless: [{ when: "there is no argument 0", effects: [], returns: "new" }] },
+  // What it runs at once can only reach what it is given.
+  "new WebAssembly.Instance": { implicit: {}, effects: ["unknown"], throws: "when what it gets is not valid", unless: [{ when: "argument 1 is empty", effects: [] }] },
   "NonElementParentNode.getElementById": { effects: ["readsMutable"] },
   atob: { effects: [], returns: "primitive", throws: "when it is not valid" },
   btoa: { effects: [], returns: "primitive", throws: "when it is not valid" },
@@ -100,7 +105,7 @@ const LISTED: Record<string, Omit<Builtin, "name">> = {
 /** They can turn what they get into text, and read its properties. */
 const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };
 
-const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) => [name, { ...entry, ...READS_ARGUMENTS }]));
+const PLATFORM = Object.fromEntries(Object.entries(LISTED).map(([name, entry]) => [name, { ...READS_ARGUMENTS, ...entry }]));
 
 /** `Window` and every kind of element have these. */
 const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
@@ -212,6 +217,12 @@ export const builtinOf = ({ program, checker, settings }: Context, declaration: 
 /** When a purer answer holds. Regular expressions and texts are handled where it is checked what may be changed. */
 const CONDITIONS: Record<string, (context: Context, call: Call) => boolean> = {
   "it has arguments": (_, call) => argumentsOf(call).length > 0 && !ts.isSpreadElement(argumentsOf(call)[0]!),
+  "there is no argument 0": (_, call) => argumentsOf(call).length === 0,
+  "argument 1 is empty": (_, call) => {
+    const [module, imports] = argumentsOf(call);
+    if ([module, imports].some((argument) => argument && ts.isSpreadElement(argument))) return false;
+    return !imports || (ts.isObjectLiteralExpression(unwrap(imports)) && (unwrap(imports) as ts.ObjectLiteralExpression).properties.length === 0);
+  },
   "there is no argument 1": (_, call) => argumentsOf(call).length < 2 && !argumentsOf(call).some(ts.isSpreadElement),
   // An element with a dash in its name is made by code of the page.
   "argument 0 is the name of an element of HTML": (_, call) => {
