@@ -125,7 +125,7 @@ describe("with the config for React", () => {
   });
 
   test("the settings can allow more", async () => {
-    const settings = { ...react, effects: { ...react.effects, "react/jsx-runtime": { functions: { jsx: { params: { 0: { allow: ["react:hook", "readsReactive", "log"] } } } } } } };
+    const settings = { ...react, effects: { ...react.effects, "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } } } };
     expect(await lint(`${imports}export const a = <Log />;`, settings)).toEqual([]);
     expect(await lint(`${imports}const Random = () => Math.random(); export const a = <Random />;`, settings)).toHaveLength(1);
   });
@@ -210,6 +210,6 @@ describe("the settings", () => {
 
   test("a mistake is an error", async () => {
     await expect(lint(code, { jsx: true })).rejects.toThrow(".jsx must be the import path of a module");
-    await expect(lint(code, eager({ effects: [], params: { 1: { runs: "later", inside: { onClick: { runs: "later", allow: [] } } } } }))).rejects.toThrow("only checked for what is rendered");
+    await expect(lint(code, eager({ effects: [], params: { 1: { runs: "later", inside: { onClick: { runs: "later", effects: [] } } } } }))).rejects.toThrow("only checked for what is rendered");
   });
 });

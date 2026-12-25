@@ -50,10 +50,10 @@ export const stripPts = (text: string, fileName: string): string => {
 
   const described = new Set<ts.Node>();
   const edits = own.flatMap(({ start, end, after, facts }): Edit[] => {
-    const { node, target, field } = targetOf(functions.get(after)!) ?? reject(start, "Only a function with code can have facts, or a parameter that takes a function. For another type, nothing would check them");
+    const { node, target } = targetOf(functions.get(after)!) ?? reject(start, "Only a function with code can have facts, or a parameter that takes a function. For another type, nothing would check them");
     if (described.has(target)) reject(start, "There are facts about this parameter already");
     described.add(target);
-    const tag = tagFor(facts, field, (message) => reject(start, message));
+    const tag = tagFor(facts, (message) => reject(start, message));
     return [{ start: placeOf(file, target), end: placeOf(file, target), text: `/** ${tag} */ ` }, removalOf(file, plain, node, after, end)];
   });
 
@@ -133,18 +133,16 @@ interface Target {
   node: ts.SignatureDeclaration;
   /** What the tag goes before. */
   target: ts.Node;
-  /** For a function, what it does. For one that is passed, what it may do. */
-  field: "effects" | "allow";
 }
 
 const targetOf = (node: ts.SignatureDeclaration): Target | undefined => {
-  if ("body" in node && node.body) return { node, target: node, field: "effects" };
+  if ("body" in node && node.body) return { node, target: node };
   if (!ts.isFunctionTypeNode(node)) return undefined;
   // `(f: (() => void) | undefined) => ...`
   let type: ts.Node = node;
   while (ts.isParenthesizedTypeNode(type.parent) || ts.isUnionTypeNode(type.parent)) type = type.parent;
   const { parent } = type;
-  return ts.isParameter(parent) && parent.type === type && !ts.isTypeNode(parent.parent) && !ts.isTypeElement(parent.parent) ? { node, target: parent, field: "allow" } : undefined;
+  return ts.isParameter(parent) && parent.type === type && !ts.isTypeNode(parent.parent) && !ts.isTypeElement(parent.parent) ? { node, target: parent } : undefined;
 };
 
 /** The tag goes before the text about a function, because editors show the comment that is closest. */
@@ -163,15 +161,14 @@ const removalOf = (file: ts.SourceFile, plain: string, node: ts.SignatureDeclara
   return /\S/.test(between) || !/[\r\n]/.test(lines + between) ? { start: after, end, text: lines } : { start: after, end: arrow.end, text: ` =>${lines}${between.replace(/[^\r\n]/g, "")}` };
 };
 
-const tagFor = (facts: Facts, field: Target["field"], reject: (message: string) => never): string => {
-  const { [field]: effects, ...others } = facts;
+const tagFor = (facts: Facts, reject: (message: string) => never): string => {
+  const { effects, ...others } = facts;
   for (const key of Object.keys(others)) {
-    if (key === "allow") reject('"allow" is for a function that is passed. What a function does itself is in "effects"');
-    if (key === "effects") reject('What a function that is passed may do is in "allow", and not in "effects"');
+    if (key === "allow") reject('What a function that is passed may do is in "effects" too');
     if (key === "runs") reject('"runs" is found out from the code, so it cannot be written here');
     reject(`"${key}" is not a kind of fact that can be checked in source code`);
   }
-  if (!Array.isArray(effects)) return reject(`"${field}" is missing, or is not a list. It is empty for a pure function`);
+  if (!Array.isArray(effects)) return reject(`"effects" is missing, or is not a list. It is empty for a pure function`);
   return effects.length === 0 ? "@pure" : `@effects ${effects.map((effect) => nameOf(effect, reject)).join(", ")}`;
 };
 

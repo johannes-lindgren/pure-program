@@ -18,10 +18,10 @@ const LATER: WrittenEffects["params"] = { "*": { runs: "later" } };
  */
 export const DURING_RENDER = ["react:hook", "readsReactive"] as const;
 
-const RENDERED = { runs: "later", allow: DURING_RENDER } as const;
+const RENDERED = { runs: "later", effects: DURING_RENDER } as const;
 
 /** A component that is passed. React calls the function, or creates an object with the class and calls `render` on that. */
-const RENDERS = { ...RENDERED, returns: { runs: "later", inside: { render: RENDERED, shouldComponentUpdate: { runs: "later", allow: [] } } } } as const;
+const RENDERS = { ...RENDERED, returns: { runs: "later", inside: { render: RENDERED, shouldComponentUpdate: { runs: "later", effects: [] } } } } as const;
 
 /** What creates an element. That does not run the component yet, but says that React will. */
 const ELEMENT: WrittenEffects = { ...PURE, params: { 0: RENDERS, "*": { runs: "later" } } };
@@ -30,7 +30,7 @@ const ELEMENT: WrittenEffects = { ...PURE, params: { 0: RENDERS, "*": { runs: "l
 const COMPONENT = { effects: [], keeps: [0], keepsInside: [] } as const;
 
 /** React can call these more than once, or skip them. If they return a function, that is only kept. */
-const PURE_CALLBACK = { runs: "now", allow: [], returns: { runs: "later" } } as const;
+const PURE_CALLBACK = { runs: "now", effects: [], returns: { runs: "later" } } as const;
 
 /** What the checker has to know about React, and what to take on trust. */
 export const react: PuritySettings = {
@@ -59,7 +59,7 @@ export const react: PuritySettings = {
         useSyncExternalStore: { ...HOOK, params: LATER },
         useTransition: HOOK,
         // The type of a state setter: `setCount((count) => count + 1)`. These are not exported, so they go by that.
-        Dispatch: { ...PURE, effects: ["sideEffect"], params: { 0: { runs: "later", allow: [] } } },
+        Dispatch: { ...PURE, effects: ["sideEffect"], params: { 0: { runs: "later", effects: [] } } },
         // For `pure-modules`: a module can create these when it is imported.
         createContext: { ...PURE, returns: { ...COMPONENT, keeps: [], optional: true, inside: { Provider: { ...COMPONENT, keeps: [] }, Consumer: { ...COMPONENT, keeps: [] } } } }, // Since version 19, the context itself is a component too.
         createElement: ELEMENT,
