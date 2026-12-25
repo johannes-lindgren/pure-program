@@ -129,6 +129,14 @@ const merge = (first: unknown, second: unknown): unknown => {
 
 /** All names that effects have: those of the built-ins, and those in the settings. What a callback may do does not add a name. */
 export const namesIn = (settings: ParsedSettings): ReadonlySet<string> => {
+  const names = namesOfSettings.get(settings) ?? findNames(settings);
+  namesOfSettings.set(settings, names);
+  return names;
+};
+
+const namesOfSettings = new WeakMap<ParsedSettings, ReadonlySet<string>>();
+
+const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   const { effects = [], globals = {} } = settings;
   const limits = new Set<unknown>(parametersIn(settings));
   const names = new Set<string>(Object.values(DEFAULT_NAMES));
