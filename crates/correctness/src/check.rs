@@ -210,6 +210,7 @@ impl<'c, 'a> Check<'c, 'a> {
             }
             K::NonNullExpression => self.non_null(node),
             K::AnyKeyword => self.any_type(node),
+            K::DeclareKeyword => self.declared(node),
             K::VoidKeyword => self.void_type(node),
             K::TypeLiteral => {
                 self.empty_object_type(node);

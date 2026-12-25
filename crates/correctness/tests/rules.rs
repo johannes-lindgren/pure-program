@@ -278,6 +278,92 @@ const RULES: &[(&str, &[Case])] = &[
         ],
     ),
     (
+        "no-declare",
+        &[
+            ("declare const a: string; a.length;", &["declare"]),
+            ("export declare let a: string;", &["declare"]),
+            ("declare var a: string;", &["declare"]),
+            ("declare const a: string, b: number;", &["declare"]),
+            (
+                "declare const a: string; declare const b: number;",
+                &["declare", "declare"],
+            ),
+            (
+                "declare const brand: unique symbol; export type Id = string & { [brand]: true };",
+                &["declare"],
+            ),
+            ("declare function f(a: string): number;", &["declare"]),
+            (
+                "export declare function f(a: string): number; export declare function f(a: number): number;",
+                &["declare", "declare"],
+            ),
+            (
+                "export default interface A { b: string } declare class B { c: string; d(): void }",
+                &["declare"],
+            ),
+            (
+                "export declare abstract class A { abstract b: string }",
+                &["declare"],
+            ),
+            ("declare enum A { B }", &["declare"]),
+            ("declare const enum A { B = 1 }", &["declare"]),
+            (
+                "declare namespace A { const b: string; namespace C { function d(): void } }",
+                &["declare"],
+            ),
+            (
+                "export function f() {} export declare namespace f { type Options = string }",
+                &["declare"],
+            ),
+            (
+                "declare global { interface Window { config: string } }",
+                &["declare"],
+            ),
+            ("declare global { var config: string; }", &["declare"]),
+            (
+                r#"declare module "other" { export const a: string; }"#,
+                &["declare"],
+            ),
+            ("declare type A = string;", &["declare"]),
+            ("declare interface A { b: string }", &["declare"]),
+            ("export class A { declare b: string }", &["declare"]),
+            (
+                "export class A { declare static readonly b: string; private declare c: number }",
+                &["declare", "declare"],
+            ),
+            (
+                "class A { b: unknown = 1 } export const c = class extends A { declare b: string };",
+                &["declare"],
+            ),
+            (
+                r#"export type Id = string & { readonly __brand: "Id" };"#,
+                &[],
+            ),
+            ("export namespace A { export type B = string }", &[]),
+            (
+                "export function f(a: string): void; export function f(a: number): void; export function f() {}",
+                &[],
+            ),
+            (
+                "export abstract class A { abstract b: string; abstract c(): void }",
+                &[],
+            ),
+            (
+                "export type A = string; export interface B { c: string }",
+                &[],
+            ),
+            (
+                "const declare = (a: number) => a; declare(1); export const a = { declare };",
+                &[],
+            ),
+            ("export class A { declare = 1; b = this.declare }", &[]),
+            (
+                r#"export class A { declare() { return "declare"; } } // declare const a: string;"#,
+                &[],
+            ),
+        ],
+    ),
+    (
         "no-duplicate-enum-values",
         &[
             ("enum A { B = 1, C = 1 }", &["C = 1"]),
@@ -1364,6 +1450,26 @@ fn checks_type_guards() {
         GUARDS,
         BEFORE_GUARDS,
         &json!({ "exactOptionalPropertyTypes": true }),
+    );
+}
+
+#[test]
+fn explains_how_to_replace_declare() {
+    let code = "declare const a: string;\ndeclare type B = string;\nexport class C { declare d: string }\ndeclare global { var e: string; }";
+    let found = problems_in(&[code.to_owned()], &json!({}));
+    let messages: Vec<&str> = found[0]
+        .iter()
+        .filter(|problem| problem.name == "no-declare")
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "Nothing checks that what this declares exists. Import the real thing, or move this to a `.d.ts` file.",
+            "`declare` does nothing in front of a type. Remove it.",
+            "Nothing checks that this field has a value of its type. Remove `declare`, and give the field a value.",
+            "Nothing checks that what this declares exists. Move it to a `.d.ts` file. If it is a namespace with only types, it is enough to remove `declare`.",
+        ]
     );
 }
 
