@@ -5,6 +5,10 @@
 export type Module = string | Record<string, string>;
 
 export const pure: Record<string, Module> = {
+  "a long number at the start": "const e = 1e20; export const f = e;",
+  "a regular expression at the start": "const digits = /[#1e20]/g, two = 2; export const f = (text) => text.replace(digits, '');",
+  "a long bigint at the start": `const e = 0x${"f".repeat(200)}n; export const f = e;`,
+  "an interface that extends another one": { "index.js": "/** @type {import('./types.js').B} */ const b = { a: 1 }; const n = Object.getOwnPropertyNames(Object.prototype).sort().join('a'); export const x = [b, n];", "types.ts": "export interface A { a: number } export interface B extends A {}" },
   "the same file with import and require": { "index.js": "import { a } from \"./m.js\"; export const b = a, load = () => require(\"./m.js\");", "m.js": "export const a = 1;" },
   "type in a comment: function": "/** @type {(a: string) => void} */ function f(a) { a; } f(\"\"); export {};",
   "type in a comment: only types": "/** @typedef {{ a: number }} Box */ /** @callback Run @param {Box} b */ export const f = () => 1; f();",

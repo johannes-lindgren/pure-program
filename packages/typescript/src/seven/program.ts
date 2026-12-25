@@ -2,11 +2,12 @@
 import { dirname } from "node:path";
 import type ts from "typescript";
 import * as ast from "typescript7/ast";
-import type { API, CompilerOptions, Diagnostic, Program, Project, Snapshot } from "typescript7/sync";
+import type { API, CompilerOptions, Diagnostic, ModuleResolver, Program, Project, Snapshot } from "typescript7/sync";
 import { correctNodes } from "./corrections.js";
 import { createChecker, type FindNode } from "./checker.js";
 import { getModeForUsageLocation, toOptions } from "./resolution.js";
 import { onClose, session } from "./session.js";
+import { mayHaveLongNumber, withShortNumbers } from "./short-numbers.js";
 import { createSourceFile, indexOf } from "./syntax.js";
 import { getDefaultLibFilePath, system } from "./system.js";
 
@@ -39,6 +40,22 @@ onClose(() => standard.clear());
 
 const isDeclarationName = (name: string): boolean => /\.d\.(?:[^./]+\.)?[cm]?ts$/.test(name);
 const standardFolder = `${dirname(getDefaultLibFilePath())}/`;
+
+/** Creates a snapshot in which the syntax tree of each file can be read. `create` gets the texts that count instead of what is on the disk. */
+const createReadable = (files: Readonly<Record<string, string>>, create: (files: Readonly<Record<string, string>>) => { snapshot: Snapshot; project: Project }) => {
+  const given = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, withShortNumbers(text)]));
+  const created = create(given);
+  const names = created.project.program.getSourceFileNames().filter((name) => !name.startsWith(standardFolder) && !(name in given) && mayHaveLongNumber(name));
+  const changed = names.flatMap((name) => {
+    const text = system.readFile(name) ?? "";
+    const safe = withShortNumbers(text);
+    return safe === text ? [] : [[name, safe] as const];
+  });
+  if (changed.length === 0) return { ...created, files: given };
+  created.snapshot.dispose();
+  const all = { ...given, ...Object.fromEntries(changed) };
+  return { ...create(all), files: all };
+};
 
 const createView = (api: API, snapshot: Snapshot, project: Project, options: ts.CompilerOptions, texts: Readonly<Record<string, string>>): ts.Program => {
   const { program } = project;
@@ -145,7 +162,7 @@ export const createProgram = (roots: readonly string[], options: ts.CompilerOpti
   const api = session();
   const compilerOptions = toOptions(options);
   let files: Record<string, string> = {};
-  let moduleResolver;
+  let moduleResolver: ModuleResolver | undefined;
   if (host?.resolveModuleNameLiterals) {
     const collected = collect(roots, options, host);
     files = collected.files;
@@ -157,13 +174,15 @@ export const createProgram = (roots: readonly string[], options: ts.CompilerOpti
     }
   }
   keepStandardLibrary(api, compilerOptions);
-  const snapshot = api.createSnapshot({
-    ...(Object.keys(files).length > 0 && { fileSystem: { kind: "layer", files } }),
-    createPrograms: [{ rootFiles: roots, compilerOptions, options: moduleResolver ? { moduleResolver } : {} }],
+  const { snapshot, project, files: texts } = createReadable(files, (files) => {
+    const snapshot = api.createSnapshot({
+      ...(Object.keys(files).length > 0 && { fileSystem: { kind: "layer", files } }),
+      createPrograms: [{ rootFiles: roots, compilerOptions, options: moduleResolver ? { moduleResolver } : {} }],
+    });
+    return { snapshot, project: projectOf(snapshot, snapshot.operation.createdPrograms[0]!) };
   });
-  const [program] = snapshot.operation.createdPrograms;
   moduleResolver?.dispose();
-  return createView(api, snapshot, projectOf(snapshot, program!), options, files);
+  return createView(api, snapshot, project, options, texts);
 };
 
 const projectOf = (snapshot: Snapshot, program: Program): Project => {
@@ -197,12 +216,15 @@ export interface OpenProject {
 /** Opens the project of a `tsconfig.json`. `files` are texts that count instead of what is on the disk, such as those that an editor has not saved. */
 export const openProject = (configFile: string, files: Readonly<Record<string, string>> = {}): OpenProject => {
   const api = session();
-  const snapshot = api.createSnapshot({ openProjects: [configFile], ...(Object.keys(files).length > 0 && { fileSystem: { kind: "layer", files } }) });
-  const project = snapshot.getConfiguredProject(configFile);
-  if (!project) throw new Error(`TypeScript cannot open ${configFile}`);
+  const { snapshot, project, files: texts } = createReadable(files, (files) => {
+    const snapshot = api.createSnapshot({ openProjects: [configFile], ...(Object.keys(files).length > 0 && { fileSystem: { kind: "layer", files } }) });
+    const project = snapshot.getConfiguredProject(configFile);
+    if (!project) throw new Error(`TypeScript cannot open ${configFile}`);
+    return { snapshot, project };
+  });
   const { program } = project;
   return {
-    program: createView(api, snapshot, project, program.getCompilerOptions() as unknown as ts.CompilerOptions, files),
+    program: createView(api, snapshot, project, program.getCompilerOptions() as unknown as ts.CompilerOptions, texts),
     fileNames: program.getRootFileNames(),
     diagnostics: () => [
       ...program.getConfigFileParsingDiagnostics(),
