@@ -93,8 +93,11 @@ export const createRepo = (files: Files) => {
   };
 };
 
+/** What `pure-program check` needs besides `strict`. */
+export const OPTIONS = { noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true, noImplicitReturns: true, noImplicitOverride: true, noFallthroughCasesInSwitch: true, allowUnreachableCode: false, allowUnusedLabels: false };
+
 const tsconfig = {
-  compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], strict: true, types: [], outDir: "dist", rootDir: "src" },
+  compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], strict: true, ...OPTIONS, types: [], outDir: "dist", rootDir: "src" },
   include: ["src"],
 };
 

@@ -11,6 +11,7 @@ export default [
     },
     plugins: { "pure-program": purity },
     rules: {
+      ...purity.configs.correctness.rules,
       "pure-program/require-pure": "error",
       "pure-program/pure-modules": "error",
     },

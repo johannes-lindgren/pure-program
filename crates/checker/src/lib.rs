@@ -9,6 +9,7 @@ mod config;
 mod glob;
 mod ignores;
 mod names;
+mod options;
 mod project;
 mod purity;
 mod rule;

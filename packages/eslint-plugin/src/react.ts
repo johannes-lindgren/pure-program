@@ -1,4 +1,5 @@
 import { componentsAndHooks, react as settings } from "@pure-program/presets";
+import { correctness } from "./correctness.js";
 
 /** A capital letter means a component, and `use` a hook. React's own plugin for ESLint goes by these names too. */
 const NAMED = "[id.name=/^(?:[A-Z]|use(?:[A-Z0-9]|$))/]";
@@ -20,6 +21,7 @@ const COMPONENTS_AND_HOOKS = [
 export const react = {
   settings: { "pure-program": settings },
   rules: {
+    ...correctness.rules,
     "pure-program/allowed-effects": [
       "error",
       {
