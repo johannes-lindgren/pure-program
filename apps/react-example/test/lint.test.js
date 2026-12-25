@@ -7,7 +7,7 @@ import { ESLint } from "eslint";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--json"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output)));
+    execFile("pnpm", ["exec", "pure-program", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
 
 const lint = async (overrideConfig = {}) => {
@@ -62,6 +62,6 @@ test("accepts styles in components with a setting", async () => {
 });
 
 test("`pure-program check` finds the same", async () => {
-  const problems = (await check()).map(({ fileName, line, message }) => `${basename(fileName)}:${line}: ${message}`);
+  const problems = (await check()).map(({ message, locations: [{ physicalLocation }] }) => `${basename(physicalLocation.artifactLocation.uri)}:${physicalLocation.region.startLine}: ${message.text}`);
   assert.deepEqual(problems.toSorted(), (await lint()).toSorted());
 });

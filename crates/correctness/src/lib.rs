@@ -14,6 +14,7 @@ mod syntax;
 mod types;
 
 use pure_typescript::{File, Program};
+pub use rules::unsafe_code::hides_errors;
 
 use crate::check::Check;
 use crate::rules::enums::KnownEnums;

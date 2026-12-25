@@ -462,6 +462,8 @@ const RULES: &[(&str, &[Case])] = &[
                 &["/**\n * @ts-ignore\n */"],
             ),
             ("// @ts-check\nexport const a = 1;", &[]),
+            ("// @ts-ignored", &["// @ts-ignored"]),
+            ("// @TS-nocheck", &["// @TS-nocheck"]),
             ("export const a = '// @ts-ignore';", &[]),
             ("// Do not use @ts-ignore here\nexport const a = 1;", &[]),
         ],
