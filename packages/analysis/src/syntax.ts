@@ -271,6 +271,15 @@ export const argumentsOf = (call: Call): readonly ts.Expression[] => {
 const returned = new WeakMap<ts.SignatureDeclaration, ts.Expression[]>();
 
 /** What a function returns. */
+/** The decorators of a class or a part of it, with those of its parameters. They run when the class is defined. */
+export const decoratorsOf = (node: ts.Node): readonly ts.Decorator[] => [
+  ...((ts.canHaveDecorators(node) && ts.getDecorators(node)) || []),
+  ...(ts.isFunctionLike(node) ? node.parameters.flatMap(decoratorsOfParameter) : []),
+];
+
+/** Only the older kind of decorators can have these, which TypeScript does not count as such otherwise. */
+const decoratorsOfParameter = ({ modifiers }: ts.ParameterDeclaration): readonly ts.Decorator[] => modifiers?.filter(ts.isDecorator) ?? [];
+
 export const returnedBy = (declaration: ts.SignatureDeclaration): readonly ts.Expression[] => {
   const body = bodyOf(declaration);
   if (!body) return [];

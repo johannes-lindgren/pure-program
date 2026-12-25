@@ -550,7 +550,7 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
     const contents = contentsOf(record ?? value, name);
     if (!contents) return undefined;
     // What another function made for it only counts if it is new.
-    if (record && !contents.every((content) => ts.isObjectLiteralExpression(unwrap(content)) || ts.isArrayLiteralExpression(unwrap(content)) || isPrimitive(checker, content))) return undefined;
+    if (record && !contents.every((content) => isPrimitive(checker, content) || isNewIn(question, record, content))) return undefined;
     isNewRecord ||= record !== undefined;
     if (!record) values.push(...contents);
   }
@@ -901,6 +901,58 @@ const isSafeKey = (context: Context, key: ts.Expression): boolean => {
   return isFromForIn(checker, key) || isSafe(checker.getTypeAtLocation(key)) || keysGivenFor(context, key)?.every((name) => !isInherited(name)) === true;
 };
 
+type Prototype = object;
+
+/** Whether this is a method of all such objects that changes them or calls something: `push`, or `call` for a function. */
+const isInheritedAction = (name: string, prototypes: readonly Prototype[]): boolean =>
+  prototypes.some((prototype) => typeof Object.getOwnPropertyDescriptor(prototype, name)?.value === "function") &&
+  !/^(at|concat|entries|flat|has.*|includes|indexOf|is.*|join|keys|lastIndexOf|propertyIs.*|slice|to(Reversed|Spliced)|.*String|valueOf|values|with)$/.test(name) &&
+  // `Object("text")` and `Array(1)` do nothing.
+  !(name === "constructor" && !prototypes.includes(Function.prototype));
+
+/** What an object inherits from, as far as its type tells. */
+const prototypesOf = (checker: ts.TypeChecker, type: ts.Type): readonly Prototype[] => {
+  if (type.isUnionOrIntersection()) return type.types.flatMap((part) => prototypesOf(checker, part));
+  if (!(type.flags & ts.TypeFlags.Object)) return [Object.prototype, Array.prototype, Function.prototype];
+  if (checker.isArrayLikeType(type)) return [Object.prototype, Array.prototype];
+  return type.getCallSignatures().length > 0 || type.getConstructSignatures().length > 0 ? [Object.prototype, Function.prototype] : [Object.prototype];
+};
+
+/**
+ * Whether `items[key]` can be something else than what is in there: with the key
+ * `push`, it is a method that every list has. If nothing is known about the key,
+ * that depends on whether such a name is written anywhere.
+ */
+export const mayBeInherited = (context: Context, object: ts.Type, key: ts.Expression): boolean => {
+  const { checker, program } = context;
+  if (isSafeKey(context, key)) return false;
+  const type = checker.getTypeAtLocation(key);
+  const types = type.isUnion() ? type.types : [type];
+  const known = types.every((each) => each.isStringLiteral()) ? types.map((each) => (each as ts.StringLiteralType).value) : keysGivenFor(context, key);
+  // `{ push: (n) => n }` has its own.
+  const isOwn = (name: string): boolean => checker.getPropertyOfType(object, name)?.declarations?.every((declaration) => !isStandardLibrary(program, declaration)) === true;
+  const prototypes = prototypesOf(checker, object);
+  return (known ?? inheritedNamesIn(program)).some((name) => isInheritedAction(name, prototypes) && !isOwn(name));
+};
+
+const inheritedNames = new WeakMap<ts.Program, readonly string[]>();
+
+/** The names of such methods that are written as a text somewhere, and not only to compare something with it. */
+const inheritedNamesIn = (program: ts.Program): readonly string[] => {
+  const known = inheritedNames.get(program);
+  if (known) return known;
+  const names = new Set<string>();
+  const isName = (node: ts.StringLiteralLike): boolean => (ts.isArrayLiteralExpression(node.parent) || !isCompared(node)) && !(ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node);
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && isInheritedAction(node.text, [Object.prototype, Array.prototype, Function.prototype]) && isName(node)) names.add(node.text);
+    ts.forEachChild(node, visit);
+  };
+  for (const file of program.getSourceFiles()) if (!file.isDeclarationFile) visit(file);
+  const found = [...names];
+  inheritedNames.set(program, found);
+  return found;
+};
+
 const givenKeys = new WeakMap<ts.ParameterDeclaration, readonly string[] | undefined>();
 
 /**
@@ -930,9 +982,14 @@ const keysGivenFor = (context: Context, key: ts.Expression): readonly string[] |
   return found;
 };
 
+/** Whether no other file of the program could import something from this one. */
+const isOnlyFile = ({ program }: Context, file: ts.SourceFile): boolean =>
+  program.getSourceFiles().every((other) => other === file || other.isDeclarationFile || other.fileName === `${file.fileName}.entry.js`);
+
 const keysPassedTo = (context: Context, parameter: ts.ParameterDeclaration): readonly string[] | undefined => {
   const keys = new Set<string>();
-  for (const argument of argumentsFor(context, parameter) ?? [undefined]) {
+  // Another file could pass something else, such as `__proto__`.
+  for (const argument of argumentsFor(context, parameter, isOnlyFile(context, parameter.getSourceFile())) ?? [undefined]) {
     const given = argument && (argument === "none" ? ["undefined"] : keysGivenFor(context, argument));
     if (!given) return undefined;
     for (const each of given) keys.add(each);
@@ -1098,6 +1155,12 @@ const recordMadeBy = ({ context, env }: Question, call: ts.CallExpression): ts.O
   if (targets.length !== 1 || captured.length > 0 || target?.kind !== "function" || !bodyOf(target.declaration) || isDeferred(target.declaration)) return undefined;
   const [value, ...others] = returnedBy(target.declaration).map(unwrap);
   return others.length === 0 && value && ts.isObjectLiteralExpression(value) ? value : undefined;
+};
+
+/** Whether the function that returns this object creates what it holds here too. */
+const isNewIn = (question: Question, record: ts.ObjectLiteralExpression, content: ts.Expression): boolean => {
+  const run = ts.findAncestor(record, ts.isFunctionLike);
+  return run !== undefined && owners({ ...question, context: question.context.contextOf(record.getSourceFile()), run, env: undefined }, content)?.size === 0;
 };
 
 /** What an object holds when it is created, or undefined if that is not clear. */

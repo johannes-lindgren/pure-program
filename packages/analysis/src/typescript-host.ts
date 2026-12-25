@@ -46,6 +46,7 @@ import {
   isClass,
   renderedBy,
   restrictedIn,
+  replacingDecorator,
   restrictedInJsx,
   passedAt,
   usesWhatItGets,
@@ -75,6 +76,7 @@ import {
   symbolOf,
   unwrap,
   type Call,
+  decoratorsOf,
   mistakenForGlobal,
 } from "./syntax.js";
 import { callbackBeyond, changeOfArgument, isInsideArgument, isInsideThis, isTagged, outerCallbackIn, tagsLostAt, tagsOf, tagsRequiredBy, takesObjects, type RequiredTag } from "./tags.js";
@@ -900,6 +902,7 @@ const factsOf = (
 
   /** What `new` does with a class of the project. */
   const addCreation = (created: ts.ClassLikeDeclaration): void => {
+    addDecorated(created);
     const [constructor] = created.members.filter(ts.isConstructorDeclaration).filter(bodyOf);
     const site = created.name ?? created;
     if (constructor) {
@@ -913,6 +916,12 @@ const factsOf = (
     const found = classOf(checker, base);
     if (found && !found.getSourceFile().isDeclarationFile) calls.set(idOf(found, { isCreation: true }), base);
     else addCallees(functionsIn(constructorOf(context, base)), base);
+  };
+
+  /** For a function, class or field that runs: a decorator can have put something else there. */
+  const addDecorated = (node: ts.Node): void => {
+    const decorator = replacingDecorator(context, node);
+    if (decorator) addEffect("unknown", decorator.expression);
   };
 
   const visited = new Set<ts.Node>();
@@ -933,6 +942,7 @@ const factsOf = (
   const visitField = (field: ts.PropertyDeclaration & { initializer: ts.Expression }, isCaught: boolean): void => {
     if (visited.has(field) || (isCaught && visited.has(field.initializer))) return;
     visited.add(isCaught ? field.initializer : field);
+    addDecorated(field);
     const outer = errorUnit;
     errorUnit = { node: field, throws: isCaught, rejects: false };
     visit(field.initializer);
@@ -942,16 +952,23 @@ const factsOf = (
   const visit = (node: ts.Node): void => {
     // Defining a function does not run it. It gets its own facts when called.
     if (ts.isFunctionLike(node)) {
+      decoratorsOf(node).forEach(visit);
       if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
       return;
     }
     // The same goes for a class, except for its static parts.
     if (isInitializedField(node)) {
+      decoratorsOf(node).forEach(visit);
       visit(node.name);
       return;
     }
     if (ts.isIdentifier(node) && !isVueFile(unit.getSourceFile().fileName) && !isNameOfProperty(node) && mistakenForGlobal(program, unit.getSourceFile()).has(node.text)) addEffect("unknown", node);
     if (isJsx(node) || ts.isJsxOpeningFragment(node)) addJsx(node);
+    if (ts.isPropertyDeclaration(node)) addDecorated(node);
+    // `class Box extends Base {}`, with a decorator that gives another `Base`.
+    const extended = ts.isClassLike(node) ? extendedBy(node) : undefined;
+    const base = extended && classOf(checker, extended);
+    if (base) addDecorated(base);
     if (ts.isDecorator(node)) addCallees(functionsOf(context, node.expression), node.expression);
     const required = requiredBy(node);
     if (required) {
@@ -968,6 +985,8 @@ const factsOf = (
       const value = calleeOf(context, node, env);
       const created = ts.isNewExpression(node) ? node.expression : node.kind === ts.SyntaxKind.CallExpression && callee.kind === ts.SyntaxKind.SuperKeyword ? extendedBy(ts.findAncestor(node, ts.isClassLike)) : undefined;
       const fields = created && fieldsWithoutConstructor(checker, created);
+      const createdClass = fields && classOf(checker, created);
+      if (createdClass) addDecorated(createdClass);
       if (isFunctionLiteral(literal)) visitFunction(literal);
       else if (fields) for (const field of fields) visitField(field, isErrorCaught(context, node, errorUnit));
       else {
@@ -1044,10 +1063,15 @@ const factsOf = (
     ts.forEachChild(node, visit);
   };
   if (ts.isFunctionLike(unit)) {
+    addDecorated(unit);
+    if (ts.isClassLike(unit.parent)) addDecorated(unit.parent);
     visitFunction(unit);
     if (ts.isConstructorDeclaration(unit)) {
       // These run too, but are not part of the constructor's body.
-      for (const member of unit.parent.members) if (isInitializedField(member)) visit(member.initializer);
+      for (const member of unit.parent.members.filter(isInitializedField)) {
+        addDecorated(member);
+        visit(member.initializer);
+      }
     }
   } else if (isCreation && ts.isClassLike(unit)) {
     addCreation(unit);

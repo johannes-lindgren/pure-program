@@ -573,6 +573,7 @@ The checker is made to fail safely: code that it cannot follow is an error, not 
 - **Values that come from outside with hidden code.** Getters, setters, and methods such as `toString` that JavaScript calls by itself, are checked where an object is created and where its type shows them. An object that a pure function gets from elsewhere, under a type that hides them, is not.
 - **Proxies** that come from elsewhere, for the same reason, and getters in packages, because type declarations do not show them. For a proxy that your code creates, the functions in its handler count there.
 - **Wrong types**: a cast such as `item as unknown as Other`, or a package with wrong declarations.
+- **Names that are put together while the code runs.** With the key `push`, `items[key]()` calls a method that every list has, and not one of the items. The checker expects that if such a name is written somewhere in the code, but not for `"pu" + "sh"`.
 - **Changes to JavaScript itself**, such as another `Array.prototype.map`, made by code that is not checked.
 - **Errors that no type tells of**: reading a property of `undefined` under a wrong type, changing a frozen object, or a function that calls itself forever.
 - **What you take on trust** in `effects`.
