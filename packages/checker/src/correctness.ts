@@ -6,6 +6,7 @@ export const CORRECTNESS_ERRORS = {
   "no-assertion": "Disallow type assertions, such as `value as User`",
   "no-base-to-string": "Disallow turning an object into a text like `[object Object]`",
   "no-confusing-void-expression": "Disallow using the result of a function that returns nothing",
+  "no-declare": "Disallow `declare` outside of `.d.ts` files",
   "no-duplicate-enum-values": "Disallow two members of an enum with the same value",
   "no-empty-object-type": "Disallow the type `{}`, which allows almost any value",
   "no-floating-promises": "Require that the errors of each promise are handled",

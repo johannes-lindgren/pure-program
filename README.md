@@ -1,8 +1,10 @@
 # pure-program
 
-The name says what it helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
+**Correctness for TypeScript.** `pure-program` closes the holes in the type system, so that your types are true at run time, and shows which functions have side effects.
 
-Finds out which TypeScript functions are pure, and reports an error where a pure function is required but an impure one is used. The code stays ordinary TypeScript.
+What it cannot check is an error, or one of the [known exceptions](#known-exceptions). See [Correctness](#correctness) for what it finds, and [What counts as pure](#what-counts-as-pure) for the side effects.
+
+The code stays ordinary TypeScript. The name says what this helps you write: a program with a pure core, and its effects at the edge, such as in `main.ts`.
 
 > **Status: early.** The first rules work, see [What counts as pure](#what-counts-as-pure). Nothing is published to npm yet.
 
@@ -568,7 +570,7 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 
 | About | Errors |
 | --- | --- |
-| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
+| Turning off type checking | `no-any` (`any` in a type), `no-unsafe-any` (using a value of the type `any`, such as what `JSON.parse` or `await response.json()` returns), `no-assertion` (`value as User`, but not `as const` or what TypeScript accepts without it), `no-non-null` (`value!`, also in `let name!: string`), `no-ts-comment` (`@ts-ignore`, `@ts-expect-error` and `@ts-nocheck`), `no-declare` ([`declare`](#declare) outside of `.d.ts` files), `no-unsafe-type-guard` ([type guards](#type-guards) that do not check what they say), `no-unsafe-type-parameter` (`<T>() => T`) |
 | Types that say something else than they seem to | `no-empty-object-type`, `no-generated-empty-object-type`, `no-invalid-void-type`, `no-misused-new`, `no-unsafe-class-instance-assignment`, `no-unsafe-declaration-merging`, `no-unsafe-function-type`, `no-wrapper-object-types`, `related-getter-setter-pairs` |
 | Promises | `await-thenable`, `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Errors | `only-throw-error`, `prefer-promise-reject-errors`, `use-unknown-in-catch-callback-variable` |
@@ -591,6 +593,23 @@ Except for those that turn off type checking, those about wider types and undone
 - `return-await` is only about places where it changes which errors are handled.
 
 Rules that are only about style are not here, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments` and `require-await`.
+
+### `declare`
+
+`declare` tells TypeScript that something exists, and nothing checks that. `no-declare` only allows it in `.d.ts` files, so that all such claims are in one place:
+
+```ts
+declare const VERSION: string; // Error: if the build does not set it, this crashes
+console.log(VERSION.length);
+```
+
+Import the real thing, or move the line to a `.d.ts` file. That also goes for functions, classes, enums, `declare global` and `declare module "..."`. There are no exceptions, so these are errors too:
+
+- **Fields.** Nothing sets `declare name: string` in a class. Give the field a value instead.
+- **Types.** In `declare namespace Options { ... }` with only types, and in `declare type`, the word does nothing. Remove it.
+- **Keys of branded types**, as in `declare const brand: unique symbol`. A type can do without: `type UserId = string & { readonly __brand: "UserId" }`.
+
+What a `.d.ts` file says is still not checked.
 
 ### Type guards
 
@@ -657,7 +676,7 @@ configure({ name: input.name }); // Fine
 
 Neither rule finds everything:
 
-- A function that keeps the list, or returns it, and code that changes it after that.
+- A function that [keeps the list](#known-exceptions), or returns it, and code that changes it after that.
 - A wider type that comes from elsewhere: the type of what a function returns, a property that is assigned, or a type assertion.
 - Properties that no type shows, such as those of what a library returns, or of parsed JSON.
 - Spreads in functions that cannot be followed.
@@ -777,6 +796,76 @@ It does not find everything:
 - An object such as `{ [key]: value }` that is first kept in a variable, and gets its type later.
 - Keys with a template type, such as `` `on${string}` ``.
 - `Object.assign` with a list of arguments (`...sources`), or with a value of a type such as `Record<string, string>` for an object with other properties.
+
+### Known exceptions
+
+Some mistakes are not reported on purpose, because they are rare, or because a rule would also report much correct code.
+
+**Fields that are used before they are set.** Fields get their values from top to bottom, and those of a parent class come first. TypeScript reports `total = this.names.length` here, but not when a method reads the field:
+
+```ts
+class Shop {
+  total = this.count(); // This would crash: `names` is not set yet
+  names = ["a"];
+  count() { return this.names.length; }
+}
+```
+
+The same happens if the constructor of a parent class calls a method that reads a field of the child class. Set the fields first, or do not call methods while the object is being created.
+
+**Lists that are kept, and changed later.** [`no-unsafe-mutation`](#wider-types) looks at one call at a time. Here, the call that gets `dogs` changes nothing, and the call that changes something does not get `dogs`:
+
+```ts
+class Kennel {
+  constructor(private animals: Animal[]) {}
+  add(animal: Animal) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs);
+kennel.add(cat); // Now `dogs` has a cat
+```
+
+If the class should share the list, let it remember the type:
+
+```ts
+class Kennel<T extends Animal> {
+  constructor(private animals: T[]) {}
+  add(animal: T) { this.animals.push(animal); }
+}
+
+const kennel = new Kennel(dogs); // A `Kennel<Dog>`
+kennel.add(cat); // Error: a cat is not a `Dog`
+```
+
+`new Kennel<Animal>(dogs)` still gets around that. If the class should have a list of its own, copy it: `this.animals = [...animals]`. If it only reads the list, take a `readonly Animal[]`.
+
+**Rare ones.** Each of these can crash too:
+
+```ts
+// The order or the length of a tuple changes
+const pair: [string, number] = ["a", 1];
+pair.reverse();
+pair[0].toUpperCase();
+
+// A list with empty places
+for (const name of new Array<string>(3)) name.toUpperCase();
+
+// A `.d.ts` file is wrong: `globals.d.ts` has `declare const VERSION: string`, but nothing sets it
+VERSION.toUpperCase();
+
+// A hidden property is read: `stored` is `{ ann: 41, note: "guess" }`
+const ages: { ann: number } = stored;
+const all: Record<string, number> = ages;
+Object.values(all).map((age) => age.toFixed());
+
+// A getter returns something else the second time
+class Queue {
+  #items = ["a"];
+  get next() { return this.#items.shift(); }
+}
+const queue = new Queue();
+if (queue.next !== undefined) queue.next.toUpperCase();
+```
 
 ### Options of TypeScript
 

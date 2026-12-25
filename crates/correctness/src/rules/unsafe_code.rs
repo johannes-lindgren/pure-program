@@ -41,6 +41,28 @@ impl<'a> Check<'_, 'a> {
         );
     }
 
+    /// `declare const version: string`
+    pub fn declared(&self, keyword: Node<'a>) {
+        if self.file.is_declaration_file() {
+            return;
+        }
+        let message = match keyword.outer().kind() {
+            K::TypeAliasDeclaration | K::InterfaceDeclaration => {
+                "`declare` does nothing in front of a type. Remove it."
+            }
+            K::PropertyDeclaration => {
+                "Nothing checks that this field has a value of its type. Remove `declare`, and give the field a value."
+            }
+            K::ModuleDeclaration => {
+                "Nothing checks that what this declares exists. Move it to a `.d.ts` file. If it is a namespace with only types, it is enough to remove `declare`."
+            }
+            _ => {
+                "Nothing checks that what this declares exists. Import the real thing, or move this to a `.d.ts` file."
+            }
+        };
+        self.report("no-declare", keyword, message);
+    }
+
     /// `value as User`
     pub fn assertion(&self, node: Node<'a>) {
         let Some(to_node) = node.type_node() else {

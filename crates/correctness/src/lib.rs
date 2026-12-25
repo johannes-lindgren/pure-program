@@ -48,6 +48,7 @@ pub const NAMES: &[&str] = &[
     "no-assertion",
     "no-base-to-string",
     "no-confusing-void-expression",
+    "no-declare",
     "no-duplicate-enum-values",
     "no-empty-object-type",
     "no-floating-promises",
