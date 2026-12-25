@@ -31,9 +31,13 @@ pub struct Problem {
     pub message: String,
 }
 
-/// These two need to know what functions do, so they are found by the command and not here.
+/// These need to know what functions do, so they are found by the command and not here.
 pub const UNSAFE_MUTATION: &str = "no-unsafe-mutation";
+pub const UNSAFE_NARROWING: &str = "no-unsafe-narrowing";
 pub const UNSAFE_SPREAD: &str = "no-unsafe-spread";
+
+/// A check that seems to be unnecessary can be needed if a function changed the value.
+pub const UNNECESSARY_CONDITION: &str = "no-unnecessary-condition";
 
 /// The names of all errors.
 pub const NAMES: &[&str] = &[
@@ -56,7 +60,7 @@ pub const NAMES: &[&str] = &[
     "no-mixed-enums",
     "no-non-null",
     "no-ts-comment",
-    "no-unnecessary-condition",
+    UNNECESSARY_CONDITION,
     "no-unsafe-any",
     "no-unsafe-class-instance-assignment",
     "no-unsafe-declaration-merging",
@@ -64,6 +68,7 @@ pub const NAMES: &[&str] = &[
     "no-unsafe-enum-comparison",
     "no-unsafe-function-type",
     UNSAFE_MUTATION,
+    UNSAFE_NARROWING,
     UNSAFE_SPREAD,
     "no-unsafe-type-guard",
     "no-unsafe-type-parameter",

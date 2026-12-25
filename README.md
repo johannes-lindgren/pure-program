@@ -567,9 +567,10 @@ If you have rules with these names from typescript-eslint, turn those off, or yo
 | Operators and texts | `no-base-to-string`, `no-unsafe-unary-minus`, `restrict-plus-operands`, `restrict-template-expressions` |
 | Lists, objects and methods | `no-array-delete`, `no-for-in-array`, `no-implied-eval`, `no-misused-spread`, `no-var`, `unbound-method` |
 | Values that get a [wider type](#wider-types) | `no-unsafe-mutation`, `no-unsafe-spread` |
+| Checks that a [function undoes](#checks-that-a-function-undoes) | `no-unsafe-narrowing` |
 | Enums | `no-duplicate-enum-values`, `no-mixed-enums`, `no-unsafe-enum-assignment`, `no-unsafe-enum-comparison` |
 
-Except for those that turn off type checking, those about wider types, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
+Except for those that turn off type checking, those about wider types and undone checks, and `no-var`, the names are those of typescript-eslint, and so is what they find. They leave out what is only a matter of style:
 
 - `no-confusing-void-expression` accepts `() => console.log(value)`, and `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
@@ -651,6 +652,59 @@ Neither rule finds everything:
 - Spreads in functions that cannot be followed.
 - What a template passes to a component, as in Vue.
 - Places that are more than four steps inside of a value.
+
+### Checks that a function undoes
+
+After a check, TypeScript believes that a value stays the same until something is assigned to it right there. It does not notice when a function changes the value:
+
+```ts
+const clearName = (user: User) => { user.name = undefined };
+
+if (user.name !== undefined) {
+  clearName(user);
+  user.name.length; // TypeScript accepts this, but it fails
+}
+```
+
+`no-unsafe-narrowing` reports the last line, and says which call changed the value, where, and what to do:
+
+```
+`clearName(user)` (line 4) may have changed `user.name`, in `user.name = undefined` (src/user.ts:1), so the check on line 3 no longer counts. Here, `user.name` can be `string | undefined`. Check `user.name` again after the call, or save it before the call and use that: `const name = user.name`.
+```
+
+There are two ways to fix it:
+
+```ts
+// Check again, if you want the name as it is after the call. Any kind of check works.
+clearName(user);
+user.name?.length;
+
+// Save it first, if you want the name from before the call.
+const { name } = user;
+if (name !== undefined) {
+  clearName(user);
+  name.length;
+}
+```
+
+After such a call, `no-unnecessary-condition` accepts the second check too.
+
+The call itself is fine, and so is a function that only changes other properties, or that puts a value of the type that was checked. The rule also finds:
+
+- methods, such as `this.logout()` after `if (this.user)`, and `list.shift()` after `if (list[0])`
+- functions that change a variable outside of them, and callbacks that run right away, as in `forEach`
+- properties that tell the type of an object, such as `shape.kind`
+- what an `await` waits for, if that is the call that changes the value
+
+It does not find everything:
+
+- **Functions that cannot be followed**, such as those of a library. On the code of 25 popular packages, reporting those too gave about 190 further errors, and nearly all of the functions only read the value.
+- **Other code that runs during an `await`**, and code that runs later, as in `setTimeout`.
+- **Another name for the same object**, as in `const same = user; clearName(same)`.
+- **Getters and setters** that change something.
+- **Files that a content mapper reads**, such as `.vue`.
+
+It also cannot know that a result tells whether something changed. If `remove(user)` returns `false` when it changed nothing, a use of `user.name` after `if (!remove(user))` is still an error.
 
 ### Options of TypeScript
 
