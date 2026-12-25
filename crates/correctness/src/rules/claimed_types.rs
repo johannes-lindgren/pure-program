@@ -375,7 +375,11 @@ impl<'a> Check<'_, 'a> {
                 "Nothing checks that this gives a value of the type `{claimed}`. {function} says that it returns whatever type you choose, but it cannot know which one that is. Use `unknown`, and check the result in code."
             )
         };
-        self.report(NAME, place, message);
+        // A content mapper can put a type that somebody wrote into a call of its own.
+        let mapped = self.file.written.as_ref();
+        if mapped.is_none_or(|mapped| mapped.is_written(call.node)) {
+            self.report_range(NAME, place.start(), place.end(), message);
+        }
         true
     }
 
