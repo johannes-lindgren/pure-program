@@ -4,81 +4,256 @@
  */
 import ts from "typescript";
 import { builtinOf } from "./builtins.js";
-import { calleeOf, isFunctionType, nameOf } from "./callees.js";
+import { calleeOf, evaluate, isFunctionType, mayBeFunction, nameOf, type Target } from "./callees.js";
 import type { Context } from "./context.js";
-import { argumentsOf, bodyOf, isFunctionLiteral, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
+import { argumentsOf, bodyOf, isAsync, isFunctionLiteral, isIndirect, isPropertyOrElement, isStandardLibrary, isWithin, symbolOf, unwrap, type Call } from "./syntax.js";
 
-/** What runs as a whole. An error that leaves it is not caught here. */
-type Unit = ts.Node;
+/** What happens to an error of a function, where the function is used. */
+interface Handled {
+  /** Whether an error that it throws is caught. */
+  throws: boolean;
+  /** Whether it is handled if the promise that it returns is rejected. */
+  rejects: boolean;
+}
 
-/** Whether an error at this place is caught before it leaves the unit. */
-export const isErrorCaught = (context: Context, node: ts.Node, unit: Unit): boolean => {
+/** What runs as a whole, and what is known to be handled outside of it. */
+export interface ErrorUnit extends Handled {
+  node: ts.Node;
+}
+
+const NOTHING: Handled = { throws: false, rejects: false };
+const EVERYTHING: Handled = { throws: true, rejects: true };
+
+const both = (all: readonly Handled[]): Handled => ({ throws: all.every(({ throws }) => throws), rejects: all.every(({ rejects }) => rejects) });
+
+/** Whether an error at this place is caught before it leaves the unit, or outside of that. */
+export const isErrorCaught = (context: Context, node: ts.Node, unit: ErrorUnit): boolean => {
   let child = node;
-  while (child !== unit && child.parent) {
+  while (child !== unit.node && child.parent) {
     const { parent } = child;
     if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause) return true;
+    // This runs with the constructor, and not where the class is.
+    if (parent !== unit.node && ts.isPropertyDeclaration(parent) && parent.initializer === child && !parent.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword)) {
+      return ts.isConstructorDeclaration(unit.node) && unit.node.parent === parent.parent && unit.throws;
+    }
     // A part of the unit can be a callback that is written in place.
-    if (ts.isFunctionLike(parent) && parent !== unit) return isErrorOfFunctionCaught(context, parent, unit);
+    if (ts.isFunctionLike(parent) && parent !== unit.node) return isHandledAsErrorOf(parent, handledForFunction(context, parent, unit));
     child = parent;
   }
-  return false;
+  return child === unit.node && isHandledAsErrorOf(unit.node, unit);
 };
 
-/** Whether the errors of a function that is written in a call are caught, for that call. */
-const isErrorOfFunctionCaught = (context: Context, declaration: ts.SignatureDeclaration, unit: Unit): boolean => {
+/** An error in an `async` function does not leave it in another way than as a promise. */
+const isHandledAsErrorOf = (node: ts.Node, handled: Handled): boolean => (ts.isFunctionLike(node) && isPlainAsync(node) ? handled.rejects : handled.throws);
+
+/** For a function that is written in a call, and that call. */
+const handledForFunction = (context: Context, declaration: ts.SignatureDeclaration, unit: ErrorUnit): Handled => {
   const user = isFunctionLiteral(declaration) ? userOf(declaration) : undefined;
-  if (!user || !isCall(user.parent)) return false;
+  if (!user || !isCall(user.parent)) return NOTHING;
   return calleeExpressionOf(user.parent) === user.child
-    ? isErrorOfCalleeCaught(context, user.parent, declaration, unit)
-    : isErrorOfCallbackCaught(context, user.parent, declaration, unit);
+    ? handledForCallee(context, user.parent, declaration, unit)
+    : handledForCallback(context, user.parent, user.child, declaration, unit);
 };
 
-/** Whether what the called function throws is caught. Without a declaration, the type of the call decides. */
-export const isErrorOfCalleeCaught = (context: Context, call: Call, declaration: ts.SignatureDeclaration | undefined, unit: Unit): boolean => {
-  const { checker, program } = context;
-  if (declaration && isGenerator(declaration)) return isReadInPlace(call) && isErrorCaught(context, call, unit);
-  if (declaration && isAsync(declaration)) return isRejectionCaught(context, call, unit);
-  if (!mayBePromise(checker, checker.getTypeAtLocation(call))) return isErrorCaught(context, call, unit);
+/** For the function that a call runs. */
+export const handledForCallee = (context: Context, call: Call, declaration: ts.SignatureDeclaration | undefined, unit: ErrorUnit): Handled => {
+  if (declaration && isGenerator(declaration)) return { throws: isReadInPlace(call) && isErrorCaught(context, call, unit), rejects: false };
+  const rejects = isRejectionCaught(context, call, unit);
   // The functions of JavaScript itself that return a promise do not throw otherwise.
-  const isRejectionOnly = declaration !== undefined && isStandardLibrary(program, declaration);
-  return isRejectionCaught(context, call, unit) && (isRejectionOnly || isErrorCaught(context, call, unit));
+  const isRejectionOnly = declaration !== undefined && isStandardLibrary(context.program, declaration) && mayBePromise(context.checker, context.checker.getTypeAtLocation(call));
+  return { throws: isRejectionOnly ? rejects : isErrorCaught(context, call, unit), rejects };
 };
 
-/** The same for a function that is passed to a call, or is inside of something that is passed. */
-export const isErrorOfCallbackCaught = (context: Context, call: Call, callback: ts.SignatureDeclaration | undefined, unit: Unit): boolean => {
-  const { checker, program } = context;
-  if (callback && isGenerator(callback)) return false;
-  const isPromise = mayBePromise(checker, checker.getTypeAtLocation(call));
-  const returnsPromise = callback !== undefined && (isAsync(callback) || mayReturnPromise(checker, callback));
-  const [target, ...others] = calleeOf(context, call).targets;
-  const called = target?.kind === "function" && others.length === 0 ? target.declaration : undefined;
-  if (called && isStandardLibrary(program, called)) {
-    // An error in the function that makes a promise rejects it, but a promise that this function returns is lost.
-    if (ts.isNewExpression(call) && isPromise) return !returnsPromise && isRejectionCaught(context, call, unit);
-    if (isPromise) return isRejectionCaught(context, call, unit);
-    if (builtinOf(context, called)?.later) return false;
-    // `list.map(async () => ...)` returns a list of promises.
-    if (returnsPromise) return isRejectionCaught(context, call, unit, true) && isErrorCaught(context, call, unit);
-    return isErrorCaught(context, call, unit);
-  }
-  if (returnsPromise && !isPromise) return false;
-  return isErrorCaught(context, call, unit) && (!isPromise || isRejectionCaught(context, call, unit));
+/** For a function that is passed to a call as this argument, or as a part of it. */
+export const handledForCallback = (context: Context, call: Call, argument: ts.Node, callback: ts.SignatureDeclaration | undefined, unit: ErrorUnit): Handled => {
+  if (callback && isGenerator(callback)) return NOTHING;
+  const { targets } = calleeOf(context, call);
+  return targets.length === 0 ? NOTHING : both(targets.map((target) => handledByTarget(context, call, argument, target, unit)));
 };
+
+const handledByTarget = (context: Context, call: Call, argument: ts.Node, target: Target, unit: ErrorUnit): Handled => {
+  const { checker, program } = context;
+  const isPromise = mayBePromise(checker, checker.getTypeAtLocation(call));
+  const called = target.kind === "function" ? target.declaration : undefined;
+  if (called && bodyOf(called)) {
+    const index = argumentsOf(call).findIndex((passed) => passed === argument);
+    if (index < 0 || (target.kind === "function" && target.isBound) || isIndirect(call) || argumentsOf(call).slice(0, index + 1).some(ts.isSpreadElement)) return NOTHING;
+    const position = ts.isTaggedTemplateExpression(call) ? index + 1 : index;
+    const parameters = called.parameters.filter(({ name }) => name.getText() !== "this");
+    const parameter = parameters[position] ?? (parameters.at(-1)?.dotDotDotToken && parameters.at(-1));
+    if (!parameter) return usesArguments(called) ? NOTHING : EVERYTHING;
+    return handledForParameter(context.contextOf(called.getSourceFile()), parameter, { node: called, ...handledForCallee(context, call, called, unit) });
+  }
+  const isLater = called !== undefined && (builtinOf(context, called)?.later?.length ?? 0) > 0;
+  if (called && isStandardLibrary(program, called)) {
+    const rejects = isRejectionCaught(context, call, unit);
+    // An error in the function that makes a promise rejects it, but a promise that this function returns is lost.
+    if (ts.isNewExpression(call) && isPromise) return { throws: rejects, rejects: false };
+    if (isPromise) return { throws: rejects, rejects };
+    if (isLater) return NOTHING;
+    // `list.map(async () => ...)` returns a list of promises, and `list.filter(async () => ...)` loses them.
+    const isListOfResults = /^((Readonly)?Array\.(map|flatMap)|ArrayConstructor\.from)$/.test(nameOf(checker, called));
+    return { throws: isErrorCaught(context, call, unit), rejects: isListOfResults && isRejectionCaught(context, call, unit, true) };
+  }
+  if (isLater) return NOTHING;
+  const rejects = isPromise && isRejectionCaught(context, call, unit);
+  return { throws: (!isPromise || rejects) && isErrorCaught(context, call, unit), rejects };
+};
+
+/**
+ * For a function that another one gave: `arrayOf(isText)` runs `isText`, which can
+ * only be seen in the function that `arrayOf` returned.
+ */
+export const handledForKept = (context: Context, holders: readonly Target[], handled: Handled): Handled =>
+  both(holders.map((holder) => {
+    if (holder.kind !== "function" || holder.isBound || !bodyOf(holder.declaration)) return NOTHING;
+    return handledForOuter(context.contextOf(holder.declaration.getSourceFile()), { node: holder.declaration, ...handled });
+  }));
+
+/** For what a function uses from the functions around it. */
+const handledForOuter = (context: Context, unit: ErrorUnit): Handled => {
+  const found: Handled[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeNode(node)) return;
+    if (node.kind === ts.SyntaxKind.ThisKeyword) found.push(NOTHING);
+    const variable = ts.isIdentifier(node) && isRead(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+    if (variable && !isWithin(variable, unit.node) && ts.findAncestor(variable, (parent) => parent !== variable && ts.isFunctionLike(parent)) && mayBeFunction(context.checker, node as ts.Identifier)) {
+      if (ts.findAncestor(variable, ts.isParameter)) found.push(handledForUse(context, node as ts.Identifier, unit));
+      else if (!ts.isFunctionDeclaration(variable) && !ts.isClassLike(variable) && !(ts.isVariableDeclaration(variable) && variable.initializer && isFunctionLiteral(unwrap(variable.initializer)))) found.push(NOTHING);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(unit.node);
+  return both(found);
+};
+
+/** What is being looked at, since functions can pass a parameter to each other in a circle. */
+const active = new Map<ts.ParameterDeclaration, number>();
+const MAX_DEPTH = 6;
+/** Only answers that did not depend on what was being looked at. */
+const answers = new WeakMap<ts.ParameterDeclaration, Map<number, Handled>>();
+
+/** For a function that was passed for this parameter: what happens to its errors everywhere it is used. */
+const handledForParameter = (context: Context, parameter: ts.ParameterDeclaration, unit: ErrorUnit): Handled => {
+  if (!unit.throws && !unit.rejects && !mayCatch(unit.node)) return NOTHING;
+  // It is kept in `this`.
+  if (ts.isParameterPropertyDeclaration(parameter, parameter.parent) || usesArguments(unit.node)) return NOTHING;
+  const state = Number(unit.throws) + 2 * Number(unit.rejects);
+  const answer = answers.get(parameter)?.get(state);
+  if (answer) return answer;
+  const known = active.get(parameter);
+  // Going around does not add an error. With other surroundings, it has to be looked at again.
+  if (known === state) return EVERYTHING;
+  if (known !== undefined || active.size >= MAX_DEPTH) return NOTHING;
+  active.set(parameter, state);
+  try {
+    const names = new Set<ts.Declaration>();
+    const addNames = (name: ts.BindingName): void => {
+      if (ts.isIdentifier(name)) names.add(name.parent as ts.Declaration);
+      else for (const element of name.elements) if (ts.isBindingElement(element)) addNames(element.name);
+    };
+    addNames(parameter.name);
+    const found: Handled[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeNode(node)) return;
+      if (ts.isIdentifier(node) && isRead(node) && names.has(symbolOf(context.checker, node)?.valueDeclaration as ts.Declaration)) found.push(handledForUse(context, node, unit));
+      ts.forEachChild(node, visit);
+    };
+    visit(unit.node);
+    const result = both(found);
+    if (active.size === 1) answers.set(parameter, (answers.get(parameter) ?? new Map<number, Handled>()).set(state, result));
+    return result;
+  } finally {
+    active.delete(parameter);
+  }
+};
+
+/** Whether anything in it could handle an error. */
+const mayCatch = (node: ts.Node): boolean => {
+  if (ts.isTryStatement(node) && node.catchClause) return true;
+  if (ts.isPropertyAccessExpression(node) && /^(catch|then|allSettled)$/.test(node.name.text)) return true;
+  // Another function can do it.
+  if (isCall(node) && argumentsOf(node).length > 0) return true;
+  return ts.forEachChild(node, mayCatch) ?? false;
+};
+
+/** For one place where a function is used that has this name, or that is inside of what has it. */
+const handledForUse = (context: Context, name: ts.Identifier, unit: ErrorUnit): Handled => {
+  const { checker, program } = context;
+  let { child, parent } = userOf(name);
+  while (isPropertyOrElement(parent) && parent.expression === child) {
+    const property = ts.isPropertyAccessExpression(parent) ? symbolOf(checker, parent) : undefined;
+    const { parent: outer } = userOf(parent);
+    const isStandard = property?.declarations?.some((declaration) => isStandardLibrary(program, declaration as ts.SignatureDeclaration)) ?? false;
+    if (isStandard && !(isCall(outer) && isIndirect(outer))) return mayBeFunction(checker, parent) || isCall(outer) ? NOTHING : EVERYTHING;
+    ({ child, parent } = userOf(parent));
+  }
+  if (isCall(parent)) {
+    if (calleeExpressionOf(parent) !== child) return handledForCallback(context, parent, child, undefined, unit);
+    return { throws: isErrorCaught(context, parent, unit), rejects: isRejectionCaught(context, parent, unit) };
+  }
+  // `if (f)` and `typeof f` do not run it.
+  const isOnlyTested =
+    ts.isTypeOfExpression(parent) ||
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === child) ||
+    (ts.isConditionalExpression(parent) && parent.condition === child) ||
+    (ts.isBinaryExpression(parent) && (/^[!=]==?$/.test(ts.tokenToString(parent.operatorToken.kind) ?? "") || (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === child)));
+  return isOnlyTested || !mayBeFunction(checker, child as ts.Expression) ? EVERYTHING : NOTHING;
+};
+
+/** Whether a name stands for a value here, and is not only the name of something. */
+const isRead = (node: ts.Identifier): boolean => {
+  const { parent } = node;
+  if (ts.isShorthandPropertyAssignment(parent)) return true;
+  if (ts.isPropertyAccessExpression(parent)) return parent.expression === node;
+  return !((ts.isParameter(parent) || ts.isBindingElement(parent) || ts.isVariableDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && (parent.name === node || (ts.isBindingElement(parent) && parent.propertyName === node)));
+};
+
+const usesArguments = (node: ts.Node): boolean => {
+  const visit = (part: ts.Node): boolean => (ts.isIdentifier(part) && part.text === "arguments") || (ts.forEachChild(part, visit) ?? false);
+  return visit(node);
+};
+
+/** Whether the function that makes a promise can reject it by calling what it gets for that. */
+export const mayReject = (context: Context, call: ts.NewExpression): boolean => {
+  const [target, ...others] = calleeOf(context, call).targets;
+  if (target?.kind !== "function" || others.length > 0 || !isStandardLibrary(context.program, target.declaration) || nameOf(context.checker, target.declaration) !== "new PromiseConstructor") return false;
+  const [argument] = argumentsOf(call);
+  if (!argument) return false;
+  return evaluate(context, argument).targets.some((executor) => {
+    if (executor.kind !== "function" || executor.isBound || !bodyOf(executor.declaration)) return true;
+    const { declaration } = executor;
+    const [first, second] = declaration.parameters.filter(({ name }) => name.getText() !== "this");
+    if (first?.dotDotDotToken || usesArguments(declaration)) return true;
+    if (!second) return false;
+    const { checker } = context.contextOf(declaration.getSourceFile());
+    const visit = (node: ts.Node): boolean => (ts.isIdentifier(node) && node !== second.name && symbolOf(checker, node)?.valueDeclaration === second) || (ts.forEachChild(node, visit) ?? false);
+    return !ts.isIdentifier(second.name) || visit(declaration);
+  });
+};
+
+/** For a function without source, of which it is not known in which way its errors leave it. */
+export const isHandledFor = (context: Context, call: Call, called: ts.SignatureDeclaration, handled: Handled): boolean =>
+  handled.throws && (handled.rejects || isStandardLibrary(context.program, called) || !mayBePromise(context.checker, context.checker.getTypeAtLocation(call)));
 
 /**
  * Whether it is handled when a promise is rejected: by `catch`, or by waiting for
  * it where errors are caught. With `isInside`, the promises are in a list.
  */
-const isRejectionCaught = (context: Context, promise: ts.Expression, unit: Unit, isInside = false): boolean => {
+export const isRejectionCaught = (context: Context, promise: ts.Expression, unit: ErrorUnit, isInside = false): boolean => {
   const { child, parent } = userOf(promise);
   if (ts.isAwaitExpression(parent)) return !isInside && isErrorCaught(context, parent, unit);
   if (ts.isArrayLiteralExpression(parent)) return !isInside && isRejectionCaught(context, parent, unit, true);
   if (ts.isSpreadElement(parent) && isInside && ts.isArrayLiteralExpression(parent.parent)) return isRejectionCaught(context, parent.parent, unit, true);
-  if (ts.isConditionalExpression(parent) && parent.condition !== child) return isRejectionCaught(context, parent, unit, isInside);
+  const isPassedOn =
+    (ts.isConditionalExpression(parent) && parent.condition !== child) ||
+    (ts.isBinaryExpression(parent) && (parent.right === child ? /^(&&|\|\||\?\?|,)$/ : /^(\|\||\?\?)$/).test(ts.tokenToString(parent.operatorToken.kind) ?? ""));
+  if (isPassedOn) return isRejectionCaught(context, parent as ts.Expression, unit, isInside);
 
   // `() => load()` is rejected if `load()` is.
   const returning = ts.isReturnStatement(parent) ? ts.findAncestor(parent, ts.isFunctionLike) : ts.isArrowFunction(parent) && parent.body === child ? parent : undefined;
-  if (returning) return !isInside && returning !== unit && isErrorOfFunctionCaught(context, returning, unit);
+  if (returning) return !isInside && !isGenerator(returning) && (returning === unit.node ? unit : handledForFunction(context, returning, unit)).rejects;
 
   if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent) && parent.parent.expression === parent && !isInside) {
     const call = parent.parent;
@@ -113,9 +288,10 @@ const isCall = (node: ts.Node): node is Call => ts.isCallExpression(node) || ts.
 
 const calleeExpressionOf = (call: Call): ts.Expression => (ts.isTaggedTemplateExpression(call) ? call.tag : call.expression);
 
-const isAsync = (declaration: ts.SignatureDeclaration): boolean => (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) !== 0;
+/** An error in an `async` generator goes to the loop that reads it. */
+export const isPlainAsync = (declaration: ts.SignatureDeclaration): boolean => isAsync(declaration) && !isGenerator(declaration);
 
-const isGenerator = (declaration: ts.SignatureDeclaration): boolean => "asteriskToken" in declaration && declaration.asteriskToken !== undefined;
+export const isGenerator = (declaration: ts.SignatureDeclaration): boolean => "asteriskToken" in declaration && declaration.asteriskToken !== undefined;
 
 /** A generator runs where it is read. That is only clear if it happens at the call. */
 const isReadInPlace = (call: Call): boolean => {
@@ -123,7 +299,7 @@ const isReadInPlace = (call: Call): boolean => {
   return (ts.isForOfStatement(parent) && parent.expression === child) || ts.isSpreadElement(parent);
 };
 
-const mayReturnPromise = (checker: ts.TypeChecker, declaration: ts.SignatureDeclaration): boolean => {
+export const mayReturnPromise = (checker: ts.TypeChecker, declaration: ts.SignatureDeclaration): boolean => {
   const signature = bodyOf(declaration) ? checker.getSignatureFromDeclaration(declaration) : undefined;
   return signature !== undefined && mayBePromise(checker, checker.getReturnTypeOfSignature(signature));
 };

@@ -10,7 +10,8 @@ import { escapingFrom } from "./escapes.js";
 import { libraryOptions, loadLibrary } from "./library-source.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
 import { DEFAULT_TARGET } from "./resolve.js";
-import { argumentsOf, bodyOf, isIndirect, isStandardLibrary, isWithin, returnedBy, type Call } from "./syntax.js";
+import { isAsync, argumentsOf, bodyOf, isIndirect, isStandardLibrary, isWithin, returnedBy, type Call } from "./syntax.js";
+import { isGenerator, mayReturnPromise } from "./errors.js";
 import { canThrow } from "./throws.js";
 import { isOutOfTime, withTimeLimit } from "./time-limit.js";
 import type { Settings } from "./trust.js";
@@ -216,8 +217,13 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     // An effect file cannot tell that a function is only known for texts and lists of those.
     const context = contextFor(unit);
     if (unit.parameters.some((parameter) => calls(context, unit, resultKeyOf(parameter)))) effects.add("unknown");
+    if (effects.has("throws") && losesErrors(context, unit)) effects.add("unknown");
     return [...effects].sort();
   };
+
+  /** Whether an error can come later than the call, and not through a promise that it returns. An effect file cannot tell that, and `try` around the call would seem to be enough. */
+  const losesErrors = (context: Context, unit: ts.SignatureDeclaration): boolean =>
+    isGenerator(unit) || analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true, isThrowCaught: true, isPromiseCaught: isAsync(unit) || mayReturnPromise(context.checker, unit) })).includes("throws");
 
   /** What a function does with its parameters. */
   const placesOf = (declaration: ts.SignatureDeclaration, names: readonly DeclaredEffect[]): FunctionEffects => {

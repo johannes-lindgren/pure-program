@@ -467,7 +467,9 @@ const parse = (text: string) => { // Pure: the return type has all results
 };
 ```
 
-An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`.
+An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`. That also goes for promises that a called function starts: if `save` starts one and drops it, `try { save(); } catch {}` does not make up for that.
+
+A function that you pass is followed too. If `attempt` only calls it inside `try`, `attempt(parse)` cannot throw. If it also calls it elsewhere, or keeps it for later, it can.
 
 Throwing is allowed where TypeScript has proven that the code never runs, because a value there has the type `never`:
 
@@ -524,6 +526,7 @@ The checker is made to fail safely: code that it cannot follow is an error, not 
 - **Proxies** that come from elsewhere, for the same reason, and getters in packages, because type declarations do not show them. For a proxy that your code creates, the functions in its handler count there.
 - **Wrong types**: a cast such as `item as unknown as Other`, or a package with wrong declarations.
 - **Changes to JavaScript itself**, such as another `Array.prototype.map`, made by code that is not checked.
+- **Errors that no type tells of**: reading a property of `undefined` under a wrong type, changing a frozen object, or a function that calls itself forever.
 - **What you take on trust** in `effects`.
 - **Data of the type `any` or `unknown`** that has functions in it, if a list of it is given to a function that calls them.
 
