@@ -121,7 +121,7 @@ describe("withChanges", () => {
       "src/main.ts": `import { other } from "box"; other();`,
     });
     expect(await repo.lint("src/main.ts")).toHaveLength(1);
-    repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; import { withChanges } from "pure-program"; export default { effects: { ...effects, box: withChanges(effects.box, { functions: { other: { effects: [] } } }) } };` });
+    repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; import { withChanges } from "pure-program"; export default { effects: { ...effects, box: withChanges(effects.box, { functions: { other: { effects: [] } } }) } };` });
     expect(await repo.lint("src/main.ts")).toEqual([]);
   }, 60_000);
 });

@@ -1,0 +1,63 @@
+/** The JSON Schema says the same about a file as the checks of the command do. */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkEffects, type Effects } from "@pure-program/analysis";
+import { Ajv } from "ajv";
+import { expect, test } from "vitest";
+
+const read = (path: string) => JSON.parse(readFileSync(join(import.meta.dirname, path), "utf8"));
+const isValid = new Ajv({ allowUnionTypes: true }).compile(read("../effects.schema.json"));
+const generated = read("../../effects/index.json");
+
+const isAccepted = (effects: unknown): boolean => {
+  try {
+    checkEffects(effects as Effects, "the file", import.meta.dirname);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("accepts what the command wrote", () => {
+  expect(isValid(generated), JSON.stringify(isValid.errors)).toBe(true);
+  expect(isAccepted(generated)).toBe(true);
+});
+
+const entry = (entry: object): object => ({ math: { functions: { add: entry } } });
+const { package: _, ...withoutPackage } = generated.clsx;
+
+test.each<[boolean, object]>([
+  [true, entry({ effects: [] })],
+  [true, entry({ effects: ["network", "react:hook", { mutates: 0 }, { escapes: "this" }] })],
+  [true, entry({ params: { 0: { runs: "later", effects: ["log"], inside: { done: { runs: "now", params: { "*": "new" } } } }, "*": { returns: { runs: "now" } } } })],
+  [true, entry({ effects: [], passesOn: [0], passesOnInside: ["this"], rest: 1, optional: true, reviewed: "*", generated: { effects: [] } })],
+  [true, entry({ returns: { effects: [], keeps: ["*", 0], inside: { stop: { effects: ["timer"] }, id: "primitive" }, promise: { effects: ["throws"] } } })],
+  [true, entry({ returns: { param: 0 } })],
+  [true, { math: false, "*.css": { import: { effects: [], hidden: ["toString"], reviewed: "1.0.0" } } }],
+  [true, { math: [{ version: "1.0.0" }, { version: "2.0.0" }] }],
+  [true, { globals: { "Math.random": { effects: [] } } }],
+  [false, entry({ effect: [] })],
+  [false, entry({ effects: "log" })],
+  [false, entry({ effects: ["mutates"] })],
+  [false, entry({ effects: ["a name"] })],
+  [false, entry({ effects: [{ mutates: -1 }] })],
+  [false, entry({ effects: [{ mutates: 0, escapes: 0 }] })],
+  [false, entry({ params: { first: { runs: "now" } } })],
+  [false, entry({ params: { 0: { runs: "soon" } } })],
+  [false, entry({ returns: "old" })],
+  [false, entry({ returns: {} })],
+  [false, entry({ returns: { optional: true } })],
+  [false, entry({ returns: { new: false } })],
+  [false, entry({ returns: { promise: { effects: ["log"] } } })],
+  [false, entry({ generated: {} })],
+  [false, { math: true }],
+  [false, { math: [] }],
+  [false, { math: [{}] }],
+  [false, { math: { import: {} } }],
+  [false, { math: { platform: "deno" } }],
+  [false, { clsx: withoutPackage }],
+  [false, { globals: { "Math.random": { effects: [], returns: "new" } } }],
+])("%j: %j", (isRight, effects) => {
+  expect(isAccepted(effects)).toBe(isRight);
+  expect(isValid(effects), JSON.stringify(isValid.errors)).toBe(isRight);
+});

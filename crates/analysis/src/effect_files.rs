@@ -19,7 +19,7 @@ use crate::effects::{
 use crate::library_source::Reference;
 use crate::paths::{find_package_file, folder_of, installed_at};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
-use crate::trust::{Libraries, Settings};
+use crate::trust::{Libraries, Settings, Versions};
 
 /// The name of the package in an import such as `@scope/name/part`.
 pub fn package_name_of(specifier: &str) -> Option<&str> {
@@ -149,7 +149,7 @@ fn without_node(specifier: &str) -> &str {
 struct Declarations {
     /// With the ones that count most first.
     layers: Vec<Libraries>,
-    listed: Memory<String, Rc<[Rc<LibraryEffects>]>>,
+    listed: Memory<String, Rc<[Versions]>>,
 }
 
 impl Declarations {
@@ -159,8 +159,8 @@ impl Declarations {
 
     fn find<'l>(
         &'l self,
-        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Rc<LibraryEffects>>>,
-    ) -> Rc<[Rc<LibraryEffects>]> {
+        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Versions>>,
+    ) -> Rc<[Versions]> {
         self.layers
             .iter()
             .flat_map(keys_in)
@@ -169,7 +169,7 @@ impl Declarations {
     }
 
     /// Those for an import path.
-    fn of(&self, specifier: &str) -> Rc<[Rc<LibraryEffects>]> {
+    fn of(&self, specifier: &str) -> Rc<[Versions]> {
         self.listed.get(specifier.to_owned(), || {
             let name = without_node(specifier);
             self.find(|layer| {
@@ -193,7 +193,7 @@ impl Declarations {
     }
 
     /// Those for a file of the project.
-    fn of_file(&self, file_name: &str) -> Rc<[Rc<LibraryEffects>]> {
+    fn of_file(&self, file_name: &str) -> Rc<[Versions]> {
         self.find(|layer| layer.0.get(file_name).into_iter().collect())
     }
 
@@ -252,6 +252,31 @@ impl EffectFiles {
         self.scripts.resolve(specifier, from_file, None)
     }
 
+    /// The declaration for the version that is installed, or if there is none, the first.
+    pub fn installed(
+        &self,
+        versions: &Versions,
+        specifier: &str,
+        from_file: &str,
+    ) -> Rc<LibraryEffects> {
+        let first = versions[0].clone();
+        if versions.len() == 1 {
+            return first;
+        }
+        let Some(library) = self.find_library(specifier, from_file) else {
+            return first;
+        };
+        let installed = package_id_of(&library).version;
+        let is_same = |one: &&Rc<LibraryEffects>| one.version.as_ref() == Some(&installed);
+        let same: Vec<_> = versions.iter().filter(is_same).collect();
+        // The same version can be there with other versions of what it uses.
+        let fits = |one: &&&Rc<LibraryEffects>| {
+            same.len() > 1 && one.is_made() && self.staleness(one, &library).is_none()
+        };
+        let found = same.iter().find(fits).or(same.first());
+        found.map_or(first, |&one| one.clone())
+    }
+
     /// Which other version is installed, or nothing if an entry counts. The outer `None` is for one that no person wrote.
     fn review(
         &self,
@@ -279,12 +304,13 @@ impl EffectFiles {
     /// What people wrote about a function, with what counts most first. The next one tells what that leaves out.
     fn written_function(
         &self,
-        libraries: &[Rc<LibraryEffects>],
+        libraries: &[Versions],
         names: &[&str],
         specifier: &str,
         from_file: &str,
     ) -> Vec<Written<Rc<FunctionEffects>>> {
-        let find = |library: &Rc<LibraryEffects>| {
+        let find = |versions: &Versions| {
+            let library = &self.installed(versions, specifier, from_file);
             names.iter().chain(&["*"]).find_map(|name| {
                 let entry = library.function(name)?;
                 let installed =
@@ -403,7 +429,11 @@ impl EffectFiles {
         };
         let command = format!("run `pure-program generate {specifier}`");
         let declared = self.declarations.of(specifier);
-        let Some(made) = declared.iter().find(|library| library.is_made()) else {
+        let made = declared
+            .iter()
+            .map(|versions| self.installed(versions, specifier, from_file))
+            .find(|library| library.is_made());
+        let Some(made) = made else {
             let version = library
                 .as_ref()
                 .map(|library| package_id_of(library).version)
@@ -424,9 +454,9 @@ impl EffectFiles {
             let message = format!("`{specifier}` {what}.");
             return problem(missing(specifier, what, &command, Some(message)));
         };
-        match self.staleness(made, &library) {
+        match self.staleness(&made, &library) {
             Some(stale) => problem(missing(specifier, &stale, &command, None)),
-            None => Ok(Some(Found::Described(made.clone()))),
+            None => Ok(Some(Found::Described(made))),
         }
     }
 
@@ -560,10 +590,11 @@ impl EffectFiles {
         libraries
             .iter()
             .chain(of_file.iter().flat_map(|libraries| libraries.iter()))
-            .find_map(|library| {
+            .find_map(|versions| {
+                let library = self.installed(versions, specifier, from_file);
                 let entry = library.import.as_ref()?;
                 let installed =
-                    self.review(library, entry.reviewed.as_ref(), specifier, from_file)?;
+                    self.review(&library, entry.reviewed.as_ref(), specifier, from_file)?;
                 let entry = if installed.is_some() {
                     ImportEffects::unknown()
                 } else {

@@ -44,7 +44,7 @@ const repo = createRepo({
   }),
 });
 repo.generate("gaps", "dark");
-const generated = `import effects from "./effects/index.js"; export default { effects };`;
+const generated = `import effects from "./effects/index.json"; export default { effects };`;
 
 const imports = `import { log, parse, fill, run, later, open, make } from "gaps"; import * as dark from "dark"; import * as own from "./own"; export { log, parse, fill, run, later, open, make, dark, own };\n`;
 /** What is wrong with `f`, if it has to be pure. */
@@ -173,14 +173,14 @@ describe("if nothing tells, a function could do anything", () => {
   }, 60_000);
 
   test("in a file that was made", async () => {
-    const old = repo.read("effects/gaps.ts");
-    const change = (entry: string) => repo.write({ "effects/gaps.ts": old.replace(/^ {4}log: .*$/m, `    log: ${entry},`) });
-    change(`{ reviewed: "*" }`);
+    const old = repo.read("effects/index.json");
+    const change = (entry: string) => repo.write({ "effects/index.json": old.replace(/^( +"log": ).*?(,?)$/m, `$1${entry}$2`) });
+    change(`{ "reviewed": "*" }`);
     expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("does not say `effects`")]);
     // What is found is written next to it.
     repo.run(["generate", "gaps"]);
-    expect(repo.read("effects/gaps.ts")).toMatch(/log: \{ reviewed: "\*", generated: \{ effects: \["log"\]/);
+    expect(repo.read("effects/index.json")).toMatch(/"log": \{ "reviewed": "\*", "generated": \{ "effects": \["log"\]/);
     expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("`log`")]);
-    repo.write({ "effects/gaps.ts": old });
+    repo.write({ "effects/index.json": old });
   }, 60_000);
 });

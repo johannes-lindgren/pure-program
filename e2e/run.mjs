@@ -104,7 +104,6 @@ const test = (manager, folder, files) => {
     console.log(`  ✓ ${name} (${((performance.now() - start) / 1000).toFixed(1)} s)`);
     return result;
   };
-  const without = (text) => (problem) => !problem.includes(text);
 
   step("installs", reinstall);
   assert.equal(existsSync(join(root, "node_modules/eslint")), !isPnp);
@@ -116,8 +115,8 @@ const test = (manager, folder, files) => {
 
   const output = step("generates", () => generate(".", "--all", "--out", "packages/effects"));
   assert.match(output, /so that your packages can import @repo\/effects/);
-  assert.match(output, /clsx: the file is for version 2\.1\.1\. apps\/old has 2\.0\.0/);
-  assert.deepEqual(read(root, "packages/effects/package.json").exports, "./index.ts");
+  assert.deepEqual(read(root, "packages/effects/index.json").clsx.map(({ version }) => version), ["2.1.1", "2.0.0"]);
+  assert.deepEqual(read(root, "packages/effects/package.json").exports, { types: "./index.d.ts", default: "./index.json" });
 
   // What the output says to do, in each package.
   for (const app of ["web", "old"]) {
@@ -128,7 +127,7 @@ const test = (manager, folder, files) => {
   }
   step("installs again", reinstall);
   step("describes an internal package", () => run(join(root, "packages/dates"), ...exec("tsc")) + generate("packages/dates", "."));
-  for (const path of ["packages/effects", "apps/web", "apps/old"]) step(`type checks ${path}`, () => run(join(root, path), ...exec("tsc", "--noEmit")));
+  for (const path of ["apps/web", "apps/old"]) step(`type checks ${path}`, () => run(join(root, path), ...exec("tsc", "--noEmit")));
 
   const expected = read(HERE, "expected.json");
   check("lints an app with its own config", lint("apps/web"), expected.web);
@@ -144,13 +143,13 @@ const test = (manager, folder, files) => {
     const problems = found.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`);
     check("checks the app without ESLint", problems.sort(), expected.web.filter((problem) => problem.includes("must be `@pure`")));
   }
-  check("does not use a file for another version", lint("apps/old"), expected.old);
+  check("uses the entry for the version that is installed", lint("apps/old"), expected.old);
   check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");
 
   // Someone can change a package without a new version. With Plug'n'Play, those are in zip files.
   const library = ["apps/web", "."].map((path) => join(root, path, "node_modules/@floating-ui/core")).find((path) => existsSync(path));
   if (library !== undefined) {
-    const [, name] = /names: \["([^"]+)"/.exec(readFileSync(join(root, "packages/effects/@floating-ui/core.ts"), "utf8"));
+    const [name] = read(root, "packages/effects/index.json")["@floating-ui/core"].files["."].names;
     const file = join(realpathSync(library), name);
     const code = readFileSync(file, "utf8");
     // pnpm shares the file with other projects, so it has to be a new one.
@@ -167,8 +166,8 @@ const test = (manager, folder, files) => {
 
   // The app can have files of its own.
   generate("apps/old", "--all", "--out", "effects");
-  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace("@repo/effects", "./effects/index.js"), root, "apps/old/pure-program.config.ts");
-  check("lints an app with other versions", lint("apps/old"), expected.old.filter(without("`clsx`")));
+  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("{ effects }", '{ effects: "./effects/index.json" }'), root, "apps/old/pure-program.config.ts");
+  check("lints an app with other versions", lint("apps/old"), expected.old);
   step("type checks them", () => run(join(root, "apps/old"), ...exec("tsc", "--noEmit")));
 
   // One config for the whole repository.
@@ -178,15 +177,12 @@ const test = (manager, folder, files) => {
   assert(Object.hasOwn(devDependencies, "@repo/effects"));
   check("lints with one config in the root", lint("apps/web"), expected.web);
 
-  // The settings of ESLint can have the same map. Node.js itself can only load it since 22.18.
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major > 22 || minor >= 18) {
-    rmSync(join(root, "pure-program.config.ts"));
-    const file = join(root, "apps/web/eslint.config.js");
-    const settings = '{ ...react, effects: { ...effects, ...react.effects, "*.css": pure, mitt: pure, "fp-ts/function": pure } }';
-    write(`import effects from "@repo/effects";\nimport { react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
-    check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
-  }
+  // The settings of ESLint can have the same map.
+  rmSync(join(root, "pure-program.config.ts"));
+  const file = join(root, "apps/web/eslint.config.js");
+  const settings = '{ ...react, effects: { ...effects, ...react.effects, "*.css": pure, mitt: pure, "fp-ts/function": pure } }';
+  write(`import effects from "@repo/effects" with { type: "json" };\nimport { react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
+  check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
 };
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-e2e-")));

@@ -5,7 +5,7 @@ import ts from "@pure-program/typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./builtins.js";
 import { changesOf, readConfigFile, rootOf } from "./config.js";
 import { readDpts } from "./dpts.js";
-import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
+import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
@@ -28,9 +28,9 @@ export interface PuritySettings {
    * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`. Under
    * `globals`, it has what JavaScript itself does.
    *
-   * It can also be the path of a `.d.pts` file, from the folder of the config, or
-   * a list of paths and objects, in which a later one goes before those that come
-   * before it: `[effects, "./effects/react.d.pts"]`.
+   * It can also be the path of a `.json` or `.d.pts` file, from the folder of the
+   * config, or a list of paths and objects, in which a later one goes before those
+   * that come before it: `[effects, "./effects/react.d.pts"]`.
    */
   effects?: Effects | string | readonly (Effects | string)[];
   /** How to recognize values of which changes are tracked. */
@@ -172,6 +172,7 @@ const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   const limits = new Set<unknown>(parametersIn(settings));
   const names = new Set<string>(Object.values(DEFAULT_NAMES));
   const visit = (value: unknown): void => {
+    if (Array.isArray(value)) value.forEach(visit);
     if (!isRecord(value)) return;
     for (const [key, item] of Object.entries(value)) {
       if (key === "effects" && limits.has(value)) continue;
@@ -194,7 +195,8 @@ const parametersOfSettings = new WeakMap<ParsedSettings, readonly ParameterEffec
 const findParameters = ({ effects = [] }: ParsedSettings): readonly ParameterEffects[] =>
   effects
     .flatMap((libraries) => Object.values(libraries))
-    .flatMap((library) => (library ? Object.values(library.functions ?? {}) : []))
+    .flatMap(versionsOf)
+    .flatMap(({ functions = {} }) => Object.values(functions))
     .flatMap(parametersOf);
 
 /** Everything that is said about functions that are passed, also deeper inside. */
@@ -226,7 +228,7 @@ export const hasLimitInside = (settings: ParsedSettings): boolean => {
 
 const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);
 
-/** The full paths of the `.d.pts` files that settings name. */
+/** The full paths of the files that settings name. */
 export const effectFilesIn = (settings: unknown, folder: string): string[] =>
   isRecord(settings) ? listOfEffects(settings.effects).flatMap((item) => (typeof item === "string" ? [resolve(folder, item)] : [])) : [];
 
@@ -261,14 +263,29 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
       }),
     );
   const readFile = (path: string): Effects => {
-    if (!path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but only a .d.pts file can be named. Import another one instead`);
+    const isJson = path.endsWith(".json");
+    if (!isJson && !path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but only a .json or .d.pts file can be named. Import another one instead`);
     const fileName = resolve(folder, path);
     if (!existsSync(fileName)) fail(`.effects names the file "${path}", which does not exist`);
-    return readDpts(readFileSync(fileName, "utf8").replace(/^\uFEFF/, ""), fileName);
+    const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
+    if (!isJson) return readDpts(text, fileName);
+    try {
+      return JSON.parse(text) as Effects;
+    } catch (error) {
+      throw new Error(`${path} cannot be read: ${(error as Error).message}`);
+    }
   };
   const readLibraries = (value: Record<string, unknown>, where: string): Libraries => {
-    const entries = Object.entries(value).map(([key, library]) => [key, library === false ? library : parseLibraryEffects(library, `${where}["${key}"]`)] as const);
-    const isOfPerson = ([, library]: (typeof entries)[number]): boolean => !library || !isMade(library);
+    const read = (library: unknown, name: string): Libraries[string] => {
+      if (library === false) return false;
+      if (!Array.isArray(library)) return parseLibraryEffects(library, name);
+      const versions = library.map((version, index) => parseLibraryEffects(version, `${name}[${index}]`));
+      // One that was made in an old way does not say more than that.
+      if (versions.length === 0 || versions.some((one) => one.version === undefined && !isMade(one))) throw new Error(`${name} is a list, so it needs the versions of the library, each with its \`version\``);
+      return versions;
+    };
+    const entries = Object.entries(value).map(([key, library]) => [key, read(library, `${where}["${key}"]`)] as const);
+    const isOfPerson = ([, library]: (typeof entries)[number]): boolean => library === false || !versionsOf(library).every(isMade);
     // What was made is about a library, also if its path looks like a file.
     return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects") };
   };
@@ -288,8 +305,9 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
     const all = typeof item === "string" ? readFile(item) : item;
-    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .d.pts file");
-    const { globals, ...libraries } = all;
+    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .json or .d.pts file");
+    // An editor uses `$schema` in a JSON file.
+    const { globals, $schema: _, ...libraries } = all;
     const where = typeof item === "string" ? item : own;
     return { libraries: readLibraries(libraries, where), globals: readGlobals(globals, where) };
   });

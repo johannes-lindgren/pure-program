@@ -11,7 +11,7 @@
  * and what is between `{}` in `inside`. This does not know what the facts mean, so
  * a new kind of fact needs no change here. `parseLibraryEffects` checks them.
  */
-import { isRecord, spaced, type Effects } from "./effects.js";
+import { isRecord, spaced, versionsOf, type Effects, type VersionedEffects } from "./effects.js";
 import { createReader, SATISFIES, type Reader } from "./facts.js";
 
 type Fields = Record<string, unknown>;
@@ -45,16 +45,25 @@ export const readDpts = (text: string, fileName: string): Effects => {
     const isGlobals = tryTake("globals");
     if (!isGlobals) take("module", 'A file has blocks such as module "react" { ... }');
     const path = isGlobals ? "globals" : reader.string('After "module" comes an import path, such as "react"');
-    if (all.has(path)) fail(`${path} is described twice`, start);
     if (!isGlobals && path === "globals") fail("the functions of JavaScript itself are in globals { ... }, without module", start);
-    if (isGlobals) all.set(path, readFunctions(reader));
+    const add = (value: unknown): void => {
+      if (!all.has(path)) return void all.set(path, value);
+      // Each version of a library has a block of its own.
+      const others = [all.get(path)].flat();
+      const versions = [...others, value].map((one) => (isRecord(one) && !isGlobals ? one.version : undefined));
+      // `pure-program generate` can have a version twice, with other versions of what it uses.
+      const isMade = isRecord(value) && value.checker !== undefined;
+      if (versions.includes(undefined) || (!isMade && new Set(versions).size < versions.length)) fail(`${path} is described twice${isGlobals ? "" : ". That is only for several versions, each with its own `version`"}`, start);
+      all.set(path, [...others, value]);
+    };
+    if (isGlobals) add(readFunctions(reader));
     else if (is(SATISFIES) && reader.peek(1).text === "false") {
       take(SATISFIES);
       take("false");
-      all.set(path, false);
+      add(false);
     } else {
       const facts = is(SATISFIES) ? readFacts(reader, { functions: "between {} after the block" }) : {};
-      all.set(path, is("{") ? { ...facts, functions: readFunctions(reader) } : facts);
+      add(is("{") ? { ...facts, functions: readFunctions(reader) } : facts);
     }
   }
   return Object.fromEntries(all) as Effects;
@@ -237,7 +246,9 @@ const MAX_PARAMETERS = 255;
 
 /** Writes a file, with each function on a line of its own. Reading it gives the same again. */
 export const writeDpts = (effects: Effects, namesOf: (path: string, name: string) => Names | undefined = () => undefined): string => {
-  const blocks = Object.entries(effects).flatMap(([path, library]) => {
+  const isList = (path: string, library: Effects[string]): library is VersionedEffects => path !== "globals" && Array.isArray(library);
+  const all = Object.entries(effects).flatMap(([path, library]): [string, Effects[string]][] => (isList(path, library) ? versionsOf(library).map((version) => [path, version]) : [[path, library]]));
+  const blocks = all.flatMap(([path, library]) => {
     if (library === undefined) return [];
     if (library === false) return [`module ${JSON.stringify(path)} ${SATISFIES} false`];
     const isGlobals = path === "globals";

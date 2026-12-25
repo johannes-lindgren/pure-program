@@ -24,10 +24,11 @@ returning a value. ESLint then reads those instead of the code.
                                  that have a file already, if it is out of date.
 
   --out <folder>  Where the files for libraries go, such as packages/effects.
-                  Not needed once pure-program.config.ts imports them from there.
+                  Not needed once pure-program.config.ts uses the file there.
 
-  pure-program convert effects/index.ts   Writes effects/index.d.pts, with the
-                                 same declarations as signatures.
+  pure-program convert effects/index.json
+                                 Writes effects/index.d.pts, with the same
+                                 declarations as signatures.
   pure-program convert react.d.pts        The other way around: writes react.json.
   pure-program strip src         Writes ordinary TypeScript next to each .pts file
                                  in this folder, with tags in place of the facts.`;

@@ -67,9 +67,9 @@ export const createRepo = (files: Files) => {
     run,
     /** Runs `pure-program generate`, and does what it says is left to do. */
     generate: (...names: string[]): string => {
-      const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.ts")) ? [] : ["--out", "effects"])]);
+      const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.json")) ? [] : ["--out", "effects"])]);
       expect(result, result.output).toMatchObject({ code: 0 });
-      if (!existsSync(join(root, "pure-program.config.ts"))) write({ "pure-program.config.ts": `import effects from "./effects/index.js"; export default { effects };` });
+      if (!existsSync(join(root, "pure-program.config.ts"))) write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects };` });
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */
