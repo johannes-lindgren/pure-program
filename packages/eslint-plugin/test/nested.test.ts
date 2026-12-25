@@ -8,7 +8,7 @@ RuleTester.afterAll = afterAll;
 RuleTester.describe = describe;
 RuleTester.it = it;
 
-const languageOptions = { parserOptions: { project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } };
+const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
 const settings = (functions: object) => ({ "pure-program": { effects: { nested: { import: { effects: [] }, functions: fullFunctions({ known: { effects: ["lock"], optional: true }, ...functions }) } } } });
 const names = "withLock, open, connect, pair, wait, deep, setup, start, same, curry, produce, each, transaction, watch";
 const selector = "VariableDeclarator[id.name='main'] > ArrowFunctionExpression";

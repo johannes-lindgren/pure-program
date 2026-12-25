@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import plugin from "@pure-program/eslint-plugin";
 import * as parser from "@typescript-eslint/parser";
 import { ESLint, type Linter } from "eslint";
+import ts from "typescript";
 import { afterAll, expect } from "vitest";
 import { main } from "../src/cli.js";
 
@@ -11,6 +12,21 @@ const folders: string[] = [];
 afterAll(() => {
   for (const folder of folders) rmSync(folder, { recursive: true });
 });
+
+/** Reading the types of JavaScript takes most of the time, so all programs share them. */
+const standardFiles = new Map<string, ts.SourceFile | undefined>();
+
+const programOf = (path: string): ts.Program => {
+  const { options, fileNames } = ts.getParsedCommandLineOfConfigFile(path, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: ({ messageText }) => { throw new Error(ts.flattenDiagnosticMessageText(messageText, "\n")); } })!;
+  const host = ts.createCompilerHost(options, true);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, ...rest) => {
+    if (!/\/typescript\/lib\/lib\.[\w.]+\.d\.ts$/.test(name)) return read(name, ...rest);
+    if (!standardFiles.has(name)) standardFiles.set(name, read(name, ...rest));
+    return standardFiles.get(name);
+  };
+  return ts.createProgram(fileNames, options, host);
+};
 
 export type Files = Record<string, string | object>;
 
@@ -55,8 +71,6 @@ export const createRepo = (files: Files) => {
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */
     lint: async (path: string, settings: object = {}, folder = ".", rules: Linter.RulesRecord = { "pure-program/pure-modules": "error" }): Promise<string[]> => {
-      // An editor does this when it sees that files changed.
-      parser.clearCaches();
       // The plugin does not look for changes in the config all the time.
       await new Promise((resolve) => setTimeout(resolve, 110));
       const eslint = new ESLint({
@@ -64,7 +78,7 @@ export const createRepo = (files: Files) => {
         overrideConfigFile: true,
         overrideConfig: {
           files: ["**/*.ts"],
-          languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: join(root, folder) } },
+          languageOptions: { parser, parserOptions: { programs: [programOf(join(root, folder, "tsconfig.json"))] } },
           plugins: { "pure-program": plugin },
           rules,
           settings: { "pure-program": settings },

@@ -39,7 +39,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm test
+      # Vitest leaves one processor free, which is half of a small runner.
+      - run: VITEST_MAX_WORKERS="$(nproc)" pnpm test
       - run: pnpm --filter "./apps/*" build
       - name: Heavy tests
         if: ${{ inputs.heavy }}
