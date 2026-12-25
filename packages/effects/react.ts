@@ -5,7 +5,7 @@ export default {
   package: "react",
   version: "19.3.1",
   checker: "0.0.0",
-  format: 7,
+  format: 8,
   productionOnly: true,
   platform: "browser",
   dependencies: {},

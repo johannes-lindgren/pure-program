@@ -1,4 +1,5 @@
 /** Compares what a person wrote about a library with its types, because both describe the same functions. */
+import { mayBePromise } from "./errors.js";
 import ts from "typescript";
 import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
@@ -204,14 +205,15 @@ const mistakeIn = (checker: ts.TypeChecker, all: readonly ts.Type[], entry: Writ
         if (key === "*") return undefined;
         const types = parameterTypes(checker, signatures, Number(key));
         return types ? inParameter(types, parameter, [...path, "params", key]) : `${at([...path, "params", key])}does not exist, since the function has no parameter at that position`;
-      }) ?? (returns === undefined ? undefined : inValue([...results, ...results.flatMap((type) => checker.getAwaitedType(type) ?? [])], returns, [...path, "returns"], signatures))
+      }) ?? (returns === undefined ? undefined : typeof returns === "object" && returns.promise && results.every((type) => !mayBePromise(checker, type) && !isLoose(checker, type)) ? `${at([...path, "returns", "promise"])}is about a promise, but the function does not return one` : inValue([...results, ...results.flatMap((type) => checker.getAwaitedType(type) ?? [])], returns, [...path, "returns"], signatures))
     );
   };
 
-  const inParameter = (types: readonly ts.Type[], { runs, params, returns, inside }: ParameterEffects, path: readonly string[]): string | undefined => {
+  const inParameter = (types: readonly ts.Type[], { runs, params, returns, inside, promise }: ParameterEffects, path: readonly string[]): string | undefined => {
     const parts = types.flatMap((type) => partsOf(checker, type));
     if (parts.some((type) => isLoose(checker, type))) return undefined;
     const signatures = parts.flatMap((type) => signaturesOf(checker, type));
+    if (promise) return parts.some((type) => mayBePromise(checker, type)) ? undefined : `${at([...path, "promise"])}is about a promise, but the parameter does not take one`;
     if (signatures.length === 0 && (params || returns)) return `${at(path)}is not a function`;
     if (signatures.length === 0 && !inside && !types.some((type) => holdsFunctions(checker, type))) return `${at(path)}is not a function, and has none inside`;
     return (
@@ -229,7 +231,7 @@ const mistakeIn = (checker: ts.TypeChecker, all: readonly ts.Type[], entry: Writ
   const inValue = (types: readonly ts.Type[], value: ValueEffects, path: readonly string[], outer: readonly ts.Signature[] = []): string | undefined => {
     const parts = types.flatMap((type) => partsOf(checker, type));
     if (typeof value !== "object" || parts.some((type) => isLoose(checker, type))) return undefined;
-    const { param, new: _, inside, keeps, keepsInside, optional, ...called } = value;
+    const { param, new: _, inside, keeps, keepsInside, optional, promise: __, ...called } = value;
     if (typeof param === "number" && outer.length > 0 && !parameterTypes(checker, outer, param)) return `${at([...path, "param"])}is about a parameter that does not exist`;
     const isCalled = [keeps, keepsInside, ...Object.values(called)].some((field) => field !== undefined);
     const isMissing = optional && !parts.some((type) => signaturesOf(checker, type).length > 0);

@@ -16,5 +16,17 @@ export const loadPrice = async (sku: string): Promise<string> => {
   return response.text();
 };
 
+/**
+ * Whoever calls this has to say what the text is without a price, because the promise must never be rejected.
+ * @pure
+ */
+export const priceLabel = async (/** @pure */ price: Promise<string>): Promise<string> => `Price: ${await price}`;
+
+/** @effects network */ // This handles the error, so it does not have `throws`.
+export const labelOf = (sku: string): Promise<string> => {
+  const price = loadPrice(sku);
+  return priceLabel(price.catch(() => "not known"));
+};
+
 /** @effects network, throws */
 export const loadPrices = (skus: readonly string[]): Promise<string[]> => Promise.all(skus.map((sku) => withRetry(() => loadPrice(sku))));

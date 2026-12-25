@@ -70,9 +70,9 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
 
     /** What is passed to a function that only allows some effects, according to the settings. */
     const checkPassed = (call: TSESTree.CallExpression | TSESTree.NewExpression): void => {
-      for (const { argument, allow, others: [first] } of purity.restrictedIn(call)) {
+      for (const { argument, promise, allow, others: [first] } of purity.restrictedIn(call)) {
         if (!first) continue;
-        context.report({ node: argument, messageId: first.effect === "unknown" ? "unknown" : "impure", data: { callee: context.sourceCode.getText(call.callee), needed: neededFor(allow), reason: first.reason } });
+        context.report({ node: argument, messageId: first.effect === "unknown" ? "unknown" : "impure", data: { callee: context.sourceCode.getText(call.callee), needed: promise ? `${promise === "returned" ? "a function that returns " : ""}a promise that is never rejected` : neededFor(allow), reason: first.reason } });
       }
     };
 

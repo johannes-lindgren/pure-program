@@ -175,14 +175,14 @@ const withInner = (parameter: ParameterEffects): readonly ParameterEffects[] => 
 ];
 
 /** Whether some callback may only have some effects. */
-export const hasLimit = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ effects }) => effects !== undefined);
+export const hasLimit = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ effects, promise }) => effects !== undefined || promise !== undefined);
 
-/** Whether that goes for functions that are inside of something that is passed. */
+/** Whether that goes for functions that are inside of something that is passed, or for promises. */
 export const hasLimitInside = (settings: ParsedSettings): boolean => {
   const all = parametersIn(settings);
   // What a function returns is not something that a call passes.
   const returned = new Set(all.flatMap(({ returns }) => (returns ? withInner(returns) : [])));
-  return all.some((parameter) => !returned.has(parameter) && Object.values(parameter.inside ?? {}).some(hasLimitIn));
+  return all.some((parameter) => !returned.has(parameter) && (parameter.promise !== undefined || Object.values(parameter.inside ?? {}).some(hasLimitIn)));
 };
 
 const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);

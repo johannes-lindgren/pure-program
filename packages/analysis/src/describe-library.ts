@@ -225,6 +225,23 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
   const losesErrors = (context: Context, unit: ts.SignatureDeclaration): boolean =>
     isGenerator(unit) || analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true, isThrowCaught: true, isPromiseCaught: isAsync(unit) || mayReturnPromise(context.checker, unit) })).includes("throws");
 
+  /**
+   * Tells errors that are thrown right away apart from a promise that is rejected.
+   * If both can happen, or none, `throws` in the list says so.
+   */
+  const withPromise = (unit: ts.SignatureDeclaration, entry: FunctionEffects): FunctionEffects => {
+    const context = contextFor(unit);
+    const { returns, ...others } = entry;
+    const { promise: _, ...own }: ObjectEffects = typeof returns === "object" ? returns : returns === "new" ? { new: true } : {};
+    const value = typeof returns !== "object" || returns.promise === undefined ? returns : Object.keys(own).length > 0 ? own : undefined;
+    const plain: FunctionEffects = { ...others, ...(value !== undefined && { returns: value }) };
+    if (!entry.effects.includes("throws") || entry.effects.includes("unknown") || isGenerator(unit) || !(isAsync(unit) || mayReturnPromise(context.checker, unit))) return plain;
+    const can = (handled: { isThrowCaught?: boolean; isPromiseCaught?: boolean }): boolean => analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true, ...handled })).includes("throws");
+    const [throws, rejects] = [can({ isPromiseCaught: true }), can({ isThrowCaught: true })];
+    if (throws === rejects) return plain;
+    return { ...plain, effects: throws ? entry.effects : entry.effects.filter((effect) => effect !== "throws"), returns: { ...own, promise: { effects: rejects ? ["throws"] : [] } } };
+  };
+
   /** What a function does with its parameters. */
   const placesOf = (declaration: ts.SignatureDeclaration, names: readonly DeclaredEffect[]): FunctionEffects => {
     const context = contextFor(declaration);
@@ -409,7 +426,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
       // Functions can return each other.
       known.set(declaration, isUnknown);
       found = bodyOf(declaration)
-        ? { ...placesOf(declaration, effectsOf(declaration)), ...returnsOf(declaration) }
+        ? withPromise(declaration, { ...placesOf(declaration, effectsOf(declaration)), ...returnsOf(declaration) })
         : described(declaration);
       known.set(declaration, found);
     }
@@ -432,7 +449,7 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     const places = entry.effects.filter(isAboutArgument);
     // The result can hold what this function was made with.
     const isKnown = captured.length === 0 || !isFunctionValue(returns);
-    return { ...entry, effects: unite(parts.includes(isUnknown) ? withUnknown(effects) : effects, places), ...(returns !== undefined && { returns: isKnown ? returns : { ...(returns.param !== undefined && { param: returns.param }), ...(returns.new && { new: true }), effects: ["unknown"] } }) };
+    return withPromise(caller, { ...entry, effects: unite(parts.includes(isUnknown) ? withUnknown(effects) : effects, places), ...(returns !== undefined && { returns: isKnown ? returns : { ...(returns.param !== undefined && { param: returns.param }), ...(returns.new && { new: true }), effects: ["unknown"] } }) });
   };
 
   const describeConstructor = (call: ts.NewExpression, effects: readonly Effect[]): FunctionEffects => {
@@ -532,11 +549,24 @@ const mergeParams = (all: readonly FunctionEffects[]): Positions<ParameterEffect
 const mergeValues = (values: readonly ValueEffects[]): ValueEffects | undefined => {
   const [first, ...others] = values;
   if (first === undefined || others.every((value) => JSON.stringify(value) === JSON.stringify(first))) return first;
+  // Whether the promise can be rejected is worked out for the caller as a whole, or else both can happen.
+  const [plain, promises] = [values.map(withoutPromise), values.flatMap((value) => (typeof value === "object" && value.promise ? [value.promise] : []))];
+  if (promises.length > 0) {
+    const merged = plain.every((value) => value !== undefined) ? mergeValues(plain) : undefined;
+    const effects = promises.length < values.length || promises.some(({ effects }) => effects.length > 0) ? (["throws"] as const) : [];
+    return { ...(merged === "new" ? { new: true } : typeof merged === "object" ? merged : {}), promise: { effects } };
+  }
   if (values.some((value) => typeof value !== "object")) return undefined;
   const functions = (values as readonly ObjectEffects[]).map((value): FunctionValue => ({ ...value, ...(value.effects ? { effects: value.effects } : value.param !== undefined ? { effects: [], keeps: [value.param] } : isUnknownValue) }));
   const { new: _, param: __, inside: ___, ...entry } = merge(functions);
   const isSame = functions.every(({ param }) => param === functions[0]!.param);
   return { ...(functions[0]!.param !== undefined && isSame && { param: functions[0]!.param }), ...(functions.every((value) => value.new) && { new: true }), ...entry };
+};
+
+const withoutPromise = (value: ValueEffects): ValueEffects | undefined => {
+  if (typeof value !== "object" || !value.promise) return value;
+  const { promise: _, ...others } = value;
+  return Object.keys(others).length > 0 ? others : undefined;
 };
 
 /** What a function does that can be any of these. */

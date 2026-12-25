@@ -82,9 +82,10 @@ export interface PurityServices {
    * The functions that a call passes to where only some effects are allowed. That
    * is what `effects` says in the settings, for a callback of the called function.
    * `others` are the effects that it has besides those, with the reasons. For JSX,
-   * it is about the call that the settings say it stands for.
+   * it is about the call that the settings say it stands for. With `promise`, the
+   * argument has to be a promise, or a function that returns one, and `others` tells how it can be rejected.
    */
-  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.JSXOpeningElement): { argument: TSESTree.Node; allow: readonly Effect[]; others: { effect: Effect; reason: string }[] }[];
+  restrictedIn(call: TSESTree.CallExpression | TSESTree.NewExpression | TSESTree.JSXOpeningElement): { argument: TSESTree.Node; promise?: "passed" | "returned"; allow: readonly Effect[]; others: { effect: Effect; reason: string }[] }[];
   /** Whether an expression is a function. */
   isFunction(node: TSESTree.Node): boolean;
   /**
@@ -100,8 +101,10 @@ export interface PurityServices {
    * where their comment starts, and what is wrong with the list of `@effects`.
    */
   tags(): (Requirement & { comment: number; checked?: TSESTree.Node; mistake?: string })[];
-  /** The arguments of a call that must be functions with a tag. */
-  tagsRequiredBy(call: CallNode): (Requirement & { argument: TSESTree.Node; isClear: boolean })[];
+  /** Why a promise can be rejected. Undefined if it never is, or if it is something else than a promise. */
+  promiseProblem(node: TSESTree.Node): { reason: string; isCertain: boolean } | undefined;
+  /** The arguments of a call that must be functions with a tag, or with `isPromise`, promises that are never rejected. */
+  tagsRequiredBy(call: CallNode): (Requirement & { argument: TSESTree.Node; isPromise?: boolean; isClear: boolean })[];
   /** The tags on parameters of a function that its callers cannot see, because of the type that is expected here. */
   tagsLostAt(node: TSESTree.Node): Requirement[];
 }
@@ -220,7 +223,8 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
       if (call.type === AST_NODE_TYPES.JSXOpeningElement ? settings.jsx === undefined : !(hasRestrictedInside || call.arguments.some(isFunctionOrClass))) return [];
       return analysis
         .restrictedIn(services.esTreeNodeToTSNodeMap.get(call) as RestrictingCall)
-        .map(({ argument, allow, found }) => ({
+        .map(({ argument, promise, allow, found }) => ({
+          ...(promise && { promise }),
           argument: services.tsNodeToESTreeNodeMap.get(argument) as TSESTree.Node,
           allow,
           others: inOrder(found.map(({ effect }) => effect)).map((effect) => {
@@ -237,6 +241,11 @@ export const getPurityServices = <MessageIds extends string, Options extends rea
     tagProblem: (node, required) => {
       const functionNode = functionNodeFor(node);
       const explanation = functionNode && analysis.explainTag(functionNode, required);
+      return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
+    },
+    promiseProblem: (node) => {
+      const expression = expressionFor(node);
+      const explanation = expression && analysis.explainPromise(expression);
       return explanation && { reason: describe(explanation, context.cwd), isCertain: explanation.effect !== "unknown" };
     },
     tags: () => {

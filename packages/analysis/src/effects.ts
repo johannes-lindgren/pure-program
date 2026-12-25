@@ -27,6 +27,8 @@ export interface ParameterEffects {
    * With an empty list, it has to be pure. Without a list, it can do anything.
    */
   effects?: readonly Effect[];
+  /** For a promise instead of a function: the most that it may do. */
+  promise?: PromiseEffects;
   /** What it gets, by position. `"*"` stands for all others. A function that it gets is unknown if it is not described. */
   params?: Positions<ValueEffects>;
   /** What the library does with a function that it returns. If nothing is known about that, it runs too. */
@@ -56,6 +58,14 @@ export interface Mutates {
 }
 export interface Escapes {
   escapes: Place;
+}
+
+/**
+ * What a promise does to who waits for it, or in `params`, the most that it may do.
+ * That can only be `"throws"`, if it can be rejected. With an empty list, it never is.
+ */
+export interface PromiseEffects {
+  effects: readonly "throws"[];
 }
 
 /** What a function does. In an entry that `pure-program generate` made, what is left out does not happen. */
@@ -112,7 +122,12 @@ export interface ObjectEffects extends Partial<Omit<FunctionEffects, "reviewed">
   param?: Place;
   /** The same as `"new"`, for a value of which there is more to say. */
   new?: true;
-  /** The values inside of it, by name. `"*"` stands for all others. */
+  /**
+   * It is a promise, which does this. Without it, `"throws"` in the effects of the
+   * function that returns it stands for both: the function can throw, and the promise can be rejected.
+   */
+  promise?: PromiseEffects;
+  /** The values inside of it, by name. `"*"` stands for all others. For a promise, those of what it resolves to. */
   inside?: Readonly<Record<string, ValueEffects>>;
   /** For a function: the arguments of the function that gave it which it can call. `"*"` stands for all of them, which is so if nothing is known. */
   keeps?: readonly (Place | "*")[];
@@ -203,7 +218,7 @@ export interface Effects {
   readonly globals?: GlobalEffects;
 }
 
-export const FORMAT = 7;
+export const FORMAT = 8;
 
 export const madeWith = (checker: string, { productionOnly, platform }: Target): MadeWith => ({ checker, format: FORMAT, productionOnly, platform });
 
@@ -269,9 +284,12 @@ const isValue: Check = (value) => {
   return Object.values(others).some((field) => field !== undefined);
 };
 
+const isPromise: Check = shapeOf(() => ({ effects: listOf((effect) => effect === "throws") }));
+
 const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
   runs: optional((value) => value === "now" || value === "later"),
   effects: optional(listOf(isText)),
+  promise: optional(isPromise),
   params: optional(positionsOf(isValue)),
   returns: optional(isParameter),
   inside: optional(namesOf(isParameter)),
@@ -294,6 +312,7 @@ const OBJECT_FIELDS: Record<keyof ObjectEffects, Check> = {
   ...OF_FUNCTION,
   param: optional(isPlace),
   new: optional((value) => value === true),
+  promise: optional(isPromise),
   inside: optional(namesOf(isValue)),
   keeps: isAnyPlaces,
   keepsInside: isAnyPlaces,
@@ -332,9 +351,18 @@ const isOutside = (effect: DeclaredEffect): boolean => !isAboutArgument(effect) 
 /** Whether an argument that escapes can end up somewhere else than in the arguments that the function changes. */
 export const keepsOutside = (entry: Pick<FunctionEffects, "effects">): boolean => mutatedBy(entry).length === 0 || entry.effects.some(isOutside);
 
+/** What is said about the promise that a function returns. */
+export const promiseOf = ({ returns }: Pick<FunctionEffects, "returns">): PromiseEffects | undefined => (typeof returns === "object" ? returns.promise : undefined);
+
+/** What is said about the value that a function returns, besides that it is a promise. */
+export const resultOf = ({ returns }: Pick<FunctionEffects, "returns">): ValueEffects | undefined =>
+  typeof returns === "object" && Object.entries(returns).every(([key, field]) => key === "promise" || field === undefined) ? undefined : returns;
+
 /** The effects of an entry that are only a name. If it does not say where an argument is kept, that is a side effect. */
-export const effectsOfEntry = (entry: Pick<FunctionEffects, "effects">): readonly Effect[] => {
-  const names = entry.effects.filter((effect): effect is Effect => !isAboutArgument(effect));
+export const effectsOfEntry = (entry: Pick<FunctionEffects, "effects" | "returns">): readonly Effect[] => {
+  const own = entry.effects.filter((effect): effect is Effect => !isAboutArgument(effect));
+  // For the function as a whole, an error is an error, also if it comes later.
+  const names = promiseOf(entry)?.effects.includes("throws") && !own.includes("throws") ? [...own, "throws" as const] : own;
   return escapingIn(entry).length > 0 && keepsOutside(entry) && !names.some(isOutside) ? [...names, "sideEffect"] : names;
 };
 
@@ -411,7 +439,7 @@ const findGap = (entry: WrittenEffects): string | undefined => {
 };
 
 /** Whether something is said about a value that only a function has. */
-const saysOfCalling = ({ param: _, new: __, inside: ___, optional: ____, ...others }: ObjectEffects): boolean => Object.values(others).some((field) => field !== undefined);
+const saysOfCalling = ({ param: _, new: __, inside: ___, optional: ____, promise: _____, ...others }: ObjectEffects): boolean => Object.values(others).some((field) => field !== undefined);
 
 /** For a function about which nothing is said. It runs, and so does a function that it returns. */
 export const UNDESCRIBED: ParameterEffects = { runs: "now" };
@@ -473,6 +501,8 @@ const completeParameter = (written: ParameterEffects, made: ParameterEffects | u
 const completeValue = (written: ValueEffects, made: ValueEffects | undefined, path: readonly string[], missing: string[]): ValueEffects => {
   if (written === "primitive") return written;
   const own: ObjectEffects = written === "new" ? { new: true } : written;
+  // Only that it is a promise does not say what is in there.
+  if (own.promise && Object.keys(own).every((key) => key === "promise")) return { ...(made === "new" ? { new: true } : typeof made === "object" ? made : {}), promise: own.promise };
   // What a person says that it is goes before what was found.
   const other = typeof made === "object" && own.param === undefined ? made : undefined;
   const inside = completeAll(own.inside, other?.inside, (key) => insideAt(other?.inside, key), (value, found, key) => completeValue(value, found, [...path, "inside", key], missing));
@@ -506,7 +536,7 @@ export const givenAt = ({ params }: ParameterEffects, index: number): ValueEffec
 
 /** Whether some function in it may only have some effects. */
 export const hasLimitIn = (parameter: ParameterEffects): boolean =>
-  parameter.effects !== undefined || (parameter.returns !== undefined && hasLimitIn(parameter.returns)) || Object.values(parameter.inside ?? {}).some(hasLimitIn);
+  parameter.effects !== undefined || parameter.promise !== undefined || (parameter.returns !== undefined && hasLimitIn(parameter.returns)) || Object.values(parameter.inside ?? {}).some(hasLimitIn);
 
 /** What is said about something inside, by its name. */
 export const insideAt = <Item>(inside: Readonly<Record<string, Item>> = {}, name: string | undefined): Item | undefined =>
@@ -537,7 +567,7 @@ export const isInsideRun = ({ runs, inside }: ParameterEffects): IsRun =>
 /** The same for functions inside of the argument. */
 export const isInsideRunAt = (entry: FunctionEffects, index: number | undefined): IsRun => isRunIn(entry, index, isInsideRun);
 
-const hintFor = (mistake: string): string => (/^params\.[^.]+(\.returns|\.inside\.[^.]+)*\.effects$/.test(mistake) ? '. For a function that is passed, it is a list of names, such as ["log"], which is empty if it has to be pure' : /(^|\.)allow$/.test(mistake) ? ". What a function that is passed may do is in `effects` too: { runs: \"now\", effects: [] }" : /(^|\.)(throws|mutates|escapes)$/.test(mistake) ? '. It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]' : /(^|\.)effects$/.test(mistake) ? '. It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets' : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
+const hintFor = (mistake: string): string => (/(^|\.)promise(\.effects)?$/.test(mistake) ? '. For a promise, that is { effects: ["throws"] } if it can be rejected, and { effects: [] } if it cannot' : /^params\.[^.]+(\.returns|\.inside\.[^.]+)*\.effects$/.test(mistake) ? '. For a function that is passed, it is a list of names, such as ["log"], which is empty if it has to be pure' : /(^|\.)allow$/.test(mistake) ? ". What a function that is passed may do is in `effects` too: { runs: \"now\", effects: [] }" : /(^|\.)(throws|mutates|escapes)$/.test(mistake) ? '. It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]' : /(^|\.)effects$/.test(mistake) ? '. It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets' : mistake.startsWith("params") ? '. For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }' : mistake === "it" ? ". It has to be an object, such as { effects: [] }" : "");
 
 /** Checks a declaration, where `where` is what to call it in an error. */
 export const parseLibraryEffects = (value: unknown, where: string): LibraryEffects => {
