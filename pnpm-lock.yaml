@@ -429,13 +429,13 @@ importers:
         version: link:../../packages/oxlint-plugin
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
       oxlint:
         specifier: 'catalog:'
-        version: 1.99.0
+        version: 1.99.0(oxlint-tsgolint@7.1.2000)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -466,7 +466,7 @@ importers:
         version: 19.3.0(@types/react@19.3.4)
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@vitejs/plugin-react':
         specifier: ^6.4.0
         version: 6.4.0(vite@8.4.5(@types/node@22.20.8)(yaml@2.9.1))
@@ -490,7 +490,7 @@ importers:
         version: link:../../packages/eslint-plugin
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
@@ -522,15 +522,27 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
+      oxlint:
+        specifier: 'catalog:'
+        version: 1.99.0(oxlint-tsgolint@7.1.2000)
+      oxlint-tsgolint:
+        specifier: ^7.1.2000
+        version: 7.1.2000
       pure-program:
         specifier: workspace:*
         version: link:../../packages/pure-program
+      tsrs:
+        specifier: ^7.1.0
+        version: 7.1.0
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
       typescript-eslint:
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
+      typescript7:
+        specifier: npm:typescript@~7.1.2
+        version: typescript@7.1.2
 
   apps/vue-example:
     dependencies:
@@ -546,7 +558,7 @@ importers:
         version: link:../../packages/example-rules
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@vitejs/plugin-vue':
         specifier: ^6.1.2
         version: 6.1.2(vite@8.4.5(@types/node@22.20.8)(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
@@ -676,7 +688,7 @@ importers:
         version: link:../presets
       '@typescript-eslint/utils':
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
     devDependencies:
       '@pure-program/analysis':
         specifier: workspace:*
@@ -692,10 +704,10 @@ importers:
         version: 19.3.4
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@typescript-eslint/rule-tester':
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
@@ -713,14 +725,14 @@ importers:
         version: link:../analysis
       '@typescript-eslint/utils':
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.8
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
@@ -738,7 +750,7 @@ importers:
         version: link:../eslint-utils
       '@typescript-eslint/utils':
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
     devDependencies:
       '@pure-program/presets':
         specifier: workspace:*
@@ -748,10 +760,10 @@ importers:
         version: 22.20.8
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@typescript-eslint/rule-tester':
         specifier: ^8.77.0
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
@@ -779,7 +791,7 @@ importers:
         version: 22.20.8
       oxlint:
         specifier: 'catalog:'
-        version: 1.99.0
+        version: 1.99.0(oxlint-tsgolint@7.1.2000)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -826,7 +838,7 @@ importers:
         version: 22.20.8
       '@typescript-eslint/parser':
         specifier: 'catalog:'
-        version: 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+        version: 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
@@ -1002,6 +1014,36 @@ packages:
 
   '@oxc-project/types@0.163.0':
     resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
+
+  '@oxlint-tsgolint/darwin-arm64@7.1.2000':
+    resolution: {integrity: sha512-9HsBJhnfuM/om/Dv6Slh1YQI0zNQ5JWEMqyD3/FhhefyCJRgY6UM1mYy1yRU27nE14ZGtkEN3dA8aRSRjYcikw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@oxlint-tsgolint/darwin-x64@7.1.2000':
+    resolution: {integrity: sha512-58476Lr32QKcKsp1RfkpGaph+O0j71U6N4eyyzc+KaaZmIE5sXIoxbXvSPAACwzbGCiTop8BMWB0rLGUNruQZQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@oxlint-tsgolint/linux-arm64@7.1.2000':
+    resolution: {integrity: sha512-JD1BQfmd3ENjR941i+C++xlpESnqh8XbIG1xODNrFapvuoH7ve4RR0xd07S5msWEiVZ9Y+mFtpGqxDhxWlky5A==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@oxlint-tsgolint/linux-x64@7.1.2000':
+    resolution: {integrity: sha512-9UkgNpSSmm4QxRWagynzpqqpsECyG7o2JzyR6185rXmaOZgDIRr4/TIM9s2K1mcmWut4YWJso/fnQibK1XHQKw==}
+    cpu: [x64]
+    os: [linux]
+
+  '@oxlint-tsgolint/win32-arm64@7.1.2000':
+    resolution: {integrity: sha512-H/lFX0I2LQCD1iZpiaInQb6PYwKa/Lk3S5BooIsKXPoSPXKMrFR1C5skVmkuuM9IHRTpQQoFuYFaUzhW2a/2RQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@oxlint-tsgolint/win32-x64@7.1.2000':
+    resolution: {integrity: sha512-r2LT/VkIZfahOqWRxQUg1/Lfx0qtGDE4Ea05GaXSIcNuBOBgTVNeRd7c1agiUOLE5ej3sVMdL6jbbaIu503CLw==}
+    cpu: [x64]
+    os: [win32]
 
   '@oxlint/binding-android-arm-eabi@1.99.0':
     resolution: {integrity: sha512-eUYXRcx2R1OH1psDqbeWpnxuMtLEbzUxG3eYCdvXy3hXwh/AyWGvtjrb2jYIgbYIt2L2MbLfx5kZgH4RBgVb1w==}
@@ -1265,6 +1307,54 @@ packages:
     peerDependenciesMeta:
       '@types/react':
         optional: true
+
+  '@tsrs/darwin-arm64@7.1.0':
+    resolution: {integrity: sha512-n+Wyajwi6dKXjlyUS7Qh3LVUbJTgUEi1y6C+/s0hMt+zzq/E5F0gtqC8WhUHbxhJeYFR7XFD3TzZVO/hC6n3Qg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@tsrs/darwin-x64@7.1.0':
+    resolution: {integrity: sha512-wN2Rc18yxrbfIg6GEultdmr7pGNlQYFUElk/5vpqJ0lhfjgb0oUhKHlucjLkDlhP85KoNuU6ZhSBTAyi5qQB4g==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@tsrs/linux-arm64-gnu@7.1.0':
+    resolution: {integrity: sha512-/Ej76GLto1RIHJsQIKnkCqis0aIVi6BK0Y5WE+ZOAXCTlHiOOZFoQJP4BelIF5hM3wcO430xw/SkemjiuILPJw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@tsrs/linux-arm64-musl@7.1.0':
+    resolution: {integrity: sha512-ZK48+7ARSUJUQyEXZIPZb0lEYJa8sBkKOMzQybIxZg64yjFTvGomKb66n8dOJ+lywCm74J7SpJ3YxeZ5JTdqxA==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@tsrs/linux-x64-gnu@7.1.0':
+    resolution: {integrity: sha512-V7kG7ZCcySzxBL5pGMbUhJjCkKvWqWLsnLijMHaaXMxTRl233RS2uezDWQEQPfn+fBtPSXDMCDmifLVh9G0Tvg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [linux]
+
+  '@tsrs/linux-x64-musl@7.1.0':
+    resolution: {integrity: sha512-dWMDccdQ+/IRiwZ11dveCcTPSxAD+p97y8cYwa8gzolhITRUonSZeiHSZV5mTaCZ80yimL3BWWPjnAyMctFTrA==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [linux]
+
+  '@tsrs/win32-arm64@7.1.0':
+    resolution: {integrity: sha512-FNWE/8OiAMT/319tn12G2hPGETL9oVcJcK7E6KZg2JcQIntRaqrlhWgcSB3TRlYNN2WVqcTZPzKT3LCF/qfYPg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@tsrs/win32-x64@7.1.0':
+    resolution: {integrity: sha512-t8CVwCVu05ytGwcYdUv488VlPK/bOIiyO/6M/HCXVrW6vB/g8Yu2V82tpiqDzrOwb3C3BcCkEHTcIUFJfvgnKQ==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [win32]
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -2430,6 +2520,10 @@ packages:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
     engines: {node: '>= 0.8.0'}
 
+  oxlint-tsgolint@7.1.2000:
+    resolution: {integrity: sha512-68l34ESlIXFn0JtCinOxbQbGQLBUW26FNXMzyNFjNdpRdHcKGuWF9hbalDC5qaZyc9X1O4Uo3pIQj76GUJIHaA==}
+    hasBin: true
+
   oxlint@1.99.0:
     resolution: {integrity: sha512-0zssG4TwCY0FtIsaSfanm4t/vPwb1jMhF0b58OMvQk/gwdC+Zexe3s074qfQrIGVN1sIORH0qNONfebafe9MqA==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -2783,6 +2877,11 @@ packages:
 
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
+  tsrs@7.1.0:
+    resolution: {integrity: sha512-6jCusprYTL125HEU/mbIkbNgGSz7WUCS5Hc6hWdRMffyNhJLOp/C0g83wl6To6woL+zIc7PKpHbMWSkQU+1DFA==}
+    engines: {node: '>=16.20.0'}
+    hasBin: true
 
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
@@ -3238,6 +3337,24 @@ snapshots:
 
   '@oxc-project/types@0.163.0': {}
 
+  '@oxlint-tsgolint/darwin-arm64@7.1.2000':
+    optional: true
+
+  '@oxlint-tsgolint/darwin-x64@7.1.2000':
+    optional: true
+
+  '@oxlint-tsgolint/linux-arm64@7.1.2000':
+    optional: true
+
+  '@oxlint-tsgolint/linux-x64@7.1.2000':
+    optional: true
+
+  '@oxlint-tsgolint/win32-arm64@7.1.2000':
+    optional: true
+
+  '@oxlint-tsgolint/win32-x64@7.1.2000':
+    optional: true
+
   '@oxlint/binding-android-arm-eabi@1.99.0':
     optional: true
 
@@ -3383,6 +3500,30 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.4
 
+  '@tsrs/darwin-arm64@7.1.0':
+    optional: true
+
+  '@tsrs/darwin-x64@7.1.0':
+    optional: true
+
+  '@tsrs/linux-arm64-gnu@7.1.0':
+    optional: true
+
+  '@tsrs/linux-arm64-musl@7.1.0':
+    optional: true
+
+  '@tsrs/linux-x64-gnu@7.1.0':
+    optional: true
+
+  '@tsrs/linux-x64-musl@7.1.0':
+    optional: true
+
+  '@tsrs/win32-arm64@7.1.0':
+    optional: true
+
+  '@tsrs/win32-x64@7.1.0':
+    optional: true
+
   '@types/chai@5.2.3':
     dependencies:
       '@types/deep-eql': 4.0.2
@@ -3408,13 +3549,13 @@ snapshots:
 
   '@types/trusted-types@2.0.7': {}
 
-  '@typescript-eslint/eslint-plugin@8.77.0(@typescript-eslint/parser@8.77.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(typescript@6.0.3)':
+  '@typescript-eslint/eslint-plugin@8.77.0(@typescript-eslint/parser@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3))(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
       '@eslint-community/regexpp': 4.12.4
-      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@typescript-eslint/scope-manager': 8.77.0
-      '@typescript-eslint/type-utils': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+      '@typescript-eslint/type-utils': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       '@typescript-eslint/visitor-keys': 8.77.0
       eslint: 10.17.0
       ignore: 7.0.18
@@ -3426,11 +3567,11 @@ snapshots:
       - supports-color
       - tsrs
 
-  '@typescript-eslint/parser@8.77.0(eslint@10.17.0)(typescript@6.0.3)':
+  '@typescript-eslint/parser@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
       '@typescript-eslint/scope-manager': 8.77.0
       '@typescript-eslint/types': 8.77.0
-      '@typescript-eslint/typescript-estree': 8.77.0(typescript@6.0.3)
+      '@typescript-eslint/typescript-estree': 8.77.0(tsrs@7.1.0)(typescript@6.0.3)
       '@typescript-eslint/visitor-keys': 8.77.0
       debug: 4.4.3(supports-color@11.0.0)
       eslint: 10.17.0
@@ -3449,11 +3590,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/rule-tester@8.77.0(eslint@10.17.0)(typescript@6.0.3)':
+  '@typescript-eslint/rule-tester@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
-      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
-      '@typescript-eslint/typescript-estree': 8.77.0(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/typescript-estree': 8.77.0(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       ajv: 6.15.0
       eslint: 10.17.0
       json-stable-stringify-without-jsonify: 1.0.1
@@ -3474,11 +3615,11 @@ snapshots:
     dependencies:
       typescript: 6.0.3
 
-  '@typescript-eslint/type-utils@8.77.0(eslint@10.17.0)(typescript@6.0.3)':
+  '@typescript-eslint/type-utils@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
       '@typescript-eslint/types': 8.77.0
-      '@typescript-eslint/typescript-estree': 8.77.0(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+      '@typescript-eslint/typescript-estree': 8.77.0(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       debug: 4.4.3(supports-color@11.0.0)
       eslint: 10.17.0
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -3490,7 +3631,7 @@ snapshots:
 
   '@typescript-eslint/types@8.77.0': {}
 
-  '@typescript-eslint/typescript-estree@8.77.0(typescript@6.0.3)':
+  '@typescript-eslint/typescript-estree@8.77.0(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
       '@typescript-eslint/project-service': 8.77.0(typescript@6.0.3)
       '@typescript-eslint/tsconfig-utils': 8.77.0(typescript@6.0.3)
@@ -3502,15 +3643,17 @@ snapshots:
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
       typescript: 6.0.3
+    optionalDependencies:
+      tsrs: 7.1.0
     transitivePeerDependencies:
       - supports-color
 
-  '@typescript-eslint/utils@8.77.0(eslint@10.17.0)(typescript@6.0.3)':
+  '@typescript-eslint/utils@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)':
     dependencies:
       '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0)
       '@typescript-eslint/scope-manager': 8.77.0
       '@typescript-eslint/types': 8.77.0
-      '@typescript-eslint/typescript-estree': 8.77.0(typescript@6.0.3)
+      '@typescript-eslint/typescript-estree': 8.77.0(tsrs@7.1.0)(typescript@6.0.3)
       eslint: 10.17.0
       typescript: 6.0.3
     transitivePeerDependencies:
@@ -4475,7 +4618,16 @@ snapshots:
       type-check: 0.4.0
       word-wrap: 1.2.5
 
-  oxlint@1.99.0:
+  oxlint-tsgolint@7.1.2000:
+    optionalDependencies:
+      '@oxlint-tsgolint/darwin-arm64': 7.1.2000
+      '@oxlint-tsgolint/darwin-x64': 7.1.2000
+      '@oxlint-tsgolint/linux-arm64': 7.1.2000
+      '@oxlint-tsgolint/linux-x64': 7.1.2000
+      '@oxlint-tsgolint/win32-arm64': 7.1.2000
+      '@oxlint-tsgolint/win32-x64': 7.1.2000
+
+  oxlint@1.99.0(oxlint-tsgolint@7.1.2000):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.99.0
       '@oxlint/binding-android-arm64': 1.99.0
@@ -4496,6 +4648,7 @@ snapshots:
       '@oxlint/binding-win32-arm64-msvc': 1.99.0
       '@oxlint/binding-win32-ia32-msvc': 1.99.0
       '@oxlint/binding-win32-x64-msvc': 1.99.0
+      oxlint-tsgolint: 7.1.2000
 
   p-limit@3.1.0:
     dependencies:
@@ -4819,6 +4972,17 @@ snapshots:
 
   tslib@2.9.1: {}
 
+  tsrs@7.1.0:
+    optionalDependencies:
+      '@tsrs/darwin-arm64': 7.1.0
+      '@tsrs/darwin-x64': 7.1.0
+      '@tsrs/linux-arm64-gnu': 7.1.0
+      '@tsrs/linux-arm64-musl': 7.1.0
+      '@tsrs/linux-x64-gnu': 7.1.0
+      '@tsrs/linux-x64-musl': 7.1.0
+      '@tsrs/win32-arm64': 7.1.0
+      '@tsrs/win32-x64': 7.1.0
+
   type-check@0.4.0:
     dependencies:
       prelude-ls: 1.2.1
@@ -4831,12 +4995,12 @@ snapshots:
       media-typer: 1.1.1
       mime-types: 3.0.2
 
-  typescript-eslint@8.77.0(eslint@10.17.0)(typescript@6.0.3):
+  typescript-eslint@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3):
     dependencies:
-      '@typescript-eslint/eslint-plugin': 8.77.0(@typescript-eslint/parser@8.77.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(typescript@6.0.3)
-      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
-      '@typescript-eslint/typescript-estree': 8.77.0(typescript@6.0.3)
-      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(typescript@6.0.3)
+      '@typescript-eslint/eslint-plugin': 8.77.0(@typescript-eslint/parser@8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3))(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/parser': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/typescript-estree': 8.77.0(tsrs@7.1.0)(typescript@6.0.3)
+      '@typescript-eslint/utils': 8.77.0(eslint@10.17.0)(tsrs@7.1.0)(typescript@6.0.3)
       eslint: 10.17.0
       typescript: 6.0.3
     transitivePeerDependencies:
