@@ -879,7 +879,16 @@ const onChange = (key: keyof Form, value: string | number) =>
   update(form, key, value); // `key` can be `age` while `value` is a text
 ```
 
-Make `onChange` generic in the same way as `update`: `<K extends keyof Form>(key: K, value: Form[K])`.
+If that can happen, pass the two as one pair, which TypeScript checks together:
+
+```ts
+type Change = { key: "name"; value: string } | { key: "age"; value: number };
+
+const update = (form: Form, change: Change): Form =>
+  ({ ...form, [change.key]: change.value });
+
+update(form, { key, value }); // TypeScript reports this
+```
 
 **Rare ones.** Each of these can crash too:
 
