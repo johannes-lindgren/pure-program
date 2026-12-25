@@ -17,7 +17,7 @@ jobs:
   integration-checks:
     name: Code Inspection
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.heavy && 40 || 20 }}
+    timeout-minutes: ${{ inputs.heavy && 60 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,3 +44,10 @@ jobs:
       - name: Heavy tests
         if: ${{ inputs.heavy }}
         run: pnpm test:heavy
+      # Last, because it changes every package.json.
+      - name: Dry run of publishing
+        run: |
+          node scripts/pack.mjs packed
+          for file in ./packed/*.tgz; do
+            npm publish "$file" --access public --tag next --dry-run
+          done
