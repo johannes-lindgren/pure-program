@@ -22,10 +22,14 @@ type Side = "given" | "passed";
 /** The parameters of the function of the library around a value. A value can be one of these. */
 type Scope = readonly string[] | undefined;
 
+/** Before the facts about a promise: `load() => Promise ⊨ { effects: ["throws"] }`. */
+const PROMISE = "Promise";
+
 /** These have a place in the signature, and are not allowed in the block, so that there is one way to write something. */
 const IN_SIGNATURE: Readonly<Record<string, string>> = {
   params: "in the parentheses, as in f(callback: (value) ⊨ { ... })",
   returns: "after =>, as in f() => () ⊨ { ... }",
+  promise: "in front of facts of its own, as in f() => Promise ⊨ { effects: [\"throws\"] }",
   inside: "between {}, as in f() => { stop: () ⊨ { ... } }",
   generated: "on a line of its own, as in generated f() ⊨ { ... }",
 };
@@ -92,6 +96,13 @@ const readFunctions = (reader: Reader): Fields => {
 /** A value, with everything that is said about it. */
 const readNode = (reader: Reader, side: Side, scope: Scope): unknown => {
   const { fail, is, take, tryTake } = reader;
+  if (is(PROMISE)) {
+    take(PROMISE);
+    const promise = readFacts(reader);
+    if (!tryTake("&")) return { promise };
+    const inside = readNode(reader, side, scope);
+    return { ...(isRecord(inside) ? inside : inside === "new" ? { new: true } : fail("A promise is not a primitive value")), promise };
+  }
   if (!is("(") && !is("{") && !is(SATISFIES)) return readWord(reader, side, scope);
 
   const signature = is("(") ? readParameters(reader, side, scope) : undefined;
@@ -149,7 +160,7 @@ const readParameters = (reader: Reader, side: Side, scope: Scope): { names: stri
         rest = index;
       }
       const name = reader.word("The name of a parameter was expected");
-      if (name === "new" || name === "primitive" || name === "this") fail(`A parameter cannot be called "${name}", because that has a meaning of its own`, start);
+      if (name === "new" || name === "primitive" || name === "this" || name === PROMISE) fail(`A parameter cannot be called "${name}", because that has a meaning of its own`, start);
       if (names.indexOf(name) !== index) fail(`There are two parameters with the name ${name}`, start);
       const item = readItem(reader, otherSide(side), innerScope(side, names, scope));
       if (item !== undefined) params[index] = item;
@@ -215,7 +226,7 @@ export interface Names {
 }
 
 const IS_NAME = /^[a-z_$][\w$]*$/i;
-const isWord = (name: string): boolean => IS_NAME.test(name) && !["new", "primitive", "this"].includes(name);
+const isWord = (name: string): boolean => IS_NAME.test(name) && !["new", "primitive", "this", PROMISE].includes(name);
 const isPosition = (key: string): boolean => /^(?:0|[1-9]\d*)$/.test(key);
 const keyOf = (key: string): string => (IS_NAME.test(key) ? key : JSON.stringify(key));
 const memberOf = (key: string): string => (key === "*" || isPosition(key) ? key : keyOf(key));
@@ -250,6 +261,11 @@ const factsOf = (facts: Fields): string[] => {
 
 const writeNode = (value: unknown, side: Side, scope: Scope, names: Names | undefined, isEntry = false): string => {
   if (!isRecord(value)) return String(value);
+  if (isRecord(value.promise) && !isEntry) {
+    const { promise, ...others } = value;
+    const text = `${PROMISE} ${SATISFIES} ${spaced(promise, keyOf)}`;
+    return Object.values(others).some((field) => field !== undefined) ? `${text} & ${writeNode(others, side, scope, names)}` : text;
+  }
   const { params, returns, inside, ...others } = value;
   const isOnly = Object.values(value).filter((field) => field !== undefined).length === 1;
   if (isOnly && side === "given" && !isEntry && value.param !== undefined) {

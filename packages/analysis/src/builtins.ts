@@ -4,7 +4,7 @@ import type { Effect } from "@pure-program/core";
 import ts from "typescript";
 import { initialValue, nameOf } from "./callees.js";
 import type { Context } from "./context.js";
-import { effectsOfEntry, escapingIn, mutatedBy, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -32,6 +32,8 @@ export interface Builtin {
   calls?: readonly Place[];
   later?: readonly Place[];
   implicit?: Partial<Record<"convert" | "getters" | "iterate" | "then" | "toJSON" | "traps", readonly Place[]>>;
+  /** For an entry that tells an error that is thrown from a promise that is rejected: which of those it can be. */
+  errors?: { throws: boolean; rejects: boolean };
   /** Position of the parameter that takes all further arguments. */
   rest?: number;
   /** When it throws, for arguments of the right type. */
@@ -156,10 +158,12 @@ export const declarationFor = (described: FunctionEffects, file: ts.SourceFile):
     Object.assign(declaration, { parent: file });
     const { params = {}, rest, returns } = described;
     const calls = (Object.entries(params) as [string, ParameterEffects][]).flatMap(([key, { runs }]) => (key !== "*" && runs === "now" ? [Number(key)] : []));
+    const promise = promiseOf(described);
     known.set(declaration, {
       name: "a function in an effect file",
       described,
       effects: effectsOfEntry(described),
+      ...(promise && { errors: { throws: described.effects.includes("throws"), rejects: promise.effects.includes("throws") } }),
       ...placesOf(described),
       ...(calls.length > 0 && { calls }),
       ...(rest !== undefined && { rest }),

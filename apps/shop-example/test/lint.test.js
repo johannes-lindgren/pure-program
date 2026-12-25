@@ -21,6 +21,8 @@ test("reports each mistake, and nothing else", async () => {
     "mistakes.ts:43: `@effects` needs at least one effect, as in `@effects network, throws`. For a function without any, use `@pure`.",
     "mistakes.ts:46: There is no effect `netwrok`. Did you mean `network`?",
     "mistakes.ts:49: There is no parameter `line` here.",
+    "mistakes.ts:55: This must be a promise that is never rejected, but it calls `loadPrice`, which throws `new Error(`No price for ${sku}`)` (src/api.ts:15).",
+    "mistakes.ts:58: This function must be `@effects network`, but it calls `loadPrice`, which throws `new Error(`No price for ${sku}`)` (src/api.ts:15).",
   ]);
 });
 

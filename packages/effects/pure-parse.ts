@@ -5,7 +5,7 @@ export default {
   package: "pure-parse",
   version: "1.1.0",
   checker: "0.0.0",
-  format: 7,
+  format: 8,
   productionOnly: true,
   platform: "browser",
   dependencies: {},
