@@ -72,6 +72,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
 pub struct Program<'a> {
     pub(crate) store: &'a Store<'a>,
     session: Session,
+    snapshot: u64,
     /// The start of each question, which says what program it is about.
     prefix: String,
     file_names: Vec<String>,
@@ -299,12 +300,41 @@ impl<'a> Program<'a> {
             question["fileSystem"] = serde_json::json!({ "kind": "layer", "files": texts });
         }
         let answer = session.request("createSnapshot", &question.to_string())?;
+        Self::read(store, session, &answer, texts)
+    }
+
+    /// The same program with other code in some files. Only those are read again, but what is
+    /// known about types starts from nothing. Call [`Program::release`] when it is not needed any more.
+    pub fn with_changes(&self, changes: BTreeMap<String, String>) -> Result<&'a Self, String> {
+        let question = serde_json::json!({
+            "snapshot": self.snapshot,
+            "changes": { "fileSystem": { "kind": "layer", "files": changes }, "ensurePrograms": true },
+        });
+        let answer = self
+            .session
+            .request("updateSnapshot", &question.to_string())?;
+        let texts = self.texts.clone().into_iter().chain(changes).collect();
+        Self::read(self.store, &self.session, &answer, texts)
+    }
+
+    /// Lets TypeScript forget this program. Nothing can be asked about it afterwards.
+    pub fn release(&self) {
+        self.request("release", &format!(r#"{{"snapshot":{}}}"#, self.snapshot));
+    }
+
+    fn read(
+        store: &'a Store<'a>,
+        session: &Session,
+        answer: &[u8],
+        texts: BTreeMap<String, String>,
+    ) -> Result<&'a Self, String> {
         let Snapshot { snapshot, projects } =
-            serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
+            serde_json::from_slice(answer).map_err(|error| error.to_string())?;
         let project = projects.into_iter().next().ok_or("there is no project")?;
         Ok(store.programs.alloc(Self {
             store,
             session: session.clone(),
+            snapshot,
             prefix: format!(r#"{{"snapshot":{snapshot},"project":{}"#, project.handle),
             file_names: project.parsed_command_line.file_names,
             options: project.parsed_command_line.options,

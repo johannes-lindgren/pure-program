@@ -78,6 +78,7 @@ impl<'c, 'a> Check<'c, 'a> {
             self.look_at(node);
             Visit::Continue
         });
+        self.type_guards();
     }
 
     fn look_at(&self, node: Node<'a>) {

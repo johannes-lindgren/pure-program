@@ -347,6 +347,7 @@ macro_rules! lists {
 }
 
 optional_parts! {
+    asserts_modifier: AssertsModifier,
     asterisk_token: AsteriskToken,
     await_modifier: AwaitModifier,
     catch_clause: CatchClause,
@@ -389,6 +390,7 @@ parts! {
     opening_element: OpeningElement,
     operand: Operand,
     operator_token: OperatorToken,
+    parameter_name: ParameterName,
     right: Right,
     statement: Statement,
     tag: Tag,
