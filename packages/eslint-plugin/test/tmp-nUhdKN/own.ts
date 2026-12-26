@@ -1,1 +1,0 @@
-export const useState = <T>(value: T): T => { document.title = "own"; return value; }; export const fetch = (): number => { document.title = "own"; return 1; };
