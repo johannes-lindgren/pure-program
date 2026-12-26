@@ -1,0 +1,13 @@
+extends: substitution
+message: "Use '%s' instead of '%s': British spelling, with -ize."
+level: error
+ignorecase: true
+swap:
+  'analyz(e|ed|es|ing)': analyse
+  'behavior(s|al)?': behaviour
+  '(recogn|organ|normal|optim|initial|summar|custom|minim|maxim|serial|special|general)is(e|ed|es|ing|ation)': the ending -ize
+  'colors?': colour
+  catalogs?: catalogue
+  '(cancel|label|travel)(ed|ing)': two l's
+  'favorites?': favourite
+  'artifacts?': artefact

@@ -1,8 +1,83 @@
+<script setup>
+import { data } from "./benchmark.data.mjs";
+import BenchmarkTable from "../.vitepress/components/BenchmarkTable.vue";
+
+const tools = [
+  { tool: "TypeScript 6", label: "tsc 6", cells: ["Yes", "", ""] },
+  { tool: "TypeScript 7.1", label: "tsc 7.1", cells: ["Yes", "", ""] },
+  { tool: "Oxlint, rules without types", label: "Oxlint, rules without types", cells: ["", "Partly", ""] },
+  { tool: "Oxlint, type-aware (tsgolint)", label: "Oxlint, type-aware, with tsgolint", cells: ["", "Yes", ""] },
+  { tool: "Oxlint, type-aware (tsrs)", label: "Oxlint, type-aware, with tsrs", cells: ["", "Yes", ""] },
+  { tool: "Oxlint, type-aware and type errors (tsgolint)", label: "Oxlint, type-aware and --type-check, with tsgolint", cells: ["Yes", "Yes", ""] },
+  { tool: "Oxlint, type-aware and type errors (tsrs)", label: "Oxlint, type-aware and --type-check, with tsrs", cells: ["Yes", "Yes", ""] },
+  { tool: "ESLint, type-aware", label: "ESLint, type-aware", cells: ["", "Yes", ""] },
+  { tool: "ESLint, type-aware and our plugin", label: "ESLint, type-aware, with @pure-program/eslint-plugin", cells: ["", "Yes", "Yes"] },
+  { tool: "`pure-program check`, without purity", label: "pure-program check, without effect rules", cells: ["Yes", "Yes", ""] },
+  { tool: "`pure-program check`", label: "pure-program check", cells: ["Yes", "Yes", "Yes"] },
+];
+const sameRules = [
+  { tool: "Oxlint, same rules (tsgolint)", label: "Oxlint, with tsgolint" },
+  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs" },
+  { tool: "`pure-program check`, same rules", label: "pure-program check" },
+];
+const compilers = [
+  { tool: "`pure-program check`, without purity", label: "Without effect rules" },
+  { tool: "`pure-program check --tsc`, without purity", label: "Without effect rules, --tsc" },
+  { tool: "`pure-program check`", label: "All rules" },
+  { tool: "`pure-program check --tsc`", label: "All rules, --tsc" },
+];
+</script>
+
 # Performance
 
-The app `apps/stress-test` generates React apps and lints them with and without pure-program. The times below are from one run each, on 4 cores of an Intel Xeon at 2.80 GHz with 16 GB, with Node.js 22. Runs of the same setup differ by up to 25%, so read them as rough figures.
+All measurements use a generated React app from `apps/stress-test`. Figures from different sections were measured on different machines, so compare them only within a section.
 
-"Untyped" and "typed" are the configs `recommended` and `recommendedTypeChecked` of typescript-eslint:
+## Comparison with other tools
+
+These are the median times of {{ data.repetitions }} runs on {{ data.files.toLocaleString("en") }} files with {{ data.lines.toLocaleString("en") }} lines, measured on {{ new Date(data.date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" }) }}. In the first table, each tool reports type errors and applies the {{ data.rules.same }} rules that both Oxlint and `pure-program check` support:
+
+<BenchmarkTable :rows="sameRules" />
+
+In the second table, each tool applies its own set of rules. `pure-program check` then has {{ data.rules.ownOnly }} rules that the other tools do not apply here:
+
+<BenchmarkTable :headings="['Types', 'Unsafe code', 'Effects']" :rows="tools" />
+
+- **Rules.** "Without types" means the {{ data.rules.untyped }} rules of typescript-eslint's `recommended` config, and "type-aware" the {{ data.rules.typed }} rules of `recommendedTypeChecked`. ESLint and Oxlint ran the same rules. `pure-program check` ran its own [correctness rules](../correctness/index.md).
+- **Effect rules.** `allowed-effects`, `require-pure`, and `pure-modules`.
+- **Threads.** On four cores, ESLint ran with `--concurrency 4`, Oxlint with `--threads 4`, and `pure-program` with `--workers 3`, which gives four threads.
+- **Backends.** tsgolint uses the Go implementation of TypeScript 7. tsrs is a Rust port of it, which `pure-program` also uses.
+- **Versions.** TypeScript {{ data.versions.typescript }} and {{ data.versions.typescript7 }}, Oxlint {{ data.versions.oxlint }}, tsgolint {{ data.versions["oxlint-tsgolint"] }}, tsrs {{ data.versions.tsrs }}, ESLint {{ data.versions.eslint }}, and typescript-eslint {{ data.versions["typescript-eslint"] }}.
+- **Computer.** {{ data.machine.cpu }}, {{ data.machine.cores }} cores, {{ data.machine.memory }} GB of memory, and Node.js {{ data.machine.node }}.
+
+The benchmark fails if a tool does not find exactly the errors that the app contains.
+
+GitHub Actions runs the [benchmark](https://github.com/johannes-lindgren/pure-program/actions/workflows/benchmark.yml) every week and publishes the results here. The runners of GitHub are shared computers, so the times vary from week to week. All tools run on the same computer, and take turns.
+
+To run it yourself, use `pnpm benchmark`, which takes about 6 minutes, or `pnpm benchmark --eslint`, which takes about 15. Do not run other programs at the same time. On macOS, the benchmark cannot restrict a tool to one core.
+
+## tsrs and the official compiler
+
+These are the times of `pure-program check` in the same benchmark, with tsrs and with the official TypeScript {{ data.versions.typescript7 }}:
+
+<BenchmarkTable :rows="compilers" />
+
+tsrs runs in the same process, so all threads share one project. The official compiler runs in a separate process for each thread.
+
+## Correctness rules in ESLint
+
+Time in seconds for a single run of ESLint on the app:
+
+| Rules | 1,000 files | 4 threads | One file |
+| --- | ---: | ---: | ---: |
+| None, only the parser | 6.6 | | 0.6 |
+| `configs.correctness` | 11.0 | 7.9 | 0.9 |
+| `strictTypeChecked` of typescript-eslint | 57.4 | 27.1 | 3.3 |
+
+`strictTypeChecked` has about 70 rules, including stylistic ones. The correctness rules check all files at once when ESLint requests the second file. In an editor, only the changed file is checked again.
+
+## Effect rules in ESLint
+
+Single runs on four cores of an Intel Xeon at 2.80 GHz with 16 GB of memory. Repeated runs differ by up to 25%. "Untyped" and "typed" are the `recommended` and `recommendedTypeChecked` configs of typescript-eslint:
 
 | Files | Lines | Untyped | Typed | Typed + `configs.react` | Typed + `configs.react` and `pure-modules` |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -10,9 +85,9 @@ The app `apps/stress-test` generates React apps and lints them with and without 
 | 1,000 | 88,512 | 9.0 s | 42.9 s | 72.8 s | 66.3 s |
 | 2,000 | 176,992 | | 88.1 s | 137.0 s | |
 
-For 1,000 files, memory use is about 2.0 GB with "typed", and 2.2 GB with pure-program.
+For 1,000 files, ESLint uses about 2.0 GB of memory with "typed", and 2.2 GB with the plugin.
 
-TypeScript finds types when a rule first asks for them, and remembers them. So the first rule that asks pays for the others. This is the time in the rules alone, on the app with 1,000 files, when the types that typescript-eslint asks for are already loaded. It was measured once:
+Time in the rules alone for 1,000 files, with all types already loaded:
 
 | Rules | Seconds |
 | --- | ---: |
@@ -22,67 +97,6 @@ TypeScript finds types when a rule first asks for them, and remembers them. So t
 | `pure-program/pure-modules` | 2.3 |
 | `pure-program/require-pure` | 1.2 |
 
-The app has no tags. How long `require-pure` takes with many of them was not measured.
+The app contains no tags, so the figure for `require-pure` does not include checking them.
 
-So loading types is not what makes pure-program slower than typescript-eslint. In a profile of an older version, 59% of the time in its rules was spent on questions to TypeScript, over four times as many as typescript-eslint asks. Another 40% was its own TypeScript code. The core in Rust, with passing data to and from WebAssembly, took less than 1%.
-
-Measure it again with `pnpm stress-test`, per rule with `pnpm --filter stress-test measure-rules`, and with the types loaded with `pnpm --filter stress-test measure-warm`.
-
-## Next to other tools
-
-These are times for `tsc`, Oxlint, ESLint and `pure-program check`, each on its own, on the same React app with 1,041 files and 88,792 lines. They are medians of 3 runs, on a slower machine than the tables above, so only compare these with each other:
-
-| Tool | Types | Unsafe code | Purity | 1 core | 4 cores |
-| --- | --- | --- | --- | ---: | ---: |
-| `tsc` 6 | Yes | | | 14.5 s | 10.1 s |
-| `tsc` 7.1 | Yes | | | 1.9 s | 0.7 s |
-| Oxlint, rules without types | | Partly | | 0.1 s | 0.1 s |
-| Oxlint, type-aware, with tsgolint | | Yes | | 3.7 s | 1.1 s |
-| Oxlint, type-aware, with tsrs | | Yes | | 1.2 s | 0.5 s |
-| Oxlint, type-aware and `--type-check`, with tsgolint | Yes | Yes | | 4.3 s | 1.5 s |
-| Oxlint, type-aware and `--type-check`, with tsrs | Yes | Yes | | 1.1 s | 0.5 s |
-| ESLint, type-aware | | Yes | | 43.9 s | 21.0 s |
-| ESLint, type-aware, and our plugin | | Yes | Yes | 80.6 s | 62.5 s |
-| `pure-program check`, without purity | Yes | Yes | | 2.3 s | 1.4 s |
-| `pure-program check` | Yes | Yes | Yes | 6.4 s | 2.2 s |
-
-So with four cores, the command takes about a thirtieth of the 73 s that `tsc` 6 and ESLint with our plugin take together. Without purity, it takes about as long as Oxlint with tsgolint, and two to three times as long as Oxlint with tsrs, which it uses itself.
-
-What each of them ran:
-
-- **Rules without types**: the 24 rules of `recommended` in typescript-eslint. **Type-aware**: the 47 of `recommendedTypeChecked`. Oxlint got the same lists as ESLint, instead of its own defaults.
-- **`pure-program check`, without purity**: type errors and [`correctness`](../correctness/index.md). That has most of those 47 rules and some stricter ones, so the work is similar, but not the same.
-- **Our plugin, and purity**: `allowed-effects`, `require-pure` and `pure-modules`.
-- **Cores**: with one core, no process can use a second one. With four, ESLint ran with `--concurrency 4`, Oxlint with `--threads 4` and our command with `--workers 3`, which is four threads. `tsc` 6 has no such setting, but Node.js cleans up memory on other cores.
-- **Backends of Oxlint**: tsgolint uses TypeScript 7 in Go, and tsrs is a port of it to Rust. Oxlint uses tsrs if it is installed.
-
-The versions were TypeScript 6.0.3 and 7.1.2, Oxlint 1.99.0, tsgolint 7.1.2000, tsrs 7.1.0, ESLint 10.17.0 and typescript-eslint 8.77.0.
-
-Measure it again with `pnpm benchmark`, which takes about 5 minutes, or 15 with `pnpm benchmark --eslint`. Without that, it leaves out ESLint. There are mistakes in each folder of the app, and it stops if a tool does not find exactly those that it should. Run nothing else meanwhile: the slowest run of a tool took up to 50% longer than its fastest. On macOS, it cannot limit a tool to one core, so there only the settings of the tools differ.
-
-The table is about the program that `pnpm build` makes. The published one is built with the profile `dist` in [`Cargo.toml`](https://github.com/johannes-lindgren/pure-program/blob/main/Cargo.toml), which optimizes it together with tsrs. In a comparison of the two, it took 7 to 12% less time. To measure that one, run `pnpm --filter @pure-program/checker build:dist` first, which takes about 4 minutes.
-
-## tsrs and the official TypeScript
-
-The same runs of `pure-program check`, with [tsrs](../guide/checking.md), and with the official TypeScript 7.1.2 (`--tsc`):
-
-| | 1 core | 4 cores |
-| --- | ---: | ---: |
-| Without purity | 2.3 s | 1.4 s |
-| Without purity, `--tsc` | 15.6 s | 6.2 s |
-| All rules | 6.4 s | 2.2 s |
-| All rules, `--tsc` | 19.5 s | 8.4 s |
-
-tsrs is a part of the program, so all threads share one project, and the rules read types from memory. The official TypeScript is another process, one for each thread, which has to be asked about each thing.
-
-## Correctness in ESLint
-
-The rules about [correctness](../correctness/index.md) check all files at once when ESLint asks for the second one. If a file is linted again, as in an editor, only that one is checked. These are the seconds for ESLint on the same app, on another machine and in one run, so only compare them with each other:
-
-| Rules | 1,000 files | 4 threads | One file |
-| --- | ---: | ---: | ---: |
-| None, only the parser | 6.6 | | 0.6 |
-| `configs.correctness` | 11.0 | 7.9 | 0.9 |
-| `strictTypeChecked` of typescript-eslint | 57.4 | 27.1 | 3.3 |
-
-The last one has about 70 rules, also about style, so the work is not the same.
+To repeat these measurements, run `pnpm stress-test`, `pnpm --filter stress-test measure-rules`, or `pnpm --filter stress-test measure-warm`.

@@ -1,0 +1,33 @@
+extends: existence
+message: "Remove '%s', or use a plain word."
+level: error
+ignorecase: true
+tokens:
+  - additionally
+  - blazing(ly)?
+  - comprehensive
+  - crucial
+  - delve
+  - effortless(ly)?
+  - elevate
+  - empower(s|ing)?
+  - ensur(e|es|ing) that
+  - essentially
+  - furthermore
+  - game.chang(er|ing)
+  - holistic
+  - in order to
+  - it is important to note
+  - it is worth noting
+  - it'?s not just
+  - leverag(e|es|ing)
+  - moreover
+  - powerful
+  - robust
+  - seamless(ly)?
+  - simply
+  - showcase
+  - streamlin(e|es|ed|ing)
+  - under the hood
+  - unlock(s|ing)?
+  - utili[sz](e|es|ed|ing)

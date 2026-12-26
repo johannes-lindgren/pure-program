@@ -1,5 +1,7 @@
 # Contributing
 
+This guide covers local development, the packages in the repository, and the design of the checker.
+
 ## Development
 
 Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
@@ -7,29 +9,48 @@ Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
 ```sh
 pnpm install
 pnpm build            # The programs in Rust, then the TypeScript packages
-pnpm test             # after a build
+pnpm test             # builds what is needed first
+pnpm turbo run format:rust lint:rust
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
 pnpm docs:dev         # the documentation, in `docs`
-pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 5 minutes, or 15 with ESLint (`--eslint`). Run nothing else meanwhile
+pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 6 minutes, or 15 with ESLint (`--eslint`). Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
 ```
 
+### Turborepo
+
+These commands run with [Turborepo](https://turborepo.dev), which skips each task for which nothing changed since it last passed, and shows its old output. To run it anyway, add `--force`, such as `pnpm test --force`. For one package, use `pnpm turbo run test --filter pure-program`. A command such as `pnpm --filter pure-program test` does without Turborepo, and needs a build first.
+
+[`turbo.json`](turbo.json) says what each task reads. By default, that is its own package and what the packages it depends on have built. When a test or a build starts to read something else, add it to `inputs`, or the task is not run again when that changes. For the same reason, the root `package.json` must not depend on packages of this repository: Turborepo runs every task again when one of those changes.
+
+On GitHub, the results are kept in the cache of GitHub Actions. Pull requests start with those of `main`.
+
 ### Documentation
 
-The documentation is in `docs`, one Markdown file for each page. `pnpm docs:dev` shows it while you write. Each change on `main` is published to <https://johannes-lindgren.github.io/pure-program/>. A new page also needs a line in `docs/.vitepress/config.mts`. `pnpm --filter docs test` builds the site, and fails if a link leads nowhere or an error is missing in the list of all errors.
+The documentation is in `docs`, with one Markdown file for each page. `pnpm docs:dev` previews it. Changes on `main` are published to <https://johannes-lindgren.github.io/pure-program/>.
+
+- Add new pages to the sidebar in `docs/.vitepress/config.mts`.
+- Every rule needs an entry in `docs/correctness/index.md`, and either a page or an incorrect and a correct example.
+- `pnpm --filter docs test` builds the site, checks the links, and runs the command on the examples of the rules.
+- Begin each section with a sentence, not with a list, a table, code, or another heading. The tests check this.
+- Headings use sentence case. Headings of tasks begin with a verb, such as "Generate effect files".
+- The tables on the page about performance show the newest results of [benchmark.yml](.github/workflows/benchmark.yml), which runs every week. A build outside GitHub shows `docs/reference/benchmark.json` instead. To update that file, run `pnpm benchmark --eslint --json docs/reference/benchmark.json`.
+- Write concisely, in British English with Oxford spelling (`-ize`) and the serial comma. To check the wording, install [Vale](https://vale.sh), and run `vale .` in `docs`.
 
 ### Releases
 
-Pull requests are checked when they are ready for review, not while they are drafts. They end with a dry run of publishing. The heavy tests only run before a release.
+Pull requests are checked when they are ready for review, not while they are drafts. The tests run on several machines at the same time, and there is a dry run of publishing. Only the job `Code Inspection`, which needs all others, is required for a merge. The heavy tests only run before a release.
 
 Each merge to `main` is published to npm by [release.yml](.github/workflows/release.yml) as the next beta, such as `0.1.0-beta.3`, under the tag `next`. The version before `-beta` is the one in the `package.json` of this folder. If a release fails, start it again with "Run workflow" on the Actions tab.
 
 It only publishes when the repository is public and the repository variable `NPM_PUBLISH` is `true`. Until then a merge publishes nothing, and "Run workflow" does everything, including the heavy tests, with a dry run at the end. There is no npm token: npm trusts the workflow. `node scripts/set-up-npm.mjs` sets that up, and is needed again when a package is added.
 
 ## Packages
+
+The analysis is written in Rust, in `crates`. The npm packages are in `packages`, and the example apps are in `apps`.
 
 | Path | What it is |
 | --- | --- |
@@ -47,7 +68,7 @@ It only publishes when the repository is public and the repository variable `NPM
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does, for the ESLint plugin. The command only reads its config with it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](docs/guide/tags.md#the-four-tags-and-effects), `allowed-effects`, `pure-modules`, and those about [correctness](docs/correctness/index.md) |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](docs/guide/tags.md), `allowed-effects`, `pure-modules`, and those about [correctness](docs/correctness/index.md) |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
@@ -61,6 +82,8 @@ It only publishes when the repository is public and the repository variable `NPM
 | `e2e` | A small monorepo that installs what would be published, and uses it as you would |
 
 ## How it works
+
+Rules ask the analyzer about functions, and the analyzer remembers its answers in a purity map:
 
 1. A rule asks whether a function is pure.
 2. If the map has no answer, the analyzer asks its *host* for facts about the function: which functions it calls and [what else it does](docs/guide/effects.md).

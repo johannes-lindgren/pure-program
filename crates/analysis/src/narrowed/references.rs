@@ -266,10 +266,10 @@ impl<'a> Context<'a> {
         }
         if node.is(K::Identifier) {
             return self.symbol_of(node).is_some_and(|symbol| {
-                // Only looking for the declaration can mean reading another file.
+                // Looking for the declaration can mean reading another file.
                 symbol.has_flags(symbol_flags::VARIABLE)
-                    && symbol.value_declaration().is_some_and(is_variable)
                     && self.is_less(symbol.r#type(), known)
+                    && symbol.value_declaration().is_some_and(is_variable)
             });
         }
         // The type has a private field under another name.

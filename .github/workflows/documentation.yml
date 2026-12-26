@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths: [docs/**, .github/workflows/documentation.yml]
   workflow_dispatch:
+  workflow_call: # From benchmark.yml
 
 permissions: {}
 
@@ -20,6 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read # For the results of the benchmark
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,6 +32,20 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: pnpm install --frozen-lockfile --filter docs
+      # The newest results from main. A pull request from a fork can have an artifact with the same name.
+      # Without any, the documentation shows the results in the repository.
+      - name: Results of the benchmark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=benchmark&per_page=100" --jq '
+            [.artifacts[] | select(
+              (.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id
+            )][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/benchmark.zip"
+            unzip -p "$RUNNER_TEMP/benchmark.zip" benchmark.json > docs/reference/benchmark-latest.json
+          fi
       - run: pnpm docs:build
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
@@ -42,8 +58,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      pages: write
-      id-token: write
+      pages: write # To deploy
+      id-token: write # GitHub Pages checks where a deployment comes from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

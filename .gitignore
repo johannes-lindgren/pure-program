@@ -1,6 +1,7 @@
 node_modules/
 target/
 dist/
+.turbo/
 /packages/core/wasm/
 /packages/checker-*/pure-program*
 *.tsbuildinfo
@@ -13,3 +14,4 @@ dist/
 *.d.pts
 
 /docs/.vitepress/cache/
+/docs/reference/benchmark-latest.json

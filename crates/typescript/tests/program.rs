@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use pure_typescript::{
-    Engine, File, Node, Program, Session, Store, SyntaxKind, element_flags, find_executable,
-    symbol_flags, type_flags,
+    Engine, File, Node, Program, Session, Store, SyntaxKind, System, element_flags,
+    find_executable, symbol_flags, type_flags,
 };
 
 const FOLDER: &str = "/pure-program-test";
@@ -88,6 +88,17 @@ fn follows_imports_to_declarations() {
                 .collect::<Vec<_>>(),
             ["a", "b"]
         );
+    });
+}
+
+#[test]
+fn gives_one_file_for_names_that_differ_in_case() {
+    if System::is_case_sensitive() {
+        return;
+    }
+    with_files(&[("a.ts", "export const a = 1;")], |program| {
+        let other = file(program, "A.TS");
+        assert!(std::ptr::eq(other, file(program, "a.ts")));
     });
 }
 
@@ -275,4 +286,64 @@ fn has_the_statements_of_a_file() {
         let count = |name| file(program, name).root().statements().len();
         assert_eq!((count("a.ts"), count("empty.ts")), (2, 0));
     });
+}
+
+/// Some of these types are known without a question.
+#[test]
+fn knows_the_types_of_operations() {
+    let operators = [
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "**",
+        "&",
+        "<<",
+        "===",
+        "!==",
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">=",
+        "&&",
+        "||",
+        "??",
+        "in",
+        "instanceof",
+    ];
+    let values = [
+        "count", "2", "large", "text", "anything", "unknown", "color", "either", "maybe", "Date",
+        "never",
+    ];
+    let mut code = "enum Color { Red, Blue }
+        declare const count: number, large: bigint, text: string, anything: any, unknown: unknown;
+        declare const color: Color, either: number | bigint, maybe: 1 | 2 | undefined, never: never;\n"
+        .to_owned();
+    for left in values {
+        for right in values {
+            for operator in operators {
+                code += &format!("({left} {operator} {right});\n");
+            }
+        }
+    }
+    let files = [("a.ts", code.as_str())];
+    let types_in = |engine: &Engine| {
+        let mut found = vec![];
+        let found_in = std::cell::RefCell::new(&mut found);
+        with_engine(engine, &files, |program| {
+            for operation in nodes(file(program, "a.ts"), SyntaxKind::BinaryExpression) {
+                let r#type = program.type_at(operation).text().to_owned();
+                found_in
+                    .borrow_mut()
+                    .push(format!("{}: {type}", operation.code()));
+            }
+        });
+        found
+    };
+    let known = types_in(&Engine::Tsrs);
+    assert_eq!(known.len(), values.len() * values.len() * operators.len());
+    assert_eq!(known, types_in(&official()));
 }

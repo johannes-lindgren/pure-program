@@ -1,6 +1,6 @@
-# Adopt it step by step
+# Gradual adoption
 
-An existing project can start with type errors and the rules that typescript-eslint has too. Put the rest in a config that all your projects share, and delete one line after the other:
+In an existing project, start with type errors and the rules that typescript-eslint also has. Disable the other rules in a shared config, and enable them one at a time:
 
 ```ts
 // packages/config/pure-program.ts
@@ -27,6 +27,8 @@ export const shared = defineConfig({
 });
 ```
 
+A project can enable a rule earlier for some of its files. Its own entries take precedence over the shared ones:
+
 ```ts
 // apps/shop/pure-program.config.ts
 import { defineConfig } from "pure-program";
@@ -34,25 +36,27 @@ import { shared } from "@acme/config/pure-program";
 
 export default defineConfig({
   extends: [shared],
-  check: [{ files: "src/new", rules: { "no-assertion": true } }], // Counts more than what is shared
+  check: [{ files: "src/new", rules: { "no-assertion": true } }],
 });
 ```
 
-## Forbid ignores
+## Forbid suppressions
 
-With `pure-program check --no-ignores`, no comment can turn off an error. `pure-program-ignore`, `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` are errors themselves, also in `.d.ts` files, and `pure-program-ignore` has no effect. What the three of TypeScript hide only shows up once they are gone. The config can still turn off rules, because it is in one place that you can review.
+`pure-program check --no-ignores` ignores every `pure-program-ignore` comment and reports it as an error. It also reports `@ts-ignore`, `@ts-expect-error`, and `@ts-nocheck`, including those in `.d.ts` files. The errors that these three hide appear once the comments are removed.
 
-## What each rule costs
+Rules can still be disabled in the config.
 
-A rule that is off costs nothing. These are times for the [app with 1,041 files](../reference/performance.md#next-to-other-tools), on one core and on four, with only these rules on:
+## Cost of each rule
+
+A disabled rule takes no time. These times are for an [app with 1,041 files](../reference/performance.md#comparison-with-other-tools), with only the listed rules enabled:
 
 | Rules | 1 core | 4 cores |
 | --- | ---: | ---: |
 | None, only type errors | 0.8 s | 0.3 s |
-| One that only looks at the code, such as `no-any` or `no-assertion` | 0.8 s | 0.3 s |
-| One that looks at types, such as `no-floating-promises` | 0.8 to 1.1 s | 0.3 to 0.5 s |
-| `no-unsafe-mutation` and `no-unsafe-spread`, or only one of them | 1.3 s | 0.6 s |
+| A syntactic rule, such as `no-any` or `no-assertion` | 0.8 s | 0.3 s |
+| A typed rule, such as `no-floating-promises` | 0.8 to 1.1 s | 0.3 to 0.5 s |
+| `no-unsafe-mutation`, `no-unsafe-spread`, or both | 1.3 s | 0.6 s |
 | `no-unsafe-narrowing` | 1.3 s | 0.7 s |
-| All about [correctness](../correctness/index.md) | 2.2 s | 0.8 s |
+| All [correctness](../correctness/index.md) rules | 2.2 s | 0.8 s |
 
-Rules share what they find out, so together they take less than the sum. The three with a line of their own cost the most, because they need to know what each function changes. `require-pure` and `allowed-effects` need that only where code has to be pure, and `pure-modules` for everything that runs on import.
+Rules share their analysis, so together they take less than the sum. `no-unsafe-mutation`, `no-unsafe-spread`, and `no-unsafe-narrowing` cost the most, because they need to know what each function mutates. `require-pure` and `allowed-effects` need this only for code that must be pure, and `pure-modules` for all code that runs on import.

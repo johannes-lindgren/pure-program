@@ -22,16 +22,16 @@ const log = () => { console.log("side effect"); };
 const one = () => 1;
 `;
 
-const scopes: Record<string, (code: string) => string> = {
+const scopes = {
   "a function": (code) => `need(() => { ${code} });`,
   "a block in a loop": (code) => `need(() => { for (let round = 0; round < 2; round++) { { ${code} } } });`,
   "a callback": (code) => `need(() => [1, 2].map(() => { ${code} }));`,
   "a function that is called": (code) => `const work = () => { ${code} }; need(() => { work(); });`,
   "a module": (code) => `${code}`,
-};
+} satisfies Record<string, (code: string) => string>;
 
 /** Reports about a function that has to be pure, or else about the module. */
-const lint = (code: string, rule: "require-pure" | "pure-modules" = "require-pure"): string[] => {
+export const lint = (code: string, rule: "require-pure" | "pure-modules" = "require-pure"): string[] => {
   const messages = new Linter({ cwd: import.meta.dirname }).verify(
     setup + code,
     {
@@ -47,12 +47,15 @@ const lint = (code: string, rule: "require-pure" | "pure-modules" = "require-pur
   return messages.filter(({ line }) => line >= setup.split("\n").length).map(({ message }) => message);
 };
 
-const check = (name: string, cases: { pure?: string[]; impure?: string[] }): void => {
-  describe.each(Object.keys(scopes))(`${name}, in %s`, (scope) => {
-    const wrap = scopes[scope]!;
-    const find = (code: string) => lint(wrap(code), scope === "a module" ? "pure-modules" : "require-pure");
-    if (cases.pure) test.each(cases.pure)("pure: %s", (code) => expect(find(code)).toEqual([]));
-    if (cases.impure) test.each(cases.impure)("not pure: %s", (code) => expect(find(code)).not.toEqual([]));
+const all: { name: string; pure: string[]; impure: string[] }[] = [];
+const check = (name: string, { pure = [], impure = [] }: { pure?: string[]; impure?: string[] }): void => void all.push({ name, pure, impure });
+
+/** Each scope has a file of its own, because Vitest runs files at the same time, but not the tests in one. */
+export const testIn = (scope: keyof typeof scopes): void => {
+  const find = (code: string) => lint(scopes[scope](code), scope === "a module" ? "pure-modules" : "require-pure");
+  describe.each(all)("$name", ({ pure, impure }) => {
+    if (pure.length > 0) test.each(pure)("pure: %s", (code) => expect(find(code)).toEqual([]));
+    if (impure.length > 0) test.each(impure)("not pure: %s", (code) => expect(find(code)).not.toEqual([]));
   });
 };
 
@@ -544,22 +547,6 @@ check("closures", {
     `const list: number[] = []; [1, 2].forEach((n) => { list.push(n); });`,
     `const counter = () => { let n = 0; return () => ++n; }; const next = counter();`,
   ],
-});
-
-test.each([
-  `let n = 0; need(() => ++n);`,
-  `const list: number[] = []; need(() => list.push(1));`,
-  `const list: number[] = []; const add = () => list.push(1); need(() => add());`,
-  `const counter = () => { let n = 0; return () => ++n; }; const next = counter(); need(() => next());`,
-  `const memo = (f: (o: object) => unknown) => { const known = new WeakMap(); return (o: object) => { known.set(o, f(o)); return known.get(o); }; }; const run = memo(one); need(() => run({}));`,
-  `const once = (() => { let done = false; return () => { done = true; return done; }; })(); need(() => once());`,
-  `const box = { n: 0, add() { this.n++; } }; need(() => box.add());`,
-  `class Box { static n = 0; static add() { Box.n++; } } need(() => Box.add());`,
-  `class Box { static n = 0; static add() { this.n++; } } need(() => Box.add());`,
-  `const make2 = () => { const a = make(); return { get: () => a }; }; const kept = make2(); need(() => { kept.get().name = "b"; });`,
-  `const f = (list: Item[]) => () => list; const g = f(items); need(() => g().push(outside));`,
-])("does not let a later call change what an earlier run created: %s", (code) => {
-  expect(lint(code)).not.toEqual([]);
 });
 
 check("more ways to hide an effect", {

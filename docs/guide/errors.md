@@ -1,11 +1,11 @@
 # Errors and promises
 
-A type does not tell that a function can throw. So an error that can leave the function makes it impure, also if another function throws it, or a promise is rejected with it. An error that is caught inside does not count:
+A function signature does not show that the function can throw. An error that can leave a function therefore makes it impure, whether the function throws it or something that it calls does. An error that is caught inside does not count:
 
 ```ts
 const parse = (text: string) => JSON.parse(text); // Impure: throws if `text` is not JSON
 
-const parse = (text: string) => { // Pure: the return type has all results
+const parse = (text: string) => { // Pure: the return type covers both results
   try {
     return { value: JSON.parse(text) };
   } catch {
@@ -14,18 +14,20 @@ const parse = (text: string) => { // Pure: the return type has all results
 };
 ```
 
-An error that is thrown in `catch` or `finally` does leave the function. In an `async` function, `try` only catches errors of promises that it waits for with `await`. That also goes for promises that a called function starts: if `save` starts one and drops it, `try { save(); } catch {}` does not make up for that.
+Errors thrown in `catch` or `finally` do leave the function.
 
-A function that you pass is followed too. If `attempt` only calls it inside `try`, `attempt(parse)` cannot throw. If it also calls it elsewhere, or keeps it for later, it can.
+In an `async` function, `try` catches only the rejections of promises that are awaited inside it. If `save` starts a promise and drops it, `try { save(); } catch {}` does not handle its rejection.
+
+Callbacks are followed too. If `attempt` calls its argument only inside `try`, then `attempt(parse)` cannot throw. If it also calls the argument elsewhere, or stores it, it can.
 
 ## Promises
 
-A function can throw right away, or return a promise that is rejected later. Those are two things, because `try` around a call only catches the first. Inside a function, both are followed:
+A function can throw immediately, or return a promise that rejects later. The checker tracks these separately inside a function, because `try` around a call catches only the first:
 
 ```ts
 /** @effects network */
 const loadName = async (id: string) => {
-  const user = loadUser(id); // Fine: nothing can go wrong before the `await`
+  const user = loadUser(id); // OK: nothing can throw before the `await`
   try {
     return (await user).name;
   } catch {
@@ -34,33 +36,33 @@ const loadName = async (id: string) => {
 };
 ```
 
-The first thing that happens with such a promise has to handle it, or nothing may wait for it when it is rejected. So after `const a = load(); const b = load();`, use `await Promise.all([a, b])` instead of `await a; await b`.
+A promise must be handled before anything else is awaited, or its rejection may go unhandled. After `const a = load(); const b = load();`, use `await Promise.all([a, b])` instead of `await a; await b`.
 
-In a tag, `throws` stands for both. A function with `@effects network` does not throw, and its promise is never rejected.
+In a tag, `throws` covers both cases. A function tagged `@effects network` neither throws nor rejects.
 
-A promise that comes from elsewhere, such as an argument or a property, can be rejected as far as anyone knows. A function that waits for it can throw, unless it catches that. To ask your callers for a promise that is never rejected, put a tag in front of the parameter:
+A promise from elsewhere, such as an argument or a property, is assumed to be able to reject. To require one that never does, tag the parameter:
 
 ```ts
 const show = async (/** @pure */ user: Promise<User>) => { output.textContent = (await user).name; };
 
-show(loadUser("1")); // Error: it can be rejected
-show(loadUser("1").catch(() => nobody)); // Fine
+show(loadUser("1")); // Error: it can reject
+show(loadUser("1").catch(() => nobody)); // OK
 ```
 
-For [functions of others](../libraries/callbacks.md), a promise has `effects` of its own. That list can only have `"throws"`:
+In [descriptions of library functions](../libraries/callbacks.md), a promise has its own `effects`, which can contain only `"throws"`:
 
 ```ts
-// Does not throw, but the promise can be rejected
+// Does not throw, but the promise can reject
 loadUser: { effects: ["network"], returns: { promise: { effects: ["throws"] } } },
-// Needs a promise that is never rejected
+// Requires a promise that never rejects
 show: { effects: ["dom"], params: { 0: { promise: { effects: [] } } } },
 ```
 
-Without `promise`, `"throws"` in the list of the function stands for both, and a list without it for neither.
+Without `promise`, the presence or absence of `"throws"` in the list of the function covers both cases.
 
-## Errors that cannot happen
+## Exhaustiveness checks
 
-Throwing is allowed where TypeScript has proven that the code never runs, because a value there has the type `never`:
+Throwing is allowed where TypeScript has proved that the code is unreachable, because a value there has the type `never`:
 
 ```ts
 const assertNever = (value: never): never => { throw new Error(`Not expected: ${value}`); };
@@ -68,27 +70,27 @@ const assertNever = (value: never): never => { throw new Error(`Not expected: ${
 switch (shape.kind) {
   case "circle": return shape.radius;
   case "square": return shape.side;
-  default: return assertNever(shape); // Fine. An error as soon as there is another kind
+  default: return assertNever(shape); // OK, until another kind is added
 }
 ```
 
 A cast to `never` does not count as proof.
 
-## Functions of JavaScript
+## Built-in functions
 
-Many functions of JavaScript itself only throw for some values. Whether such a call counts depends on what the arguments show:
+Many built-in functions throw only for some arguments:
 
 | Call | Counts as throwing |
 | --- | --- |
-| `JSON.parse(text)`, `new RegExp(text)`, `decodeURIComponent(text)` | Yes, unless the text is in the code, and is valid |
-| `encodeURIComponent(text)` | The same. It throws for half of an emoji |
-| `JSON.stringify(value)` | Only if the type allows a `bigint`, `any`, or an object that can contain itself |
-| `price.toFixed(digits)`, `text.repeat(count)` | Unless the number is in the code, and in range |
-| `new Array(length)` | The same, but `list.length` is fine too |
-| `new Intl.NumberFormat(locale)`, `date.toLocaleString(locale)` | Unless there is no locale, or it is in the code and valid |
-| `list.reduce(f)` | Yes, without a first value: the list can be empty |
-| `date.toISOString()` | Yes, for an invalid date |
-| `a / b`, `a % b` | Only for a `bigint`, unless `b` is in the code and not zero |
-| `fetch(url)` | Yes, besides its side effect |
+| `JSON.parse(text)`, `new RegExp(text)`, `decodeURIComponent(text)` | Unless the argument is a valid literal |
+| `encodeURIComponent(text)` | Unless the argument is a valid literal. It throws for a lone surrogate |
+| `JSON.stringify(value)` | Only if the type allows a `bigint`, `any`, or a circular structure |
+| `price.toFixed(digits)`, `text.repeat(count)` | Unless the number is a literal in range |
+| `new Array(length)` | Unless the number is a literal in range, or the `length` of an array |
+| `new Intl.NumberFormat(locale)`, `date.toLocaleString(locale)` | Unless the locale is omitted or a valid literal |
+| `list.reduce(f)` | Yes, without an initial value, because the array can be empty |
+| `date.toISOString()` | Yes, because the date can be invalid |
+| `a / b`, `a % b` | Only for `bigint`, unless `b` is a non-zero literal |
+| `fetch(url)` | Yes, in addition to `network` |
 
-These do not count: arguments of the wrong type, writing to a frozen object, reading a property of `null`, and running out of memory. TypeScript finds the first and the third.
+The following do not count as throwing: arguments of the wrong type, writing to a frozen object, reading a property of `null`, and running out of memory. TypeScript reports the first and the third.
