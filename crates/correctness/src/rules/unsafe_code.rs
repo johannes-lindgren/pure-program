@@ -93,7 +93,7 @@ impl<'a> Check<'_, 'a> {
             node,
             format!(
                 "Nothing checks that this has the type `{}`. Check it in code, or give the value the right type where it is made.",
-                to_node.code()
+                to_node.written_code()
             ),
         );
     }

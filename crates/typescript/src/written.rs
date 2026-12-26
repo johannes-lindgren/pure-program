@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::ast::Node;
+use crate::generated::SyntaxKind;
 use crate::text::Text;
 
 pub struct Written {
@@ -89,6 +90,47 @@ impl Written {
             })
     }
 
+    /// The segment of which all is in the place of this name, such as `count.value` for `count`.
+    fn in_place_of(&self, made: Range<u32>, name: &str) -> Option<usize> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.made.end <= made.start);
+        let segment = self.segments.get(index)?;
+        let Range { start, end } = segment.written;
+        (!segment.is_same && segment.made == made && self.text.slice(start, end) == name)
+            .then_some(index)
+    }
+
+    /// Whether the mapper wrote all of this in the place of a name.
+    pub(crate) fn is_in_place_of(&self, made: Range<u32>, name: &str) -> bool {
+        self.in_place_of(made, name).is_some()
+    }
+
+    /// Lets the name in it, which is in the made code at `place`, be what somebody wrote.
+    pub(crate) fn keep_name(&mut self, made: Range<u32>, name: &str, place: Range<u32>) {
+        if let Some(index) = self.in_place_of(made, name) {
+            let segment = &mut self.segments[index];
+            (segment.made, segment.is_same) = (place, true);
+        }
+    }
+
+    /// Whether somebody wrote another name than the one that the mapper made of it. Then this is not a
+    /// property that somebody passes, but something that the framework does in its own way, such as an
+    /// event. `on-save` for `onSave` is the same name.
+    pub fn is_renamed(&self, name: Node<'_>) -> bool {
+        let simple = |text: &str| -> String {
+            let letters = text.chars().filter(|each| each.is_alphanumeric());
+            letters.flat_map(char::to_lowercase).collect()
+        };
+        let mut replaced = self
+            .segments_in(name.range())
+            .filter(|segment| !segment.is_same);
+        replaced.any(|Segment { made, written, .. }| {
+            let written = self.text.slice(written.start, written.end);
+            *made == name.range() && simple(written) != simple(name.text())
+        })
+    }
+
     /// Whether somebody wrote any of this, besides white space. `text` is the made code.
     pub fn has_written(&self, text: &Text, made: Range<u32>) -> bool {
         self.parts(made)
@@ -100,32 +142,72 @@ impl Written {
     /// what somebody wrote into a statement of its own, and that is nobody's mistake.
     pub fn is_written(&self, node: Node<'_>) -> bool {
         let text = &node.file.text;
+        // `(count)` that stands for what the mapper put around the name.
+        if node.is(SyntaxKind::ParenthesizedExpression) && node.expression().is_wrapped_name() {
+            return true;
+        }
         let mut at = node.start();
-        for child in node.children() {
+        let mut only_child = None;
+        for (index, child) in node.children().enumerate() {
             if at < child.start() && self.has_written(text, at..child.start()) {
                 return true;
             }
+            // The `===` in `a === b` is what makes it a comparison.
+            let is_word = !child.kind().is_expression() && child.children().next().is_none();
+            if is_word && !child.is(SyntaxKind::Identifier) && self.has_written(text, child.range())
+            {
+                return true;
+            }
             at = at.max(child.end());
+            only_child = (index == 0).then_some(child);
+        }
+        // A parameter can be nothing but its name.
+        if let Some(child) = only_child.filter(|child| child.range() == node.range()) {
+            return self.is_written(child);
         }
         at < node.end() && self.has_written(text, at..node.end())
     }
 
     /// Where somebody wrote this. `None` for code that the mapper added.
     pub fn place(&self, made: Range<u32>) -> Option<Range<u32>> {
+        let mut places = self.places(made);
+        let first = places.next()?;
+        // What follows can come from anywhere.
+        let end = places.last().map_or(first.end, |last| last.end);
+        Some(first.start..if end > first.start { end } else { first.end })
+    }
+
+    /// What somebody wrote for this, if the mapper did not put it together from different places. Then it is the
+    /// longest part of it that is in one place.
+    pub(crate) fn code(&self, made: Range<u32>) -> Option<&str> {
+        let mut found: Vec<Range<u32>> = vec![];
+        for place in self.places(made) {
+            match found.last_mut() {
+                Some(last)
+                    if place.start >= last.start
+                        && (place.start <= last.end
+                            || self.text.slice(last.end, place.start).trim().is_empty()) =>
+                {
+                    last.end = last.end.max(place.end);
+                }
+                _ => found.push(place),
+            }
+        }
+        let longest = found.into_iter().rev().max_by_key(|place| place.len())?;
+        Some(self.text.slice(longest.start, longest.end))
+    }
+
+    fn places(&self, made: Range<u32>) -> impl Iterator<Item = Range<u32>> {
         let made = made.start..made.end.max(made.start + 1);
-        let place = |segment: &Segment| {
+        let segments = self.segments_in(made.clone());
+        segments.map(move |segment| {
             if !segment.is_same {
                 return segment.written.clone();
             }
             let from = made.start.max(segment.made.start) - segment.made.start;
             let to = made.end.min(segment.made.end) - segment.made.start;
             segment.written.start + from..segment.written.start + to
-        };
-        let mut places = self.segments_in(made.clone()).map(place);
-        let first = places.next()?;
-        // What follows can come from anywhere.
-        let end = places.last().map_or(first.end, |last| last.end);
-        Some(first.start..if end > first.start { end } else { first.end })
+        })
     }
 
     /// The line and column of a position in the file, both from 1.
@@ -170,6 +252,38 @@ mod tests {
         assert!(written.has_written(&made, 0..15));
         assert!(!written.has_written(&made, 0..12));
         assert_eq!(written.parts(0..15).collect::<Vec<_>>(), [(12..13, 7..8)]);
+    }
+
+    #[test]
+    fn gives_code_from_one_place() {
+        // `[a][b, c]` from `b, c <a>`
+        let text = Text::new(b"b, c <a>");
+        let segments = [
+            vec![1, 1, 6, 1, 0],
+            vec![4, 1, 0, 1, 0],
+            vec![5, 3, 1, 3, 0],
+        ];
+        let written = Written::new(text, "a", String::new(), &segments);
+        let written = written.expect("the segments are right");
+        assert_eq!(written.code(0..9), Some("b, c"));
+        assert_eq!(written.code(0..3), Some("a"));
+        assert_eq!(written.code(2..4), None);
+    }
+
+    #[test]
+    fn keeps_the_name_in_what_the_mapper_wrote() {
+        let text = Text::new(b"{{ count }}");
+        let mut written = Written::new(text, "a", String::new(), &[vec![4, 11, 3, 5, 1]])
+            .expect("the segments are right");
+        // `f = count.value;`
+        assert!(written.is_in_place_of(4..15, "count"));
+        assert!(!written.is_in_place_of(4..15, "value"));
+        assert!(!written.is_in_place_of(4..9, "count"));
+        written.keep_name(4..15, "count", 4..9);
+        let made = Text::new(b"f = count.value;");
+        assert!(written.has_written(&made, 4..9));
+        assert!(!written.has_written(&made, 9..15));
+        assert_eq!(written.place(4..9), Some(3..8));
     }
 
     #[test]

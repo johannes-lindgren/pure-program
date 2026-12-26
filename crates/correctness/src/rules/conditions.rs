@@ -167,6 +167,13 @@ impl<'a> Check<'_, 'a> {
 
     /// `left && right`, `left ?? right` and `left ??= right`
     pub fn logical(&self, node: Node<'a>, operator: K) {
+        // The names on both sides can be from somebody, and the operator from a content mapper.
+        let written = self.file.written.as_ref();
+        if written.is_some_and(|written| {
+            !written.has_written(&self.file.text, node.operator_token().range())
+        }) {
+            return;
+        }
         match operator {
             K::AmpersandAmpersandToken | K::BarBarToken => {
                 self.promise_as_condition(node, false);
@@ -674,6 +681,11 @@ impl<'a> Check<'_, 'a> {
             return;
         }
         let Some(user) = user_of(node) else { return };
+        // `@save="log()"` in Vue becomes a function with a `return` that nobody wrote.
+        let written = self.file.written.as_ref();
+        if written.is_some_and(|written| !written.is_written(user)) {
+            return;
+        }
         if !self
             .types
             .constrained_at(node)

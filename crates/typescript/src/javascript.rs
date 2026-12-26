@@ -105,6 +105,29 @@ impl<'a> Program<'a> {
         self.symbols_at.get(node, || self.find_symbol_at(node))
     }
 
+    /// A content mapper can declare a variable again, with the same name and a type for its own use.
+    /// This finds the one that somebody declared.
+    fn written_symbol(&'a self, name: Node<'a>, found: Symbol<'a>) -> Symbol<'a> {
+        let mut symbol = found;
+        loop {
+            let declaration = symbol.declarations().first().copied();
+            let Some(declaration) = declaration.filter(|each| is_added(*each)) else {
+                return symbol;
+            };
+            let block = declaration
+                .ancestors()
+                .find(|outer| matches!(outer.kind(), SyntaxKind::Block | SyntaxKind::SourceFile));
+            let outside = block.and_then(Node::parent);
+            let other = outside.and_then(|outside| {
+                self.resolve_name(name.text(), Some(outside), symbol_flags::VALUE, false)
+            });
+            match other {
+                Some(other) if other != symbol => symbol = other,
+                _ => return found,
+            }
+        }
+    }
+
     fn find_symbol_at(&'a self, node: Node<'a>) -> Option<Symbol<'a>> {
         if node.is_made() {
             return None;
@@ -113,6 +136,9 @@ impl<'a> Program<'a> {
             return self.module_of(&node.file.file_name);
         }
         let found = self.name_at(node);
+        if node.is_wrapped_name() {
+            return found.map(|found| self.written_symbol(node, found));
+        }
         if found.is_none() && is_required(node) {
             return self.module_of(&self.resolved_module(node)?.resolved_file_name);
         }
@@ -146,4 +172,13 @@ impl<'a> Program<'a> {
             found
         }
     }
+}
+
+/// Whether a content mapper added a declaration.
+fn is_added(declaration: Node<'_>) -> bool {
+    let file = declaration.file;
+    let name = declaration.name().unwrap_or(declaration);
+    file.written
+        .as_ref()
+        .is_some_and(|written| !written.has_written(&file.text, name.range()))
 }

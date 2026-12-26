@@ -663,6 +663,13 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn misused_promise_in_property(&self, node: Node<'a>) {
+        // Vue passes the function in `@click="save"` as `onClick`, and handles its errors.
+        let written = self.file.written.as_ref();
+        if let (Some(written), Some(name)) = (written, node.name())
+            && written.is_renamed(name)
+        {
+            return;
+        }
         if self.is_off(const { Errors::one(MISUSED) }) {
             return;
         }
