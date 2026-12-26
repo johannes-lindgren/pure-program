@@ -1,9 +1,9 @@
 //! The functions inside of objects and lists.
 
 use crate::ownership::{Written, is_deferred};
-use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
+use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags, type_flags};
 
-use super::{Environment, NamesCalled, Target, Targets, Value, is_accessor};
+use super::{Environment, NamesCalled, Target, Targets, Value, is_accessor, unique};
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
@@ -297,13 +297,7 @@ impl<'a> Context<'a> {
     ) -> Vec<Target<'a>> {
         let node = unwrap(expression);
         let inside = |value: Node<'a>| self.functions_inside(value, env).to_vec();
-        let element = |value: Node<'a>| {
-            if self.is_callable(value) {
-                self.evaluate(value, env).all().to_vec()
-            } else {
-                inside(value)
-            }
-        };
+        let element = |value: Node<'a>| self.functions_of_part(value, env);
         match node.kind() {
             K::ObjectLiteralExpression => {
                 let of_property = |property: Node<'a>| match property.kind() {
@@ -345,6 +339,30 @@ impl<'a> Context<'a> {
             return vec![];
         }
         self.functions_behind(node, env)
+    }
+
+    /// What a part of an object or list can be, if that is a function, and what is inside of it.
+    pub fn functions_of_part(
+        self,
+        value: Node<'a>,
+        env: Option<&Environment<'a>>,
+    ) -> Vec<Target<'a>> {
+        if self.is_callable(value) {
+            return self.evaluate(value, env).all().to_vec();
+        }
+        let inside = self.functions_inside(value, env);
+        if self.is_primitive(value) || self.is_data_in(value, env) {
+            return inside.to_vec();
+        }
+        // It can be a function itself, of which nothing is inside: the type may not tell, as `any`
+        // and `{ length: number }`.
+        const UNKNOWN: u32 = type_flags::ANY | type_flags::UNKNOWN | type_flags::TYPE_PARAMETER;
+        let is_unknown = self.type_at(value).has_flags(UNKNOWN);
+        let itself = self.evaluate(value, env).all();
+        let functions = itself
+            .iter()
+            .filter(|target| is_unknown || target.function().is_some());
+        unique(inside.iter().chain(functions).cloned())
     }
 
     /// The getters and setters in an object that describes properties: `f` in
@@ -537,7 +555,7 @@ impl<'a> Context<'a> {
             .collect();
         if found.len() < count {
             for argument in call.arguments().iter() {
-                if self.may_be_function(argument) {
+                if self.may_be_passed_function(argument, None) {
                     found.extend(self.functions_of(argument, None).iter().cloned());
                 }
                 found.extend(self.functions_inside(argument, None).iter().cloned());

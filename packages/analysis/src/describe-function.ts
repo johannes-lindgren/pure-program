@@ -97,7 +97,7 @@ export const createDescriber = (context: Context) => {
   const findGivenBy = (declaration: ts.SignatureDeclaration, parameter: ts.ParameterDeclaration, isAnyPassedOn: boolean): Positions<ValueEffects> => {
     const context = contextFor(declaration);
     const { checker } = context;
-    const isMeant = (expression: ts.Expression): boolean => mayBeFunction(checker, expression) && evaluate(context, expression).targets.some((target) => target.kind === "parameter" && target.declaration === parameter && !target.isInside);
+    const isMeant = (expression: ts.Expression): boolean => mayBeFunction(context, expression) && evaluate(context, expression).targets.some((target) => target.kind === "parameter" && target.declaration === parameter && !target.isInside);
     const found = new Map<string, ValueEffects[]>();
     const add = (place: string, ...values: ValueEffects[]): void => addTo(found, place, ...values);
 
@@ -116,7 +116,7 @@ export const createDescriber = (context: Context) => {
         if (!isClear && isAnyPassedOn) add("*", isUnknownValue);
         if (isIndirect(call)) return;
         args.slice(0, spread < 0 ? undefined : spread).forEach((argument, index) => {
-          if (!mayBeFunction(checker, argument)) return;
+          if (!mayBeFunction(context, argument)) return;
           const passed = evaluate(context, argument);
           const all = [...passed.targets, ...passed.captured];
           const isUnclear = all.some(({ kind }) => kind === "unresolved");

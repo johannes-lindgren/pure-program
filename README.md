@@ -1168,6 +1168,7 @@ The checker is made to fail safely: code that it cannot follow is an error, not 
 - **Errors that no type tells of**: reading a property of `undefined` under a wrong type, changing a frozen object, or a function that calls itself forever.
 - **What you take on trust** in `effects`.
 - **Data of the type `any` or `unknown`** that has functions in it, if a list of it is given to a function that calls them.
+- **A function whose type says that it is something else**, such as `{ length: number }`, if it comes from a field, from an object that is taken apart, or from a variable that is changed later, and is then called as `any`.
 
 Some standard functions depend on the machine, such as `toLocaleString` on its language. The catalog lists which, but no rule reports it.
 

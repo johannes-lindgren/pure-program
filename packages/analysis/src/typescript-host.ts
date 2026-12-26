@@ -723,7 +723,7 @@ const factsOf = (
   const passesOwn = (call: Call, called: ts.SignatureDeclaration, isBound = false): boolean => {
     const calledContext = context.contextOf(called.getSourceFile());
     // A function of a package can change the prototype of what it gets.
-    if (calledContext !== context && !givesNewPrototypes(context) && argumentsOf(call).some((argument) => mayBeFunction(checker, argument)) && [...called.parameters].some((source) => changes(calledContext, called, source))) return false;
+    if (calledContext !== context && !givesNewPrototypes(context) && argumentsOf(call).some((argument) => mayBeFunction(context, argument)) && [...called.parameters].some((source) => changes(calledContext, called, source))) return false;
     if (isBound) return [called, ...called.parameters].every((source) => !changes(calledContext, called, source));
     // `new Box()` creates what is `this` in `function Box() { ... }`.
     const receiver = objectOfCall(call);

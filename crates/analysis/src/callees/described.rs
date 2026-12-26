@@ -96,7 +96,7 @@ impl<'a> DescribedCall<'a> {
         for argument in at(&self.entry.passes_on) {
             match argument {
                 None => passed.push(Target::Unresolved),
-                Some(argument) if context.may_be_function(argument) => {
+                Some(argument) if context.may_be_passed_function(argument, env) => {
                     passed.extend(context.functions_of(argument, env).iter().cloned());
                 }
                 Some(_) => {}
@@ -154,7 +154,7 @@ impl<'a> DescribedCall<'a> {
             for argument in places(&entry.keeps) {
                 match argument {
                     None => captured.push(Target::Unresolved),
-                    Some(argument) if context.may_be_function(argument) => {
+                    Some(argument) if context.may_be_passed_function(argument, env) => {
                         captured.extend(context.functions_of(argument, env).iter().cloned());
                     }
                     Some(argument) if context.is_class(argument) => {

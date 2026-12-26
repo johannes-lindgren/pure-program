@@ -62,8 +62,8 @@ const membersOf = (context: Context, type: ts.Type): HiddenFunction[] =>
     .flatMap((member) => hiddenFunctionOf(context, member as ts.ClassElement));
 
 /** Most values that are put in an object under a computed name are not functions. JavaScript does not tell for all of them. */
-const mayBeCalled = ({ checker }: Context, value: ts.Expression): boolean =>
-  isJavaScript(value.getSourceFile()) ? isCallable(checker, value) : mayBeFunction(checker, value);
+const mayBeCalled = (context: Context, value: ts.Expression): boolean =>
+  isJavaScript(value.getSourceFile()) ? isCallable(context.checker, value) : mayBeFunction(context, value);
 
 const hiddenIn = (context: Context, node: ts.Node): HiddenFunction[] => {
   // `Object.create(Box.prototype)` gives such an object too.
@@ -128,7 +128,7 @@ const namedInCall = (context: Context, node: ts.Node): HiddenFunction[] => {
   if (/\bassign$/.test(node.expression.getText()) && context.checker.getTypeAtLocation(node.arguments[0]!).symbol?.name === "RegExp") names.push("exec");
   if (names.length === 0 || !calleeOf(context, node).targets.some((target) => target.kind === "function" && givesNames(context, target.declaration))) return [];
   return node.arguments.flatMap((argument) => {
-    const targets = [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)].filter(({ kind }) => kind !== "unresolved" || hasFunction(context, argument));
+    const targets = [...(mayBeFunction(context, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)].filter(({ kind }) => kind !== "unresolved" || hasFunction(context, argument));
     return targets.length === 0 ? [] : names.map((name) => ({ site: argument, value: undefined, targets, isAccessor: true, name }));
   });
 };

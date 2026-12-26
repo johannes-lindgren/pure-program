@@ -176,7 +176,7 @@ const environments = new WeakMap<Call, Map<ts.SignatureDeclaration, Environment 
 const findEnvironment = (context: Context, call: Call, declaration: ts.SignatureDeclaration): Environment | undefined => {
   if (!ts.isCallExpression(call) || isIndirect(call) || call.arguments.some(ts.isSpreadElement)) return undefined;
   const isMeant = ({ value }: Binding): boolean => value.targets.length > 0 && value.targets.every((target) => target.kind === "function" && bodyOf(target.declaration) !== undefined);
-  const passed = call.arguments.map((argument): Binding => ({ value: mayBeFunction(context.checker, argument) ? evaluate(context, argument) : NOTHING, inside: functionsInside(context, argument) }));
+  const passed = call.arguments.map((argument): Binding => ({ value: mayBePassedFunction(context, argument) ? evaluate(context, argument) : NOTHING, inside: functionsInside(context, argument) }));
   if (!passed.some(isMeant)) return undefined;
   const calledContext = context.contextOf(declaration.getSourceFile());
   const known = declaration.parameters.flatMap((parameter, index): [ts.ParameterDeclaration, Binding][] => {
@@ -210,7 +210,7 @@ export const passedBy = (context: Context, call: Call, callee: Value, env?: Envi
   return argumentsOf(call).map((argument, index) => {
     const isKnownFunction = (isInside: boolean): boolean => {
       if (ts.isSpreadElement(argument)) return holdsFunctions(context.checker, context.checker.getTypeAtLocation(argument.expression), false);
-      if (!isInside && !mayBeFunction(context.checker, argument)) return false;
+      if (!isInside && !mayBePassedFunction(context, argument, env)) return false;
       return (isInside ? functionsInside(context, argument, env) : functionsOf(context, argument, env)).some(({ kind }) => kind !== "unresolved") || (!isInside && isCallable(context.checker, argument));
     };
     const isAnyCalled = (isInside: boolean): boolean =>
@@ -239,7 +239,7 @@ export const passedBy = (context: Context, call: Call, callee: Value, env?: Envi
     });
     // `f.apply(object, [a, b])` passes what is in the list.
     if (ts.isSpreadElement(argument) || (isIndirect(call) && !isCallable(context.checker, argument))) return { argument, methods, isCalled: false, isInsideCalled: isAnyCalled(false) || isAnyCalled(true), isDescription: false };
-    return { argument, methods, isCalled: mayBeFunction(context.checker, argument) && isAnyCalled(false), isInsideCalled: isAnyCalled(true), isDescription: targets.every((target) => isOnlyDescribedBy(context, call, target, index)) };
+    return { argument, methods, isCalled: mayBePassedFunction(context, argument, env) && isAnyCalled(false), isInsideCalled: isAnyCalled(true), isDescription: targets.every((target) => isOnlyDescribedBy(context, call, target, index)) };
   });
 };
 
@@ -282,7 +282,7 @@ const receiversIn = (context: Context, call: Call, { targets, captured }: Value)
   });
   if (!isClosed) return "harmful";
   const passed = argumentsOf(call).flatMap((argument) => [
-    ...(mayBeFunction(context.checker, argument) && !ts.isSpreadElement(argument) ? functionsOf(context, argument) : []),
+    ...(mayBePassedFunction(context, argument) && !ts.isSpreadElement(argument) ? functionsOf(context, argument) : []),
     ...functionsInside(context, argument),
   ]);
   let isPassedIn = false;
@@ -311,7 +311,7 @@ export const givenToCallbacks = (context: Context, call: Call, { targets }: Valu
   const callbacks = argumentsOf(call).filter(
     (argument) =>
       !isFunctionLiteral(unwrap(argument)) &&
-      mayBeFunction(checker, argument) &&
+      mayBeFunction(context, argument) &&
       targets.some((target) => {
         if (target.kind === "parameter") return isAssumedCalled(context, call, target, argument);
         const builtin = target.kind === "function" ? builtinIn(context, call, target.declaration) : undefined;
@@ -325,7 +325,7 @@ export const givenToCallbacks = (context: Context, call: Call, { targets }: Valu
 
   const receiver = isIndirect(call) ? undefined : receiverOf(call);
   return [...(receiver ? [receiver] : []), ...argumentsOf(call).filter((argument) => !callbacks.includes(argument))].flatMap((data): GivenPart[] => {
-    const found = [...(data !== receiver && mayBeFunction(checker, data) ? functionsOf(context, data) : []), ...functionsInside(context, data)];
+    const found = [...(data !== receiver && mayBePassedFunction(context, data) ? functionsOf(context, data) : []), ...functionsInside(context, data)];
     const known = found.filter(({ kind }) => kind !== "unresolved");
     // For data without a type, it would only be a guess that there are functions in it.
     const isTyped = isObjectOfFunctions(checker, data) || contentsOfType(checker, checker.getTypeAtLocation(data)).some((type) => isFunctionType(checker, type) || holdsFunctions(checker, type, false));
@@ -686,7 +686,7 @@ const givenTo = (run: DescribedCall, parameter: ParameterEffects, index: number)
   const { context, call, entry, env } = run;
   const at = (places: readonly Place[] = []): readonly (ts.Expression | undefined)[] => objectsAt(call, places, entry.rest);
   const passed = [
-    ...at(entry.passesOn).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBeFunction(context.checker, argument) ? functionsOf(context, argument, env) : [])),
+    ...at(entry.passesOn).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBePassedFunction(context, argument, env) ? functionsOf(context, argument, env) : [])),
     ...at(entry.passesOnInside).flatMap((argument) => (argument ? functionsInside(context, argument, env) : UNRESOLVED.targets)),
   ];
   if (passed.length > 0) return { passed: passed.map((target) => (target.kind === "parameter" && target.isInside ? { ...target, isElement: true } : target)) };
@@ -838,7 +838,7 @@ const valueOfGiven = (item: Given, otherwise: Value): Value => {
   if ("passed" in item) return { targets: item.passed, captured: [] };
   const { given, call, context, env } = item;
   if (typeof given !== "object") return UNRESOLVED;
-  const functionsAt = (places: readonly (Place | "*")[] | undefined): readonly Target[] => argumentsGiven(item, places).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBeFunction(context.checker, argument) ? functionsOf(context, argument, env) : isClass(context.checker, argument) ? UNRESOLVED.targets : []));
+  const functionsAt = (places: readonly (Place | "*")[] | undefined): readonly Target[] => argumentsGiven(item, places).flatMap((argument) => (!argument ? UNRESOLVED.targets : mayBePassedFunction(context, argument, env) ? functionsOf(context, argument, env) : isClass(context.checker, argument) ? UNRESOLVED.targets : []));
   if (isFunctionValue(given)) {
     const insides = argumentsGiven(item, given.keepsInside).flatMap((argument) => (argument ? functionsInside(context, argument, env) : UNRESOLVED.targets));
     return { targets: valueOf(declarationFor(given, call.getSourceFile())).targets, captured: unique([...functionsAt(given.keeps), ...insides]) };
@@ -987,10 +987,10 @@ const returnedFrom = (from: Context, target: Target, argument: ts.Expression): r
   }
   const { declaration } = target;
   const context = from.contextOf(declaration.getSourceFile());
-  if (!returnedBy(declaration).some((value) => mayBeFunction(context.checker, value))) return [];
+  if (!returnedBy(declaration).some((value) => mayBeFunction(context, value))) return [];
   if ("asteriskToken" in declaration && declaration.asteriskToken) return UNRESOLVED.targets;
   return returnedBy(declaration)
-    .filter((value) => mayBeFunction(context.checker, value))
+    .filter((value) => mayBeFunction(context, value))
     .flatMap((value) => functionsOf(context, value, target.env));
 };
 
@@ -1098,7 +1098,7 @@ const isAssumedCalled = (context: Context, call: Call, target: Target, argument:
   if (mayBeCallback(context.checker, argument)) return true;
   // In JavaScript, `list` has no type in `list.every(isText)`, so `isText` may just be data.
   const isMethod = ts.isCallExpression(call) && isPropertyOrElement(unwrap(call.expression));
-  if (!isMethod || (target.kind !== "parameter" && target.kind !== "data") || !isJavaScript(argument.getSourceFile()) || !mayBeFunction(context.checker, argument)) return false;
+  if (!isMethod || (target.kind !== "parameter" && target.kind !== "data") || !isJavaScript(argument.getSourceFile()) || !mayBeFunction(context, argument)) return false;
   return functionsOf(context, argument).every(({ kind }) => kind !== "unresolved");
 };
 
@@ -1441,7 +1441,7 @@ const assignedLater = (context: Context, node: ts.Expression, definition: ts.Sig
   if (values.length === 0 && isAssignedVariable(own.checker, definition)) return [UNRESOLVED];
   return values.map((value) => {
     if (!value) return UNRESOLVED;
-    if (!mayBeFunction(own.checker, value)) return { targets: [], captured: [] };
+    if (!mayBeFunction(own, value)) return { targets: [], captured: [] };
     const found = evaluate(own, value);
     // Inside of another function, the value can depend on what that was called with.
     const isFixed = ts.findAncestor(value, ts.isFunctionLike) === undefined || found.targets.every((target) => target.kind !== "parameter" && (target.kind !== "function" || !keepsArguments(own, node, target.declaration)));
@@ -1589,9 +1589,9 @@ const isOfOtherThis = (context: Context, node: ts.PropertyAccessExpression | ts.
     return parts.length > 0 && properties.some((property) => (ts.isSpreadAssignment(property) ? !parts.includes(property) && has(property.expression, name) : property.name?.getText() === name));
   });
   if (isMixed) return true;
-  const mayHold = (member: ts.Node): boolean => !(ts.isPropertyAssignment(member) || ts.isPropertyDeclaration(member)) || (member.initializer !== undefined && (mayBeFunction(checker, member.initializer) || mayDescribe(checker, member.initializer)));
+  const mayHold = (member: ts.Node): boolean => !(ts.isPropertyAssignment(member) || ts.isPropertyDeclaration(member)) || (member.initializer !== undefined && (mayBeFunction(context, member.initializer) || mayDescribe(checker, member.initializer)));
   const written = around.target;
-  const isOtherWrite = ({ target, value }: ReplacingWrite): boolean => (!value || mayBeFunction(checker, value)) && !(written && target?.expression.getText() === written.getText());
+  const isOtherWrite = ({ target, value }: ReplacingWrite): boolean => (!value || mayBeFunction(context, value)) && !(written && target?.expression.getText() === written.getText());
   const others = (methods.get(name) ?? []).filter((member) => !isOwn(member) && mayHold(member));
   const isElsewhere = others.length > 0 || byName.get(name)?.some(isOtherWrite) === true;
   const uses = taken.get(around.name) ?? [];
@@ -2254,7 +2254,7 @@ const isSymbolReplaced = (context: Context, { argumentExpression: key }: ts.Elem
   const isOwnSymbolOf = ({ initializer, parent }: ts.VariableDeclaration): boolean => initializer !== undefined && /^Symbol\(/.test(initializer.getText()) && (parent.flags & ts.NodeFlags.Const) !== 0;
   const own = constantAt(key);
   return unclearWritesIn(context).unnamed.some(({ target, value }) => {
-    if (!target || !ts.isElementAccessExpression(target) || (value && (unwrap(value) === definition || !mayBeFunction(checker, value)))) return false;
+    if (!target || !ts.isElementAccessExpression(target) || (value && (unwrap(value) === definition || !mayBeFunction(context, value)))) return false;
     const { flags } = checker.getTypeAtLocation(target.argumentExpression);
     if (!(flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) || !isSymbol(checker, key)) return false;
     const other = constantAt(target.argumentExpression);
@@ -2556,7 +2556,7 @@ const isReplacedElsewhere = (context: Context, expression: ts.Expression, defini
   if (unnamed.some((write) => write.value && isCallable(checker, write.value) && !isKeyOfList(write) && mayBeIt(write.target!.expression))) return true;
   const isReplacement = ({ target, value }: ReplacingWrite): boolean => {
     if (value && isMethodOfClass(context, value, definition)) return false;
-    if (value && (unwrap(value) === definition || !mayBeFunction(checker, value) || isBoundToItself(value, name))) return false;
+    if (value && (unwrap(value) === definition || !mayBeFunction(context, value) || isBoundToItself(value, name))) return false;
     if (!target) return true;
     if (!mayBeIt(target.expression)) return false;
     const written = symbolAt(target);
@@ -2568,7 +2568,7 @@ const isReplacedElsewhere = (context: Context, expression: ts.Expression, defini
   };
   if (byName.get(name)?.some(isReplacement)) return true;
   const isOther = (member: ts.ObjectLiteralElementLike): boolean =>
-    member !== definition && !isWithin(definition, member) && !property.declarations?.includes(member) && !(ts.isPropertyAssignment(member) && !mayBeFunction(checker, member.initializer) && !mayDescribe(checker, member.initializer));
+    member !== definition && !isWithin(definition, member) && !property.declarations?.includes(member) && !(ts.isPropertyAssignment(member) && !mayBeFunction(context, member.initializer) && !mayDescribe(checker, member.initializer));
   if (!(members.get(name) ?? []).some(isOther)) return false;
   const mayHave = (source: ts.Expression): boolean => {
     const type = checker.getTypeAtLocation(source);
@@ -2818,10 +2818,11 @@ const propertyWritesIn = (checker: ts.TypeChecker, file: ts.SourceFile): Propert
 };
 
 /** Whether some code may assign another function to a property with this name. */
-const isRewritten = ({ program, checker }: Context, file: ts.SourceFile, name: string): boolean => {
+const isRewritten = (context: Context, file: ts.SourceFile, name: string): boolean => {
+  const { program, checker } = context;
   const files = file.fileName.includes("/node_modules/") ? [file] : ownFiles(program);
   return (
-    files.some((other) => propertyWritesIn(checker, other).byName.get(name)?.some((value) => !value || (mayBeFunction(checker, value) && !isBoundToItself(value, name)))) ||
+    files.some((other) => propertyWritesIn(checker, other).byName.get(name)?.some((value) => !value || (mayBeFunction(context, value) && !isBoundToItself(value, name)))) ||
     propertyWritesIn(checker, file).others.some((value) => isCallable(checker, value))
   );
 };
@@ -2950,7 +2951,7 @@ const isReplacedByOthers = (context: Context, node: ts.PropertyAccessExpression 
 /** Whether anything in the program puts a function under this name in an object, or under a name that is not known. */
 const mayBeReplaced = (context: Context, name: string): boolean => {
   const { byName, members, copies, unnamed } = unclearWritesIn(context);
-  const isFunction = ({ value }: ReplacingWrite): boolean => !value || mayBeFunction(context.checker, value);
+  const isFunction = ({ value }: ReplacingWrite): boolean => !value || mayBeFunction(context, value);
   return byName.get(name)?.some(isFunction) === true || (members.has(name) && copies.length > 0) || unnamed.some((write) => isFunction(write) && mayBeKey(context.checker, (write.target as ts.ElementAccessExpression).argumentExpression, name));
 };
 
@@ -2977,7 +2978,7 @@ const isCopiedData = (context: Context, value: ts.Expression): boolean => {
   const variable = symbolOf(checker, unwrap(node.expression) as ts.Identifier)?.valueDeclaration;
   if (!isOwnKey || !variable || !ts.isVariableDeclaration(variable) || !variable.initializer || !keepsInitialValue(checker, variable)) return false;
   const object = unwrap(variable.initializer);
-  return ts.isObjectLiteralExpression(object) && !getsFunctions(context, variable) && object.properties.every((property) => ts.isPropertyAssignment(property) && !mayBeFunction(checker, property.initializer));
+  return ts.isObjectLiteralExpression(object) && !getsFunctions(context, variable) && object.properties.every((property) => ts.isPropertyAssignment(property) && !mayBeFunction(context, property.initializer));
 };
 
 /** Whether a computed name such as `key` in `box[key]` can be this one. */
@@ -2988,14 +2989,15 @@ const mayBeKey = (checker: ts.TypeChecker, key: ts.Expression, name: string): bo
 };
 
 /** Whether copying all properties of an object can bring a function with this name. */
-const mayBringFunction = (checker: ts.TypeChecker, source: ts.Expression, name: string): boolean => {
+const mayBringFunction = (context: Context, source: ts.Expression, name: string): boolean => {
+  const { checker } = context;
   const node = unwrap(source);
   if (ts.isSpreadElement(source)) return true;
   if (ts.isObjectLiteralExpression(node)) {
     return node.properties.some((property) => {
-      if (ts.isSpreadAssignment(property)) return mayBringFunction(checker, property.expression, name);
+      if (ts.isSpreadAssignment(property)) return mayBringFunction(context, property.expression, name);
       if (ts.isComputedPropertyName(property.name) ? !mayBeKey(checker, property.name.expression, name) : property.name.text !== name) return false;
-      return ts.isPropertyAssignment(property) ? mayBeFunction(checker, property.initializer) && !isBoundToItself(property.initializer, name) : true;
+      return ts.isPropertyAssignment(property) ? mayBeFunction(context, property.initializer) && !isBoundToItself(property.initializer, name) : true;
     });
   }
   const type = checker.getTypeAtLocation(node);
@@ -3127,7 +3129,7 @@ const standardValue = (context: Context, expression: ts.Expression, declared: ts
     return base ? standardValue(context, base, declared, depth + 1) : UNRESOLVED;
   }
   const branches = branchesOf(context, node) ?? resultsOf(context, node);
-  if (branches) return merge(...branches.filter((branch) => mayBeFunction(context.checker, branch)).map((branch) => standardValue(context, branch, declarationOf(context.checker.getSignaturesOfType(typeOf(context, branch), ts.isConstructSignatureDeclaration(declared) ? ts.SignatureKind.Construct : ts.SignatureKind.Call)[0]) ?? declared, depth + 1)));
+  if (branches) return merge(...branches.filter((branch) => mayBeFunction(context, branch)).map((branch) => standardValue(context, branch, declarationOf(context.checker.getSignaturesOfType(typeOf(context, branch), ts.isConstructSignatureDeclaration(declared) ? ts.SignatureKind.Construct : ts.SignatureKind.Call)[0]) ?? declared, depth + 1)));
   if (name === undefined || /^\d+$/.test(name)) {
     // `Math[name]()`, but not `list[0]()`, which can be anything with the same type.
     const holder = ts.isElementAccessExpression(node) ? checkedSymbol(context, node.expression) : undefined;
@@ -3228,14 +3230,14 @@ const findStandIns = (context: Context, type: ts.Type, name: string): readonly t
     const node = unwrap(object);
     return !ts.isObjectLiteralExpression(node) && isAccepted(checker.getTypeAtLocation(node));
   };
-  const isPut = ({ target, value }: ReplacingWrite): boolean => target !== undefined && (!value || (mayBeFunction(checker, value) && !isBoundToItself(value, name))) && isIt(target.expression) && !(value && isCopiedData(context, value));
+  const isPut = ({ target, value }: ReplacingWrite): boolean => target !== undefined && (!value || (mayBeFunction(context, value) && !isBoundToItself(value, name))) && isIt(target.expression) && !(value && isCopiedData(context, value));
   if (byName.get(name)?.some(isPut)) return "unclear";
   const isSame = ({ target }: ReplacingWrite): boolean => name.startsWith("[") && target !== undefined && ts.isElementAccessExpression(target) && `[${target.argumentExpression.getText()}]` === name;
   if (unnamed.some((write) => isSame(write) && isPut(write))) return "unclear";
   // `list[index] = run` and `copy[key] = original[key]` are common, and `isReplacedByOthers` looks at those.
   const isListOrFunction = checker.isArrayLikeType(type) || checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0;
   if (!isListOrFunction && unnamed.some((write) => mayBeKey(checker, (write.target as ts.ElementAccessExpression).argumentExpression, name) && isPut(write))) return "unclear";
-  const mayBring = ({ sources, names }: Copy): boolean => (sources ? sources.some((source) => mayBringFunction(checker, source, name)) : names ? names.includes(name) : !isListOrFunction);
+  const mayBring = ({ sources, names }: Copy): boolean => (sources ? sources.some((source) => mayBringFunction(context, source, name)) : names ? names.includes(name) : !isListOrFunction);
   if (copies.some((copy) => copy.target && mayBring(copy) && isIt(copy.target))) return "unclear";
   const members = (membersIn(context, name) ?? []).filter(({ owner }) => isAccepted(typeOfOwner(checker, owner)));
   /** `Math.floor` in `{ floor: Math.floor }` */
@@ -3258,8 +3260,8 @@ const findStandIns = (context: Context, type: ts.Type, name: string): readonly t
 const putsFunctionAt = (context: Context, place: ts.Expression, name: string, isFirst: boolean, seen: Set<ts.Node>): boolean => {
   const { checker } = context;
   const mayBeName = (key: ts.Expression): boolean => mayBeKey(checker, key, name);
-  const mayPut = (value: ts.Expression): boolean => mayBeFunction(checker, value) && !isBoundToItself(value, name) && !isCopiedData(context, value);
-  const mayHave = (source: ts.Expression): boolean => mayBringFunction(checker, source, name);
+  const mayPut = (value: ts.Expression): boolean => mayBeFunction(context, value) && !isBoundToItself(value, name) && !isCopiedData(context, value);
+  const mayHave = (source: ts.Expression): boolean => mayBringFunction(context, source, name);
   const mayDescribe = (descriptions: ts.Expression | undefined): boolean => {
     const node = descriptions && unwrap(descriptions);
     if (!node || !ts.isObjectLiteralExpression(node)) return true;
@@ -3432,7 +3434,7 @@ const valueOfVariable = (context: Context, node: ts.Identifier, declaration: ts.
     // What a standard function passes to a callback can be anything, as in `promise.then((f) => f())`.
     if (isGivenByLibrary(context, declaration)) return UNRESOLVED;
     // JavaScript does not tell what is a function.
-    const canBeCalled = isCallable(checker, node) || isGeneric(checker, node) || (isJavaScript(node.getSourceFile()) && mayBeFunction(checker, node));
+    const canBeCalled = isCallable(checker, node) || isGeneric(checker, node) || (isJavaScript(node.getSourceFile()) && mayBeFunction(context, node));
     return canBeCalled ? { targets: [{ kind: "parameter", declaration, isInside: false }], captured: [] } : UNRESOLVED;
   }
   if (ts.isVariableDeclaration(declaration)) {
@@ -3580,7 +3582,7 @@ const methodsBoundHere = (context: Context, node: ts.Expression, name: string): 
     const from = value && unwrap(value);
     return key !== undefined && ts.isIdentifier(key) && from !== undefined && ts.isElementAccessExpression(from) && ts.isIdentifier(unwrap(from.argumentExpression)) && symbolOf(checker, key) === symbolOf(checker, unwrap(from.argumentExpression) as ts.Identifier);
   };
-  const isOther = (write: ReplacingWrite): boolean => !keepsName(write) && (!write.value || mayBeFunction(checker, write.value)) && (!write.target || mayBeKey(checker, (write.target as ts.ElementAccessExpression).argumentExpression, name));
+  const isOther = (write: ReplacingWrite): boolean => !keepsName(write) && (!write.value || mayBeFunction(context, write.value)) && (!write.target || mayBeKey(checker, (write.target as ts.ElementAccessExpression).argumentExpression, name));
   if (unnamed.some(isOther) || copies.some(({ sources, names }) => (names ? names.includes(name) : !sources))) return undefined;
   return [...found];
 };
@@ -3740,7 +3742,7 @@ const isPutAnywhere = (context: Context, name: string): boolean => {
   let isPut = known.get(name);
   if (isPut === undefined) {
     const { byName, copies, unnamed } = unclearWritesIn(context);
-    const isFunction = ({ value }: ReplacingWrite): boolean => !value || mayBeFunction(checker, value);
+    const isFunction = ({ value }: ReplacingWrite): boolean => !value || mayBeFunction(context, value);
     const { Any, Unknown, TypeParameter, NonPrimitive } = ts.TypeFlags;
     const mayHave = (type: ts.Type): boolean =>
       type.isUnionOrIntersection()
@@ -3750,7 +3752,7 @@ const isPutAnywhere = (context: Context, name: string): boolean => {
     isPut =
       byName.get(name)?.some(isFunction) === true ||
       unnamed.some((write) => isFunction(write) && (!write.target || (mayBeKey(checker, (write.target as ts.ElementAccessExpression).argumentExpression, name) && mayHaveAt(write.target.expression)))) ||
-      copies.some(({ target, sources, names }) => (names ? names.includes(name) : !target || (mayHaveAt(target) && (!sources || sources.some((source) => mayBringFunction(checker, source, name))))));
+      copies.some(({ target, sources, names }) => (names ? names.includes(name) : !target || (mayHaveAt(target) && (!sources || sources.some((source) => mayBringFunction(context, source, name))))));
     known.set(name, isPut);
   }
   return isPut;
@@ -4102,7 +4104,7 @@ const replacedImport = (context: Context, node: ts.Expression, env?: Environment
   const variable = symbol?.declarations?.find((declaration): declaration is ts.VariableDeclaration | ts.BindingElement => ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration));
   if (variable && isAssignedVariable(checker, variable)) return UNRESOLVED;
   const file = requiredModule(context, object) ?? (symbol ? symbolOf(checker, object as ts.Identifier)?.valueDeclaration?.getSourceFile() : undefined);
-  const values = file && isJavaScript(file) ? valuesOfModule(file).filter((value) => mayBeFunction(checker, value) || isPropertyOrElement(node)) : [];
+  const values = file && isJavaScript(file) ? valuesOfModule(file).filter((value) => mayBeFunction(context, value) || isPropertyOrElement(node)) : [];
   if (values.length < 2) return undefined;
   if (object === node) return merge(...values.map((value) => evaluate(context.contextOf(file!), value, env)));
   const name = accessedName(checker, node as ts.PropertyAccessExpression);
@@ -4354,8 +4356,7 @@ export const functionsInside = (context: Context, expression: ts.Expression, env
 const findFunctionsInside = (context: Context, expression: ts.Expression, env?: Environment): readonly Target[] => {
   const { checker } = context;
   const node = unwrap(expression);
-  const element = (value: ts.Expression): readonly Target[] =>
-    isCallable(checker, value) ? all(evaluate(context, value, env)) : functionsInside(context, value, env);
+  const element = (value: ts.Expression): readonly Target[] => functionsOfPart(context, value, env);
 
   if (ts.isObjectLiteralExpression(node)) {
     return node.properties.flatMap((property) => {
@@ -4376,6 +4377,17 @@ const findFunctionsInside = (context: Context, expression: ts.Expression, env?: 
   if (!holdsFunctions(checker, type) && !(isGuessed(context, node) && !isPrimitive(checker, node))) return [];
   if (type.flags & ts.TypeFlags.Any && isPlainFunction(context, node, env)) return [];
   return functionsBehind(context, node, env);
+};
+
+/** What a part of an object or list can be, if that is a function, and what is inside of it. */
+const functionsOfPart = (context: Context, value: ts.Expression, env?: Environment): readonly Target[] => {
+  const { checker } = context;
+  if (isCallable(checker, value)) return all(evaluate(context, value, env));
+  const inside = functionsInside(context, value, env);
+  if (isPrimitive(checker, value) || isData(context, value, env)) return inside;
+  // It can be a function itself, of which nothing is inside: the type may not tell, as `any` and `{ length: number }`.
+  const isUnknown = (checker.getTypeAtLocation(value).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0;
+  return unique([...inside, ...all(evaluate(context, value, env)).filter(({ kind }) => isUnknown || kind === "function")]);
 };
 
 /** Stands for the name of a getter or setter in an object that describes a property. */
@@ -4460,7 +4472,7 @@ const accessorsMadeBy = (context: Context, call: ts.CallExpression, meant: Acces
   const calledContext = context.contextOf(declaration.getSourceFile());
   const made = returnedBy(declaration).flatMap((value) => accessorsInside(calledContext, value, meant, [...seen, declaration]));
   if (!made.some(({ kind }) => kind === "parameter")) return made;
-  const passed = call.arguments.flatMap((argument) => [...(mayBeFunction(context.checker, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)]);
+  const passed = call.arguments.flatMap((argument) => [...(mayBePassedFunction(context, argument) ? functionsOf(context, argument) : []), ...functionsInside(context, argument)]);
   return [...made.filter(({ kind }) => kind !== "parameter"), ...passed];
 };
 
@@ -4670,7 +4682,7 @@ const functionsAddedTo = (context: Context, owner: ts.Declaration, name: string,
     const declaration = object && ts.isIdentifier(object) ? symbolOf(checker, object)?.valueDeclaration : undefined;
     return declaration !== undefined && (declaration === owner || (ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && (unwrap(declaration.initializer) as ts.Node) === owner));
   };
-  const written = (byName.get(name) ?? []).filter((write) => (isAbsent || !isSeen(write)) && (!write.value || mayBeFunction(checker, write.value)) && mayBeOwner(write.target?.expression));
+  const written = (byName.get(name) ?? []).filter((write) => (isAbsent || !isSeen(write)) && (!write.value || mayBeFunction(context, write.value)) && mayBeOwner(write.target?.expression));
   const added: Target[] = written.flatMap(({ value }) => (value ? all(evaluate(context, value)) : UNRESOLVED.targets));
   // `(parse as Modes).modes = { strict: () => ... }`
   for (const member of isAbsent ? (members.get(name) ?? []) : []) {
@@ -4692,7 +4704,7 @@ const replacementsOf = (context: Context, definition: ts.MethodDeclaration, meth
   const isTyped = !isJavaScript(definition.getSourceFile());
   const mayBeIt = (object: ts.Expression): boolean => (isTyped ? mayBeObjectWith(context, object, method) : mayBeObjectInJavaScript(context, object, method));
   return (unclearWritesIn(context).byName.get(name) ?? []).flatMap(({ target, value }) => {
-    if (value && (unwrap(value) === (definition as ts.Node) || !mayBeFunction(checker, value) || isBoundToItself(value, name))) return [];
+    if (value && (unwrap(value) === (definition as ts.Node) || !mayBeFunction(context, value) || isBoundToItself(value, name))) return [];
     if (target && !mayBeIt(target.expression)) return [];
     return value ? all(evaluate(context, value)) : UNRESOLVED.targets;
   });
@@ -4785,7 +4797,7 @@ export const methodsInside = (context: Context, expression: ts.Expression, meant
 /** Whether an argument is a text or list of those, or was passed in itself, so that whoever did that has to make sure of it. */
 const mayHoldOnlyData = (context: Context, argument: ts.Expression, methods: readonly PassedMethod[], env?: Environment): boolean =>
   // `bind` of a function gives that function again.
-  (!mayBeFunction(context.checker, argument) || isData(context, argument, env) || evaluate(context, argument, env).targets.every(({ kind }) => kind === "parameter" || kind === "data")) &&
+  (!mayBeFunction(context, argument) || isData(context, argument, env) || evaluate(context, argument, env).targets.every(({ kind }) => kind === "parameter" || kind === "data")) &&
   functionsInside(context, argument, env).every(({ kind }) => kind === "parameter" || kind === "data") &&
   methods.every(({ target }) => target.kind === "function" && !bodyOf(target.declaration));
 
@@ -4798,10 +4810,10 @@ const isPlainFunction = (context: Context, node: ts.Expression, env?: Environmen
 
 /** Whether it is clear that a value is not a function, also for a variable without a type. */
 const isNoFunction = (context: Context, node: ts.Expression): boolean => {
-  if (!mayBeFunction(context.checker, node)) return true;
+  if (!mayBeFunction(context, node)) return true;
   const variable = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
   const values = variable && ts.isVariableDeclaration(variable) ? valuesOf(context, node as ts.Identifier, variable) : undefined;
-  return values !== undefined && values.every((value) => !mayBeFunction(context.checker, value));
+  return values !== undefined && values.every((value) => !mayBeFunction(context, value));
 };
 
 const extended = new WeakMap<ts.SignatureDeclaration, boolean>();
@@ -4813,7 +4825,7 @@ const hasFunctions = (context: Context, declaration: ts.SignatureDeclaration): b
     extended.set(declaration, true);
     const file = declaration.getSourceFile();
     isExtended = propertyWritesIn(context.checker, file).all.some(({ object, value }) => {
-      if (value && !mayBeFunction(context.checker, value)) return false;
+      if (value && !mayBeFunction(context, value)) return false;
       const node = unwrap(object);
       if (isNoFunction(context, node)) return false;
       if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return true;
@@ -4864,7 +4876,7 @@ const functionsBehind = (context: Context, node: ts.Expression, env?: Environmen
       if (isDataOrResult(value)) return targets.filter(({ kind }) => kind !== "data");
       return functionsInResult(context, node, env) ?? UNRESOLVED.targets;
     }
-    return parts.flatMap((part) => (isCallable(checker, part) ? all(evaluate(context, part, env)) : functionsInside(context, part, env)));
+    return parts.flatMap((part) => functionsOfPart(context, part, env));
   }
   if (!ts.isIdentifier(node)) return UNRESOLVED.targets;
 
@@ -4915,7 +4927,7 @@ const functionsInResult = (context: Context, call: ts.CallExpression, env?: Envi
       const { declaration } = target;
       const calledContext = context.contextOf(declaration.getSourceFile());
       const passed = call.arguments.map((argument): Binding => ({
-        value: mayBeFunction(context.checker, argument) ? evaluate(context, argument, env) : NOTHING,
+        value: mayBePassedFunction(context, argument, env) ? evaluate(context, argument, env) : NOTHING,
         inside: functionsInside(context, argument, env),
         argument: { expression: argument, context, ...(env && { env }) },
       }));
@@ -4924,7 +4936,7 @@ const functionsInResult = (context: Context, call: ts.CallExpression, env?: Envi
       if (declaration.parameters.some((parameter) => changes(calledContext, declaration, parameter) && passed.some(({ inside }) => inside.length > 0))) return UNRESOLVED.targets;
       declaration.parameters.forEach((parameter, index) => inner.set(parameter, bindingFor(calledContext, parameter, index, passed, -1)));
       return returnedBy(declaration).flatMap((value) => {
-        const own = mayBeFunction(calledContext.checker, value) ? evaluate(calledContext, value, inner) : NOTHING;
+        const own = mayBePassedFunction(calledContext, value, inner) ? evaluate(calledContext, value, inner) : NOTHING;
         // A function that comes from there can use what is around it.
         if (own.targets.some((target) => target.kind === "function")) return UNRESOLVED.targets;
         return functionsInside(calledContext, value, inner);
@@ -4994,7 +5006,7 @@ const evaluateResult = (context: Context, call: ts.CallExpression, env?: Environ
   const args = argumentsOf(call);
   const passed = args.map(
     (argument): Binding => ({
-      value: mayBeFunction(checker, argument) ? evaluate(context, argument, env) : NOTHING,
+      value: mayBePassedFunction(context, argument, env) ? evaluate(context, argument, env) : NOTHING,
       inside: functionsInside(context, argument, env),
       ...(!ts.isSpreadElement(argument) && !isIndirect(call) && { argument: { expression: argument, context, ...(env && { env }) } }),
     }),
@@ -5120,7 +5132,7 @@ const bindingFor = (
   if (!parameter.initializer) return binding;
   return {
     // The default can be used instead of the argument.
-    value: mayBeFunction(context.checker, parameter.initializer)
+    value: mayBePassedFunction(context, parameter.initializer)
       ? merge(binding.value, evaluate(context, parameter.initializer))
       : binding.value,
     inside: [...binding.inside, ...functionsInside(context, parameter.initializer)],
@@ -5184,7 +5196,7 @@ const evaluateCallee = (context: Context, call: Call, env?: Environment): Value 
   const [applied, ...given] = argumentsOf(call);
   if (target?.kind === "function" && value.targets.length === 1 && applied && ![applied, ...given].some(ts.isSpreadElement) && !bodyOf(target.declaration) && isStandardLibrary(program, target.declaration) && nameOf(checker, target.declaration) === "Reflect.apply") {
     // It does not show which arguments those are, so nothing in them may be a function.
-    if (given.some((argument) => functionsInside(context, argument, env).length > 0 || mayBeFunction(checker, argument))) return value;
+    if (given.some((argument) => functionsInside(context, argument, env).length > 0 || mayBePassedFunction(context, argument, env))) return value;
     const { targets, captured } = evaluate(context, applied, env);
     if (targets.every(({ kind }) => kind === "function" || kind === "parameter")) return { targets: targets.map((each) => (each.kind === "function" ? { ...each, isBound: true } : each)), captured };
   }
@@ -5436,7 +5448,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
       for (const key of passedOnKeysFrom(data, targets)) called.add(key);
     }
     argumentsOf(call).forEach((argument, index) => {
-      const values = mayBeFunction(checker, argument) ? functionsOf(context, argument) : [];
+      const values = mayBePassedFunction(context, argument) ? functionsOf(context, argument) : [];
       const inside = functionsInside(context, argument);
       addCallbacks([...values, ...inside], argument);
       for (const target of callee.targets) {
@@ -5619,7 +5631,7 @@ const isObjectOfFunctions = (checker: ts.TypeChecker, expression: ts.Expression)
  * callbacks. Methods do not count, except in an object literal.
  */
 export const holdsFunctions = (checker: ts.TypeChecker, type: ts.Type, ifUnknown = true, seen: readonly ts.Type[] = []): boolean => {
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) return ifUnknown;
+  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter) || tellsNothing(checker, type)) return ifUnknown;
   if (type.isUnionOrIntersection()) return type.types.some((part) => holdsFunctions(checker, part, ifUnknown, seen));
   if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Instantiable)) || seen.includes(type)) return false;
   // Assume the worst of types that keep growing.
@@ -5633,6 +5645,17 @@ export const holdsFunctions = (checker: ts.TypeChecker, type: ts.Type, ifUnknown
     checker.getIndexInfosOfType(type).some((info) => isHeld(info.type)) ||
     checker.getPropertiesOfType(type).some((property) => !property.declarations?.every(isMethod) && isHeld(checker.getTypeOfSymbol(property)))
   );
+};
+
+/** Whether it is `object`, `{}` or `Object`, which fit any object. */
+const tellsNothing = (checker: ts.TypeChecker, type: ts.Type): boolean => {
+  if (type.flags & ts.TypeFlags.NonPrimitive) return true;
+  if (!(type.flags & ts.TypeFlags.Object)) return false;
+  const name = type.getSymbol()?.name;
+  if (name === "Object") return true;
+  // Not that of the literal `{}`, which is named `__object`.
+  const isWritten = name === ts.InternalSymbolName.Type;
+  return isWritten && type.getProperties().length + checker.getIndexInfosOfType(type).length + type.getConstructSignatures().length === 0 && !isFunctionType(checker, type);
 };
 
 interface Changes {
@@ -5807,9 +5830,28 @@ const isList = (checker: ts.TypeChecker, expression: ts.Expression): boolean => 
 };
 
 /** Includes `any` and type parameters, for which it is not known. */
-export const mayBeFunction = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
-  !isList(checker, expression) &&
-  (isCallable(checker, expression) || (checker.getTypeAtLocation(expression).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 || isGeneric(checker, expression));
+export const mayBeFunction = (context: Context, expression: ts.Expression): boolean => {
+  const { checker } = context;
+  if (isList(checker, expression)) return false;
+  const isUnknown = (checker.getTypeAtLocation(expression).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+  return isUnknown || isCallable(checker, expression) || isGeneric(checker, expression);
+};
+
+/**
+ * The same for something that is passed on. Code that gets it can call it as `any`,
+ * also if the type here does not tell that it is a function.
+ */
+const mayBePassedFunction = (context: Context, expression: ts.Expression, env?: Environment): boolean =>
+  mayBeFunction(context, expression) || (!isList(context.checker, expression) && hidesFunction(context, expression, env));
+
+/** Whether it is known to be a function, although its type does not tell: `{ length: number }`. */
+const hidesFunction = (context: Context, expression: ts.Expression, env?: Environment): boolean => {
+  const node = unwrap(expression);
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) || ts.isNewExpression(node)) return false;
+  const objects = ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive | ts.TypeFlags.UnionOrIntersection;
+  if (!(context.checker.getTypeAtLocation(expression).flags & objects) || isPrimitive(context.checker, expression)) return false;
+  return all(evaluate(context, expression, env)).some(({ kind }) => kind === "function");
+};
 
 /** Whether its type is a type parameter that a function fits. */
 const isGeneric = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
