@@ -8,11 +8,12 @@
  * ESLint takes most of the time, so it only runs if you ask for it.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { CORRECTNESS_ERRORS } from "@pure-program/checker";
 import tseslint from "typescript-eslint";
 import { generate } from "./generate.js";
 
@@ -41,8 +42,9 @@ export const start = (): void => {
 }
 
 /** Oxlint gets the same rules as ESLint, instead of its own defaults. */
-const writeOxlintConfig = (name, configs) => {
-  const rules = Object.assign({}, ...configs.map((config) => config.rules));
+const writeOxlintConfig = (name, configs, isMeant = () => true) => {
+  const all = Object.assign({}, ...configs.map((config) => config.rules));
+  const rules = Object.fromEntries(Object.entries(all).filter(([rule]) => isMeant(rule.replace("@typescript-eslint/", ""))));
   const on = Object.entries(rules).filter(([, value]) => [value].flat()[0] !== "off");
   const named = on.map(([rule, value]) => [rule.replace("@typescript-eslint/", "typescript/"), value]);
   const file = join(root, name);
@@ -52,11 +54,32 @@ const writeOxlintConfig = (name, configs) => {
 const untyped = writeOxlintConfig("oxlint-untyped.json", tseslint.configs.recommended);
 const typed = writeOxlintConfig("oxlint-typed.json", tseslint.configs.recommendedTypeChecked);
 
+/** The rules that Oxlint and our command both have. Those with another name in ours come with that name. */
+const OTHER_NAMES = {
+  "no-any": ["no-explicit-any"],
+  "no-ts-comment": ["ban-ts-comment"],
+  "no-unsafe-any": ["no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"],
+};
+const typedNames = JSON.parse(readFileSync(typed.file, "utf8")).rules;
+const inBoth = Object.keys(CORRECTNESS_ERRORS).flatMap((ours) => {
+  const theirs = (OTHER_NAMES[ours] ?? [ours]).filter((rule) => `typescript/${rule}` in typedNames || rule in typedNames);
+  return theirs.length > 0 ? [{ ours, theirs }] : [];
+});
+const theirsInBoth = inBoth.flatMap(({ theirs }) => theirs);
+const same = writeOxlintConfig("oxlint-same.json", tseslint.configs.recommendedTypeChecked, (rule) => theirsInBoth.includes(rule));
+
 const writeCheckConfig = (text) => () => writeFileSync(join(root, "pure-program.config.ts"), text);
 const withoutPurity = writeCheckConfig(`import { defineConfig } from "pure-program";
 
 export default defineConfig({
   check: [{ rules: { "require-pure": false, "allowed-effects": false } }],
+});
+`);
+const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some(({ ours }) => ours === rule));
+const sameRules = writeCheckConfig(`import { defineConfig } from "pure-program";
+
+export default defineConfig({
+  check: [{ rules: ${JSON.stringify(Object.fromEntries(["require-pure", "allowed-effects", ...onlyInOurs].map((rule) => [rule, false])))} }],
 });
 `);
 const withPurity = writeCheckConfig(`import { componentsAndHooks, defineConfig, react } from "pure-program";
@@ -127,6 +150,19 @@ const setups = {
     read: readOxlint,
     finds: [TYPES, ANY, PROMISE],
   },
+  "Oxlint, same rules (tsgolint)": {
+    args: oxlint(same.file, "--type-aware", "--type-check"),
+    env: TSGOLINT,
+    read: readOxlint,
+    finds: [TYPES, ANY, PROMISE],
+  },
+  "Oxlint, same rules (tsrs)": {
+    args: oxlint(same.file, "--type-aware", "--type-check"),
+    env: TSRS,
+    read: readOxlint,
+    finds: [TYPES, ANY, PROMISE],
+  },
+  "`pure-program check`, same rules": { prepare: sameRules, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
   "ESLint, type-aware": { args: eslint("eslint-types.config.js"), read: readEslint, finds: [ANY, PROMISE] },
   "ESLint, type-aware and our plugin": {
     // Our plugin reads this file too.
@@ -196,4 +232,4 @@ console.log(`| --- | ${coreCounts.map(() => "---:").join(" | ")} | --- |`);
 for (const name of names) {
   console.log(`| ${name} | ${coreCounts.map((cores) => cell(runs.get(`${name} ${cores}`))).join(" | ")} | ${setups[name].finds.join(", ")} |`);
 }
-console.log(`\nRules without types: the ${untyped.count} of \`recommended\` in typescript-eslint. Type-aware: the ${typed.count} of \`recommendedTypeChecked\`.`);
+console.log(`\nRules without types: the ${untyped.count} of \`recommended\` in typescript-eslint. Type-aware: the ${typed.count} of \`recommendedTypeChecked\`. Same rules: the ${same.count} of those that our command has too, there as ${inBoth.length} rules.`);
