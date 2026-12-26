@@ -1,6 +1,20 @@
 # Why pure-program
 
-TypeScript checks that types fit together. It does not check whether they are correct at run time, or what a function does besides returning a value. pure-program checks both, in the code that you already have.
+TypeScript checks that types fit together. It does not check whether they are correct at run time, or what code does besides returning a value. pure-program checks both, in the code that you already have.
+
+## Imports without side effects
+
+Importing a module runs its top-level code. A file that only needs a formatting function can start a timer or change a global object, because of a module that it imports indirectly.
+
+Many style guides forbid side effects on import, but the rule is difficult to follow by hand. The effect can be several imports away, or in a library, and nothing in the importing file shows it. pure-program follows the imports and reports the path to the effect:
+
+```
+src/price.ts:1:1 Importing this module must not have side effects, but this imports `./analytics`, which calls `setInterval` (src/analytics.ts:2). [pure-modules]
+```
+
+This matters most in libraries, where a side effect runs in every application that imports the library.
+
+See [Side effects on import](./pure-modules.md) for how to find and correct such code.
 
 ## Correct types
 

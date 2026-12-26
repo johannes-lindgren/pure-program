@@ -41,11 +41,11 @@ export default defineConfig({
       {
         text: "Effects",
         items: [
+          { text: "Side effects on import", link: "/guide/pure-modules" },
           { text: "Purity", link: "/guide/pure-functions" },
           { text: "Tags", link: "/guide/tags" },
           { text: "Effects", link: "/guide/effects" },
           { text: "Errors and promises", link: "/guide/errors" },
-          { text: "Pure modules", link: "/guide/pure-modules" },
           { text: "Limitations", link: "/guide/limits" },
         ],
       },
