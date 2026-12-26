@@ -3,15 +3,16 @@
  * each on its own: first with one core, and then with four. Each run is a new
  * process, and the tools take turns.
  *
- *     node measure-check.js [repetitions] [files] [--eslint]
+ *     node measure-check.js [repetitions] [files] [--eslint] [--json <file>]
  *
- * ESLint takes most of the time, so it only runs if you ask for it.
+ * ESLint takes most of the time, so it only runs if you ask for it. With `--json`, the results are also written
+ * to a file, which the documentation shows: docs/reference/benchmark.json.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { availableParallelism, cpus, totalmem } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CORRECTNESS_ERRORS } from "@pure-program/checker";
 import tseslint from "typescript-eslint";
@@ -21,7 +22,7 @@ const require = createRequire(import.meta.url);
 const packageFolder = (name) => join(import.meta.dirname, "node_modules", name);
 const versionOf = (name) => require(join(packageFolder(name), "package.json")).version;
 
-const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { eslint: { type: "boolean", default: false } } });
+const { values: options, positionals } = parseArgs({ allowPositionals: true, options: { eslint: { type: "boolean", default: false }, json: { type: "string" } } });
 const repetitions = Number(positionals[0] ?? 3);
 const files = Number(positionals[1] ?? 1000);
 const { root, lines, problems } = generate(files, 1);
@@ -221,15 +222,33 @@ for (const cores of coreCounts) {
   }
 }
 
+const TOOLS = ["typescript", "typescript7", "oxlint", "oxlint-tsgolint", "tsrs", "eslint", "typescript-eslint"];
+const machine = { cpu: cpus()[0].model, cores: available, memory: Math.round(totalmem() / 2 ** 30), node: process.version };
+const size = { files: files + features.length + 1, lines: lines + 7 * features.length };
+const rules = { untyped: untyped.count, typed: typed.count, same: same.count, sameInOurs: inBoth.length, ownOnly: onlyInOurs.length };
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 const cell = (values) => `${median(values).toFixed(1)} (${Math.min(...values).toFixed(1)}–${Math.max(...values).toFixed(1)})`;
 
-console.log(`${cpus()[0].model}, ${available} cores, ${Math.round(totalmem() / 2 ** 30)} GB, Node.js ${process.version}`);
-console.log(["typescript", "typescript7", "oxlint", "oxlint-tsgolint", "tsrs", "eslint", "typescript-eslint"].map((name) => `${name} ${versionOf(name)}`).join(", "));
-console.log(`${files + features.length + 1} files, ${lines + 7 * features.length} lines. Median of ${repetitions} runs in seconds, with the lowest and highest time.\n`);
+console.log(`${machine.cpu}, ${machine.cores} cores, ${machine.memory} GB, Node.js ${machine.node}`);
+console.log(TOOLS.map((name) => `${name} ${versionOf(name)}`).join(", "));
+console.log(`${size.files} files, ${size.lines} lines. Median of ${repetitions} runs in seconds, with the lowest and highest time.\n`);
 console.log(`| Tool | ${coreCounts.map((cores) => (cores === 1 ? "1 core" : `${cores} cores`)).join(" | ")} | Finds |`);
 console.log(`| --- | ${coreCounts.map(() => "---:").join(" | ")} | --- |`);
 for (const name of names) {
   console.log(`| ${name} | ${coreCounts.map((cores) => cell(runs.get(`${name} ${cores}`))).join(" | ")} | ${setups[name].finds.join(", ")} |`);
 }
-console.log(`\nRules without types: the ${untyped.count} of \`recommended\` in typescript-eslint. Type-aware: the ${typed.count} of \`recommendedTypeChecked\`. Same rules: the ${same.count} of those that our command has too, there as ${inBoth.length} rules.`);
+console.log(`\nRules without types: the ${rules.untyped} of \`recommended\` in typescript-eslint. Type-aware: the ${rules.typed} of \`recommendedTypeChecked\`. Same rules: the ${rules.same} of those that our command has too, there as ${rules.sameInOurs} rules.`);
+
+if (options.json !== undefined) {
+  const versions = Object.fromEntries(TOOLS.map((name) => [name, versionOf(name)]));
+  const secondsOf = (name) =>
+    coreCounts.map((cores) => {
+      const values = runs.get(`${name} ${cores}`);
+      return { cores, median: median(values), lowest: Math.min(...values), highest: Math.max(...values) };
+    });
+  const results = Object.fromEntries(names.map((name) => [name, secondsOf(name)]));
+  const date = new Date().toISOString().slice(0, 10);
+  // pnpm changes the folder, so a path is relative to where the command was run.
+  const file = resolve(process.env.INIT_CWD ?? ".", options.json);
+  writeFileSync(file, `${JSON.stringify({ date, repetitions, machine, versions, ...size, rules, results }, undefined, 2)}\n`);
+}
