@@ -141,7 +141,7 @@ const test = (manager, folder, files) => {
     // The config of ESLint also has `pure-modules`.
     const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--format", "sarif"), { canFail: true })).runs[0].results;
     const problems = found.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`);
-    check("checks the app without ESLint", problems.sort(), expected.check);
+    check("checks the app without ESLint", problems.sort(), expected.web.filter((problem) => problem.includes("must be `@pure`")));
   }
   check("uses the entry for the version that is installed", lint("apps/old"), expected.old);
   check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");
