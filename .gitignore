@@ -7,3 +7,6 @@ dist/
 
 /apps/stress-test/generated/
 /apps/libraries/more/
+
+# For people to read
+*.d.pts

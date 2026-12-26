@@ -1,18 +1,18 @@
-/** Converts between `.d.pts` files and the same content in JSON. */
+/** Writes effect files as `.d.pts` files, which are easier to read. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { checkEffects, createNames, findConfig, isMade, loadConfig, readDpts, rootOf, writeDpts, writeLines, type Effects, type LibraryEffects } from "@pure-program/analysis";
-import { schemaFor } from "./effects-package.js";
+import { checkEffects, createNames, findConfig, isMade, loadConfig, rootOf, writeDpts, type Effects, type LibraryEffects } from "@pure-program/analysis";
 import { foldersOf, type Print } from "./workspace.js";
 
-/** Writes a `.d.pts` file as JSON, and anything else as a `.d.pts` file. */
+/** By its first line, a file from this command is told apart from one that a person wrote. */
+const HEADER = "// Made by `pure-program convert`, for people to read. Nothing else reads this file.";
+
 export const convert = (folder: string, path: string, out: string | undefined, print: Print): void => {
   const fileName = resolve(folder, path);
   if (!existsSync(fileName)) throw new Error(`${path} does not exist`);
-  const isDpts = fileName.endsWith(".d.pts");
-  const target = out === undefined ? fileName.replace(isDpts ? /\.d\.pts$/ : /\.[^./\\]+$/, isDpts ? ".json" : ".d.pts") : resolve(folder, out);
-  if (!isDpts && !target.endsWith(".d.pts")) throw new Error(`${path} can only be converted to a .d.pts file`);
-  if (isDpts && !target.endsWith(".json")) throw new Error(`${path} can only be converted to a .json file`);
+  if (fileName.endsWith(".d.pts")) throw new Error(`${path} is only for people to read. Change the .json file that it was made from`);
+  const target = out === undefined ? fileName.replace(/\.[^./\\]+$/, ".d.pts") : resolve(folder, out);
+  if (!target.endsWith(".d.pts")) throw new Error(`${path} can only be converted to a .d.pts file`);
 
   const effects = read(fileName);
   if (isMade(effects as LibraryEffects)) throw new Error(`${path} is about one import path, but does not say which one. Convert the file that has all of them, such as index.json`);
@@ -20,16 +20,15 @@ export const convert = (folder: string, path: string, out: string | undefined, p
   const root = dirname(findConfig(folder) ?? resolve(folder, "_"));
   checkEffects(effects, path, root);
 
-  const text = isDpts ? `${writeLines({ $schema: schemaFor(dirname(target)), ...effects })}\n` : writeDpts(effects, createNames(Object.keys(effects), [root, dirname(fileName), ...foldersOf(rootOf(root))]));
+  const text = `${HEADER}\n\n${writeDpts(effects, createNames(Object.keys(effects), [root, dirname(fileName), ...foldersOf(rootOf(root))]))}`;
   const shown = relative(folder, target).replaceAll("\\", "/");
-  if (existsSync(target) && readFileSync(target, "utf8") !== text) throw new Error(`${shown} exists already, with other content. Delete it first, or choose another file with --out`);
+  if (existsSync(target) && !readFileSync(target, "utf8").startsWith(HEADER)) throw new Error(`${shown} exists already, and this command did not write it. Delete it first, or choose another file with --out`);
   writeFileSync(target, text);
   print(`Wrote ${shown}`);
 };
 
 const read = (fileName: string): Effects => {
   const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
-  if (fileName.endsWith(".d.pts")) return readDpts(text, fileName);
   const value = fileName.endsWith(".json") ? (JSON.parse(text) as unknown) : loadConfig(fileName).value;
   if (typeof value !== "object" || value === null) throw new Error(`${fileName} must have a default export with the effects by import path`);
   const { $schema: _, ...effects } = value as Record<string, unknown>;
