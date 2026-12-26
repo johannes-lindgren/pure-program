@@ -1,2 +1,2 @@
-export { componentsAndHooks, DURING_RENDER, react } from "./react.js";
-export { vue } from "./vue.js";
+export { componentsAndHooks, DURING_RENDER, react, reactImports } from "./react.js";
+export { vue, vueImports } from "./vue.js";

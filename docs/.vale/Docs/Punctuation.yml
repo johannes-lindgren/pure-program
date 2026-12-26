@@ -1,0 +1,7 @@
+extends: existence
+message: "Avoid '%s': use a full stop, a comma, or a colon."
+level: error
+nonword: true
+tokens:
+  - '—'
+  - '!(?=\s|$)'

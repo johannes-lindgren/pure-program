@@ -36,6 +36,24 @@ test.runIf(isChecker)("reports type errors, effects and unsafe code together, in
   expect(code).toBe(1);
 }, 60_000);
 
+test.runIf(isChecker)("a script can do what the config accepts, without ignore comments", async () => {
+  const start = `import { now } from "./clock.js";\nexport const id = now() + Math.random();\n`;
+  const config = (options: string): string => `export default { check: [{ rules: { "pure-modules": ${options} } }] };`;
+  const files = { "src/clock.ts": clock, "src/main.ts": start, "src/other.ts": `import "./main.js";\n` };
+  const problemsOf = async (options: string): Promise<string[]> => {
+    const { lines } = await run({ ...files, "pure-program.config.ts": config(options) }, "--no-ignores");
+    return lines.filter((line) => line.includes("[pure-modules]") || line.includes("config")).map((line) => line.replace(/^.*?pure-program\.config\.ts/, "pure-program.config.ts"));
+  };
+  const other = "src/other.ts:1:1 Importing this module must not have side effects, but this imports `./main.js`, which calls `Math.random` (src/main.ts:2). The config does not accept `random`, `time` here. [pure-modules]";
+  // It still counts for a file that imports the script.
+  expect(await problemsOf(`{ scripts: [{ path: "src/main.ts" }] }`)).toEqual([other]);
+  expect(await problemsOf(`{ scripts: [{ path: "src/main.ts", effects: ["random", "time"] }] }`)).toEqual([other]);
+  expect(await problemsOf(`{ scripts: [{ path: "src/main.ts", effects: ["random"] }, { path: "src/other.ts" }] }`)).toEqual([
+    "src/main.ts:2:1 This script must only do what the config accepts, but this calls `now` → `Date.now` (src/clock.ts:1). The config does not accept `time` here. [pure-modules]",
+  ]);
+  expect((await problemsOf(`{ allow: [{ path: "vue" }] }`)).join()).toContain('"pure-modules": `allow` for "vue" must have `effects`');
+}, 60_000);
+
 test.runIf(isChecker)("no problems", async () => {
   expect(await run({ "src/clock.ts": clock })).toEqual({ code: 0, lines: ["0 problems in 1 file"] });
 }, 60_000);

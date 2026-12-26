@@ -1,0 +1,87 @@
+# Check a project
+
+The `check` command reports all errors in a project:
+
+```sh
+pnpm pure-program check
+```
+
+The command combines `tsc --noEmit`, typed linting, and effect analysis. It has no stylistic rules. This is an example of its output:
+
+```
+src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
+src/user.ts:8:9 Type 'string' is not assignable to type 'number'. (TS2322) [types]
+src/cart.ts:12:7 This function must be `@pure`, but it calls `now` → `Date.now` (src/clock.ts:1). [require-pure]
+
+3 problems in 214 files (2.1 s)
+```
+
+Each error ends with the name of its rule. See the [list of rules](../correctness/index.md).
+
+## Files
+
+The command reads `tsconfig.json` in the current directory, and the projects that it references. To check other projects, name their directories or config files:
+
+```sh
+pnpm pure-program check apps/shop apps/admin/tsconfig.json
+```
+
+The exit code is 1 if there are problems, and 2 if the check could not run.
+
+## Rules
+
+All rules except `pure-modules` are enabled by default:
+
+| Rule | Default | Reports |
+| --- | --- | --- |
+| `types` | Always on | Type errors, as in `tsc` |
+| `require-pure` | On | Functions that do not match their [tag](./tags.md) |
+| `allowed-effects` | On | [Effects that a function may not have](./effects.md#restrict-effects-by-name) |
+| `pure-modules` | Off | Modules with [side effects on import](./pure-modules.md) |
+| `typescript-options` | On | Missing [compiler options](../correctness/typescript-options.md) |
+| `no-any`, `no-floating-promises`, and 46 others | On | [Unsafe code](../correctness/index.md) |
+
+## Configure rules
+
+Set rules under `check` in [`pure-program.config.ts`](../reference/config.md). Paths are relative to the config file. If several entries match a file, the last one that sets a rule applies:
+
+```ts
+import { componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
+
+export default defineConfig({
+  extends: [react],
+  check: [
+    { rules: { "pure-modules": { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }, "allowed-effects": [componentsAndHooks] } },
+    { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-any": false, "no-non-null": false } },
+  ],
+});
+```
+
+## Suppress an error
+
+Name the rule in a comment on the same line or the line above, followed by the reason:
+
+```ts
+// pure-program-ignore no-assertion: validated by the server
+const user = data as User;
+```
+
+A comment that suppresses nothing is itself an error. To suppress a rule in a whole file, use `// pure-program-ignore-file no-any: generated code`.
+
+The [`--no-ignores`](./adopting.md#forbid-suppressions) option forbids these comments.
+
+## Libraries
+
+When the check needs the effects of a library function, it analyses the JavaScript of that library and caches the result. No setup is required, but the first run takes longer: 12 seconds for 120 libraries on four cores. See [Effect files](../libraries/index.md).
+
+## TypeScript version
+
+The command has its own TypeScript implementation: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of TypeScript 7.1 by the developers of Oxlint. Your project can therefore stay on TypeScript 6, for example for typescript-eslint.
+
+tsrs produced the same results as the official compiler in all tests of this project, and is [several times faster](../reference/performance.md#tsrs-and-the-official-compiler). To compare the two on your code, run `pure-program check --tsc`, which uses the official TypeScript 7.1.
+
+## Platforms
+
+The checker is a native program for macOS, Windows (x64), and Linux with glibc (x64 and arm64). Alpine Linux is not supported.
+
+There is no editor integration. To see errors while editing, use the [ESLint plugin](./eslint.md).

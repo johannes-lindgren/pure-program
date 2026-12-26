@@ -1,5 +1,5 @@
 /** What `check` in `pure-program.config.ts` can have. The checker itself is written in Rust, and also looks for mistakes in it. */
-import type { DeclaredEffect } from "@pure-program/analysis";
+import type { AcceptedImport, DeclaredEffect, Effect } from "@pure-program/analysis";
 import type { CorrectnessError } from "./correctness.js";
 
 /** Which functions this is about, and the only effects that those may have. */
@@ -17,12 +17,27 @@ export interface Allowed {
   message?: string;
 }
 
+/** Files that are there to do something when they run. */
+export interface Script {
+  /** A file, or a pattern such as `scripts/*.ts`, from the folder of the config. */
+  path: string;
+  /** The only effects that they may have, at the top level and through what they import. Without it, they can have any. */
+  effects?: readonly Effect[];
+}
+
+export interface PureModules {
+  /** What importing a library may do, by its path as written in the import. `*` stands for any text. */
+  allow?: readonly AcceptedImport[];
+  /** Files such as `src/main.ts`. What they do still counts for a file that imports them. */
+  scripts?: readonly Script[];
+}
+
 /** With `false`, a rule is off. The names of errors about [correctness](./correctness.ts) are rules too, and all of them are on. */
 export interface Rules extends Partial<Record<CorrectnessError, boolean>> {
   /** Which functions may have which effects. An empty list only checks what is passed to functions of libraries. */
   "allowed-effects"?: readonly Allowed[] | boolean;
-  /** Importing a module must not do anything. Off if not set, because the module that starts an app has to. */
-  "pure-modules"?: boolean;
+  /** Importing a module must not do anything, besides what this accepts. Off if not set, because the module that starts an app has to. */
+  "pure-modules"?: PureModules | boolean;
   /** Functions with a tag such as `@pure` must be what that says. */
   "require-pure"?: boolean;
   /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. This stands for all errors about that. One with an entry of its own goes by that. */

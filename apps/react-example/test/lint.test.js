@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { ESLint } from "eslint";
+import { reactImports } from "pure-program";
 
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
@@ -25,7 +26,7 @@ const RENDERED = "is used in JSX here, which needs a function with no other effe
 
 test("reports each mistake, and nothing else", async () => {
   assert.deepEqual(await lint(), [
-    "Banner.tsx:1: Importing this module must not have side effects, but this imports the styles in `./Banner.css` (src/Banner.tsx:1).",
+    "Banner.tsx:1: Importing this module must not have side effects, but this imports the styles in `./Banner.css` (src/Banner.tsx:1). The config does not accept `sideEffect` here.",
     `Clock.tsx:36: \`FrozenClock\` calls \`timeNow\` → \`Date\` (src/Clock.tsx:5). ${ONLY_HOOKS}`,
     `Clock.tsx:39: \`OpenedCount\` reads \`opened\`, which can change (src/Clock.tsx:45). ${ONLY_HOOKS}`,
     `Clock.tsx:50: \`RefCount\` reads \`count.current\`, which can change (src/Clock.tsx:52). ${ONLY_HOOKS}`,
@@ -41,7 +42,7 @@ test("reports each mistake, and nothing else", async () => {
     "Mistakes.tsx:26: `setNames` needs a pure function, but this calls `old.push` (src/Mistakes.tsx:27).",
     `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13). ${ONLY_HOOKS}`,
     "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/people.ts:13).",
-    "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7).",
+    "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7). The config does not accept `dom`, `log`, `time` here.",
     `Visit.tsx:11: ${UNSAFE}`,
     // The components with mistakes are also reported where they are rendered.
     `main.tsx:12: ${UNSAFE}`,
@@ -50,14 +51,14 @@ test("reports each mistake, and nothing else", async () => {
     `main.tsx:21: \`FrozenClock\` ${RENDERED} calls \`timeNow\` → \`Date\` (src/Clock.tsx:5).`,
     `main.tsx:22: \`OpenedCount\` ${RENDERED} reads \`opened\`, which can change (src/Clock.tsx:45).`,
     `main.tsx:23: \`RefCount\` ${RENDERED} reads \`count.current\`, which can change (src/Clock.tsx:52).`,
-    "visits.ts:4: Importing this module must not have side effects, but this calls `Date.now` (src/visits.ts:4).",
-    "visits.ts:9: Importing this module must not have side effects, but this calls `listen` → `window.addEventListener` (src/visits.ts:7).",
+    "visits.ts:4: Importing this module must not have side effects, but this calls `Date.now` (src/visits.ts:4). The config does not accept `time` here.",
+    "visits.ts:9: Importing this module must not have side effects, but this calls `listen` → `window.addEventListener` (src/visits.ts:7). The config does not accept `dom`, `log`, `time` here.",
   ]);
 });
 
-test("accepts styles in components with a setting", async () => {
+test("accepts styles in components with an option", async () => {
   const usual = await lint();
-  const problems = await lint({ settings: { "pure-program": { effects: { "*.css": { import: { effects: [] } } } } } });
+  const problems = await lint({ rules: { "pure-program/pure-modules": ["error", { allow: [...reactImports, { path: "*.css", effects: ["sideEffect"] }], scripts: [{ path: "src/main.tsx" }] }] } });
   assert.deepEqual(problems, usual.filter((problem) => !problem.startsWith("Banner.tsx")));
 });
 

@@ -10,7 +10,7 @@ export { CORRECTNESS_ERRORS, DESCRIPTIONS, type CorrectnessError } from "./corre
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { describeFiles, describeImports, runGenerator, type GeneratorOptions, type LibraryTask, type Outcome, type OwnTask } from "./generator.js";
 export { cacheFolderFor, runChecker, type Config, type Input } from "./run.js";
-export type { Allowed, CheckEntry, Rules } from "./rules.js";
+export type { Allowed, PureModules, Script, CheckEntry, Rules } from "./rules.js";
 
 /** The mistakes in a config are told after those in the arguments, so this does not throw. */
 export const readConfig = (folder: string): Config | { error: string } => {

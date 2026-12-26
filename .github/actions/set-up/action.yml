@@ -1,0 +1,53 @@
+# The first steps of each job in code-integration-checks.yml, after the checkout.
+name: Set up
+description: Installs the tools and dependencies, and restores what Turborepo has built or tested before
+
+inputs:
+  job:
+    description: Names the cache of this job
+    required: true
+  needs-build:
+    description: Whether the job "build" of the same run has built the packages
+    default: "false"
+
+outputs:
+  key:
+    description: Where to save the cache of this job
+    value: ${{ steps.cache.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    # What each task has built or tested, so that Turborepo skips the tasks for which nothing changed: see turbo.json.
+    # A pull request reads the cache of main and its own, but can't write to that of main, also not from a fork.
+    # The key has what Turborepo does not look at.
+    - id: cache
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+      run: |
+        prefix="turbo-$ImageOS-$RUNNER_ARCH-node$(node --version)-rust$(rustc --version | cut -d ' ' -f 2)"
+        {
+          echo "restore=$prefix-$JOB-"
+          echo "key=$prefix-$JOB-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "build=$prefix-build-$GITHUB_RUN_ID-"
+        } >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .turbo/cache
+        key: ${{ steps.cache.outputs.key }}
+        restore-keys: ${{ steps.cache.outputs.restore }}
+    # Adds to the files of the step before.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: ${{ inputs.needs-build == 'true' }}
+      with:
+        path: .turbo/cache
+        key: ${{ steps.cache.outputs.build }}
+        restore-keys: ${{ steps.cache.outputs.build }}
+    - shell: bash
+      run: pnpm install --frozen-lockfile

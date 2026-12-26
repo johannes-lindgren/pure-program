@@ -1,0 +1,47 @@
+# Measures `pure-program check` next to other tools, and publishes the documentation with the results.
+name: Benchmark
+
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    name: Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/set-up
+        with:
+          job: build
+      - run: pnpm build
+      # The program as it is published, instead of the faster build for tests.
+      - run: pnpm --filter @pure-program/checker build:dist
+      - run: pnpm benchmark 5 --eslint --json benchmark.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark
+          path: benchmark.json
+
+  documentation:
+    name: Documentation
+    needs: benchmark
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      actions: read # For the results
+      contents: read
+      pages: write # To deploy
+      id-token: write # GitHub Pages checks where a deployment comes from
+    uses: $/.github/workflows/documentation.yml

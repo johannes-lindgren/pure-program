@@ -1,0 +1,16 @@
+{
+  "name": "docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview",
+    "test": "vitepress build && node check-docs.mjs && node check-examples.mjs"
+  },
+  "devDependencies": {
+    "@pure-program/checker": "workspace:*",
+    "pure-program": "workspace:*",
+    "vitepress": "^1.6.4"
+  }
+}

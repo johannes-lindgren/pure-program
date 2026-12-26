@@ -17,6 +17,8 @@ import {
   taggedIn,
   tagNamesIn,
   TAGS,
+  unknownEffectIn,
+  type AcceptedImport,
   type Call,
   type DeclaredEffect,
   type Effect,
@@ -35,8 +37,8 @@ import {
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 
-export { distance, EFFECTS, isNamed, labelOf, tagNamesIn, TAGS };
-export type { DeclaredEffect, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
+export { distance, EFFECTS, isNamed, labelOf, tagNamesIn, TAGS, unknownEffectIn };
+export type { AcceptedImport, DeclaredEffect, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
 
 /** Answers questions about purity. A node is a function, or refers to one. */
 export interface PurityServices {
@@ -79,6 +81,11 @@ export interface PurityServices {
    * Undefined if running the statement is pure.
    */
   importReason(statement: TSESTree.ProgramStatement): string | undefined;
+  /**
+   * The same for the effects besides those that are accepted, with what those are. The
+   * ones for `imports` are only accepted from there, also if another file has that import.
+   */
+  importReasonBesides(statement: TSESTree.ProgramStatement, accepted: readonly Effect[], imports: readonly AcceptedImport[]): { reason: string; effects: Effect[] } | undefined;
   /**
    * The functions that a call passes to where only some effects are allowed. That
    * is what `effects` says in the settings, for a callback of the called function.
@@ -234,6 +241,10 @@ const servicesFor = <MessageIds extends string, Options extends readonly unknown
     return functionNode ? analysis.effectsOf(functionNode) : ["unknown"];
   };
 
+  /** The code of `<script setup>` runs for each component, and its imports still run once. */
+  const runsOnImport = (statement: TSESTree.ProgramStatement): boolean =>
+    statement.type === AST_NODE_TYPES.ImportDeclaration || !(isVueFile(context.filename) && isInSetup(context.sourceCode.text, statement.range[0]));
+
   /** What TypeScript reads of a `.vue` file does not start where the file does. */
   const offsetOf = (node: ts.Node): number => {
     const find = (part: ts.Node): number | undefined => {
@@ -256,14 +267,18 @@ const servicesFor = <MessageIds extends string, Options extends readonly unknown
     reason,
     explain,
     importReason: (statement) => {
-      const { text } = context.sourceCode;
-      // This code runs for each component, and its imports still run once.
-      const isSetup = isVueFile(context.filename) && isInSetup(text, statement.range[0]);
-      if (isSetup && statement.type !== AST_NODE_TYPES.ImportDeclaration) return undefined;
+      if (!runsOnImport(statement)) return undefined;
       const node = services.esTreeNodeToTSNodeMap.get(statement);
       const [effect] = inOrder(analysis.effectsOfImport(node).filter(isAction));
       const explanation = effect && analysis.explainImport(node, effect);
       return explanation && describe(explanation);
+    },
+    importReasonBesides: (statement, accepted, imports) => {
+      if (!runsOnImport(statement)) return undefined;
+      const found = analysis.importEffectsBesides(services.esTreeNodeToTSNodeMap.get(statement), accepted, imports);
+      const effects = inOrder(found.map(({ effect }) => effect));
+      const explanation = found.find(({ effect }) => effect === effects[0])?.explanation;
+      return explanation && { reason: describe(explanation), effects };
     },
     restrictedIn: (call) => {
       if (!hasRestricted) return [];

@@ -1,0 +1,79 @@
+# Override effects
+
+The analysis works well for small functions in plain JavaScript. It often fails for code that relies on `any`, creates functions dynamically, or is wrapped for old module systems. Such functions are unknown. Occasionally, a function is reported as impure for mutating an object that it created itself.
+
+Declare the actual effects of these functions under `effects` in [`pure-program.config.ts`](../reference/config.md). Your declarations take precedence over generated ones and apply to all effect rules:
+
+```ts
+const PURE = { effects: [] };
+
+effects: {
+  ...effects,
+  // The import only
+  "some-library": { import: { effects: [] } },
+  // The import and all functions
+  "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
+  // Individual functions. A method is prefixed with its class. A class name stands for the constructor
+  dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
+},
+```
+
+These declarations are trusted, so they must be correct. Callbacks are still checked: `sortBy(items, log)` is impure if `log` is.
+
+## Fields
+
+The declaration of a function has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", { mutates: 0 }]`. Empty for a pure function |
+| `params` | [How the function uses callbacks](./callbacks.md#parameters) |
+| `returns` | [What it returns](./callbacks.md#returned-values), if that is a function, a promise, an object with functions, or an argument |
+| `reviewed` | The version that you reviewed |
+| `optional: true` | Some versions of the library do not have this function |
+
+Omitted fields are taken from the generated declaration. If there is none, they are unknown.
+
+Some keys and values have a special meaning:
+
+| Key or value | Meaning |
+| --- | --- |
+| `"*"` as a function name | All other functions |
+| `"*.css"`, `"react-dom/*"` | All matching imports |
+| `false` for a library | Removes an earlier declaration, such as one from `extends` |
+| An array for a library | One declaration for each `version` |
+| `globals` | [Functions of JavaScript and the browser](../guide/effects.md#custom-effects) |
+
+Unknown fields are errors, and so are entries that do not [match the types](./callbacks.md#validation) of the library.
+
+An entry applies to one import path: `react` does not include `react/jsx-runtime`.
+
+## Change part of a library
+
+An entry replaces the generated one completely. To change only some functions, use `withChanges`:
+
+```ts
+import { defineConfig, withChanges } from "pure-program";
+
+effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
+```
+
+## Mutated arguments
+
+If a function only mutates an argument, name its position, or `"this"`:
+
+```ts
+"gl-matrix": { functions: { "vec3.add": { effects: [{ mutates: 0 }] } } },
+```
+
+`vec3.add(result, a, b)` is then pure if the calling code created `result`.
+
+## Your own functions
+
+Use the path of a file, relative to the config. For example, a function that caches results is impure to the checker, because it writes to the cache:
+
+```ts
+"src/memo.ts": { functions: { memo: { effects: [], returns: { effects: [] } } } },
+```
+
+Calling `memo(f)` and the function that it returns is then pure if `f` is. Omitted fields are inferred from the code of `memo`. A path that does not exist is an error.
