@@ -36,6 +36,7 @@ export const check = (code: string, fileName: string, config: Config, cwd: strin
   const { project = "./tsconfig.json", tsconfigRootDir = cwd } = config.languageOptions?.parserOptions ?? {};
   const named = Object.entries(config.rules).map(([key, value]) => {
     const name = key.slice(key.lastIndexOf("/") + 1);
+    if (name === "pure-modules") return [name, (Array.isArray(value) && value[1]) || true];
     const options = Array.isArray(value) ? (value.slice(1) as { selector: string }[]).map((each) => optionsFor(code, each)) : [];
     return [name, name === "allowed-effects" ? options : true];
   });

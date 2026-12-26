@@ -38,12 +38,16 @@ const RUNS_LATER = new RegExp(
   "g",
 );
 
+/**
+ * For `allow` of the rule `pure-modules`: what importing Vue does. It sets global variables,
+ * and there are parts of it that the checker cannot follow, which is `unknown`.
+ */
+export const vueImports = [{ path: "vue", effects: ["sideEffect", "unknown"] }] as const;
+
 /** What the checker has to know about Vue, and what to take on trust. */
 export const vue: PuritySettings = {
   effects: {
     vue: {
-      // Importing it changes things, but nothing that matters to an app.
-      import: { effects: [] },
       // For `pure-modules`: a module can create these when it is imported.
       functions: {
         computed: LATER,

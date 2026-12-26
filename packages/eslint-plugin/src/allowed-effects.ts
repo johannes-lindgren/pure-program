@@ -1,4 +1,4 @@
-import { createPurityRule, EFFECTS, type DeclaredEffect, type Effect, type PurityServices } from "@pure-program/eslint-utils";
+import { createPurityRule, unknownEffectIn, type DeclaredEffect, type Effect, type PurityServices } from "@pure-program/eslint-utils";
 import { AST_NODE_TYPES, type JSONSchema, type TSESTree } from "@typescript-eslint/utils";
 
 /** Which functions this is about, as a selector of ESLint, and the only effects that those may have. */
@@ -44,11 +44,8 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
     defaultOptions: [],
   },
   create: (context, purity) => {
-    const known = new Set<string>([...EFFECTS, ...purity.namedEffects]);
-    // Otherwise, a typing error would only show as an error about something else, or not at all.
-    for (const effect of context.options.flatMap(({ allow }) => allow)) {
-      if (typeof effect === "string" && !known.has(effect)) throw new Error(`The rule allows the effect "${effect}", but nothing in the settings has it. These exist: ${[...known].join(", ")}`);
-    }
+    const mistake = unknownEffectIn(context.options.flatMap(({ allow }) => allow).filter((effect) => typeof effect === "string"), purity.namedEffects);
+    if (mistake !== undefined) throw new Error(mistake);
 
     /** What was reported, since more than one selector can pick a function. */
     const reported = new Map<TSESTree.Node, Set<string>>();

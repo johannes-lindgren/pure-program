@@ -5,6 +5,7 @@
 import { createAnalyzer, EFFECTS, isAction, isNamed, type Effect, type FunctionFacts, type Host, type Purity } from "@pure-program/core";
 import { isBuiltin } from "node:module";
 import ts from "@pure-program/typescript";
+import { createAcceptedSearch, type AcceptedImport } from "./accepted.js";
 import type { Missing, Problem } from "./effect-files.js";
 import { covers, effectsAllowedBy, type EffectList, type Requirement, type Tag } from "./effect-list.js";
 import { hasEscapedBefore, keptBy } from "./escapes.js";
@@ -122,6 +123,11 @@ export interface ProgramAnalysis {
   explainImport(node: ts.Node, effect: Effect): Explanation | undefined;
   /** Everything that this statement does. */
   effectsOfImport(node: ts.Node): Effect[];
+  /**
+   * What this statement does besides what is accepted: for all of it, and for some
+   * imports. An import can also be further away, in a file that this one imports.
+   */
+  importEffectsBesides(node: ts.Node, accepted: readonly Effect[], imports: readonly AcceptedImport[]): { effect: Effect; explanation: Explanation | undefined }[];
 }
 
 export interface Explanation {
@@ -222,15 +228,18 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 
   const explain = (id: number, effect: Effect): Explanation | undefined => {
     const path = Array.from(analyzer.explain(id, effect));
-    if (path.length === 0) return undefined;
+    return path.length === 0 ? undefined : explainPath(path, effect, sitesOf(path.at(-1)!).effects.get(effect));
+  };
+
+  /** The path is from a function to the one that has the effect by itself, because of `cause`. */
+  const explainPath = (path: readonly number[], effect: Effect, cause: ts.Node | undefined): Explanation => {
     const sites = path.slice(1).flatMap((callee, index) => {
       const site = sitesOf(path[index]!).calls.get(callee)!;
       // From a module to one of its statements is not a step in the code.
       return ts.isStatement(site) ? [] : [site];
     });
     const imports = sites.filter(isImported).map(codeOf);
-    const { effects, isOutOfTime: isLate } = sitesOf(path.at(-1)!);
-    const cause = effects.get(effect);
+    const { isOutOfTime: isLate } = sitesOf(path.at(-1)!);
     const site = cause ?? sites.at(-1);
     const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
     const { text: problem, missing }: Partial<Problem> = isPromise ? { text: `uses \`${codeOf(cause)}\`, a promise that can be rejected` } : ((effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined) ?? {};
@@ -383,6 +392,17 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     return statement && !isInert(statement) ? idOf(statement) : undefined;
   };
 
+  const searchBesides = createAcceptedSearch({
+    effectsOf: (id) => analyzer.effectsOf(id),
+    factsOf: (id) => {
+      const { effects } = host.facts(id);
+      const { calls, effects: causes, imported = [], besidesImports = new Map() } = sitesOf(id);
+      return { calls, effects, causes, imported, besidesImports };
+    },
+    importedBy: (node) => (isImported(node) ? (node as ts.StringLiteral) : undefined),
+    isMissing: (specifier) => context.contextOf(specifier.getSourceFile()).problemOf(specifier)?.missing !== undefined,
+  });
+
   return {
     purityOf: limited((node: FunctionNode) => purityOfAll(targetsOf(node))),
     purityOfCall: limited((call: Call) => {
@@ -436,6 +456,10 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     effectsOfImport: limited((node: ts.Node) => {
       const id = importIdOf(node);
       return id === undefined ? [] : analyzer.effectsOf(id);
+    }),
+    importEffectsBesides: limited((node: ts.Node, accepted: readonly Effect[], imports: readonly AcceptedImport[]) => {
+      const id = importIdOf(node);
+      return id === undefined ? [] : searchBesides(id, accepted, imports).map(({ effect, path, cause }) => ({ effect, explanation: explainPath(path, effect, cause) }));
     }),
   };
 };
@@ -658,6 +682,10 @@ interface Sites {
   calls: Map<number, ts.Node>;
   /** The first cause of each effect of the function itself. */
   effects: Map<Effect, ts.Node>;
+  /** All effects that are from importing a library, each with that import. There can be more than one `require`. */
+  imported?: { effect: Effect; specifier: ts.StringLiteral }[];
+  /** If the first cause of an effect is such an import, the first one that is not. */
+  besidesImports?: Map<Effect, ts.Node>;
   /** Whether it was left out because of the time limit. */
   isOutOfTime?: boolean;
 }
@@ -707,6 +735,8 @@ const factsOf = (
   /** The callees of which all errors are caught. */
   const caught = new Set<number>();
   const effects = new Map<Effect, ts.Node>();
+  const imported: NonNullable<Sites["imported"]> = [];
+  const besidesImports = new Map<Effect, ts.Node>();
   /** What this is a part of. Everything that was created since that began may be changed. */
   let run: Run = outerRun ?? declaration;
   const isOwn = (expression: ts.Expression): boolean => {
@@ -757,6 +787,8 @@ const factsOf = (
   };
 
   const addEffect = (effect: Effect, site: ts.Node): void => {
+    if (isImported(site)) imported.push({ effect, specifier: site as ts.StringLiteral });
+    else if (imported.some((other) => other.effect === effect) && !besidesImports.has(effect)) besidesImports.set(effect, site);
     if (!effects.has(effect)) effects.set(effect, site);
   };
 
@@ -1111,7 +1143,7 @@ const factsOf = (
     caught: [...caught],
     effects: [...effects.keys()],
   };
-  return { facts, calls, effects };
+  return { facts, calls, effects, ...(imported.length > 0 && { imported, besidesImports }) };
 };
 
 /**

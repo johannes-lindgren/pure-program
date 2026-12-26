@@ -1,3 +1,4 @@
+export { unknownEffectIn, type AcceptedImport } from "./accepted.js";
 export { EFFECTS, isAction, isNamed, type Effect, type KnownEffect, type NamedEffect, type Purity } from "@pure-program/core";
 export { findConfig, loadConfig, readForCommand, readRunOptions, rootOf, type PureConfig, type RunOptions, type SharedConfig } from "./config.js";
 export { writeDpts, type Names } from "./dpts.js";
