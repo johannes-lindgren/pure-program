@@ -12,7 +12,8 @@ use super::{
 use super::{Bindings, DESCRIBED, FunctionTarget};
 use crate::context::Context;
 use crate::effects::{FunctionEffects, IsRun};
-use crate::syntax::{arguments_of, is_function_literal, is_indirect, unwrap};
+use crate::inherited::is_of_every_function;
+use crate::syntax::{arguments_of, is_function_literal, is_indirect, is_javascript, unwrap};
 
 #[derive(Default)]
 pub struct PassedMemory<'a> {
@@ -41,6 +42,8 @@ pub enum Receivers {
     Harmless,
     PassedIn,
     Harmful,
+    /// One that is known calls it.
+    Certain,
 }
 
 /// A part of a call that has functions inside, and what those can be.
@@ -186,6 +189,18 @@ impl<'a> Context<'a> {
         receivers: &LazyReceivers<'a>,
     ) -> bool {
         let is_known_and_received = || {
+            let is_unknown = || {
+                self.functions_inside(argument, env)
+                    .iter()
+                    .any(Target::is_unresolved)
+            };
+            if is_inside
+                && is_javascript(argument.file)
+                && receivers.get() == Receivers::Certain
+                && is_unknown()
+            {
+                return true;
+            }
             self.is_known_function(argument, is_inside, env)
                 && (receivers.get() != Receivers::Harmless)
         };
@@ -314,13 +329,49 @@ impl<'a> Context<'a> {
                 let names = called.names_called(declaration, parameter);
                 let methods = self.methods_inside(argument, &names);
                 let is_result_used = called.calls(declaration, ParameterKey::Result(parameter));
-                if is_result_used && !self.may_hold_only_data(argument, &methods, None) {
+                if (is_result_used && !self.may_hold_only_data(argument, &methods, None))
+                    || (methods.is_empty() && self.lacks_method(argument, &names))
+                {
                     vec![PassedMethod::unresolved()]
                 } else {
                     methods
                 }
             })
             .collect()
+    }
+
+    /// Whether a function calls a method that an object in JavaScript does not have here, so that
+    /// it has to come from code that is not understood: `copy[name] = object[name]`.
+    fn lacks_method(self, argument: Node<'a>, names: &NamesCalled<'a>) -> bool {
+        let node = unwrap(argument);
+        if !is_javascript(node.file) || !self.functions_inside(node, None).is_empty() {
+            return false;
+        }
+        if self.is_unread_collection(node) {
+            return match names {
+                NamesCalled::Any => true,
+                NamesCalled::Some(names) => names
+                    .iter()
+                    .any(|name| matches!(name.name, "entries" | "forEach" | "get" | "values")),
+            };
+        }
+        if self.is_list(node) {
+            return self.holds_others(node, 0);
+        }
+        let NamesCalled::Some(names) = names else {
+            return false;
+        };
+        let r#type = self.type_at(node);
+        self.object_literal_of(node).is_none()
+            && (!r#type.is_any() || node.is(K::CallExpression))
+            && !self.is_primitive(node)
+            && !self.is_callable(node)
+            && names.iter().any(|name| {
+                !name.is_of_part
+                    && name.name != DESCRIBED
+                    && !is_of_every_function(name.name)
+                    && r#type.property(name.name).is_none()
+            })
     }
 
     pub fn receivers_in(self, call: Node<'a>, callee: &Value<'a>) -> Receivers {
@@ -353,9 +404,14 @@ impl<'a> Context<'a> {
         let mut found = Receivers::Harmless;
         for target in &targets {
             match target {
-                Target::Parameter(_) => found = Receivers::PassedIn,
-                Target::Function(function) if !self.calls_what_it_gets(function.declaration) => {}
-                _ => return Receivers::Harmful,
+                Target::Parameter(_) if found == Receivers::Harmless => found = Receivers::PassedIn,
+                Target::Parameter(_) => {}
+                Target::Function(function) => {
+                    if self.calls_what_it_gets(function.declaration) {
+                        return Receivers::Certain;
+                    }
+                }
+                _ => found = Receivers::Harmful,
             }
         }
         found

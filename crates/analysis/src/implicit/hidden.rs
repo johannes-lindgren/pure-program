@@ -397,7 +397,9 @@ impl<'a> Context<'a> {
                         || self.gives_no_functions(value)
                         // Then `closed.rs` counts what it gives for every name.
                         || self.is_closed();
-                    is_safe.then(|| HiddenFunction::new(name, Some(value)))
+                    // A value without a type can be any function.
+                    let is_known = value.kind().is_function_like() || self.is_callable(value);
+                    (is_safe && is_known).then(|| HiddenFunction::new(name, Some(value)))
                 };
                 object.properties().iter().map(trap_of).collect()
             });

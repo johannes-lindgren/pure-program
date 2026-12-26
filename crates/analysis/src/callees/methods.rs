@@ -693,6 +693,19 @@ impl<'a> Context<'a> {
                 .all(|method| method.target.declaration().is_some() && !method.target.has_body())
     }
 
+    /// Whether this is a `Map` or something like that, of which it is not known what is in it.
+    pub fn is_unread_collection(self, argument: Node<'a>) -> bool {
+        const COLLECTIONS: [&str; 4] = ["Map", "Set", "WeakMap", "WeakSet"];
+        let r#type = self.type_at(argument);
+        r#type
+            .symbol()
+            .is_some_and(|symbol| COLLECTIONS.contains(&symbol.name()))
+            && !r#type
+                .arguments()
+                .iter()
+                .all(|&part| self.is_data_type(part))
+    }
+
     /// Whether an expression without a type is a function, and not an object that has functions.
     pub fn is_plain_function(self, node: Node<'a>, env: Option<&Environment<'a>>) -> bool {
         if !is_property_or_element(node)

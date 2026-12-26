@@ -39,6 +39,7 @@ import {
   isAssignedVariable,
   keepsFunction,
   keepsInitialValue,
+  outermost,
   returnedBy,
   rootOf,
   symbolOf,
@@ -206,8 +207,10 @@ interface Passed {
 export const passedBy = (context: Context, call: Call, callee: Value, env?: Environment): Passed[] => {
   const { targets } = callee;
   let receivers: Receivers | undefined;
-  const isReceived = (): boolean => (receivers ??= receiversIn(context, call, callee)) !== "harmless";
+  const receivedBy = (): Receivers => (receivers ??= receiversIn(context, call, callee));
   return argumentsOf(call).map((argument, index) => {
+    const isKnownAndReceived = (isInside: boolean): boolean =>
+      (isInside && isJavaScript(argument.getSourceFile()) && receivedBy() === "certain" && functionsInside(context, argument, env).some(({ kind }) => kind === "unresolved")) || (isKnownFunction(isInside) && receivedBy() !== "harmless");
     const isKnownFunction = (isInside: boolean): boolean => {
       if (ts.isSpreadElement(argument)) return holdsFunctions(context.checker, context.checker.getTypeAtLocation(argument.expression), false);
       if (!isInside && !mayBePassedFunction(context, argument, env)) return false;
@@ -217,15 +220,15 @@ export const passedBy = (context: Context, call: Call, callee: Value, env?: Envi
       targets.some((target) => {
         if (target.kind === "pure") return isInside ? isObjectOfFunctions(context.checker, argument) : isAssumedCalled(context, call, target, argument);
         const described = target.kind === "function" ? effectsIn(target.declaration) : undefined;
-        if (described && isPassedAt(call, described, argument, isInside ? described.passesOnInside : described.passesOn) && isKnownFunction(isInside) && isReceived()) return true;
+        if (described && isPassedAt(call, described, argument, isInside ? described.passesOnInside : described.passesOn) && isKnownAndReceived(isInside)) return true;
         if (target.kind === "function" && isInside && isCalledInside(context, call, target.declaration, argument)) return true;
         if (target.kind !== "function" || !bodyOf(target.declaration)) return !isInside && isAssumedCalled(context, call, target, argument);
         const { declaration } = target;
-        if (isOnlyInArguments(target, call, index) && (usesOneOfArguments(context.contextOf(declaration.getSourceFile()), declaration) || (isKnownFunction(isInside) && isReceived()))) return true;
+        if (isOnlyInArguments(target, call, index) && (usesOneOfArguments(context.contextOf(declaration.getSourceFile()), declaration) || isKnownAndReceived(isInside))) return true;
         return (target.isBound ? [...declaration.parameters] : parametersFor(declaration, call, index)).some((parameter) => {
           // The arguments that a rest parameter collects are inside a list.
           const isInList = isInside || parameter.dotDotDotToken !== undefined;
-          return calls(context, declaration, keyOf(parameter, isInList)) || (passesOn(context, declaration, parameter, isInList) && isKnownFunction(isInside) && isReceived());
+          return calls(context, declaration, keyOf(parameter, isInList)) || (passesOn(context, declaration, parameter, isInList) && isKnownAndReceived(isInside));
         });
       });
     const methods = targets.flatMap((target): PassedMethod[] => {
@@ -234,7 +237,7 @@ export const passedBy = (context: Context, call: Call, callee: Value, env?: Envi
       if (!bodyOf(declaration)) return isCalledInside(context, call, declaration, argument) ? methodsInside(context, argument, "any") : [];
       const parameters = target.isBound ? [...declaration.parameters] : parametersFor(declaration, call, index);
       const calledContext = context.contextOf(declaration.getSourceFile());
-      if (parameters.some((parameter) => passesOn(calledContext, declaration, parameter, true)) && isReceived()) return methodsInside(context, argument, "any");
+      if (parameters.some((parameter) => passesOn(calledContext, declaration, parameter, true)) && receivedBy() !== "harmless") return methodsInside(context, argument, "any");
       return methodsCalled(context, argument, declaration, parameters);
     });
     // `f.apply(object, [a, b])` passes what is in the list.
@@ -259,17 +262,36 @@ const methodsCalled = (context: Context, argument: ts.Expression, declaration: t
   const calledContext = context.contextOf(declaration.getSourceFile());
   return parameters.flatMap((parameter): PassedMethod[] => {
     if (!calls(calledContext, declaration, keyOf(parameter, true))) return [];
-    const methods = methodsInside(context, argument, namesCalled(calledContext, declaration, parameter));
-    return calls(calledContext, declaration, resultKeyOf(parameter)) && !mayHoldOnlyData(context, argument, methods) ? [{ target: { kind: "unresolved" } }] : methods;
+    const names = namesCalled(calledContext, declaration, parameter);
+    const methods = methodsInside(context, argument, names);
+    const isUnclear = calls(calledContext, declaration, resultKeyOf(parameter)) && !mayHoldOnlyData(context, argument, methods);
+    return isUnclear || (methods.length === 0 && lacksMethod(context, argument, names)) ? [{ target: { kind: "unresolved" } }] : methods;
   });
+};
+
+/**
+ * Whether a function calls a method that an object in JavaScript does not have here, so
+ * that it has to come from code that is not understood: `copy[name] = object[name]`.
+ */
+const lacksMethod = (context: Context, argument: ts.Expression, names: Names): boolean => {
+  const { checker } = context;
+  const node = unwrap(argument);
+  if (!isJavaScript(node.getSourceFile()) || functionsInside(context, node).length > 0) return false;
+  if (isUnreadCollection(checker, node)) return names === "any" || ["entries", "forEach", "get", "values"].some((name) => names.has(name) || names.has(inPart(name)));
+  if (isList(checker, node)) return holdsOthers(context, node);
+  if (names === "any" || objectLiteralOf(context, node) || isPrimitive(checker, node) || isCallable(checker, node)) return false;
+  const type = checker.getTypeAtLocation(node);
+  if (type.flags & ts.TypeFlags.Any && !ts.isCallExpression(node)) return false;
+  return [...names].some((name) => name !== DESCRIBED && name !== inPart(name) && !/^(apply|bind|call)$/.test(name) && checker.getPropertyOfType(type, name) === undefined);
 };
 
 /**
  * What can happen to a function that a call passes on to another function that
  * it passes, as in `pipe(random, map(isLow))`: whether one of those calls
  * what it gets. They can also be parameters of the function around the call.
+ * It is "certain" if one that is known calls it.
  */
-type Receivers = "harmless" | "passed in" | "harmful";
+type Receivers = "harmless" | "passed in" | "harmful" | "certain";
 
 const receiversIn = (context: Context, call: Call, { targets, captured }: Value): Receivers => {
   // A function that was made in another one can have more functions than are known here.
@@ -285,12 +307,10 @@ const receiversIn = (context: Context, call: Call, { targets, captured }: Value)
     ...(mayBePassedFunction(context, argument) && !ts.isSpreadElement(argument) ? functionsOf(context, argument) : []),
     ...functionsInside(context, argument),
   ]);
-  let isPassedIn = false;
-  for (const target of [...captured, ...passed]) {
-    if (target.kind === "parameter") isPassedIn = true;
-    else if (target.kind !== "function" || callsWhatItGets(context, target.declaration)) return "harmful";
-  }
-  return isPassedIn ? "passed in" : "harmless";
+  const received = [...captured, ...passed];
+  if (received.some((target) => target.kind === "function" && callsWhatItGets(context, target.declaration))) return "certain";
+  if (received.some(({ kind }) => kind !== "function" && kind !== "parameter")) return "harmful";
+  return received.some(({ kind }) => kind === "parameter") ? "passed in" : "harmless";
 };
 
 /** A part of a call that has functions inside, and what those can be. */
@@ -1096,6 +1116,7 @@ const isAssumedCalled = (context: Context, call: Call, target: Target, argument:
   if (builtin?.described && !builtin.described.effects.includes("unknown")) return isRunBy(context, call, builtin.described, argument);
   // `push` keeps a function that it gets, but does not call it.
   if (builtin && !(builtin.effects.length > 0 || isCallbackAt(builtin, call, argument))) return false;
+  if (builtin && isHiddenCallback(context, argument)) return true;
   if (mayBeCallback(context.checker, argument)) return true;
   // In JavaScript, `list` has no type in `list.every(isText)`, so `isText` may just be data.
   const isMethod = ts.isCallExpression(call) && isPropertyOrElement(unwrap(call.expression));
@@ -3042,6 +3063,19 @@ const hasOwnNamed = (context: Context, name: string): boolean => {
   return byName.has(name) || methods.has(name);
 };
 
+const isObjectPut = (context: Context, value: ts.Expression): boolean => {
+  const part = outermost(value);
+  // `size += other.size` always gives a text or a number.
+  const isPut = !ts.isBinaryExpression(part.parent) || /^(\|\||&&|\?\?)?=$/.test(part.parent.operatorToken.getText());
+  return isPut && (!isPrimitive(context.checker, value) || isGuessed(context, value));
+};
+
+/** Whether `box.run ||= run` puts an object there. */
+const isPutIfEmpty = (context: Context, target: ts.Expression): boolean => {
+  const { parent } = outermost(target);
+  return ts.isBinaryExpression(parent) && /^(\|\||&&|\?\?)=$/.test(parent.operatorToken.getText()) && isObjectPut(context, parent.right);
+};
+
 /**
  * What else something can be that looks like a text or a number. In JavaScript,
  * the type of `box.items` in `const box = { items: null }` only comes from its
@@ -3052,13 +3086,7 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
   const { checker } = context;
   const node = unwrap(expression);
   if (!isJavaScript(node.getSourceFile()) || !(isPrimitive(checker, node) || startsEmpty(checker, node))) return [];
-  const isObject = (value: ts.Expression): boolean => {
-    let part: ts.Node = value;
-    while (ts.isParenthesizedExpression(part.parent)) part = part.parent;
-    // `size += other.size` always gives a text or a number.
-    const isPut = !ts.isBinaryExpression(part.parent) || /^(\|\||&&|\?\?)?=$/.test(part.parent.operatorToken.getText());
-    return isPut && (!isPrimitive(checker, value) || isGuessed(context, value));
-  };
+  const isObject = (value: ts.Expression): boolean => isObjectPut(context, value);
   if (ts.isIdentifier(node)) {
     const variable = symbolOf(checker, node)?.valueDeclaration;
     if (!variable || !(ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable))) return [];
@@ -3074,7 +3102,7 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
     const isSame = (object: ts.Expression): boolean => checker.getPropertyOfType(typeOf(context, object), name) === property;
     const writes = byName.get(name) ?? [];
     const own = writes.filter(({ target }) => target && isSame(target.expression));
-    if (own.some(({ target, value }) => !value && isPatternTarget(target!))) return "unknown";
+    if (own.some(({ target, value }) => !value && (isPatternTarget(target!) || isPutIfEmpty(context, target!)))) return "unknown";
     // In `trim() { this.name.trim(); }`, `this` can also be an object of a subclass, or anything that something else passes.
     if (method === undefined || hasOwnNamed(context, method)) {
       const isOther = (value: ts.Expression | undefined): boolean => value === undefined || isObject(value);
@@ -3089,18 +3117,40 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
     return own.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
   }
   const list = unwrap(node.expression);
-  // The type of `[1].concat(others)` does not tell what is in `others`.
-  if (ts.isCallExpression(list)) {
-    const method = unwrap(list.expression);
-    const isAdded = (value: ts.Expression): boolean => !isPrimitive(checker, value) && !isDataType(checker, checker.getTypeAtLocation(value));
-    return ts.isPropertyAccessExpression(method) && /^(concat|fill|toSpliced|with)$/.test(method.name.text) && list.arguments.some(isAdded) ? "unknown" : [];
-  }
+  if (holdsOthers(context, list)) return "unknown";
+  if (ts.isCallExpression(list)) return [];
   const variable = ts.isIdentifier(list) ? symbolOf(checker, list)?.valueDeclaration : undefined;
   if (!variable) return [];
   return referencesTo(context, variable).flatMap((reference) => {
     const written = writtenBy(context, reference);
     return typeof written === "string" ? [] : written.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
   });
+};
+
+/**
+ * Whether something else is put in a list than its type says. The type of
+ * `[1].concat(others)` does not tell what is in `others`.
+ */
+const holdsOthers = (context: Context, list: ts.Expression, depth = 0): boolean => {
+  const { checker } = context;
+  if (depth > 10) return true;
+  const node = unwrap(list);
+  const isOther = (value: ts.Expression): boolean => ts.isSpreadElement(value) || (!isPrimitive(checker, value) && !isDataType(checker, checker.getTypeAtLocation(value))) || isGuessed(context, value);
+  if (ts.isCallExpression(node)) {
+    const method = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(method)) return false;
+    return (/^(concat|fill|toSpliced|with)$/.test(method.name.text) && node.arguments.some(isOther)) || holdsOthers(context, method.expression, depth + 1);
+  }
+  const variable = ts.isIdentifier(node) ? symbolOf(checker, node)?.valueDeclaration : undefined;
+  if (!variable) return false;
+  const isAdded = (reference: ts.Expression): boolean => {
+    const method = outermost(reference).parent;
+    if (!ts.isPropertyAccessExpression(method) || !/^(fill|push|splice|unshift)$/.test(method.name.text)) return false;
+    const call = outermost(method).parent;
+    return ts.isCallExpression(call) && unwrap(call.expression) === method && call.arguments.some(isOther);
+  };
+  const initializer = ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable) ? variable.initializer : undefined;
+  return (initializer !== undefined && holdsOthers(context, initializer, depth + 1)) || referencesTo(context, variable).some(isAdded);
 };
 
 /** Whether an object can get under a name without that name being written there: `Object.assign(box, { name: other })` and `box[key] = other`. */
@@ -3434,10 +3484,15 @@ const isAlwaysThere = (context: Context, expression: ts.Expression): boolean => 
 const evaluateVariable = (context: Context, node: ts.Identifier, env?: Environment): Value => {
   const declaration = symbolOf(context.checker, node)?.valueDeclaration;
   if (!declaration) return UNRESOLVED;
-  const value = valueOfVariable(context, node, declaration, env);
+  const given = valueOfVariable(context, node, declaration, env);
+  const value = ts.isParameter(declaration) ? merge(given, ...valuesPutIn(context, declaration, env)) : given;
   // `(random = Math.random) => random()`: a call can leave it out.
   return ts.isParameter(declaration) && declaration.initializer ? merge(value, evaluate(context, declaration.initializer, env)) : value;
 };
+
+/** The functions that are assigned to a parameter: `callback = log`. */
+const valuesPutIn = (context: Context, parameter: ts.ParameterDeclaration, env?: Environment): Value[] =>
+  (assignmentsIn(context, parameter.getSourceFile()).get(parameter) ?? []).flatMap((value) => (value && isCallable(context.checker, value) ? [evaluate(context, value, env)] : []));
 
 const valueOfVariable = (context: Context, node: ts.Identifier, declaration: ts.Declaration, env?: Environment): Value => {
   const { checker } = context;
@@ -4404,6 +4459,7 @@ const findFunctionsInside = (context: Context, expression: ts.Expression, env?: 
 const functionsOfPart = (context: Context, value: ts.Expression, env?: Environment): readonly Target[] => {
   const { checker } = context;
   if (isCallable(checker, value)) return all(evaluate(context, value, env));
+  if (isPrimitive(checker, value) && isHiddenCallback(context, value)) return UNRESOLVED.targets;
   const inside = functionsInside(context, value, env);
   if (isPrimitive(checker, value) || isData(context, value, env)) return inside;
   // It can be a function itself, of which nothing is inside: the type may not tell, as `any` and `{ length: number }`.
@@ -4821,6 +4877,12 @@ const mayHoldOnlyData = (context: Context, argument: ts.Expression, methods: rea
   (!mayBeFunction(context, argument) || isData(context, argument, env) || evaluate(context, argument, env).targets.every(({ kind }) => kind === "parameter" || kind === "data")) &&
   functionsInside(context, argument, env).every(({ kind }) => kind === "parameter" || kind === "data") &&
   methods.every(({ target }) => target.kind === "function" && !bodyOf(target.declaration));
+
+/** Whether this is a `Map` or something like that, of which it is not known what is in it. */
+const isUnreadCollection = (checker: ts.TypeChecker, argument: ts.Expression): boolean => {
+  const type = checker.getTypeAtLocation(argument);
+  return ["Map", "Set", "WeakMap", "WeakSet"].includes(type.symbol?.name) && !contentsOfType(checker, type).every((part) => isDataType(checker, part));
+};
 
 /** Whether an expression without a type is a function, and not an object that has functions. */
 const isPlainFunction = (context: Context, node: ts.Expression, env?: Environment): boolean => {
@@ -5458,6 +5520,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
       found = "harmful";
       return (found = receiversIn(context, call, callee));
     };
+    const isCalledByReceivers = (): boolean => receivers() === "harmful" || receivers() === "certain";
     const receiver = objectOfCall(call);
     for (const target of callee.targets) {
       if (receiver && target.kind === "function" && bodyOf(target.declaration)) {
@@ -5482,7 +5545,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
           const described = effectsIn(target.declaration);
           if (!described) continue;
           // The callers of this function cannot see what else is passed here.
-          const areAllPassedIn = receivers() !== "harmful";
+          const areAllPassedIn = !isCalledByReceivers();
           if (!areAllPassedIn && isPassedAt(call, described, argument, described.passesOn)) addCalled(values);
           if (!areAllPassedIn && isPassedAt(call, described, argument, described.passesOnInside)) addCalled(inside);
           if (isPassedAt(call, described, argument, described.passesOn)) for (const key of passedOnKeysFrom(argument, values)) called.add(key);
@@ -5491,7 +5554,7 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
         }
         const to = target.declaration;
         if (isOnlyInArguments(target, call, index)) {
-          if (receivers() === "harmful") addCalled([...values, ...inside]);
+          if (isCalledByReceivers()) addCalled([...values, ...inside]);
           for (const key of [...passedOnKeysFrom(argument, values), ...passedOnKeysFrom(argument, inside)]) called.add(key);
         }
         for (const parameter of parametersFor(to, call, index)) {
@@ -5506,9 +5569,8 @@ const usesOf = (context: Context, declaration: ts.SignatureDeclaration): Uses =>
           passedOn.push({ keys: passedOnKeysFrom(argument, all), to, as: isRest ? insidePassedOn : itself, isMeant });
           passedOn.push({ keys: passedOnKeysFrom(argument, inside), to, as: insidePassedOn, isMeant });
           // Then the callers of this function cannot see what calls it.
-          const isCalledHere = (): boolean => receivers() === "harmful";
-          passedOn.push({ keys: keysOf(all), to, as: isRest ? insidePassedOn : itself, isMeant: isCalledHere });
-          passedOn.push({ keys: keysOf(inside), to, as: insidePassedOn, isMeant: isCalledHere });
+          passedOn.push({ keys: keysOf(all), to, as: isRest ? insidePassedOn : itself, isMeant: isCalledByReceivers });
+          passedOn.push({ keys: keysOf(inside), to, as: insidePassedOn, isMeant: isCalledByReceivers });
           addPassed(argument, to, parameter);
         }
       }
@@ -5863,7 +5925,15 @@ export const mayBeFunction = (context: Context, expression: ts.Expression): bool
  * also if the type here does not tell that it is a function.
  */
 const mayBePassedFunction = (context: Context, expression: ts.Expression, env?: Environment): boolean =>
-  mayBeFunction(context, expression) || (!isList(context.checker, expression) && hidesFunction(context, expression, env));
+  mayBeFunction(context, expression) || (!isList(context.checker, expression) && hidesFunction(context, expression, env)) || isHiddenCallback(context, expression);
+
+/**
+ * Whether something in JavaScript can be a function, although its type is `unknown` or
+ * that of a text or number, because nothing checks what is put there.
+ */
+const isHiddenCallback = (context: Context, expression: ts.Expression): boolean =>
+  isJavaScript(unwrap(expression).getSourceFile()) &&
+  ((context.checker.getTypeAtLocation(expression).flags & ts.TypeFlags.Unknown) !== 0 || (isPrimitive(context.checker, expression) && mayHoldObject(context, expression)));
 
 /** Whether it is known to be a function, although its type does not tell: `{ length: number }`. */
 const hidesFunction = (context: Context, expression: ts.Expression, env?: Environment): boolean => {

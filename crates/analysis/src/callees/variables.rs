@@ -67,7 +67,10 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
     ) -> Value<'a> {
         match declaration.kind() {
-            K::Parameter => self.value_of_parameter(node, declaration, env),
+            K::Parameter => {
+                let given = self.value_of_parameter(node, declaration, env);
+                Value::merge(std::iter::once(given).chain(self.values_put_in(declaration, env)))
+            }
             K::VariableDeclaration => {
                 if is_loop_variable(declaration) {
                     return self.inside(node, env);
@@ -92,6 +95,17 @@ impl<'a> Context<'a> {
             K::ExportAssignment => self.evaluate(declaration.expression(), env),
             _ => Value::unresolved(),
         }
+    }
+
+    /// The functions that are assigned to a parameter: `callback = log`.
+    fn values_put_in(self, parameter: Node<'a>, env: Option<&Environment<'a>>) -> Vec<Value<'a>> {
+        let assignments = self.assignments_in(parameter.file);
+        let assigned = assignments.variables.get(&parameter);
+        let values = assigned.into_iter().flatten().copied().flatten();
+        values
+            .filter(|&value| self.is_callable(value))
+            .map(|value| self.evaluate(value, env))
+            .collect()
     }
 
     fn value_of_parameter(

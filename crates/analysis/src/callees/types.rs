@@ -6,7 +6,7 @@ use rustc_hash::FxBuildHasher;
 
 use super::{Environment, extended_by};
 use crate::context::Context;
-use crate::syntax::{is_class_like, is_const, is_function_literal, unwrap};
+use crate::syntax::{is_class_like, is_const, is_function_literal, is_javascript, unwrap};
 
 /// The functions that a type can belong to, without the same one twice.
 #[derive(PartialEq, Eq, Hash)]
@@ -287,6 +287,15 @@ impl<'a> Context<'a> {
         self.may_be_function(expression)
             || (!self.is_list(expression) && self.hides_function(expression, env))
             || self.follows_function(expression)
+            || self.is_hidden_callback(expression)
+    }
+
+    /// Whether something in JavaScript can be a function, although its type is `unknown` or
+    /// that of a text or number, because nothing checks what is put there.
+    pub fn is_hidden_callback(self, expression: Node<'a>) -> bool {
+        is_javascript(unwrap(expression).file)
+            && (self.type_at(expression).has_flags(type_flags::UNKNOWN)
+                || (self.is_primitive(expression) && self.may_hold_object(expression)))
     }
 
     /// Whether it is known to be a function, although its type does not tell: `{ length: number }`.

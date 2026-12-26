@@ -1023,8 +1023,8 @@ impl<'a> Context<'a> {
             if builtin.effects.is_empty() && !builtin.is_callback_at(call, argument) {
                 return false;
             }
-            if self.is_closed()
-                && (self.may_be_function(argument) || self.follows_function(argument))
+            if self.is_closed() && self.may_be_passed_function(argument, None)
+                || self.is_hidden_callback(argument)
             {
                 return true;
             }

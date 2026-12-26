@@ -5,6 +5,7 @@ export const commonJs = {
   "lib/state.js": `const list=[];const seen={count:0,last:null};exports.list=list;exports.seen=seen; const mk=()=>{const own=[];return{add(x){own.push(x)},size:()=>own.length}};exports.made=mk(); class T{n=0;reset=()=>{this.n=this.n+1}};exports.t=new T(); function B(){this.n=0;this.go=this.go.bind(this)}B.prototype.go=function(){this.n++};exports.b=new B(); class P{ #l=[]; add(x){this.#l.push(x)} get size(){return this.#l.length}};exports.p=new P(); exports.count=(()=>{let n=0;const f=()=>{n++};f.get=()=>n;return f})();`,
   "lib/run.js": `exports.run=function(o){return o.go()}; exports.reg=[]; exports.fire=function(){exports.reg.forEach(function(f){f()})}; exports.box={}; exports.apply=function(f){return f.apply(null,[].slice.call(arguments,1))};`,
   "lib/lazy.js": `globalThis.hit=1; exports.x=1;`,
+  "lib/given.js": `exports.id=function(x){return x}; exports.over=function(o){return Object.assign({},o)}; exports.each=function(l,f){for(var i=0;i<l.length;i++)f(l[i],i)}; exports.emit=function(l){l.slice().map(function(f){return f&&f()})}; exports.curry=function(f){return function(){return f.apply(this,arguments)}};`,
   "lib/bad.js": `exports.go=function(){globalThis.hit=1};`,
 };
 
@@ -519,6 +520,114 @@ const {run}=require("./lib/run"); run({go:fx});
 const r=require("./lib/run"); r.run({go:fx});
 const m={...require("./lib/bad")}; const run=p=>p.go(); run(m);
 const Y=f=>(x=>x(x))(x=>f(y=>x(x)(y))); Y(s=>n=>n?s(n-1):fx())(2);
+const L=require("./lib/given"); var s=[];s.unshift(fx); L.each([s.shift()],function(f){f()});
+const L=require("./lib/given"); var s=[];s[s.length]=fx; L.each([s.pop()],function(f){f()});
+var s=[1,2];s.splice(1,0,fx); [1].forEach(s[1]);
+const L=require("./lib/given"); var s=[1,2];s.splice(1,0,fx); L.each([s[1]],function(f){f()});
+const L=require("./lib/given"); var s=[1,2];s.splice(1,0,fx); L.emit([s[1]]);
+const L=require("./lib/given"); var s=[1,2];s.splice(1,0,fx); L.curry(s[1])();
+var s=[1,2];s.splice(1,0,fx); [2,1].sort(s[1]);
+var s=[1,2];s.splice(1,0,fx); new Map([[1,1]]).forEach(s[1]);
+var s=[1,2];s.splice(1,0,fx); class Q{constructor(f){f()}} new Q(s[1]);
+var s=[1,2];s.splice(1,0,fx); Object.keys(new Proxy({},{ownKeys:s[1]}));
+var s=[1].concat(fx); [1].forEach(s[1]);
+const L=require("./lib/given"); var s=[1].concat(fx); L.id(s[1])();
+const L=require("./lib/given"); var s=[1].concat(fx); L.emit([s[1]]);
+const L=require("./lib/given"); var s=[1].concat(fx); L.curry(s[1])();
+var s=[1].concat(fx); "a".replace(/a/,s[1]);
+var s=[1].concat(fx); new Map([[1,1]]).forEach(s[1]);
+var s=[1].concat([fx]); [1].forEach(s.slice(-1)[0]);
+const L=require("./lib/given"); var s=[1].concat([fx]); L.each([s.slice(-1)[0]],function(f){f()});
+const L=require("./lib/given"); var s=[1].concat([fx]); L.emit([s.slice(-1)[0]]);
+var s=[1].concat([fx]); "a".replace(/a/,s.slice(-1)[0]);
+var s=[1].concat([fx]); [2,1].sort(s.slice(-1)[0]);
+var s=[1].concat([fx]); class Q{constructor(f){f()}} new Q(s.slice(-1)[0]);
+var s=Array(3).fill(fx); Object.keys(new Proxy({},{ownKeys:s[2]}));
+const L=require("./lib/given"); var s=new Map([['a',fx]]); L.each([s.get('a')],function(f){f()});
+const L=require("./lib/given"); var s=new Map();s.set('a',fx); L.each([[...s.values()][0]],function(f){f()});
+var s=new Map();s.set('a',fx); Object.keys(new Proxy({},{ownKeys:[...s.values()][0]}));
+var k={},s=new WeakMap();s.set(k,fx); Object.keys(new Proxy({},{ownKeys:s.get(k)}));
+var s=Object.create({run:fx}); Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s={};Object.defineProperty(s,'run',{value:fx}); L.each([s.run],function(f){f()});
+const L=require("./lib/given"); var s={};Object.defineProperties(s,{run:{value:fx}}); L.each([s.run],function(f){f()});
+var s=Object.setPrototypeOf({},{run:fx}); Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s={};s.__proto__={run:fx}; L.each([s.run],function(f){f()});
+var s={};s.__proto__={run:fx}; Object.keys(new Proxy({},{ownKeys:s.run}));
+class A{constructor(v){this.run=v}} var s=new A(fx); Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); class P{constructor(v){this.run=v}} class A extends P{} var s=new A(fx); L.each([s.run],function(f){f()});
+function A(v){this.run=v} var s=new A(fx); Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); function A(){} A.prototype.run=fx;var s=new A; L.each([s.run],function(f){f()});
+const L=require("./lib/given"); function A(){} A.prototype={run:fx};var s=new A; L.each([s.run],function(f){f()});
+function A(){} A.prototype={run:fx};var s=new A; Object.keys(new Proxy({},{ownKeys:s.run}));
+class A{} A.prototype.run=fx;var s=new A; Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); class A{} Object.assign(A.prototype,{run:fx});var s=new A; L.each([s.run],function(f){f()});
+var s=(function(){return arguments})(fx); Object.keys(new Proxy({},{ownKeys:s[0]}));
+const L=require("./lib/given"); var s=L.over({run:fx}); Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s=structuredClone([1]);s.run=fx; L.each([s.run],function(f){f()});
+var s=structuredClone([1]);s.run=fx; Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s;[s]=[fx]; L.each([s],function(f){f()});
+const L=require("./lib/given"); var s;({run:s}={run:fx}); L.each([s],function(f){f()});
+var s={};[s.run]=[fx]; Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s={};for(s.run of [fx]); L.each([s.run],function(f){f()});
+const L=require("./lib/given"); var s;try{throw fx}catch(e){s=e} L.each([s],function(f){f()});
+var s;try{throw fx}catch(e){s=e} [2,1].sort(s);
+var s;try{throw fx}catch(e){s=e} new Map([[1,1]]).forEach(s);
+var s;try{throw fx}catch(e){s=e} Object.keys(new Proxy({},{ownKeys:s}));
+var s;try{throw {run:fx}}catch(e){s=e} Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s=null;s??=fx; L.each([s],function(f){f()});
+const L=require("./lib/given"); var s={run:null};s.run||=fx; L.id(s.run)();
+const L=require("./lib/given"); var s={run:null};s.run||=fx; L.each([s.run],function(f){f()});
+var s={run:null};s.run||=fx; Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s=(0,L.id)(fx); Object.keys(new Proxy({},{ownKeys:s}));
+const L=require("./lib/given"); var s=(function({f=fx}){return f})({}); L.each([s],function(f){f()});
+var s=(function({f=fx}){return f})({}); Object.keys(new Proxy({},{ownKeys:s}));
+var s={run:1};var e=Object.entries({run:fx});s[e[0][0]]=e[0][1]; [1].forEach(s.run);
+const L=require("./lib/given"); var s={run:1};var e=Object.entries({run:fx});s[e[0][0]]=e[0][1]; L.emit([s.run]);
+var s={run:1};var e=Object.entries({run:fx});s[e[0][0]]=e[0][1]; [2,1].sort(s.run);
+var s={run:1};var e=Object.entries({run:fx});s[e[0][0]]=e[0][1]; Array.from([1],s.run);
+var s={run:1};var e=Object.entries({run:fx});s[e[0][0]]=e[0][1]; class Q{constructor(f){f()}} new Q(s.run);
+const L=require("./lib/given"); var s=new Error('x');s.run=fx; L.each([s.run],function(f){f()});
+const L=require("./lib/given"); var s=new Error('x',{cause:fx}); L.each([s.cause],function(f){f()});
+var s=new Error('x',{cause:fx}); [2,1].sort(s.cause);
+var s=new Error('x',{cause:fx}); new Map([[1,1]]).forEach(s.cause);
+var s=new Error('x',{cause:fx}); Object.keys(new Proxy({},{ownKeys:s.cause}));
+var s=/a/;s.run=fx; Object.keys(new Proxy({},{ownKeys:s.run}));
+const L=require("./lib/given"); var s=[fx].map(L.id); L.each([s[0]],function(f){f()});
+const L=require("./lib/given"); var s=[fx].map(L.id); Object.keys(new Proxy({},{ownKeys:s[0]}));
+var s=[1].map(function(){return this.run},{run:fx}); Object.keys(new Proxy({},{ownKeys:s[0]}));
+var s=[1,2].with(0,fx); [1].forEach(s[0]);
+const L=require("./lib/given"); var s=[1,2].with(0,fx); L.each([s[0]],function(f){f()});
+const L=require("./lib/given"); var s=[1,2].with(0,fx); L.emit([s[0]]);
+var s=[1,2].with(0,fx); "a".replace(/a/,s[0]);
+var s=[1,2].with(0,fx); [2,1].sort(s[0]);
+var s=[1,2].with(0,fx); class Q{constructor(f){f()}} new Q(s[0]);
+const L=require("./lib/given"); var s=[1,2].toSpliced(0,1,fx); L.id(s[0])();
+const L=require("./lib/given"); var s=[1,2].toSpliced(0,1,fx); L.each([s[0]],function(f){f()});
+const L=require("./lib/given"); var s=[1,2].toSpliced(0,1,fx); L.curry(s[0])();
+var s=[1,2].toSpliced(0,1,fx); [2,1].sort(s[0]);
+var s=[1,2].toSpliced(0,1,fx); new Map([[1,1]]).forEach(s[0]);
+var s=[1,2].toSpliced(0,1,fx); class Q{constructor(f){f()}} new Q(s[0]);
+const L=require("./lib/given"); var s={};Reflect.set(s,'run',fx); L.each([s.run],function(f){f()});
+var s={};Reflect.set(s,'run',fx); Object.keys(new Proxy({},{ownKeys:s.run}));
+var s={};Reflect.defineProperty(s,'run',{value:fx}); Object.keys(new Proxy({},{ownKeys:s.run}));
+const t={}; const s={go:fx}; for(const k in s) t[k]=s[k]; const run=p=>p.go(); run(t);
+const t={}; const s={x:fx}; for(let k in s){ const v=s[k]; k="go"; t[k]=v; } const run=p=>p.go(); run(t);
+class A{ static go(){fx()} } const run=p=>p.constructor.go(); run(new A);
+const t={}, s={x:fx}; let k="go"; t[k]=s[(k="x",k)]; const run=p=>p.go(); run(t);
+const l=[].concat([fx]); const run=p=>p[0](); run(l);
+const m=new Map([["a",fx]]); const run=p=>p.forEach(v=>v()); run(m);
+const m=new Map(); m.set("a",fx); const run=p=>{for(const [k,v] of p) v()}; run(m);
+const m=new Map([["a",{go:fx}]]); const run=p=>[...p.values()].map(v=>v.go()); run(m);
+const o={}; const put=(k,v)=>{ o[k]=v }; put(0,1); put("go",fx); const run=p=>p.go(); run(o);
+function run(f){ f=fx; f() } run(()=>{});
+const m=new Set(); m.add(fx); const run=p=>{for(const v of p) v()}; run(m);
+const l=[1]; l.splice(0,1,fx); const run=p=>p[0](); run(l);
+const m={}; const src=console; for (const k of ["log"]) m[k]=src[k]; const run=p=>p.log("EFFECT"); run(m);
+const run=p=>{ const [a]=p; a() }; run(new Set([fx]));
+const l=[1]; l.unshift(fx); const run=p=>p[0](); run(l);
+var __assign=function(){ __assign=Object.assign||function(t){ for(var s,i=1;i<arguments.length;i++){ s=arguments[i]; for(var p in s) t[p]=s[p] } return t }; return __assign.apply(this,arguments) }; const run=p=>p.go(); run(__assign({}, {go:fx}));
+function _extends(){ _extends=Object.assign?Object.assign.bind():function(t){ return t }; return _extends.apply(null,arguments) } const run=p=>p.go(); run(_extends({}, {go:fx}));
+const o={}; const put=(k,f)=>{ o[k]=f }; put("0",fx); const go=p=>{ let i=0; p[i]() }; go(o);
 `.trim().split("\n");
 
 /** Nothing of this can be seen outside. */
@@ -533,4 +642,10 @@ const p=process||{}, argv=p.argv||[], env=p.env||{}; exports.isColor=!env.NO_COL
 function make(tag){return function(name){return {tag:tag,name:name}}} const all={a:make("a"),b:make("b")}; const use=(o,k)=>o.a(k).name.toUpperCase(); exports.x=use(all,"x")
 class Node{constructor(kids){this.kids=kids} each(f){this.kids.forEach((kid)=>{f(kid); kid.each(f)})} count(){let n=0; this.each(()=>{n++}); return n}} exports.n=new Node([new Node([])]).count()
 "use strict"; function capitalize(s){return s.charAt(0).toUpperCase()+s.substring(1)} function getter(p){return function(){return this[p]}} var names=["line","column"]; function Frame(){} Frame.prototype={toString:function(){return String(this.getLine())}}; for(var i=0;i<names.length;i++){Frame.prototype["get"+capitalize(names[i])]=getter(names[i]); Frame.prototype["set"+capitalize(names[i])]=(function(p){return function(v){this[p]=Number(v)}})(names[i])} exports.Frame=Frame
+const m=new Map([["a",1]]); const run=p=>{let n=0; p.forEach(v=>{n+=v}); return n}; exports.n=run(m)
+const l=[1].concat([2]); const run=p=>p.map(x=>x+1); exports.l=run(l)
+const L=require("./lib/given"); exports.x=L.curry(function(a){return a+1})(1); L.each([1,2],function(n){return n+1})
+function run(f){f=f||function(){return 1}; return f()} exports.x=run(function(){return 2})
+const data={name:"a",size:1}; const run=p=>p.name.toUpperCase(); exports.x=run(data)
+const own={a:1}; module.exports=new Proxy(own,{ownKeys(){return ["a"]}})
 `.trim().split("\n");
