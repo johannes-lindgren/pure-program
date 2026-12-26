@@ -3,10 +3,11 @@ import { data } from "./benchmark.data.mjs";
 import BenchmarkTable from "../.vitepress/components/BenchmarkTable.vue";
 
 const sameRules = [
-  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs", cells: ["Yes"] },
-  { tool: "Oxlint, same rules (tsgolint)", label: "Oxlint, with tsgolint", cells: ["Yes"] },
-  { tool: "`pure-program check`, same rules", label: "pure-program check", cells: ["Yes"] },
-  { tool: "ESLint, same rules", label: "ESLint", cells: ["No"] },
+  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs", cells: ["Rust"] },
+  { tool: "`pure-program check`, same rules", label: "pure-program check", cells: ["Rust"] },
+  { tool: "Oxlint, same rules (tsgolint)", label: "Oxlint, with tsgolint", cells: ["Go"] },
+  { tool: "`pure-program check --tsc`, same rules", label: "pure-program check --tsc", cells: ["Go"] },
+  { tool: "ESLint, same rules", label: "ESLint", cells: ["JavaScript"] },
 ];
 const effects = [
   { tool: "`pure-program check`, same rules", label: "pure-program check", cells: ["No"] },
@@ -27,13 +28,15 @@ const compilers = [
 
 All measurements use a generated React app from `apps/stress-test`. Figures from different sections were measured on different machines, so compare them only within a section.
 
-## Comparison with other tools
+## Type-aware linting
 
 These are the median times of {{ data.repetitions }} runs on {{ data.files.toLocaleString("en") }} files with {{ data.lines.toLocaleString("en") }} lines, measured on {{ new Date(data.date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" }) }}. All tools apply the same {{ data.rules.same }} rules of typescript-eslint, and `pure-program check` runs without effect rules and without the {{ data.rules.ownOnly }} rules that only it has:
 
-<BenchmarkTable :headings="['Type errors']" :rows="sameRules" />
+<BenchmarkTable :headings="['TypeScript']" :rows="sameRules" />
 
-ESLint does not report type errors, so a project also needs `tsc`, which is not included in its time.
+The column "TypeScript" shows which implementation provides the types: tsrs in Rust, the official TypeScript 7 in Go, or the official TypeScript 6 in JavaScript. Oxlint runs the rules that need types in tsgolint, a linter in Go that contains TypeScript 7, or in tsrs. With `--tsc`, `pure-program check` sends its questions about types to a separate process of TypeScript 7, which takes longer.
+
+Oxlint and `pure-program check` also report type errors in this time. ESLint does not, so a project also needs `tsc`.
 
 ### Cost of the effect rules
 
@@ -48,7 +51,6 @@ The tools ran with these settings:
 - **Rules.** The {{ data.rules.same }} rules are those of `recommendedTypeChecked` that `pure-program check` also has, some of them under [another name](../correctness/index.md).
 - **Effect rules.** `allowed-effects`, `require-pure`, and `pure-modules`.
 - **Threads.** On four cores, ESLint ran with `--concurrency 4`, Oxlint with `--threads 4`, and `pure-program` with `--workers 3`, which gives four threads.
-- **Backends.** tsgolint uses the Go implementation of TypeScript 7. tsrs is a Rust port of it, which `pure-program` also uses.
 - **Versions.** TypeScript {{ data.versions.typescript7 }}, Oxlint {{ data.versions.oxlint }}, tsgolint {{ data.versions["oxlint-tsgolint"] }}, tsrs {{ data.versions.tsrs }}, ESLint {{ data.versions.eslint }}, and typescript-eslint {{ data.versions["typescript-eslint"] }}.
 - **Computer.** {{ data.machine.cpu }}, {{ data.machine.cores }} cores, {{ data.machine.memory }} GB of memory, and Node.js {{ data.machine.node }}.
 

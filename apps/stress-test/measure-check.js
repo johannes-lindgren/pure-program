@@ -138,6 +138,7 @@ const setups = {
   "Oxlint, same rules (tsgolint)": { args: oxlint, env: TSGOLINT, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
   "Oxlint, same rules (tsrs)": { args: oxlint, env: TSRS, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
   "`pure-program check`, same rules": { prepare: withoutEffects(EXTRA), args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check --tsc`, same rules": { prepare: withoutEffects(EXTRA), args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
   "ESLint, same rules": { args: eslint("eslint-same.config.js"), read: readEslint, finds: [ANY, PROMISE] },
   // The plugin does not have `forbidden-effects`.
   "`pure-program check`, same rules with effects": {
