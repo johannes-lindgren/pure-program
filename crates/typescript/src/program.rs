@@ -507,7 +507,13 @@ impl<'a> Program<'a> {
             // An empty answer stands for no file.
             (!answer.is_empty()).then(|| {
                 let file = File::new(answer).unwrap_or_else(|error| panic!("{name}: {error}"));
-                &**self.store.files.alloc(Arc::new(file))
+                let file: &'a File = self.store.files.alloc(Arc::new(file));
+                if file.file_name == name {
+                    return file;
+                }
+                // The same file under another name, which only differs in case.
+                let known = self.files.get(file.file_name.clone(), || Some(file));
+                known.filter(|known| known.id == file.id).unwrap_or(file)
             })
         })
     }
