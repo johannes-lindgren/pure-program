@@ -51,5 +51,5 @@ test.each([
 ])("has an effect: %s", (body) => {
   const messages = messagesFor(body);
   expect(messages).not.toEqual([]);
-  expect(messages.every((message) => message.startsWith("Importing this module"))).toBe(true);
+  expect(messages.every((message) => /^(?:Importing this file also |.* runs as soon as th(?:is|e) file is imported, and it )/s.test(message))).toBe(true);
 });
