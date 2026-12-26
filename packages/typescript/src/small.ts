@@ -1,7 +1,7 @@
 /**
  * Makes `@pure-program/typescript` give the few parts of TypeScript 7 that
  * reading a config takes. Loading all of it takes longer than that itself, so
- * the rest only loads if something asks for it, such as a `.d.pts` file.
+ * the rest only loads if something asks for it.
  */
 import { createRequire } from "node:module";
 import type ts from "typescript";

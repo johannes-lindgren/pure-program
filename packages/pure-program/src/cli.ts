@@ -28,8 +28,8 @@ returning a value. ESLint then reads those instead of the code.
 
   pure-program convert effects/index.json
                                  Writes effects/index.d.pts, with the same
-                                 declarations as signatures.
-  pure-program convert react.d.pts        The other way around: writes react.json.
+                                 declarations as signatures, for you to read.
+                                 Nothing else reads it, so do not commit it.
   pure-program strip src         Writes ordinary TypeScript next to each .pts file
                                  in this folder, with tags in place of the facts.`;
 
