@@ -71,9 +71,8 @@ impl WrittenTag {
     }
 }
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@(pure|noThrow|noMutation|effects)(?-u:\b)").expect("it is valid")
-});
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"@(pure|effects)(?-u:\b)").expect("it is valid"));
 
 /// `@name` that ends the line or that something follows after a space.
 static WHOLE_TAG: LazyLock<Regex> =
@@ -89,7 +88,7 @@ fn loose_tag(text: &str) -> Option<&str> {
 }
 
 /// Tags stand at the start of a line, and there can be more on one line:
-/// `@noThrow @noMutation`. After `@effects`, the rest of the line is its list,
+/// `@internal @pure`. After `@effects`, the rest of the line is its list,
 /// which goes on after a line that ends with a comma.
 fn read_tags(comment: &str) -> Vec<(&str, Option<String>)> {
     let mut found: Vec<(&str, Option<String>)> = vec![];
@@ -298,14 +297,10 @@ impl<'a> Context<'a> {
             if !may_have || !TAG.is_match(file.text.slice(node.pos(), node.start())) {
                 return Visit::Continue;
             }
-            let is_function = is_parameter && self.may_take_function(node);
-            let is_callback = is_function || (is_parameter && self.takes_promise(node));
+            let is_callback =
+                is_parameter && (self.may_take_function(node) || self.takes_promise(node));
             let mut tags = tags_before(node);
-            // `@noMutation` says nothing about whether a promise can be rejected.
-            tags.retain(|written| {
-                !seen.contains(&written.comment)
-                    && (!is_callback || is_function || written.tag != Tag::NoMutation)
-            });
+            tags.retain(|written| !seen.contains(&written.comment));
             if tags.is_empty() {
                 return Visit::Continue;
             }
@@ -388,10 +383,7 @@ mod tests {
 
     #[test]
     fn reads_tags_from_comments() {
-        assert_eq!(
-            tag_names_in(" @noThrow @noMutation "),
-            ["noThrow", "noMutation"]
-        );
+        assert_eq!(tag_names_in(" @internal @pure "), ["internal", "pure"]);
         assert_eq!(tag_names_in("\n * @pure.\n * a @pure"), ["pure"]);
         assert_eq!(tag_names_in("@pure/other"), [""; 0]);
         let tags = read_tags("@effects throws,\n * log\n * @pure");

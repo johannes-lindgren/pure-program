@@ -15,7 +15,7 @@ use crate::callees::{FunctionTarget, Restricted, Target, Targets};
 use crate::context::Context;
 use crate::effect_files::{Missing, Problem};
 use crate::effect_list::effects_allowed_by;
-use crate::effects::{EFFECTS, Reason, is_action, is_allowed, is_change};
+use crate::effects::{EFFECTS, Reason, effect_name, is_action, is_allowed, is_change};
 use crate::errors::may_be_promise;
 use crate::facts::{Analyzer, Circumstances, Functions, is_imported};
 use crate::modules::{is_inert, top_level_statement};
@@ -418,6 +418,15 @@ impl<'a> Analysis<'a> {
                 missing,
                 ..Explanation::about(node, text, effect.clone())
             });
+        }
+        // The code of a function that is passed is not known, so its tag tells.
+        if let Target::Parameter(parameter) = target
+            && *effect != Effect::Unknown
+        {
+            let (site, name) = (parameter.declaration, tags::name_of(parameter.declaration));
+            let what = effect_name(effect);
+            let problem = format!("may have the effect `{what}`, according to the tag of `{name}`");
+            return Some(Explanation::about(site, problem, effect.clone()));
         }
         let Target::Function(target) = target else {
             return Some(Explanation {

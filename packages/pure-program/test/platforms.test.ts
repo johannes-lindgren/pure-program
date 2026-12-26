@@ -75,7 +75,7 @@ test("functions of Node.js are known if the config names it", async () => {
   ]);
 }, 60_000);
 
-test("functions of Node.js that can throw with arguments of the right types cannot be used with `@noThrow`", async () => {
+test("functions of Node.js that can throw with arguments of the right types cannot be used where `throws` is not listed", async () => {
   const throwing = [
     "process.chdir(text)",
     "process.exit(text)",
@@ -90,7 +90,7 @@ test("functions of Node.js that can throw with arguments of the right types cann
     "inherits(() => {}, () => {})",
   ];
   const harmless = ["process.nextTick(() => {})", "process.uptime()", "basename(text)"];
-  const code = [`import { inherits } from "node:util"; import { basename } from "node:path";`, ...[...throwing, ...harmless].map((call, index) => `/** @noThrow */ export const f${index} = (text: string) => { ${call}; };`)].join("\n");
+  const code = [`import { inherits } from "node:util"; import { basename } from "node:path";`, ...[...throwing, ...harmless].map((call, index) => `/** @effects sideEffect, readsMutable, time, timer */ export const f${index} = (text: string) => { ${call}; };`)].join("\n");
   const { lint, root } = createProject(node, { "tsconfig.json": optionsWith(["node"]), [main]: code });
   const lines = throwing.map((_, index) => index + 2);
   expect(linesOf(await lint(main, {}, ".", pureRule))).toEqual(lines);

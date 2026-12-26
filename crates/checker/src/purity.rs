@@ -288,7 +288,7 @@ impl<'a> Purity<'a> {
         Ok(restricted.collect())
     }
 
-    /// Why a function is not what a tag such as `@noThrow` says.
+    /// Why a function is not what a tag such as `@pure` says.
     pub fn tag_problem(&self, node: Node<'a>, required: &Requirement) -> Option<Doubt> {
         let explanation = is_function_place(node)
             .then(|| self.analysis.explain_tag(node, required))

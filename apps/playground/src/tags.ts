@@ -3,8 +3,8 @@ import type { Item } from "./pricing.js";
 /** @pure */
 export const vat = (price: number): number => price * 0.25;
 
-// Cannot be `@pure`, because it logs. The other tags keep the rest: it leaves its argument alone and never throws.
-/** @noThrow @noMutation */
+// Cannot be `@pure`, because it logs. This tag keeps the rest: it leaves its argument alone and never throws.
+/** @effects log */
 export const logged = (items: readonly Item[]): number => {
   console.log(items);
   return items.length;
