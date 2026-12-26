@@ -1,7 +1,6 @@
 ---
 description: Edit TypeScript code in the browser, and see what pure-program reports
 sidebar: false
-aside: false
 ---
 
 <script setup>
@@ -10,10 +9,50 @@ import Playground from "./.vitepress/playground/Playground.vue";
 
 # Playground
 
-Edit the code, or choose another example. pure-program checks it again after each change.
+You can edit all examples on this page. pure-program checks the code again after each change. It runs in your browser, compiled to [WebAssembly](./guide/webassembly.md), and your code is not sent to a server.
 
-<Playground />
+## A library that throws
 
-The checker runs in your browser, and your code is not sent to a server. It is the same program as the command, compiled to [WebAssembly](./guide/webassembly.md).
+`toByteArray` throws if the length of the text is not a multiple of four. A [pure](./guide/pure-functions.md) function must not throw, but `@effects throws` allows it.
 
-All [rules](./correctness/index.md) are enabled, including [`pure-modules`](./guide/pure-modules.md), and the platform is a browser. The code can import [base64-js](https://www.npmjs.com/package/base64-js), [currency-codes](https://www.npmjs.com/package/currency-codes), and [PureParse](https://www.npmjs.com/package/pure-parse). The checker reads the code of these libraries, as it does in a project.
+<Playground example="A library that throws" />
+
+## A hidden effect
+
+The result of `total` depends on the day, although nothing in `cart.ts` shows that. The checker follows the calls into the other file.
+
+<Playground example="A hidden effect" />
+
+## A mutation
+
+`sort` changes the array of the caller. With `toSorted`, the function is pure.
+
+<Playground example="A mutation" />
+
+## A side effect on import
+
+Every file that imports `formatPrice` also starts a timer. The rule [`pure-modules`](./guide/pure-modules.md) reports both the timer and the import.
+
+<Playground example="A side effect on import" />
+
+## Incorrect types
+
+TypeScript accepts both functions, but neither proves that the value is a `User`.
+
+<Playground example="Incorrect types" />
+
+## A library with an incorrect declaration
+
+The library declares `numbers(): number[]`, but returns strings such as `"978"`. `isKnown` therefore always returns `false`.
+
+<Playground example="A library with an incorrect declaration" />
+
+## Validated data
+
+This example has no errors, because [PureParse](https://pureparse.dev) validates the data, and the tag names the effects. Remove `throws` from the tag to get one.
+
+<Playground example="Validated data" />
+
+## Settings
+
+All [rules](./correctness/index.md) are enabled, including [`pure-modules`](./guide/pure-modules.md), and the [platform](./guide/platforms.md) is a browser. The code can import [base64-js](https://www.npmjs.com/package/base64-js), [currency-codes](https://www.npmjs.com/package/currency-codes), and [PureParse](https://www.npmjs.com/package/pure-parse). The checker reads the code of these libraries, as it does in a project.
