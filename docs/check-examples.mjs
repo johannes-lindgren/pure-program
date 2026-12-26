@@ -1,7 +1,7 @@
 // Runs the command on the examples of the rules in correctness/. In a section with the name of a rule,
 // the block that starts with "// Incorrect" must give that error and no other, and the one with "// Correct" none.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, symlinkSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CORRECTNESS_ERRORS } from "@pure-program/checker";
@@ -36,7 +36,9 @@ const folder = mkdtempSync(join(tmpdir(), "examples-"));
 const problems = [];
 try {
   writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: COMPILER_OPTIONS, include: ["."] }));
-  writeFileSync(join(folder, "pure-program.config.ts"), 'export default { effects: { platform: { name: "browser" } } };');
+  writeFileSync(join(folder, "pure-program.config.ts"), 'import { browser } from "pure-program"; export default { effects: { platform: browser } };');
+  mkdirSync(join(folder, "node_modules"));
+  symlinkSync(join(DOCS, "node_modules/pure-program"), join(folder, "node_modules/pure-program"), "junction");
   copyFileSync(join(DOCS, "examples.d.ts"), join(folder, "examples.d.ts"));
   for (const { rule, kind, code } of examples) writeFileSync(join(folder, `${rule}.${kind}.ts`), `${code}export {};\n`);
 

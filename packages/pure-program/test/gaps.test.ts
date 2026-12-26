@@ -45,12 +45,12 @@ const repo = createRepo({
   }),
 });
 repo.generate("gaps", "dark");
-const generated = `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: effects } };`;
+const generated = `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects } };`;
 
 const imports = `import { log, parse, fill, run, later, open, make } from "gaps"; import * as dark from "dark"; import * as own from "./own"; export { log, parse, fill, run, later, open, make, dark, own };\n`;
 /** What is wrong with `f`, if it has to be pure. */
 const lint = async (body: string, functions: Record<string, WrittenEffects>, { key = "gaps", isGenerated = true } = {}): Promise<string[]> => {
-  repo.write({ "pure-program.config.ts": isGenerated ? generated : `export default { effects: { platform: { name: "browser" } } };`, "src/main.ts": `${imports}/** @pure */ export const f = (text: string) => { ${body} };` });
+  repo.write({ "pure-program.config.ts": isGenerated ? generated : `import { browser } from "pure-program"; export default { effects: { platform: browser } };`, "src/main.ts": `${imports}/** @pure */ export const f = (text: string) => { ${body} };` });
   const effects: PackageEffects = { gaps: { import: { effects: [] } } as LibraryEffects, dark: { import: { effects: [] } }, [key]: { import: { effects: [] }, functions } };
   return repo.lint("src/main.ts", { effects: { packages: effects } }, ".", { "pure-program/require-pure": "error" });
 };

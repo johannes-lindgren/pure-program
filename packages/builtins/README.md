@@ -37,11 +37,11 @@ Proxies can run code for any use of an object. That is left out of `implicit`.
 
 ## Platforms
 
-Functions that are not part of JavaScript are in separate lists, in the same format. The setting `effects.platform` decides which lists count:
+Functions that are not part of JavaScript are in separate lists, in the same format. The exported platforms `browser`, `node`, and `cloudflare` contain the effects from these lists:
 
 | File | Contents |
 | --- | --- |
-| `shared.json` | Functions that browsers, Node.js, and Cloudflare Workers all have, such as `fetch`. Always counts |
+| `shared.json` | Functions that browsers, Node.js, and Cloudflare Workers all have, such as `fetch`. Part of every platform |
 | `browser.json` | Functions that only browsers have |
 | `node.json` | Functions that only Node.js has |
 | `cloudflare.json` | Functions that only Cloudflare Workers have |

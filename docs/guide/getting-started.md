@@ -28,7 +28,7 @@ yarn add -D pure-program
 
 ## Create a config file
 
-Add `pure-program.config.ts` next to `tsconfig.json`, and name what your code runs on: `browser`, `node`, `cloudflare`, or [several of these](./platforms.md).
+Add `pure-program.config.ts` next to `tsconfig.json`, and name what your code runs on: `browser`, `node`, `cloudflare`, or [a platform of your own](./platforms.md).
 
 ```ts
 // pure-program.config.ts

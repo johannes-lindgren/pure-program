@@ -6,7 +6,6 @@
 
 use std::fmt;
 
-use indexmap::IndexMap;
 use pure_typescript::{File, Node, SyntaxKind as K};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -109,15 +108,6 @@ impl<'de> Deserialize<'de> for Platforms {
         let all = Vec::deserialize(deserializer)?;
         Self::new(&all).ok_or_else(|| serde::de::Error::custom("the list is empty"))
     }
-}
-
-/// The setting `platform`.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
-pub enum Setting {
-    All(Platforms),
-    /// By the full path of the `tsconfig.json`.
-    Each(IndexMap<String, Platforms>),
 }
 
 /// Who declares something that is not part of a library.

@@ -19,7 +19,7 @@ const createRepo = (files: Files) => {
 
 const RULE = "no-wrong-declaration";
 const FOUND = "node_modules/.cache/pure-program/declarations/lib.json";
-const only = { "pure-program.config.ts": `export default { effects: { platform: { name: "browser" } }, check: [{ rules: { correctness: false, "${RULE}": true } }] };` };
+const only = { "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser }, check: [{ rules: { correctness: false, "${RULE}": true } }] };` };
 
 interface Mistake {
   name: string;
@@ -156,7 +156,7 @@ test("gives the same answer with the official TypeScript", () => {
 });
 
 test("can be turned off", () => {
-  const off = { "pure-program.config.ts": `export default { effects: { platform: { name: "browser" } }, check: [{ rules: { "${RULE}": false } }] };` };
+  const off = { "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser }, check: [{ rules: { "${RULE}": false } }] };` };
   const repo = createRepo({ "src/index.ts": use, ...wrong, ...off });
   expect(repo.check()).toMatchObject({ code: 0 });
   expect(() => repo.read(FOUND)).toThrow();

@@ -24,7 +24,7 @@ All options except `effects.platform` are optional. Invalid names and values are
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `effects.platform` | Required | [What the code runs on](../guide/platforms.md): `browser`, `node`, `cloudflare`, an array of these, or an object with one entry for each `tsconfig.json` |
+| `effects.platform` | Required | [What the code runs on](../guide/platforms.md): `browser`, `node`, `cloudflare`, a [platform of your own](../guide/platforms.md#change-a-platform), or an object with one entry for each `tsconfig.json` |
 | `effects.globals` | `{}` | [Effects of global functions](../guide/effects.md#custom-effects), by name |
 | `effects.packages` | `{}` | [Effects of libraries](../libraries/trust.md), by import path. An object, the path of a `.json` file, or an array of these, of which the last takes precedence |
 | `extends` | `[]` | Settings to extend, such as `react` and `vue` from `pure-program`, or [your own](../guide/adopting.md) |
