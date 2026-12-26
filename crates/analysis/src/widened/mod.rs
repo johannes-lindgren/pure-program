@@ -24,7 +24,7 @@ use sources::Source;
 
 #[derive(Default)]
 pub struct WidenedMemory<'a> {
-    followed: Memory<Start<'a>, Rc<Followed<'a>>>,
+    followed: Memory<Start<'a>, Option<Rc<Followed<'a>>>>,
 }
 
 /// A value that gets a wider type, and what that hides.

@@ -1,11 +1,10 @@
 //! The methods that a variable can hold instead of the one in its class: those
 //! of classes that extend it, and those of other objects that look the same.
 
-use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
-use pure_typescript::{Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags};
+use pure_typescript::{Memory, Node, Once, SyntaxKind as K, Type, Visit, modifier_flags};
 use rustc_hash::FxBuildHasher;
 
 use super::extended_by;
@@ -42,10 +41,10 @@ pub struct Member<'a> {
 
 #[derive(Default)]
 pub struct AlikeMemory<'a> {
-    own_files: OnceCell<Vec<Node<'a>>>,
-    subclasses: OnceCell<IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher>>,
+    own_files: Once<Vec<Node<'a>>>,
+    subclasses: Once<IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher>>,
     lookalikes: Memory<(Node<'a>, Rc<str>), Rc<Lookalikes<'a>>>,
-    members: OnceCell<Named<'a, MembersInFiles, Member<'a>>>,
+    members: Once<Named<'a, MembersInFiles, Member<'a>>>,
 }
 
 impl<'a> Portable<'a> for Member<'a> {
@@ -89,7 +88,7 @@ fn value_of_member(member: Node) -> Option<Node> {
 impl<'a> Context<'a> {
     /// The files of the project, without those of packages. If there are only packages, their files.
     pub fn own_files(self) -> &'a [Node<'a>] {
-        self.data().callees.alike.own_files.get_or_init(|| {
+        self.data().callees.alike.own_files.get(|| {
             let all = self.program.code_files().iter().map(|file| file.root());
             let own: Vec<_> = all
                 .clone()
@@ -101,7 +100,7 @@ impl<'a> Context<'a> {
 
     /// The classes in the project that extend a class. For the code of a package, those in the packages it uses.
     pub fn subclasses(self) -> &'a IndexMap<Node<'a>, Vec<Node<'a>>, FxBuildHasher> {
-        self.data().callees.alike.subclasses.get_or_init(|| {
+        self.data().callees.alike.subclasses.get(|| {
             let mut known = IndexMap::default();
             let base_of = |node: Node<'a>| {
                 let base = extended_by(node).filter(|base| base.is(K::Identifier))?;
@@ -242,7 +241,7 @@ impl<'a> Context<'a> {
 
     /// Everything with this name that the objects, classes and modules of the project have.
     pub fn members_named(self, name: &str) -> &'a [Member<'a>] {
-        let members = self.data().callees.alike.members.get_or_init(|| {
+        let members = self.data().callees.alike.members.get(|| {
             let files: Vec<_> = self.own_files().chunks(PART).collect();
             let search_part = |part: usize| {
                 let mut members = ByName::default();

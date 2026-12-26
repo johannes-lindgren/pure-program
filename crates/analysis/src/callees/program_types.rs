@@ -1,10 +1,11 @@
 //! What the types in a whole program tell about the values of properties.
 
-use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
-use pure_typescript::{Memory, Node, SyntaxKind as K, Type, Visit, modifier_flags, type_flags};
+use pure_typescript::{
+    Memory, Node, Once, SyntaxKind as K, Type, Visit, modifier_flags, type_flags,
+};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::evaluate::is_open;
@@ -16,8 +17,8 @@ use crate::syntax::{is_call, is_function_literal, unwrap};
 /// What is known about a program as a whole.
 #[derive(Default)]
 pub struct ProgramMemory<'a> {
-    pub writes: OnceCell<UnclearWrites<'a>>,
-    types: OnceCell<TypesOfProgram<'a>>,
+    pub writes: Once<UnclearWrites<'a>>,
+    types: Once<TypesOfProgram<'a>>,
     values_under: Memory<Rc<str>, Option<Rc<[Node<'a>]>>>,
 }
 
@@ -71,7 +72,7 @@ fn is_only_called(field: Node) -> bool {
 
 impl<'a> Context<'a> {
     pub fn types_in_program(self) -> &'a TypesOfProgram<'a> {
-        self.data().callees.whole.types.get_or_init(|| {
+        self.data().callees.whole.types.get(|| {
             let mut found = TypesOfProgram::default();
             for file in self.program.code_files() {
                 file.root().visit(&mut |node| {

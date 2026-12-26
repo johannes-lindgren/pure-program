@@ -1,10 +1,8 @@
 //! Finds out what code reads that can change over time.
 
-use std::cell::OnceCell;
-
 use indexmap::IndexMap;
 use pure_typescript::{
-    Memory, Node, SyntaxKind as K, Type, modifier_flags, node_flags, type_flags,
+    Memory, Node, Once, SyntaxKind as K, Type, modifier_flags, node_flags, type_flags,
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
@@ -25,7 +23,7 @@ pub struct ReadMemory<'a> {
 
 /// What files do with the variables of other files.
 #[derive(Default)]
-pub struct OtherFiles<'a>(OnceCell<UsesInOtherFiles<'a>>);
+pub struct OtherFiles<'a>(Once<UsesInOtherFiles<'a>>);
 
 #[derive(Default)]
 struct UsesInOtherFiles<'a> {
@@ -188,7 +186,7 @@ impl<'a> Context<'a> {
     }
 
     fn uses_in_other_files(self) -> &'a UsesInOtherFiles<'a> {
-        self.data().other_files.0.get_or_init(|| {
+        self.data().other_files.0.get(|| {
             let parts: Vec<_> = self.own_files().chunks(PART).collect();
             let uses_in =
                 |part: usize| -> Vec<_> { parts[part].iter().map(|&f| self.uses_in(f)).collect() };

@@ -2,10 +2,9 @@
 //! get other functions after it was created.
 
 use crate::ownership::Written;
-use std::cell::OnceCell;
 use std::rc::Rc;
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
+use pure_typescript::{Memory, Node, Once, SyntaxKind as K, Visit, modifier_flags};
 use rustc_hash::FxHashSet;
 
 use super::writes::ByName;
@@ -52,7 +51,7 @@ impl<'a> PropertyWrites<'a> {
 pub struct ChangeMemory<'a> {
     writes: Memory<Node<'a>, Rc<PropertyWrites<'a>>>,
     /// The names of properties that get another function somewhere in the project.
-    rewritten: OnceCell<FxHashSet<&'a str>>,
+    rewritten: Once<FxHashSet<&'a str>>,
     untouched: Memory<Node<'a>, bool>,
     /// Whether functions can be added to a variable. `None` as long as that is being asked.
     gets_functions: Memory<Node<'a>, bool>,
@@ -136,7 +135,7 @@ impl<'a> Context<'a> {
             let values = writes.by_name.get(name);
             values.is_some_and(|values| values.iter().any(|value| is_other(name, value)))
         } else {
-            let rewritten = self.data().callees.changes.rewritten.get_or_init(|| {
+            let rewritten = self.data().callees.changes.rewritten.get(|| {
                 let mut found = FxHashSet::default();
                 for file in self.own_files() {
                     for (&name, values) in &self.property_writes(file.file).by_name {

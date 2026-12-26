@@ -16,6 +16,8 @@ struct Answer {
     /// Effects without those of the functions it calls.
     own: Effects,
     callees: Vec<Callee>,
+    /// See [`Host::is_kept`]. This is also about the functions that it calls.
+    is_kept: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -53,6 +55,17 @@ impl<H: Host> Analyzer<H> {
         };
         walk.visit(function)?;
         Ok(&self.answers[&function].effects)
+    }
+
+    /// Whether everything that the effects of a function depend on is kept.
+    pub fn is_kept(&self, function: FunctionId) -> bool {
+        let answer = self.answers.get(&function);
+        answer.is_some_and(|answer| answer.is_kept)
+    }
+
+    /// Forgets the answers that depend on facts that are not kept.
+    pub fn forget_others(&mut self) {
+        self.answers.retain(|_, answer| answer.is_kept);
     }
 
     /// Returns the shortest chain of calls that explains why `function` has an
@@ -144,6 +157,7 @@ impl<H: Host> Walk<'_, H> {
             };
             if let Some(known) = self.done.get(&callee.id) {
                 answer.effects.add(&known.effects, callee.is_caught);
+                answer.is_kept &= known.is_kept;
                 step.handled += 1;
             } else if let Some(&open) = self.depth.get(&callee.id) {
                 // It is in a circle with this function.
@@ -175,6 +189,7 @@ impl<H: Host> Walk<'_, H> {
             effects: own.clone(),
             own,
             callees,
+            is_kept: self.host.is_kept(function),
         };
         self.open.push((function, answer));
         Ok(Step {
@@ -192,13 +207,19 @@ impl<H: Host> Walk<'_, H> {
             effects.add(&answer.effects, false);
         }
         let throwing = throwing_in(&circle);
+        let is_kept = circle.iter().all(|(_, answer)| answer.is_kept);
         for (member, answer) in circle {
             self.depth.remove(&member);
             let effects = match throwing.contains(&member) {
                 true => effects.clone(),
                 false => effects.clone().without(&Effect::Throws),
             };
-            self.done.insert(member, Answer { effects, ..answer });
+            let answer = Answer {
+                effects,
+                is_kept,
+                ..answer
+            };
+            self.done.insert(member, answer);
         }
     }
 }

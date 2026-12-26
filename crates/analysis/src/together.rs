@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use pure_typescript::{Node, Program};
+use pure_typescript::{Node, Program, apart};
 
 use crate::callees::{MembersInFiles, WritesInFiles};
 use crate::portable::Search;
@@ -117,7 +117,7 @@ impl<Answer> Parts<Answer> {
                 parts[index] = Part::Taken;
                 drop(parts);
                 let taken = Taken { parts: self, index };
-                let answer = Arc::new(work(index));
+                let answer = Arc::new(apart(|| work(index)));
                 self.lock()[index] = Part::Done(answer);
                 drop(taken);
                 parts = self.lock();

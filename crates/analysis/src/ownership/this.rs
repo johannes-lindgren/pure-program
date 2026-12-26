@@ -54,17 +54,10 @@ pub fn is_deferred(function: Node) -> bool {
 impl<'a> Context<'a> {
     /// Whether `this` can be an object that was there already, as with `class Base { constructor(box) { return box; } }`.
     pub fn may_replace_this(self, class: Node<'a>) -> bool {
-        self.replaces_this_after(class, &[])
-    }
-
-    fn replaces_this_after(self, class: Node<'a>, seen: &[Node<'a>]) -> bool {
-        let Some(base) = extended_by(class).filter(|_| !seen.contains(&class)) else {
+        let Some(base) = extended_by(class) else {
             return false;
         };
         let known = &self.shared.owners.replaces_this;
-        if let Some(known) = known.known(&class) {
-            return known;
-        }
         let gives_other = |declaration: Node<'a>| {
             declaration.body().is_some()
                 && self
@@ -72,20 +65,18 @@ impl<'a> Context<'a> {
                     .iter()
                     .any(|&value| !unwrap(value).is(K::ThisKeyword) && !self.is_primitive(value))
         };
-        let is_replaced = self
-            .constructor_of(base)
-            .targets
-            .iter()
-            .filter_map(|target| target.declaration())
-            .any(gives_other)
-            || self.class_of(base).is_some_and(|parent| {
-                self.context_of(parent.file)
-                    .replaces_this_after(parent, &[seen, &[class]].concat())
-            });
-        if seen.is_empty() {
-            known.know(class, is_replaced);
-        }
-        is_replaced
+        let find = || {
+            self.constructor_of(base)
+                .targets
+                .iter()
+                .filter_map(|target| target.declaration())
+                .any(gives_other)
+                || self
+                    .class_of(base)
+                    .is_some_and(|parent| self.context_of(parent.file).may_replace_this(parent))
+        };
+        // A class cannot extend itself, but the code can say so.
+        known.get_unless(class, || false, find)
     }
 
     pub(super) fn owners_of_this(self, node: Node<'a>, run: Node<'a>) -> Owners<'a> {

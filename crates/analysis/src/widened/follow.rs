@@ -331,13 +331,8 @@ impl<'a> Context<'a> {
             }
             // Many calls get to the same functions, so what is known about each is kept.
             let known = &self.shared.widened.followed;
-            let followed = known.known(&start).or_else(|| {
-                if self.is_out_of_time() {
-                    return None;
-                }
-                let followed = Rc::new(Search::run(self, &start));
-                known.know(start, followed.clone());
-                Some(followed)
+            let followed = known.get(start.clone(), || {
+                (!self.is_out_of_time()).then(|| Rc::new(Search::run(self, &start)))
             });
             if let Some(followed) = followed {
                 next.extend(followed.next.iter().cloned());

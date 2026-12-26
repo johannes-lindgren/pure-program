@@ -1,211 +1,172 @@
 //! Answers that are remembered, also where finding an answer leads back to the same question.
 //!
 //! Code can go in circles: two functions that call each other, for example. A question
-//! that is still open then gets an assumption as its answer. Whatever is found with that
-//! assumption only counts while the question is open. An answer is only kept for good if it
-//! is the one that the question has on its own. So answers never depend on what was
-//! asked before, which would be different with another number of threads.
+//! that is still open then gets an assumption as its answer, so what is found depends on
+//! where the search started. That would give other problems with another number of
+//! threads, since each thread asks other questions first.
+//!
+//! So only answers without a circle are kept for good. They are always the same. The
+//! others are kept for one part of the work, such as the check of one file. Each part
+//! starts without them, and asks its questions in the same order each time.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::hash::Hash;
 
 use rustc_hash::FxHashMap;
 
 use crate::stack::check_depth;
 
-/// Questions that lead to each other are in one group.
-type Group = u32;
-
 /// A question that is being answered.
 struct Open {
-    /// Tells it apart from others that were at the same depth.
-    id: u64,
-    /// The depth of the first open question of which the answer was assumed since this one was opened.
-    leads_to: usize,
-    group: Option<Group>,
-    /// Whether something was left out because it took too long or went too deep.
-    is_incomplete: bool,
+    /// The moment at which it was asked.
+    since: u64,
+    /// Whether the answer depends on an assumption, or on an answer that does.
+    is_passing: bool,
+    /// Whether its own answer was assumed somewhere.
+    is_assumed: bool,
 }
 
+/// Work that starts without the answers that depend on where a search started.
 #[derive(Default)]
-struct Questions {
+struct Part {
+    id: u64,
     open: Vec<Open>,
-    next_id: u64,
-    /// For each group, the one that it was joined with.
-    joined: Vec<Group>,
-    /// For each group, how many of its questions are open.
-    open_in: Vec<u32>,
-    /// The answers that were found between these moments relied on an assumption that was wrong.
+    /// What was found between these moments relied on an assumption that turned out to be
+    /// wrong. They are in order, and do not overlap.
     refuted: Vec<(u64, u64)>,
 }
 
-impl Questions {
-    fn root_of(&mut self, group: Group) -> Group {
-        let mut root = group;
-        while self.joined[root as usize] != root {
-            let next = self.joined[root as usize];
-            self.joined[root as usize] = self.joined[next as usize];
-            root = next;
-        }
-        root
+impl Part {
+    fn is_refuted(&self, moment: u64) -> bool {
+        let next = self.refuted.partition_point(|&(from, _)| from < moment);
+        next > 0 && moment < self.refuted[next - 1].1
     }
 
-    fn is_group_open(&mut self, group: Group) -> bool {
-        let root = self.root_of(group);
-        self.open_in[root as usize] > 0
-    }
-
-    /// The group of an open question, which it gets if it has none.
-    fn group_at(&mut self, depth: usize) -> Group {
-        if let Some(group) = self.open[depth].group {
-            return group;
+    fn mark(&mut self) {
+        if let Some(last) = self.open.last_mut() {
+            last.is_passing = true;
         }
-        let group = self.joined.len() as Group;
-        self.joined.push(group);
-        self.open_in.push(1);
-        self.open[depth].group = Some(group);
-        group
-    }
-
-    fn join(&mut self, one: Group, other: Group) {
-        let (one, other) = (self.root_of(one), self.root_of(other));
-        if one != other {
-            self.joined[one as usize] = other;
-            self.open_in[other as usize] += self.open_in[one as usize];
-        }
-    }
-
-    fn tick(&mut self) -> u64 {
-        self.next_id += 1;
-        self.next_id
-    }
-
-    fn start(&mut self, group: Option<Group>) -> usize {
-        if let Some(group) = group {
-            let root = self.root_of(group);
-            self.open_in[root as usize] += 1;
-        }
-        let id = self.tick();
-        self.open.push(Open {
-            id,
-            leads_to: usize::MAX,
-            group,
-            is_incomplete: false,
-        });
-        self.open.len() - 1
-    }
-
-    /// Ends the last question, and tells how long its answer counts.
-    fn end(&mut self) -> (Lifetime, Option<Group>) {
-        let depth = self.open.len() - 1;
-        let is_in_circle = self.open[depth].leads_to < depth;
-        if is_in_circle {
-            // Everything in between is in the same circle.
-            let (own, outer) = (self.group_at(depth), self.group_at(depth - 1));
-            self.join(own, outer);
-        }
-        let ended = self.open.pop().expect("it was opened");
-        if let Some(group) = ended.group {
-            let root = self.root_of(group);
-            self.open_in[root as usize] -= 1;
-        }
-        let Some(outer) = self.open.last_mut() else {
-            self.refuted.clear();
-            let lifetime = if ended.is_incomplete {
-                Lifetime::None
-            } else {
-                Lifetime::Forever
-            };
-            return (lifetime, ended.group);
-        };
-        outer.is_incomplete |= ended.is_incomplete;
-        if is_in_circle {
-            outer.leads_to = outer.leads_to.min(ended.leads_to);
-        }
-        let lifetime = if ended.is_incomplete {
-            Lifetime::During(0, self.open[0].id)
-        } else if is_in_circle {
-            Lifetime::During(ended.leads_to, self.open[ended.leads_to].id)
-        } else {
-            Lifetime::Forever
-        };
-        (lifetime, ended.group)
     }
 }
 
-#[derive(Clone, Copy)]
-enum Lifetime {
-    Forever,
-    /// Only while the question at this depth is open, which has this id.
-    During(usize, u64),
-    None,
+struct Work {
+    /// Counts what happens.
+    now: u64,
+    part: Part,
+    /// The parts in which this one started, from the first to the last.
+    outer: Vec<Part>,
+}
+
+impl Work {
+    fn tick(&mut self) -> u64 {
+        self.now += 1;
+        self.now
+    }
+
+    fn is_going_on(&self, id: u64) -> bool {
+        self.part.id == id || self.outer.iter().any(|part| part.id == id)
+    }
 }
 
 thread_local! {
-    static QUESTIONS: RefCell<Questions> = RefCell::default();
-}
-
-/// Tells that something was left out of the answers to all open questions, for a reason
-/// that has nothing to do with the code, such as the time. So they are not kept.
-pub fn leave_out() {
-    QUESTIONS.with_borrow_mut(|questions| {
-        if let Some(last) = questions.open.last_mut() {
-            last.is_incomplete = true;
-        }
+    static WORK: RefCell<Work> = RefCell::new(Work {
+        now: 0,
+        part: Part::default(),
+        outer: vec![],
     });
 }
 
-/// Ends a question, also after a panic.
-struct Asked {
-    is_done: bool,
+/// Does a part of the work. What it finds does not depend on what was asked before.
+pub fn apart<Answer>(work: impl FnOnce() -> Answer) -> Answer {
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            WORK.with_borrow_mut(|work| {
+                work.part = work.outer.pop().expect("it was put there");
+            });
+        }
+    }
+    WORK.with_borrow_mut(|work| {
+        let part = Part {
+            id: work.tick(),
+            ..Part::default()
+        };
+        let outer = std::mem::replace(&mut work.part, part);
+        work.outer.push(outer);
+    });
+    let _done = Done;
+    work()
 }
 
+/// A number for the part that is being done now.
+pub fn current_part() -> u64 {
+    WORK.with_borrow(|work| work.part.id)
+}
+
+/// Tells that something was left out of the answers to all open questions, for a reason
+/// that has nothing to do with the code, such as the time. So they are not kept for good.
+pub fn leave_out() {
+    WORK.with_borrow_mut(|work| work.part.mark());
+}
+
+/// Ends a question, also after a panic.
+struct Asked;
+
 impl Asked {
-    fn done(mut self) -> (Lifetime, Option<Group>) {
-        self.is_done = true;
-        QUESTIONS.with_borrow_mut(Questions::end)
+    fn new() -> Self {
+        WORK.with_borrow_mut(|work| {
+            let since = work.tick();
+            work.part.open.push(Open {
+                since,
+                is_passing: false,
+                is_assumed: false,
+            });
+        });
+        Self
+    }
+
+    /// Whether the answer is only kept for this part.
+    fn is_passing(&self) -> bool {
+        WORK.with_borrow(|work| work.part.open.last().is_some_and(|last| last.is_passing))
     }
 }
 
 impl Drop for Asked {
     fn drop(&mut self) {
-        if !self.is_done {
-            QUESTIONS.with_borrow_mut(Questions::end);
-        }
+        WORK.with_borrow_mut(|work| {
+            let ended = work.part.open.pop();
+            if ended.is_some_and(|ended| ended.is_passing) {
+                work.part.mark();
+            }
+        });
     }
 }
 
 struct Passing<Answer> {
     answer: Answer,
-    depth: usize,
-    id: u64,
     found_at: u64,
 }
 
-/// What is only needed where code goes in circles.
-struct Circles<Key, Answer> {
-    /// The depth of each question that is open now.
+/// What a memory only keeps for one part of the work.
+struct InPart<Key, Answer> {
+    part: u64,
+    /// The questions that are open, and how many were open before each.
     open: FxHashMap<Key, usize>,
-    /// The answers that only count while another question is open.
-    passing: FxHashMap<Key, Passing<Answer>>,
-    groups: FxHashMap<Key, Group>,
+    answers: FxHashMap<Key, Passing<Answer>>,
 }
 
 /// Answers that are remembered.
 pub struct Memory<Key, Answer> {
     answers: RefCell<FxHashMap<Key, Answer>>,
-    circles: RefCell<Circles<Key, Answer>>,
+    /// The last one is for the current part, if that has any.
+    in_parts: RefCell<Vec<InPart<Key, Answer>>>,
 }
 
 impl<Key, Answer> Default for Memory<Key, Answer> {
     fn default() -> Self {
         Self {
             answers: RefCell::default(),
-            circles: RefCell::new(Circles {
-                open: FxHashMap::default(),
-                passing: FxHashMap::default(),
-                groups: FxHashMap::default(),
-            }),
+            in_parts: RefCell::default(),
         }
     }
 }
@@ -213,33 +174,27 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
 impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     pub fn known(&self, key: &Key) -> Option<Answer> {
         check_depth();
-        let circles = self.circles.borrow();
-        if circles.groups.is_empty() && circles.passing.is_empty() {
-            return self.answers.borrow().get(key).cloned();
-        }
-        let group = circles.groups.get(key).copied();
-        let is_free = group.is_none_or(|group| {
-            !QUESTIONS.with_borrow_mut(|questions| questions.is_group_open(group))
-        });
-        if is_free && let Some(answer) = self.answers.borrow().get(key) {
+        if let Some(answer) = self.answers.borrow().get(key) {
             return Some(answer.clone());
         }
-        let passing = circles.passing.get(key)?;
-        let does_count = QUESTIONS.with_borrow_mut(|questions| {
-            let does_count = questions
-                .open
-                .get(passing.depth)
-                .is_some_and(|open| open.id == passing.id)
-                && !questions
-                    .refuted
-                    .iter()
-                    .any(|&(from, to)| from < passing.found_at && passing.found_at < to);
-            if does_count && let Some(last) = questions.open.last_mut() {
-                last.leads_to = last.leads_to.min(passing.depth);
+        let in_parts = self.in_parts.borrow();
+        let in_part = in_parts.last()?;
+        WORK.with_borrow_mut(|work| {
+            if in_part.part != work.part.id {
+                return None;
             }
-            does_count
-        });
-        does_count.then(|| passing.answer.clone())
+            let known = in_part.answers.get(key)?;
+            if work.part.is_refuted(known.found_at) {
+                return None;
+            }
+            work.part.mark();
+            Some(known.answer.clone())
+        })
+    }
+
+    /// Whether an answer is known that is kept for good.
+    pub fn is_kept(&self, key: &Key) -> bool {
+        self.answers.borrow().contains_key(key)
     }
 
     /// Keeps an answer that does not come from other questions.
@@ -247,143 +202,111 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         self.answers.borrow_mut().insert(key, answer);
     }
 
-    fn open(&self, key: &Key) -> (Asked, usize) {
-        let group = self.circles.borrow().groups.get(key).copied();
-        let depth = QUESTIONS.with_borrow_mut(|questions| questions.start(group));
-        (Asked { is_done: false }, depth)
-    }
-
-    fn close(&self, asked: Asked, key: Key, answer: &Answer)
-    where
-        Key: Clone,
-    {
-        let (lifetime, group) = asked.done();
-        self.keep(lifetime, group, key, answer);
-    }
-
-    /// Puts a question in a group, and in those that it is in already.
-    fn join(&self, key: &Key, group: Group)
-    where
-        Key: Clone,
-    {
-        let mut circles = self.circles.borrow_mut();
-        if let Some(known) = circles.groups.insert(key.clone(), group) {
-            QUESTIONS.with_borrow_mut(|questions| questions.join(known, group));
-        }
-    }
-
-    fn keep(&self, lifetime: Lifetime, group: Option<Group>, key: Key, answer: &Answer)
-    where
-        Key: Clone,
-    {
-        if let Some(group) = group {
-            self.join(&key, group);
-        }
-        match lifetime {
-            Lifetime::Forever => {
-                self.answers.borrow_mut().insert(key, answer.clone());
+    fn with_part<Found>(&self, change: impl FnOnce(&mut InPart<Key, Answer>) -> Found) -> Found {
+        let mut in_parts = self.in_parts.borrow_mut();
+        let part = WORK.with_borrow(|work| {
+            while in_parts
+                .last()
+                .is_some_and(|last| !work.is_going_on(last.part))
+            {
+                in_parts.pop();
             }
-            Lifetime::During(depth, id) => {
-                let passing = Passing {
-                    answer: answer.clone(),
-                    depth,
-                    id,
-                    found_at: QUESTIONS.with_borrow_mut(Questions::tick),
-                };
-                self.circles.borrow_mut().passing.insert(key, passing);
-            }
-            Lifetime::None => {}
+            work.part.id
+        });
+        if in_parts.last().is_none_or(|last| last.part != part) {
+            in_parts.push(InPart {
+                part,
+                open: FxHashMap::default(),
+                answers: FxHashMap::default(),
+            });
+        }
+        change(in_parts.last_mut().expect("it was just added"))
+    }
+
+    fn keep(&self, is_passing: bool, key: Key, answer: Answer) {
+        if is_passing {
+            let found_at = WORK.with_borrow_mut(Work::tick);
+            self.with_part(|part| part.answers.insert(key, Passing { answer, found_at }));
+        } else {
+            self.know(key, answer);
         }
     }
 
-    /// `ask` can ask other questions of the same kind.
-    pub fn get(&self, key: Key, ask: impl FnOnce() -> Answer) -> Answer
-    where
-        Key: Clone,
-    {
+    /// `ask` can ask other questions of the same kind, but not this one.
+    pub fn get(&self, key: Key, ask: impl FnOnce() -> Answer) -> Answer {
+        self.get_with_others(key, || (ask(), vec![]))
+    }
+
+    /// The same, where finding the answer also gives those to other questions.
+    pub fn get_with_others(
+        &self,
+        key: Key,
+        ask: impl FnOnce() -> (Answer, Vec<(Key, Answer)>),
+    ) -> Answer {
         if let Some(known) = self.known(&key) {
             return known;
         }
-        let (asked, _) = self.open(&key);
-        let answer = ask();
-        self.close(asked, key, &answer);
+        let asked = Asked::new();
+        let (answer, others) = ask();
+        let is_passing = asked.is_passing();
+        for (other, answer) in others {
+            self.keep(is_passing, other, answer);
+        }
+        self.keep(is_passing, key, answer.clone());
         answer
     }
 
-    /// Whether a question is open. What is found by that only counts while it is.
+    /// Whether a question is open. What is found by that is not kept for good.
     pub fn is_open(&self, key: &Key) -> bool {
-        let Some(depth) = self.circles.borrow().open.get(key).copied() else {
+        let in_parts = self.in_parts.borrow();
+        let Some(in_part) = in_parts.last() else {
             return false;
         };
-        QUESTIONS.with_borrow_mut(|questions| {
-            if let Some(last) = questions.open.last_mut() {
-                last.leads_to = last.leads_to.min(depth);
+        WORK.with_borrow_mut(|work| {
+            if in_part.part != work.part.id {
+                return false;
             }
-        });
-        true
+            let Some(&place) = in_part.open.get(key) else {
+                return false;
+            };
+            work.part.open[place].is_assumed = true;
+            work.part.mark();
+            true
+        })
     }
 
-    /// The same as `get`, for questions that can lead to themselves. `assumed` has to be the
-    /// worst answer: without knowing anything, it is right.
+    /// The same as `get`, for questions that can lead to themselves. `worst` is what counts
+    /// where they do, so it has to be right without knowing anything.
     pub fn get_or(
         &self,
         key: Key,
-        assumed: impl FnOnce() -> Answer,
+        worst: impl FnOnce() -> Answer,
         ask: impl FnOnce() -> Answer,
     ) -> Answer
     where
         Key: Clone,
     {
-        self.get_in_circles(key, assumed, ask, |_| false)
+        self.get_assuming(key, worst, ask, |_| false)
     }
 
-    /// The same, but `assumed` is the best answer: what leads back to the question adds
-    /// nothing to it. If something else does, what was found with the assumption does not count.
+    /// The same, but where the question leads to itself, that adds nothing to `best`. If
+    /// something else does, what was found with that assumption does not count.
     pub fn get_unless(
         &self,
         key: Key,
-        assumed: impl Fn() -> Answer,
+        best: impl Fn() -> Answer,
         ask: impl FnOnce() -> Answer,
     ) -> Answer
     where
         Key: Clone,
         Answer: PartialEq,
     {
-        self.get_in_circles(key, &assumed, ask, |answer| *answer != assumed())
+        self.get_assuming(key, &best, ask, |answer| *answer != best())
     }
 
-    /// The same as `get`, where finding the answer also gives those of other questions.
-    /// Those have to depend on the same things.
-    pub fn get_with_others(
-        &self,
-        key: Key,
-        ask: impl FnOnce() -> (Answer, Vec<(Key, Answer)>),
-    ) -> Answer
-    where
-        Key: Clone,
-    {
-        if let Some(known) = self.known(&key) {
-            return known;
-        }
-        let (asked, _) = self.open(&key);
-        let (answer, others) = ask();
-        let (lifetime, group) = asked.done();
-        if let Lifetime::Forever = lifetime {
-            let mut answers = self.answers.borrow_mut();
-            for (other, answer) in others {
-                if let Some(group) = group {
-                    self.join(&other, group);
-                }
-                answers.insert(other, answer);
-            }
-        }
-        self.keep(lifetime, group, key, &answer);
-        answer
-    }
-
-    /// Looks for the answer with `ask`, and gives `assumed` where that leads back to the
-    /// same question. `is_refuted` tells whether what was found with that is wrong.
-    pub fn get_in_circles(
+    /// Assumes something where the question leads to itself. `is_refuted` tells whether
+    /// what was found with that is wrong.
+    pub fn get_assuming(
         &self,
         key: Key,
         assumed: impl FnOnce() -> Answer,
@@ -399,36 +322,56 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         if let Some(known) = self.known(&key) {
             return known;
         }
-        let (asked, depth) = self.open(&key);
-        self.circles.borrow_mut().open.insert(key.clone(), depth);
+        let asked = Asked::new();
+        let place = WORK.with_borrow(|work| work.part.open.len() - 1);
+        self.with_part(|part| part.open.insert(key.clone(), place));
         let answer = {
-            let _done = Closing {
+            let _closing = Closing {
                 memory: self,
                 key: &key,
             };
             ask()
         };
-        QUESTIONS.with_borrow_mut(|questions| {
-            let open = &questions.open[depth];
-            if open.leads_to <= depth && is_refuted(&answer) {
-                let from = open.id;
-                let to = questions.tick();
-                questions.refuted.retain(|&(start, _)| start < from);
-                questions.refuted.push((from, to));
+        WORK.with_borrow_mut(|work| {
+            let Open {
+                since, is_assumed, ..
+            } = work.part.open[place];
+            if is_assumed && is_refuted(&answer) {
+                let now = work.tick();
+                let refuted = &mut work.part.refuted;
+                while refuted.last().is_some_and(|&(from, _)| from > since) {
+                    refuted.pop();
+                }
+                refuted.push((since, now));
             }
         });
-        self.close(asked, key, &answer);
+        self.keep(asked.is_passing(), key, answer.clone());
         answer
     }
 }
 
-struct Closing<'m, Key: Eq + Hash, Answer> {
+struct Closing<'m, Key: Eq + Hash, Answer: Clone> {
     memory: &'m Memory<Key, Answer>,
     key: &'m Key,
 }
 
-impl<Key: Eq + Hash, Answer> Drop for Closing<'_, Key, Answer> {
+impl<Key: Eq + Hash, Answer: Clone> Drop for Closing<'_, Key, Answer> {
     fn drop(&mut self) {
-        self.memory.circles.borrow_mut().open.remove(self.key);
+        self.memory.with_part(|part| part.open.remove(self.key));
+    }
+}
+
+/// Something about the whole program, which is found once.
+pub struct Once<Answer>(OnceCell<Answer>);
+
+impl<Answer> Default for Once<Answer> {
+    fn default() -> Self {
+        Self(OnceCell::new())
+    }
+}
+
+impl<Answer> Once<Answer> {
+    pub fn get(&self, find: impl FnOnce() -> Answer) -> &Answer {
+        self.0.get_or_init(|| apart(find))
     }
 }
