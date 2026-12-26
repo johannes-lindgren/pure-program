@@ -17,7 +17,7 @@ const write = (files: Record<string, string>): void => {
 };
 
 /** Returns what is wrong with a module. */
-const lint = async (code: string, settings: object = {}): Promise<string[]> => {
+const lint = async (code: string, settings: object = {}, options: object[] = []): Promise<string[]> => {
   write({ "main.ts": code });
   // Most cases are about what is found out about a package.
   const { effects = {}, ...others } = settings as { effects?: object };
@@ -29,7 +29,7 @@ const lint = async (code: string, settings: object = {}): Promise<string[]> => {
       files: ["**/*.ts"],
       languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
       plugins: { "pure-program": plugin },
-      rules: { "pure-program/pure-modules": "error" },
+      rules: { "pure-program/pure-modules": ["error", ...options] },
       settings: { "pure-program": { effects: [describedIn(directory, specifiers, others), effects].flat(), ...others } },
     } as unknown as Linter.Config,
   });
@@ -412,4 +412,77 @@ test.each([
   ["toString", "class X{ toString(){ console.log(1); return \"\" } } const f=(o:{toString():string})=>o.toString(); export const a=f(new X());"],
 ])("notices the method of an object that is passed as another type: %s", async (_, code) => {
   expect(await lint(code)).not.toEqual([]);
+});
+
+/** `net` calls something with a name of its own on import, and `loud` changes a global variable. */
+const NET = { effects: { net: { import: { effects: ["network"] } }, both: { import: { effects: ["network", "random"] } } } };
+write({
+  "node_modules/net/package.json": `{ "name": "net", "main": "index.js", "types": "index.d.ts" }`,
+  "node_modules/net/index.d.ts": `export declare const g: () => number;`,
+  "node_modules/both/package.json": `{ "name": "both", "main": "index.js", "types": "index.d.ts" }`,
+  "node_modules/both/index.d.ts": `export declare const h: () => number;`,
+  "uses-net.ts": `import { g } from "net"; export const later = () => g();`,
+  "uses-net-and-more.ts": `import { g } from "net"; export const later = () => g(); console.log(1);`,
+  "round.ts": `import { back } from "./round2"; import { g } from "net"; export const there = () => back() + g();`,
+  "round2.ts": `import { there } from "./round"; export const back = (): number => there();`,
+  "two.js": `const a = require("net"), b = require("both"); exports.a = a; exports.b = b;`,
+  "mixed.js": `const a = require("net"), b = fetch("a"); exports.a = a; exports.b = b;`,
+  "two.d.ts": `export declare const a: unknown;`,
+});
+const net = { path: "net", effects: ["network"] };
+
+test.each<[string, object]>([
+  [`import { g } from "net"; export { g };`, { allow: [net] }],
+  [`import { g } from "net"; export { g };`, { allow: [{ path: "n*", effects: ["network", "random"] }] }],
+  [`import { h } from "both"; export { h };`, { allow: [{ path: "both", effects: ["random"] }, { path: "both", effects: ["network"] }] }],
+  // Also if another file imports it.
+  [`import { later } from "./uses-net"; export { later };`, { allow: [net] }],
+  [`import { there } from "./round"; export { there };`, { allow: [net] }],
+  // Everything behind an import of a file of your own.
+  [`import { later } from "./uses-net-and-more"; export { later };`, { allow: [{ path: "./uses-net-and-more", effects: ["network", "log"] }] }],
+  [`import "./style.css";`, { allow: [{ path: "*.css", effects: ["sideEffect"] }] }],
+  // Scripts.
+  [`console.log(1); import { f } from "loud"; f(); declare const x: () => void; x(); import "closed";`, { scripts: [{ path: "main.ts" }] }],
+  [`console.log(1);`, { scripts: [{ path: "./*.ts", effects: ["log"] }] }],
+  [`import { later } from "./uses-net-and-more"; later; console.log(1);`, { scripts: [{ path: "main.ts", effects: ["log", "network"] }] }],
+  [`import { later } from "./uses-net-and-more"; later; console.log(1);`, { allow: [net], scripts: [{ path: "main.ts", effects: ["log"] }] }],
+  [`console.log(Math.random());`, { scripts: [{ path: "main.ts", effects: ["log"] }, { path: "**", effects: ["random"] }] }],
+])("accepts %s with %j", async (code, options) => {
+  expect(await lint(code, NET, [options])).toEqual([]);
+});
+
+const IN_SCRIPT = "This script must only do what the config accepts, but this";
+
+test.each<[string, object, string[]]>([
+  // The library has another effect than what is accepted.
+  [`import { h } from "both"; export { h };`, { allow: [{ path: "both", effects: ["network"] }] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1). The config does not accept `random` here"]],
+  [`import { h } from "both"; export { h };`, { allow: [] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1). The config does not accept `network`, `random` here"]],
+  // The same effect from somewhere else.
+  [`import { g } from "net"; export { g };\nfetch("a");`, { allow: [net] }, ["2: calls `fetch` (main.ts:2). The config does not accept `network` here"]],
+  [`import { later } from "./uses-net-and-more"; export { later };`, { allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1). The config does not accept `log` here"]],
+  [`import { a } from "./two"; export { a };`, { allow: [net] }, ["1: imports `./two`, which imports `both`, which has side effects, according to `effects` in the config (two.js:1). The config does not accept `network`, `random` here"]],
+  [`import { a } from "./mixed"; export { a };`, { allow: [net] }, ["1: imports `./mixed`, which calls `fetch` (mixed.js:1). The config does not accept `network` here"]],
+  // Calling something from the library is not importing it.
+  [`import { g } from "net"; export const x = g();`, { allow: [net] }, ["1: No effects are known for `net`. Run `pure-program generate net`. The code here calls `g` (main.ts:1)"]],
+  // Nothing says what it does, so there is no telling what would be accepted.
+  [`import { f } from "closed"; export { f };`, { allow: [{ path: "closed", effects: ["unknown"] }] }, ["1: No effects are known for `closed`. Run `pure-program generate closed`. The code here imports `closed` (main.ts:1)"]],
+  // Scripts.
+  [`console.log(Math.random());`, { scripts: [{ path: "main.ts", effects: ["log"] }] }, [`1: ${IN_SCRIPT} calls \`Math.random\` (main.ts:1). The config does not accept \`random\` here`]],
+  [`console.log(1);`, { scripts: [{ path: "main.ts", effects: [] }] }, [`1: ${IN_SCRIPT} calls \`console.log\` (main.ts:1). The config does not accept \`log\` here`]],
+  [`console.log(1);`, { scripts: [{ path: "src/main.ts" }] }, ["1: calls `console.log` (main.ts:1). The config does not accept `log` here"]],
+  // What a script does still counts for a file that imports it.
+  [`import { later } from "./uses-net-and-more"; export { later };`, { scripts: [{ path: "uses-net-and-more.ts" }], allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1). The config does not accept `log` here"]],
+])("reports %s with %j", async (code, options, problems) => {
+  expect(await lint(code, NET, [options])).toEqual(problems);
+});
+
+test.each<[object, string]>([
+  [{ allow: [{ path: "net", effects: ["netwrok"] }] }, `"netwrok", but nothing in the settings has it`],
+  [{ scripts: [{ path: "main.ts", effects: ["netwrok"] }] }, `"netwrok", but nothing in the settings has it`],
+  [{ allow: [{ path: "net" }] }, "effects"],
+  [{ allow: { net: ["network"] } }, "a"],
+  [{ scripts: [{ file: "main.ts" }] }, "file"],
+  [{ script: [] }, "script"],
+])("does not accept a mistake in %j", async (options, message) => {
+  await expect(lint("export {};", NET, [options])).rejects.toThrow(message);
 });

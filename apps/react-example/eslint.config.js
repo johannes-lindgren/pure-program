@@ -1,5 +1,6 @@
 import purity from "@pure-program/eslint-plugin";
 import parser from "@typescript-eslint/parser";
+import { reactImports } from "pure-program";
 
 export default [
   { ignores: ["dist"] },
@@ -14,9 +15,8 @@ export default [
     rules: {
       ...purity.configs.react.rules,
       // Optional: importing a file must not do anything yet.
-      "pure-program/pure-modules": "error",
+      // The entry point is there to do something.
+      "pure-program/pure-modules": ["error", { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }],
     },
   },
-  // The entry point is there to do something.
-  { files: ["src/main.tsx"], rules: { "pure-program/pure-modules": "off" } },
 ];

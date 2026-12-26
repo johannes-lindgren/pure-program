@@ -8,6 +8,7 @@ mod check;
 mod command;
 mod config;
 mod effect_index;
+mod effect_names;
 mod generate;
 mod glob;
 mod ignores;

@@ -389,16 +389,42 @@ import { user } from "./session"; // Error if importing `./session` has side eff
 
 If this holds, the order of imports does not matter, tests can import any file, and it is true that a package has `"sideEffects": false`, which bundlers do not check.
 
-Every module that is linted with this rule must be pure. Turn it off for the files that are there to do something:
+#### Accepting effects
 
-```js
-export default [
-  { files: ["src/**/*.{ts,tsx}"], rules: { "pure-program/pure-modules": "error" } },
-  { files: ["src/main.ts"], rules: { "pure-program/pure-modules": "off" } },
-];
+Some files are there to do something, and some libraries do something when they are imported. The rule takes both as options, so this needs no comments that turn off errors, and also works with [`--no-ignores`](#forbidding-ignores):
+
+```ts
+import { defineConfig, vue, vueImports } from "pure-program";
+
+export default defineConfig({
+  extends: [vue],
+  check: [
+    {
+      rules: {
+        "pure-modules": {
+          allow: [...vueImports, { path: "axios", effects: ["random"] }],
+          scripts: [{ path: "src/main.ts" }, { path: "scripts/*.ts", effects: ["log", "network"] }],
+        },
+      },
+    },
+  ],
+});
 ```
 
-That only hides the errors in that file. Another module that imports it still gets one, because its side effects are still there.
+In ESLint, it is `"pure-program/pure-modules": ["error", { allow: [...], scripts: [...] }]`.
+
+| Option | Entries |
+| --- | --- |
+| `allow` | What importing a library may do. `path` is as written in the import, and `*` stands for any text, as in `"*.css"`. `effects` is required, with [the names of the effects](#effects) |
+| `scripts` | Files that run, instead of being imported. `path` is a file, folder or pattern, from the folder of the config, or in ESLint, from where it runs. `effects` is everything that its top-level code may do, including its imports. Without `effects`, that can be anything. An empty list accepts nothing |
+
+- **Other effects are still errors.** If an update of a library also uses the network on import, you hear about it. The error lists the effects that are not accepted, so you can start with an empty list.
+- **It is only about importing.** Calling a function of the library is checked as before.
+- **It does not matter which file has the import.** With `axios` in `allow`, you can also import a file that imports `axios`.
+- **The effects stay visible.** A file that imports a script gets an error for what the script does, and a package of yours that imports `axios` still has the effect `random`. Whoever imports that package has to accept it too.
+- **`unknown` stands for what the checker could not follow.** Accepting it accepts whatever that is. A library that nothing is known about is an error in any case, except in a script without `effects`.
+
+`vueImports` and `reactImports` have what importing Vue and React DOM does. Importing React itself does nothing.
 
 What an import leads to:
 
@@ -411,13 +437,9 @@ What an import leads to:
 | A `.vue` file | Its scripts are analyzed, but only the imports of `<script setup>`, because the rest runs for each component. Its `<style>` blocks are ignored. `pure-program check` reads it, and [files of other kinds](#vue-svelte-and-others), with a content mapper |
 | `import "./global.css"` | An error, because its only purpose is to change the page |
 
-Add what you want to accept anyway to [`effects`](#what-you-take-on-trust), as written in the import. `*` stands for any text:
+To accept styles, add `{ path: "*.css", effects: ["sideEffect"] }` to `allow`. If the checker is wrong about a library, correct it in [`effects`](#what-you-take-on-trust). Do not write there that a library has no effects if it has some: use [`allow`](#accepting-effects).
 
-```ts
-effects: { "*.css": { import: { effects: [] } }, "some-library": { import: { effects: [] } } },
-```
-
-`configs.react` and `configs.vue` have React and Vue this way. In ESLint, which has no types of an imported `.vue` file, its code outside `<script setup>` is only accepted if it is a plain definition, such as `export default { ... }`.
+In ESLint, which has no types of an imported `.vue` file, its code outside `<script setup>` is only accepted if it is a plain definition, such as `export default { ... }`.
 
 This rule is about what importing a module changes. So unlike in other pure functions, reading a value that can change, such as `window.innerWidth`, is not an error here, and neither is code that can throw. For example, es-toolkit looks for `window` when it is imported, and still passes.
 
@@ -451,13 +473,12 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 Turn rules on and off with `check` in [`pure-program.config.ts`](#pure-programconfigts). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
 ```ts
-import { componentsAndHooks, defineConfig, react } from "pure-program";
+import { componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
 
 export default defineConfig({
   extends: [react],
   check: [
-    { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
-    { files: "src/main.tsx", rules: { "pure-modules": false } },
+    { rules: { "pure-modules": { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }, "allowed-effects": [componentsAndHooks] } },
     { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-any": false, "no-non-null": false } },
   ],
 });
@@ -1447,7 +1468,7 @@ import { defineConfig, react } from "pure-program";
 
 export default defineConfig({
   extends: [react],
-  effects: { ...effects, "*.css": { import: { effects: [] } } },
+  effects: { ...effects, "some-library": { import: { effects: [] } } },
 });
 ```
 
@@ -1485,7 +1506,7 @@ In your own code, both branches always count.
 
 Finding out what a library does works well for small functions in plain JavaScript, such as `clsx`. It often fails for code that relies on `any` values, that creates its functions with other functions, or that is wrapped for old module systems. Such functions are unknown. A function can also be called impure for changing an object that it did create, but in a way that could not be followed.
 
-For those, write in `effects` what you know, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
+For those, write in `effects` what is true, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
 
 ```ts
 const PURE = { effects: [] };
@@ -1571,7 +1592,7 @@ This is for [production](#development-and-production). With `productionOnly: fal
 
 **Hidden functions.** A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required.
 
-If you accept what a package does, give it `import: { effects: [] }` in [`effects`](#what-you-take-on-trust).
+If you accept what importing a package does, add it to [`allow`](#accepting-effects) of the rule.
 
 ### Time limit
 
@@ -1583,7 +1604,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a `.json` file, from the folder of the config, or a list of paths and objects, of which the last one counts most |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "some-library": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a `.json` file, from the folder of the config, or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
 | `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown. For `pure-program check`, the default is `300_000` |
@@ -1606,7 +1627,7 @@ The rules have options of their own, in the config of ESLint:
 | --- | --- | --- | --- |
 | `require-pure` | none | | Checks functions with a [tag](#tags), and functions that are passed for a parameter with one |
 | `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](#allowing-some-effects). Without options, it only checks what is passed to [functions with `effects` on a parameter](#functions-of-others), also [with JSX](#jsx) |
-| `pure-modules` | none | | Checks [what importing a file does](#pure-modules) |
+| `pure-modules` | `allow` and `scripts` | none | Checks [what importing a file does](#pure-modules), besides [what you accept](#accepting-effects) |
 
 Each entry of `check` has:
 
@@ -1614,7 +1635,7 @@ Each entry of `check` has:
 | --- | --- | --- |
 | `files` | All files | A pattern or a list of them, such as `src/**/*.test.ts`. The name of a folder stands for everything in it |
 | `ignores` | None | Files that the entry is not about, written in the same way |
-| `rules` | Required | [Rules by name](#checking-without-eslint), each with `true` or `false`. `allowed-effects` can also have a list of objects with `allow`, and optionally `functions`, a regular expression for their names, `wrappers`, such as `["memo"]` for `const Todo = memo(() => ...)`, and `message` |
+| `rules` | Required | [Rules by name](#checking-without-eslint), each with `true` or `false`. `pure-modules` can also have [`allow` and `scripts`](#accepting-effects). `allowed-effects` can also have a list of objects with `allow`, and optionally `functions`, a regular expression for their names, `wrappers`, such as `["memo"]` for `const Todo = memo(() => ...)`, and `message` |
 
 The command `pure-program check` takes folders and `tsconfig.json` files, and:
 

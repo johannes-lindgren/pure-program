@@ -5,7 +5,7 @@ use pure_core::{Effect, FunctionId};
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use rustc_hash::FxHashSet;
 
-use super::imports::required_by;
+use super::imports::{is_imported, required_by};
 use super::{Circumstances, Facts, Functions, Variant, is_promise_unit};
 use crate::callees::{extended_by, is_global_getter, is_name_of_property};
 use crate::context::Context;
@@ -113,7 +113,18 @@ impl<'a, 'f> Search<'a, 'f> {
     }
 
     pub fn add_effect(&mut self, effect: Effect, site: Node<'a>) {
-        self.facts.effects.entry(effect).or_insert(Some(site));
+        let Facts {
+            effects,
+            imported,
+            besides_imports,
+            ..
+        } = &mut self.facts;
+        if is_imported(site) {
+            imported.push((effect.clone(), site));
+        } else if imported.iter().any(|(other, _)| *other == effect) {
+            besides_imports.entry(effect.clone()).or_insert(site);
+        }
+        effects.entry(effect).or_insert(Some(site));
     }
 
     /// Adds a function that runs, with all of its errors.
