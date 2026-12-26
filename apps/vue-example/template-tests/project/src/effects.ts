@@ -2,9 +2,9 @@
 
 export const each = (list: readonly string[], /** @pure */ change: (item: string) => string): string[] => list.map(change);
 
-export const attempt = (/** @noThrow */ run: () => unknown): unknown => run();
+export const attempt = (/** @effects sideEffect, log */ run: () => unknown): unknown => run();
 
-export const read = (/** @noMutation */ get: (list: string[]) => unknown, list: string[]): unknown => get(list);
+export const read = (/** @effects log, throws */ get: (list: string[]) => unknown, list: string[]): unknown => get(list);
 
 export const allowLog = (/** @effects log */ run: () => unknown): unknown => run();
 

@@ -116,7 +116,7 @@ export interface PurityServices {
    * its type, which is `Dispatch`.
    */
   refersTo(node: TSESTree.Node, functions: FunctionList): boolean;
-  /** Why a function is not what a tag such as `@noThrow` says. Undefined if it is. For `@effects`, that includes its list. */
+  /** Why a function is not what a tag such as `@pure` says. Undefined if it is. For `@effects`, that includes its list. */
   tagProblem(node: TSESTree.Node, required: Requirement): { reason: string; isCertain: boolean } | undefined;
   /**
    * The tags in this file that are at a place where they mean something, with

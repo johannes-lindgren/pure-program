@@ -1,4 +1,4 @@
-//! Functions with `@pure`, `@effects`, `@noThrow` or `@noMutation` must be what that says.
+//! Functions with `@pure` or `@effects` must be what that says.
 
 use pure_analysis::{Requirement, TAGS, Tag, distance, tag_names_in};
 use pure_typescript::{Comment, Node, SyntaxKind as K};
@@ -131,7 +131,7 @@ impl RequirePure {
                 let message = format!("There is no tag `@{name}`. Did you mean `@{tag_name}`?");
                 context.report(self, range_of(comment), message);
             } else if !is_used() {
-                context.report(self, range_of(comment), format!("`@{tag_name}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function. `@pure` and `@noThrow` can also go before one that takes a promise."));
+                context.report(self, range_of(comment), format!("`@{tag_name}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function. The parameter can also take a promise."));
             }
         }
     }
@@ -170,6 +170,16 @@ const OTHERS: [&str; 1] = ["pre"];
 /// Names that suggest themselves for `@pure`, without the capital letters.
 const FOR_PURE: [&str; 2] = ["noeffect", "noeffects"];
 
+/// The same for `@effects`, whose list leaves out what a function may not do.
+const FOR_EFFECTS: [&str; 6] = [
+    "nothrow",
+    "nothrows",
+    "nomutation",
+    "nomutations",
+    "nomutate",
+    "nomutates",
+];
+
 /// The tag that was meant. `None` if this is about something else, such as `@param`.
 fn similar_tag(name: &str) -> Option<Tag> {
     if OTHERS.contains(&name) {
@@ -180,6 +190,9 @@ fn similar_tag(name: &str) -> Option<Tag> {
         let simple = name.to_lowercase().replace(['-', '_'], "");
         if FOR_PURE.contains(&simple.as_str()) {
             return Some(Tag::Pure);
+        }
+        if FOR_EFFECTS.contains(&simple.as_str()) {
+            return Some(Tag::Effects);
         }
         let distance_to = |tag: &Tag| distance(&simple, &tag.name().to_lowercase());
         let closest = TAGS.into_iter().min_by_key(distance_to)?;

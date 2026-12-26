@@ -5,7 +5,7 @@ import { similarTag } from "./tags.js";
 export const requirePure = createPurityRule({
   meta: {
     type: "problem",
-    docs: { description: "Require functions with `@pure`, `@effects`, `@noThrow` or `@noMutation` to be what that says" },
+    docs: { description: "Require functions with `@pure` or `@effects` to be what that says" },
     messages: {
       impure: "This function must be `@{{tag}}`, but it {{reason}}.",
       unknown: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
@@ -15,7 +15,7 @@ export const requirePure = createPurityRule({
       lost: "This function needs a `@{{tag}}` function, but nothing checks what it gets here. Call it directly, or add the tag to the type that is expected.",
       mistake: "{{mistake}}",
       misspelled: "There is no tag `@{{name}}`. Did you mean `@{{tag}}`?",
-      misplaced: "`@{{tag}}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function. `@pure` and `@noThrow` can also go before one that takes a promise.",
+      misplaced: "`@{{tag}}` does nothing here. Put it in a `/** */` comment right before a function that has code, or before a parameter that takes a function. The parameter can also take a promise.",
     },
     schema: [],
   },

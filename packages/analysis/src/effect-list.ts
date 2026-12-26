@@ -78,13 +78,14 @@ export const mistakeIn = (list: EffectList, named: ReadonlySet<string>): string 
   return `There is no effect \`${unknown}\`. ${similar === undefined ? `These exist: ${known.join(", ")}. The settings can add more.` : `Did you mean \`${similar}\`?`}`;
 };
 
-export const TAGS = ["pure", "noThrow", "noMutation", "effects"] as const;
+export const TAGS = ["pure", "effects"] as const;
 
 export type Tag = (typeof TAGS)[number];
 
 /** What a tag asks for. */
 export interface Requirement {
-  tag: Tag;
+  /** No comment has `noThrow`. The analysis itself asks for that. */
+  tag: Tag | "noThrow";
   /** For `@effects`. */
   list?: EffectList;
 }
@@ -101,8 +102,6 @@ const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }
       return names.length + places === 0;
     case "noThrow":
       return !names.includes("throws");
-    case "noMutation":
-      return places === 0 && !names.some((name) => name === "sideEffect" || isChange(name));
     case "effects": {
       const isWithin = (some: readonly Place[], all: readonly Place[]): boolean => some.every((place) => all.includes(place));
       // What a callback changes is not an argument of the function that calls it, unless that is looked at.
@@ -117,9 +116,7 @@ const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }
  * for. With `isCalled`, that other tag is on a function that calls this one.
  */
 export const covers = (tags: readonly Requirement[], required: Requirement, isCalled = false): boolean => {
-  const has = (tag: Tag): boolean => tags.some((other) => other.tag === tag);
-  if (has("pure")) return true;
-  if (required.tag !== "effects" && has(required.tag)) return true;
+  if (tags.some(({ tag }) => tag === "pure")) return true;
   return tags.some(({ list }) => list !== undefined && allows(required, list, isCalled));
 };
 

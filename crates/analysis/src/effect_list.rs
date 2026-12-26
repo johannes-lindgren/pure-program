@@ -204,19 +204,18 @@ pub fn mistake_in(list: &EffectList, named: &[String]) -> Option<String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tag {
     Pure,
-    NoThrow,
-    NoMutation,
     Effects,
+    /// No comment has this. The analysis itself asks for it.
+    NoThrow,
 }
 
-pub const TAGS: [Tag; 4] = [Tag::Pure, Tag::NoThrow, Tag::NoMutation, Tag::Effects];
+pub const TAGS: [Tag; 2] = [Tag::Pure, Tag::Effects];
 
 impl Tag {
     pub fn name(self) -> &'static str {
         match self {
             Self::Pure => "pure",
             Self::NoThrow => "noThrow",
-            Self::NoMutation => "noMutation",
             Self::Effects => "effects",
         }
     }
@@ -264,7 +263,6 @@ impl Requirement {
         match self.tag {
             Tag::Pure => names.is_empty() && outside.is_empty() && !has_places,
             Tag::NoThrow => !has(names, "throws"),
-            Tag::NoMutation => !has_places && outside.is_empty() && !has(names, "sideEffect"),
             Tag::Effects => own.is_some_and(|own| {
                 let is_within =
                     |some: &[Place], all: &[Place]| some.iter().all(|place| all.contains(place));
@@ -285,16 +283,25 @@ impl Requirement {
 /// Whether the tags on a function make sure that it does what another tag asks
 /// for. With `is_called`, that other tag is on a function that calls this one.
 pub fn covers(tags: &[Requirement], required: &Requirement, is_called: bool) -> bool {
-    let has = |tag: Tag| tags.iter().any(|other| other.tag == tag);
-    if has(Tag::Pure) {
-        return true;
-    }
-    if required.tag != Tag::Effects && has(required.tag) {
-        return true;
-    }
-    tags.iter()
-        .filter_map(|tag| tag.list.as_deref())
-        .any(|list| required.allows(list, is_called))
+    let lists = || tags.iter().filter_map(|tag| tag.list.as_deref());
+    tags.iter().any(|tag| tag.tag == Tag::Pure)
+        || lists().any(|list| required.allows(list, is_called))
+}
+
+/// Whether the tags on a function make sure that it does not change or keep its arguments.
+pub fn leaves_arguments(tags: &[Requirement]) -> bool {
+    tags.iter().any(|tag| match &tag.list {
+        None => tag.tag == Tag::Pure,
+        Some(list) => {
+            let may_change = ["sideEffect", "unknown"]
+                .iter()
+                .any(|effect| list.names.iter().any(|name| name == effect));
+            list.mistake.is_none()
+                && !may_change
+                && list.mutates.is_empty()
+                && list.escapes.is_empty()
+        }
+    })
 }
 
 /// What a function with these tags can do at most.
@@ -346,16 +353,14 @@ mod tests {
             tag: Tag::Effects,
             list: Some(Rc::new(resolve_list(&parse_list(text), &[Some("items")]))),
         };
-        assert!(covers(
-            &[tag("throws")],
-            &Requirement::of(Tag::NoMutation),
-            false
-        ));
+        assert!(covers(&[tag("log")], &Requirement::of(Tag::NoThrow), false));
         assert!(!covers(
             &[tag("unknown")],
             &Requirement::of(Tag::NoThrow),
             false
         ));
+        assert!(leaves_arguments(&[tag("throws")]));
+        assert!(!leaves_arguments(&[tag("throws, mutates(items)")]));
         assert!(covers(
             &[tag("mutates(items)")],
             &tag("log, mutates(0)"),

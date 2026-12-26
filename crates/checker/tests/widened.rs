@@ -654,7 +654,7 @@ show(button);"#,
         r#"
 const run = (
   animals: Animal[],
-  /** @noMutation */
+  /** @effects log, throws */
   use: (animals: Animal[]) => void,
 ) => { use(animals) };
 run(dogs, () => {});"#,

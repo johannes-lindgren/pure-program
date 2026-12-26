@@ -17,7 +17,7 @@ addCat([...dogs]); // OK: a new array
 
 The rule also covers objects, `Map`, `Set`, `delete`, changes to the length or order of a tuple, component props, and variables with a declared type, such as `const animals: Animal[] = dogs`.
 
-If a function cannot be followed, such as one from a library without [effects](../libraries/index.md), passing an array, `Map`, or `Set` as a wider type is an error, unless the parameter is `readonly`. For a function passed as an argument, the tag [`@noMutation`](../guide/tags.md) also works. Passing an object with a wider property type is accepted, because most such functions only read it: reporting these calls produced over 900 additional errors in 19 popular packages.
+If a function cannot be followed, such as one from a library without [effects](../libraries/index.md), passing an array, `Map`, or `Set` as a wider type is an error, unless the parameter is `readonly`. For a function passed as an argument, the tag `@pure`, or [`@effects`](../guide/tags.md#list-effects) without `mutates`, `escapes`, and `sideEffect`, also works. Passing an object with a wider property type is accepted, because most such functions only read it: reporting these calls produced over 900 additional errors in 19 popular packages.
 
 ## Spreads
 

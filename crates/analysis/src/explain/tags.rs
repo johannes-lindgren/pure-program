@@ -1,4 +1,4 @@
-//! Why a function does not do what a tag such as `@noThrow` says.
+//! Why a function does not do what a tag such as `@pure` says.
 
 use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
@@ -11,16 +11,6 @@ use crate::effects::{is_allowed, is_change};
 /// Whether the effect, or what it changes, has a name of its own.
 fn is_named(effect: &Effect) -> bool {
     matches!(effect, Effect::Named(_) | Effect::Mutates(_))
-}
-
-/// What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this.
-fn forbidden_by(tag: Tag) -> &'static [Effect] {
-    match tag {
-        Tag::Pure => &EFFECTS,
-        Tag::NoThrow => &[Effect::Throws, Effect::Unknown],
-        Tag::NoMutation => &[Effect::Unknown],
-        Tag::Effects => &[],
-    }
 }
 
 impl<'a> Analysis<'a> {
@@ -62,41 +52,23 @@ impl<'a> Analysis<'a> {
         // A constructor does change `this`, but that is new.
         if tag == Tag::Pure && node.is(K::Constructor) {
             return self
-                .explain_forbidden(node, &targets, tag, MayChange::Arguments)
-                .or_else(|| self.find_reason_for_tag(node, &Requirement::of(Tag::NoMutation)));
+                .explain_forbidden(node, &targets, MayChange::Arguments)
+                .or_else(|| self.explain_changes(node, &targets));
         }
-        if tag == Tag::Effects {
-            let list = required.list.as_deref()?;
-            return self.explain_list(node, &targets, list);
+        match required.list.as_deref() {
+            Some(list) => self.explain_list(node, &targets, list),
+            None => self.explain_forbidden(node, &targets, MayChange::Nothing),
         }
-        if tag == Tag::NoMutation {
-            let found = targets
-                .iter()
-                .find_map(|target| self.explain_change(node, target));
-            if found.is_some() {
-                return found;
-            }
-            // Without objects, there is nothing to change.
-            let is_harmless = targets.iter().all(|target| {
-                target
-                    .declaration()
-                    .is_some_and(|called| !context.takes_objects(called))
-            });
-            if is_harmless {
-                return None;
-            }
-        }
-        self.explain_forbidden(node, &targets, tag, MayChange::Nothing)
     }
 
+    /// What makes a function not pure, with what says most about it first.
     fn explain_forbidden(
         &self,
         node: Node<'a>,
         targets: &[Target<'a>],
-        tag: Tag,
         may_change: MayChange,
     ) -> Option<Explanation> {
-        let mut forbidden = forbidden_by(tag).to_vec();
+        let mut forbidden = EFFECTS.to_vec();
         // An effect with a name is a side effect, whatever it stands for.
         if let Some(index) = forbidden
             .iter()
@@ -150,7 +122,26 @@ impl<'a> Analysis<'a> {
             .find_map(|target| self.explain_places(node, target, list, may_change))
     }
 
-    /// For `@noMutation`: how a function changes an argument.
+    /// How functions change an argument.
+    fn explain_changes(&self, node: Node<'a>, targets: &[Target<'a>]) -> Option<Explanation> {
+        let found = targets
+            .iter()
+            .find_map(|target| self.explain_change(node, target));
+        // Without objects, there is nothing to change.
+        let is_harmless = || {
+            targets.iter().all(|target| {
+                target
+                    .declaration()
+                    .is_some_and(|called| !self.context.takes_objects(called))
+            })
+        };
+        if found.is_some() || is_harmless() {
+            return found;
+        }
+        let all = self.targets_of(node);
+        self.explain_targets(node, &all, &Effect::Unknown, MayChange::Nothing)
+    }
+
     fn explain_change(&self, node: Node<'a>, target: &Target<'a>) -> Option<Explanation> {
         let function = target.function()?;
         let called = function.declaration;
