@@ -16,7 +16,7 @@ These rules restrict what a function or a module may do besides returning a valu
 
 ## Project
 
-These rules concern the project as a whole, not a specific kind of code.
+These rules concern type errors, compiler options, and comments that suppress errors.
 
 | Rule | Reports |
 | --- | --- |

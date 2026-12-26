@@ -27,10 +27,12 @@ for (const name of Object.keys(DESCRIPTIONS)) {
 // Each heading introduces its section with a sentence, before any subheading, list, table, or code
 const sources = [...globSync("**/*.md", { cwd: import.meta.dirname, exclude: ["node_modules/**", ".vitepress/**"] }), "../README.md", "../CONTRIBUTING.md"];
 for (const source of sources) {
-  const text = readFileSync(join(import.meta.dirname, source), "utf8").replace(/^---\r?\n.*?\r?\n---\r?\n/s, "");
+  const file = readFileSync(join(import.meta.dirname, source), "utf8");
+  const text = file.replace(/^---\r?\n.*?\r?\n---\r?\n/s, "");
   // Comments in a shell script look like headings
   const blocks = text.replace(/^(\s*)(`{3,}).*?^\1\2$/gms, "$1$2").split(/\r?\n(?:\s*\r?\n)+/);
-  let level = 0;
+  // The layout of the start page has the title
+  let level = /^layout: home$/m.test(file) ? 1 : 0;
   for (const [index, block] of blocks.entries()) {
     const heading = /^(#+) .+$/m.exec(block);
     if (heading === null) continue;

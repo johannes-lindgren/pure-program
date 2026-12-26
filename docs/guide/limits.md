@@ -1,6 +1,6 @@
 # Limitations
 
-Code that the checker cannot follow is an error, not a pass. However, the checker relies on types, and types can be wrong. These cases are not detected:
+Code that the checker cannot follow is an error. However, the checker relies on types, and types can be wrong. These cases are not detected:
 
 - Hidden code in values from outside: getters, setters, and implicitly called methods such as `toString` are checked where an object is created and where its type shows them. They are missed if the object comes from elsewhere under a type that hides them. The same applies to proxies, and to getters in packages, which type declarations do not show. For a proxy created in your code, its handler functions are checked.
 - Incorrect types, such as a cast `item as unknown as Other`, or a package with wrong declarations.
@@ -18,7 +18,7 @@ Some built-in functions depend on the environment, such as `toLocaleString` on t
 
 ## Untrusted code
 
-Effects can be declared only in the config, but any code can contain comments that suppress errors. To check untrusted code, use [`--no-ignores`](./adopting.md#forbid-suppressions), or `--no-inline-config` in ESLint, and keep the config out of its reach. The checker does not replace a sandbox.
+Effects can be declared only in the config, but any code can contain comments that suppress errors. To check untrusted code, use [`--no-ignores`](./adopting.md#forbid-suppressions), or `--no-inline-config` in ESLint, and do not let that code change the config. The checker does not replace a sandbox.
 
 ## Not implemented
 
@@ -26,5 +26,5 @@ These cases are known, but not yet supported:
 
 - Functions that a component receives as a prop and calls during its render are not checked. Class components are checked only [where they are rendered](../frameworks/react.md#rendered-components).
 - Refs that are initialized on first use, as in `if (ref.current === null) ref.current = create()`, are reported, although React allows them.
-- In a class, `this.list.push(item)` is accepted only for a private field, `#list`, that always holds an array created by the object.
+- In a class, `this.list.push(item)` is accepted only for a private field, `#list`, that always contains an array created by the object.
 - The Oxlint plugin cannot follow calls, because Oxlint does not provide type information to plugins.
