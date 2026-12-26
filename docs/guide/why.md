@@ -59,4 +59,4 @@ const loadUser = async (url: string): Promise<User> => {
 };
 ```
 
-This version of `loadUser` has no type assertion, and pure-program reports no errors. Neither project requires the other: any validation library works, and so does a [type guard](../correctness/type-guards.md).
+This version of `loadUser` has no type assertion, and pure-program reports no errors. Neither project requires the other. You can also validate data with another library, or with a [type guard](../correctness/type-guards.md).
