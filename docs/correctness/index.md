@@ -1,10 +1,12 @@
 # Rules
 
-Each error ends with the name of its rule, such as `[no-assertion]`. In ESLint, the names have the prefix `pure-program/`. To disable a rule or suppress an error, see [Checking a project](../guide/checking.md#configure-rules).
+Each error ends with the name of its rule, such as `[no-assertion]`. In ESLint, the names have the prefix `pure-program/`. To disable a rule or suppress an error, see [Check a project](../guide/checking.md#configure-rules).
 
 All rules are enabled by default, except `pure-modules`.
 
 ## Effects
+
+These rules restrict what a function or a module may do besides returning a value.
 
 | Rule | Reports |
 | --- | --- |
@@ -14,6 +16,8 @@ All rules are enabled by default, except `pure-modules`.
 
 ## Project
 
+These rules concern the project as a whole, not a specific kind of code.
+
 | Rule | Reports |
 | --- | --- |
 | `types` | Type errors, with their TypeScript number, such as `TS2322`. This rule cannot be disabled |
@@ -21,6 +25,8 @@ All rules are enabled by default, except `pure-modules`.
 | [`ignores`](../guide/checking.md#suppress-an-error) | Suppression comments that are malformed or suppress nothing |
 
 ## Unchecked types
+
+These rules report places where TypeScript trusts a type without checking it.
 
 | Rule | Reports |
 | --- | --- |
@@ -36,6 +42,8 @@ All rules are enabled by default, except `pure-modules`.
 
 ## Misleading types
 
+These rules report types that permit more, or mean something else, than they appear to.
+
 | Rule | Reports |
 | --- | --- |
 | [`no-empty-object-type`](./misleading-types.md#no-empty-object-type) | The type `{}` |
@@ -50,6 +58,8 @@ All rules are enabled by default, except `pure-modules`.
 
 ## Promises and thrown errors
 
+These rules report promises and errors that can go unhandled or lose information.
+
 | Rule | Reports |
 | --- | --- |
 | [`await-thenable`](./promises.md#await-thenable) | `await` on a value that is not a promise |
@@ -62,6 +72,8 @@ All rules are enabled by default, except `pure-modules`.
 
 ## Ineffective code
 
+These rules report code that has no effect, which usually indicates a mistake.
+
 | Rule | Reports |
 | --- | --- |
 | [`no-confusing-void-expression`](./ineffective-code.md#no-confusing-void-expression) | Use of a result of the type `void` |
@@ -71,6 +83,8 @@ All rules are enabled by default, except `pure-modules`.
 
 ## Operators and strings
 
+These rules report conversions that JavaScript performs without an error, but with an unhelpful result.
+
 | Rule | Reports |
 | --- | --- |
 | [`no-base-to-string`](./operators.md#no-base-to-string) | Objects converted to `[object Object]` |
@@ -79,6 +93,8 @@ All rules are enabled by default, except `pure-modules`.
 | [`restrict-template-expressions`](./operators.md#restrict-template-expressions) | Unreadable values in template literals |
 
 ## Arrays, objects, and methods
+
+These rules report operations on objects that TypeScript accepts, but that can break the type of a value or lose data.
 
 | Rule | Reports |
 | --- | --- |
@@ -95,6 +111,8 @@ All rules are enabled by default, except `pure-modules`.
 | [`no-unsafe-property-value`](./property-values.md) | Values that do not match a computed property |
 
 ## Enums
+
+These rules report enums whose values are ambiguous, and values that do not belong to an enum.
 
 | Rule | Reports |
 | --- | --- |

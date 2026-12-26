@@ -26,6 +26,8 @@ The ESLint plugin does not analyse libraries, so it needs effect files in the co
 pnpm pure-program generate dayjs --out packages/effects
 ```
 
+The command writes three files:
+
 ```
 packages/effects/index.json      The effects of each library, by import path
 packages/effects/index.d.ts      Type declarations
@@ -97,6 +99,8 @@ For code that runs in Node.js, set `platform: "node"`, and run `generate` again.
 A library can create an object whose `toString` or getter has an effect. Importing the library is pure as long as nothing calls that function. The effect file lists it under `hidden`, and using such an object where purity is required is an error.
 
 ## Limitations
+
+Some libraries cannot be analysed, or only in part:
 
 - **Constructor functions.** TypeScript 7 has no types for classes written as `function Box() {}` with `Box.prototype.open = ...`. Code that uses them is unknown, so [describe it by hand](./trust.md).
 - **Yarn Plug'n'Play.** `check` and `generate` require `nodeLinker: node-modules`, because TypeScript 7 does not [support Plug'n'Play](https://github.com/microsoft/TypeScript/issues/63769). The effect rules of the ESLint plugin work with both.

@@ -6,6 +6,8 @@ A `.d.pts` file shows an [effect file](../libraries/index.md) as readable signat
 pnpm pure-program convert packages/effects/index.json   # Writes packages/effects/index.d.pts
 ```
 
+The result looks like this:
+
 ```
 module "my-library" ⊨ { import: { effects: [] } } {
   add(a, b) ⊨ { effects: [] }

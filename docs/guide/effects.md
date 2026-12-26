@@ -4,6 +4,8 @@ An effect is anything that a function does besides returning a value. The checke
 
 ## General effects
 
+These effects do not depend on a specific function:
+
 | Effect | Meaning |
 | --- | --- |
 | `sideEffect` | Mutates outer state, or has another side effect without a name of its own |
@@ -13,6 +15,8 @@ An effect is anything that a function does besides returning a value. The checke
 | `unknown` | Calls code that cannot be followed |
 
 ## Built-in functions
+
+Calls to these functions of the browser and Node.js have effects with names of their own:
 
 | Effect | Functions |
 | --- | --- |

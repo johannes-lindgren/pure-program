@@ -67,6 +67,8 @@ If the checker is wrong about a library, correct its [`effects`](../libraries/tr
 
 ## Imports
 
+The effect of an import depends on what is imported:
+
 | Import | Result |
 | --- | --- |
 | Types only | Ignored, because the import is removed during compilation |

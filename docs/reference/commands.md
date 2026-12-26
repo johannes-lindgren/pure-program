@@ -1,5 +1,7 @@
 # Commands
 
+The package installs one program, `pure-program`, with four commands.
+
 ## `pure-program check`
 
 [Checks projects](../guide/checking.md). The arguments are directories or `tsconfig.json` files. The default is the current directory.

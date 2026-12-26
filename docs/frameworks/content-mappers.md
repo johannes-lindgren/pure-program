@@ -46,6 +46,8 @@ export default defineConfig({
 
 ## Limitations
 
+Content mappers have these limitations:
+
 - A mapper that is missing, fails, or is not permitted is an error. So is a declaration such as `declare module "*.card"` that hides an unread file.
 - The mapper is trusted to translate everything. Code that it generates is not checked.
 - Suppression comments work in scripts, but not in HTML.

@@ -20,15 +20,18 @@ export const total = (items: Item[]) => items.reduce((sum, item) => sum + item.p
 export const nameOf = (stored: unknown) => (stored as User).name.trim();
 ```
 
+`pure-program check` reports two errors:
+
 ```
 src/cart.ts:5:22 This function must be `@pure`, but it calls `discount` → `Date` (src/discount.ts:1). [require-pure]
 src/cart.ts:7:45 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
 ```
 
-- **Correctness.** The command reports type assertions, incorrect type guards, and other code that TypeScript accepts without checking. See the [rules](https://johannes-lindgren.github.io/pure-program/correctness/).
-- **Side effects.** A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions).
-- **Speed.** It checks a project of 1,000 files in about two seconds on four cores. See the [comparison with other tools](https://johannes-lindgren.github.io/pure-program/reference/performance).
-- **Standard TypeScript.** Tags are comments. There is no runtime library and no change to the build.
+The command also reports incorrect type guards, unhandled promises, and other unsafe code. The documentation has an example for [every rule](https://johannes-lindgren.github.io/pure-program/correctness/).
+
+A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions), including calls into libraries. Tags are comments, so there is no runtime library and no change to the build.
+
+The checker is written in Rust, and checks a project of 1,000 files in [about two seconds](https://johannes-lindgren.github.io/pure-program/reference/performance) on four cores.
 
 There are settings for [React](https://johannes-lindgren.github.io/pure-program/frameworks/react) and [Vue](https://johannes-lindgren.github.io/pure-program/frameworks/vue), and an [ESLint plugin](https://johannes-lindgren.github.io/pure-program/guide/eslint) for editors.
 

@@ -1,4 +1,4 @@
-# Overriding effects
+# Override effects
 
 The analysis works well for small functions in plain JavaScript. It often fails for code that relies on `any`, creates functions dynamically, or is wrapped for old module systems. Such functions are unknown. Occasionally, a function is reported as impure for mutating an object that it created itself.
 
@@ -22,6 +22,8 @@ These declarations are trusted, so they must be correct. Callbacks are still che
 
 ## Fields
 
+The declaration of a function has these fields:
+
 | Field | Meaning |
 | --- | --- |
 | `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", { mutates: 0 }]`. Empty for a pure function |
@@ -31,6 +33,8 @@ These declarations are trusted, so they must be correct. Callbacks are still che
 | `optional: true` | Some versions of the library do not have this function |
 
 Omitted fields are taken from the generated declaration. If there is none, they are unknown.
+
+Some keys and values have a special meaning:
 
 | Key or value | Meaning |
 | --- | --- |

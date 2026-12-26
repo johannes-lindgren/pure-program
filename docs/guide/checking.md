@@ -1,10 +1,12 @@
-# Checking a project
+# Check a project
+
+The `check` command reports all errors in a project:
 
 ```sh
 pnpm pure-program check
 ```
 
-The command combines `tsc --noEmit`, typed linting, and effect analysis. It has no stylistic rules.
+The command combines `tsc --noEmit`, typed linting, and effect analysis. It has no stylistic rules. This is an example of its output:
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -27,6 +29,8 @@ pnpm pure-program check apps/shop apps/admin/tsconfig.json
 The exit code is 1 if there are problems, and 2 if the check could not run.
 
 ## Rules
+
+All rules except `pure-modules` are enabled by default:
 
 | Rule | Default | Reports |
 | --- | --- | --- |

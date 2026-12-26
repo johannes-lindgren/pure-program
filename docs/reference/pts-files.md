@@ -28,6 +28,8 @@ Run the command before other tools, which see only the generated file. Do not co
 
 ## Limitations
 
+The format has these limitations:
+
 - Annotations that cannot be checked are errors: those in an `interface`, in the type of a variable, and on a callback of a callback.
 - For a parameter that takes a promise, use a tag.
 - JSX is not supported.

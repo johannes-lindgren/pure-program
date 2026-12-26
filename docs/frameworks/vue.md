@@ -58,6 +58,8 @@ const label = computed(() => `${clicks} clicks`); // Error: `clicks` can change,
 
 ## Single-file components
 
+How a `.vue` file is checked depends on the part of the file:
+
 | Part | Treatment |
 | --- | --- |
 | `<script setup>` | Fully checked. For `pure-modules`, only its imports count, because the rest runs for each component |
@@ -68,6 +70,8 @@ const label = computed(() => `${clicks} clicks`); // Error: `clicks` can change,
 Scripts without `lang="ts"` are checked only for type errors and effects.
 
 ## ESLint
+
+To show errors in the editor, use the ESLint config `configs.vue` with the Vue parser:
 
 ```js
 // eslint.config.js
@@ -99,6 +103,8 @@ export default [
 The effect rules read `.vue` files with the ESLint parser, and the correctness rules with the content mapper. ESLint does not report type errors in templates. For `pure-modules`, code in a plain `<script>` of an imported component is accepted only if it is a definition, such as `export default { ... }`.
 
 ## Limitations
+
+Support for `.vue` files has these limitations:
 
 - In templates, these are not detected: an unused result in `{{ log(1) }}`, an array that a component [mutates](../correctness/wider-types.md), and a ref that [changes after a check](../correctness/undone-checks.md), as in `v-if="user"`.
 - [Suppression comments](../guide/checking.md#suppress-an-error) work in scripts, but not in templates. `<!-- @vue-ignore -->`, `<!-- @vue-expect-error -->`, and `<!-- @vue-skip -->` are errors, but ESLint does not report them.

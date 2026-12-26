@@ -1,4 +1,4 @@
-# Describing functions
+# Describe functions
 
 A description in [`effects`](./trust.md) states what a library function does, and how it uses the functions that it receives. For example, the `react` settings contain:
 

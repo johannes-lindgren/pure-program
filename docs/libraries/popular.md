@@ -12,6 +12,8 @@ To verify the result, each of these packages was imported in Node.js while monit
 
 ## Side effect (28)
 
+Importing these packages has a side effect:
+
 | Package | Reason |
 | --- | --- |
 | `@reduxjs/toolkit` | redux calls `Math.random` |
@@ -45,6 +47,8 @@ To verify the result, each of these packages was imported in Node.js while monit
 
 ## Not proven (13)
 
+The checker could not determine the effects of importing these packages, so it reports them:
+
 | Package | Reason |
 | --- | --- |
 | `yup` | property-expr uses a constructor function, for which TypeScript 7 has no types |
@@ -62,6 +66,8 @@ To verify the result, each of these packages was imported in Node.js while monit
 | `graphql` | Calls functions that it looks up by name |
 
 ## Repeat the survey
+
+To run the analysis again, use these commands:
 
 ```sh
 pnpm --filter libraries check          # All packages, or only those that you name

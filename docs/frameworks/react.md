@@ -1,5 +1,7 @@
 # React
 
+The `react` preset supports components, hooks, and the callbacks passed to them. Add it to the config:
+
 ```ts
 // pure-program.config.ts
 import { componentsAndHooks, defineConfig, react } from "pure-program";
@@ -123,6 +125,8 @@ export default defineConfig({
 ```
 
 ## ESLint
+
+The ESLint config `configs.react` contains the same settings and restrictions:
 
 ```js
 import purity from "@pure-program/eslint-plugin";

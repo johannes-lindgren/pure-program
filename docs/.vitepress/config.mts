@@ -31,7 +31,7 @@ export default defineConfig({
         text: "Introduction",
         items: [
           { text: "Getting started", link: "/guide/getting-started" },
-          { text: "Checking a project", link: "/guide/checking" },
+          { text: "Check a project", link: "/guide/checking" },
           { text: "Gradual adoption", link: "/guide/adopting" },
           { text: "ESLint", link: "/guide/eslint" },
         ],
@@ -81,8 +81,8 @@ export default defineConfig({
         text: "Libraries",
         items: [
           { text: "Effect files", link: "/libraries/" },
-          { text: "Overriding effects", link: "/libraries/trust" },
-          { text: "Describing functions", link: "/libraries/callbacks" },
+          { text: "Override effects", link: "/libraries/trust" },
+          { text: "Describe functions", link: "/libraries/callbacks" },
           { text: "Packages in a monorepo", link: "/libraries/your-packages" },
           { text: "Package survey", link: "/libraries/popular" },
         ],

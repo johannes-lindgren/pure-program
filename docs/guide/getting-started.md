@@ -62,6 +62,8 @@ This project compiles without errors. Check it:
 pnpm pure-program check
 ```
 
+It reports four problems:
+
 ```
 src/cart.ts:9:22 This function must be `@pure`, but it calls `discount` → `Date` (src/discount.ts:1). [require-pure]
 src/cart.ts:14:10 Nothing checks that this has the type `Item[]`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -143,10 +145,12 @@ document.title = `Total: ${total(items, new Date())}`;
 
 ## Next steps
 
-- [Checking a project](./checking.md): configure rules and suppress errors.
+These pages describe the main features:
+
+- [Check a project](./checking.md): configure rules and suppress errors.
 - [Gradual adoption](./adopting.md): introduce the tool in an existing project.
 - [Purity](./pure-functions.md): what counts as a side effect.
-- [Correctness](../correctness/index.md): unsafe code that TypeScript accepts.
+- [Rules](../correctness/index.md): unsafe code that TypeScript accepts.
 - [React](../frameworks/react.md), and [Vue](../frameworks/vue.md).
 
 ## Build from source

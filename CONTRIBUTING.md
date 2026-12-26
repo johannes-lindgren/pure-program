@@ -1,5 +1,7 @@
 # Contributing
 
+This guide covers local development, the packages in the repository, and the design of the checker.
+
 ## Development
 
 Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
@@ -24,6 +26,8 @@ The documentation is in `docs`, with one Markdown file for each page. `pnpm docs
 - Add new pages to the sidebar in `docs/.vitepress/config.mts`.
 - Every rule needs an entry in `docs/correctness/index.md`, and either a page or an incorrect and a correct example.
 - `pnpm --filter docs test` builds the site, checks the links, and runs the command on the examples of the rules.
+- Begin each section with a sentence, not with a list, a table, code, or another heading. The tests check this.
+- Headings use sentence case. Headings of tasks begin with a verb, such as "Generate effect files".
 - Write concisely, in British English with Oxford spelling (`-ize`) and the serial comma. To check the wording, install [Vale](https://vale.sh), and run `vale .` in `docs`.
 
 ### Releases
@@ -35,6 +39,8 @@ Each merge to `main` is published to npm by [release.yml](.github/workflows/rele
 It only publishes when the repository is public and the repository variable `NPM_PUBLISH` is `true`. Until then a merge publishes nothing, and "Run workflow" does everything, including the heavy tests, with a dry run at the end. There is no npm token: npm trusts the workflow. `node scripts/set-up-npm.mjs` sets that up, and is needed again when a package is added.
 
 ## Packages
+
+The analysis is written in Rust, in `crates`. The npm packages are in `packages`, and the example apps are in `apps`.
 
 | Path | What it is |
 | --- | --- |
@@ -66,6 +72,8 @@ It only publishes when the repository is public and the repository variable `NPM
 | `e2e` | A small monorepo that installs what would be published, and uses it as you would |
 
 ## How it works
+
+Rules ask the analyzer about functions, and the analyzer remembers its answers in a purity map:
 
 1. A rule asks whether a function is pure.
 2. If the map has no answer, the analyzer asks its *host* for facts about the function: which functions it calls and [what else it does](docs/guide/effects.md).

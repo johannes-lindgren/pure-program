@@ -34,11 +34,15 @@ The effect rules need `projectService` to follow calls into other files. The cor
 
 ## Differences from the command
 
+The plugin differs from `pure-program check` in three ways:
+
 - Rules are enabled in the ESLint config. The `check` option of [`pure-program.config.ts`](../reference/config.md) has no effect, but the other settings apply.
 - Libraries are not analysed. The plugin needs [effect files](../libraries/index.md#generate-effect-files).
 - `allowed-effects` selects functions with an ESLint selector instead of a name.
 
 ## Configs
+
+The plugin contains three configs:
 
 | Config | Contents |
 | --- | --- |
@@ -51,6 +55,8 @@ Disable the typescript-eslint rules that have the same names, or each error appe
 The correctness rules run in the native checker, with its own TypeScript. They do not support Alpine Linux or Yarn Plug'n'Play, and report an error in each file there.
 
 ## Restrict effects
+
+The `allowed-effects` rule limits the effects of the functions that a selector matches:
 
 ```js
 "pure-program/allowed-effects": ["error",

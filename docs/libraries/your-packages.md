@@ -21,6 +21,8 @@ Only packages in the same repository can provide their own effects. This depends
 
 ## Turborepo
 
+To cache checks correctly with Turborepo:
+
 - Add `pure-program.config.ts` to `globalDependencies` in `turbo.json`, so that a change invalidates the lint cache.
 - List the effects package in `devDependencies` of the packages that import it.
 - Make `lint` depend on `^build`, so that the effect files of internal packages exist. For packages without a build step, use a [transit task](https://turborepo.com/docs).
