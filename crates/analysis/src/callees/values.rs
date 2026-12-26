@@ -203,7 +203,7 @@ impl<'a> Value<'a> {
 
 /// What tells targets apart that would not be analyzed in the same way.
 #[derive(PartialEq, Eq, Hash)]
-enum Key<'a> {
+pub(super) enum Key<'a> {
     Function(Node<'a>),
     Parameter(Node<'a>),
     Inside(Node<'a>, Option<&'a str>, Way),
@@ -213,13 +213,13 @@ enum Key<'a> {
 }
 
 #[derive(PartialEq, Eq, Hash)]
-enum Way {
+pub(super) enum Way {
     Part,
     Itself,
     Result,
 }
 
-fn key_of<'a>(target: &Target<'a>) -> Key<'a> {
+pub(super) fn key_of<'a>(target: &Target<'a>) -> Key<'a> {
     match target {
         Target::Function(target) => Key::Function(target.declaration),
         Target::Pure => Key::Pure,
