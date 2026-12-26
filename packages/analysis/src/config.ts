@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { compileFunction } from "node:vm";
 import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
-import { platformsIn } from "./platforms.js";
+import { isLikePlatform, namesOf } from "./platforms.js";
 import { targetOf, type Target } from "./resolve.js";
 import { combine, effectFilesIn, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
 
@@ -139,7 +139,7 @@ const parseConfig = (value: unknown, fileName: string): ParsedSettings => {
 export const withoutPlatform = (folder: string): string => {
   const fileName = findConfig(folder);
   const example = 'import { browser, defineConfig } from "pure-program";\n\nexport default defineConfig({ effects: { platform: browser } });';
-  return `${fileName === undefined ? "There is no pure-program.config.ts, which has to say" : `${fileName} does not say under \`effects.platform\``} what your code runs on: \`browser\`, \`node\`, \`cloudflare\`, or a list of those. For example:\n\n${example}`;
+  return `${fileName === undefined ? "There is no pure-program.config.ts, which has to say" : `${fileName} does not say under \`effects.platform\``} what your code runs on: \`browser\`, \`node\`, \`cloudflare\`, or a platform of your own. For example:\n\n${example}`;
 };
 
 /** What the command has to know, also if the config imports something that is not there yet or has a mistake. */
@@ -151,7 +151,8 @@ export const readForCommand = (folder: string): { fileName?: string; files: read
   const { productionOnly } = Object.assign({}, ...parts) as PuritySettings;
   const platform = parts.map(({ effects }) => (isRecord(effects) ? (effects as Effects).platform : undefined)).findLast((each) => each !== undefined);
   // One file cannot be about several builds of a library, so those of the first project count.
-  const names = platformsIn(platform) ?? platformsIn(Object.values(platform ?? {})[0]);
+  const first: unknown = isLikePlatform(platform) ? platform : Object.values(platform ?? {})[0];
+  const names = isLikePlatform(first) ? namesOf(first) : undefined;
   if (!names) throw new Error(withoutPlatform(folder));
   const named = partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)));
   return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };

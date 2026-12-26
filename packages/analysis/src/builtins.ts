@@ -5,7 +5,7 @@ import { initialValue, nameOf } from "./callees.js";
 import { additions, DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, shared, standard, type Builtin, type Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type PlatformEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
-import { PLATFORM_FOLDER, type PlatformName } from "./platforms.js";
+import { PLATFORM_FOLDER, type PlatformName } from "./platform-names.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -20,10 +20,12 @@ const withGlobals = (builtin: Builtin, globals: PlatformEffects = {}): Builtin =
   if (!result) {
     const written = globals[builtin.global]!;
     const names = effectsOfEntry(written);
-    const { throws: when, throwsUnless, mutates: _, ...others } = builtin;
+    const { throws: when, throwsUnless, unless, mutates: _, ...others } = builtin;
     // For which arguments it throws is still known, if it does by default.
     const conditions = !names.includes("throws") ? {} : mayThrow(builtin) ? { throws: when!, ...(throwsUnless !== undefined && { throwsUnless }) } : { throws: "always" };
-    result = { ...others, ...conditions, effects: names.filter((effect) => effect !== "throws"), ...placesOf(written) };
+    // The arguments for which it does less are no longer known either, if nothing is known.
+    const purer = unless && !names.includes("unknown") ? { unless } : {};
+    result = { ...others, ...purer, ...conditions, effects: names.filter((effect) => effect !== "throws"), ...placesOf(written) };
     all.set(builtin, result);
   }
   return result;

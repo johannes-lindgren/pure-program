@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import ts from "@pure-program/typescript";
 import { checkerOf } from "./checker.js";
-import { PLATFORM_FOLDER, type PlatformNames } from "./platforms.js";
+import { PLATFORM_FOLDER, type PlatformNames } from "./platform-names.js";
 import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 
 /** What an expression refers to in a package: `["sortBy"]`, or `["default", "sortBy"]`. */

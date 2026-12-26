@@ -194,9 +194,9 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   repo.generate("--all");
   expect(await repo.lintApp()).toHaveLength(1);
   expect(await repo.lintApp({ effects: { packages: { math: { functions: { roll: { effects: [] } } } } } })).toEqual([]);
-  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: effects }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
+  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
-  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: { math: false } }, extends: [{ effects: { packages: effects } }] };` });
+  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: { math: false } }, extends: [{ effects: { packages: effects } }] };` });
   expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
 }, 60_000);
 
@@ -253,7 +253,7 @@ test("works in a repository with one package, with npm", async () => {
   expect(repo.read("effects/index.d.ts")).toContain(`readonly "@scope/math": LibraryEffects;`);
   expect(await repo.lint("src/main.ts")).toEqual([]);
   // The way that the output shows.
-  repo.write({ "pure-program.config.ts": `export default { effects: { platform: { name: "browser" }, packages: "./effects/index.json" } };` });
+  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects/index.json" } };` });
   expect(await repo.lint("src/main.ts")).toEqual([]);
   expect(repo.run(["generate", "--all"]).output).toBe("Every effect file is up to date.");
 }, 60_000);
@@ -341,7 +341,7 @@ test("has a library twice if it uses other versions of something else", async ()
 test("a package can have files of its own", async () => {
   const repo = createMonorepo(uses, { ...old({ dependencies: { math: "^0.9.0" } }, `import { roll } from "math"; roll();`), ...library("math", "0.9.0", older, {}, "old/node_modules") });
   expect(repo.run(["generate", "--all", "--out", "effects"], "old")).toMatchObject({ code: 0 });
-  repo.write({ "old/pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: effects } };` });
+  repo.write({ "old/pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects } };` });
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([]);
   expect(repo.json("old/effects/index.json").math.version).toBe("0.9.0");
   expect(repo.run(["generate", "--all"], "old").output).toBe("Every effect file is up to date.");

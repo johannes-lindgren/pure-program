@@ -4,7 +4,8 @@ import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effec
 import ts from "@pure-program/typescript";
 import { isOfPlatform, mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
 import { changesOf, readConfigFile, readRunOptions, rootOf, withoutPlatform } from "./config.js";
-import { platformsIn, type PlatformNames, type Platforms } from "./platforms.js";
+import { isPlatformName, type PlatformNames } from "./platform-names.js";
+import { differenceOf, isLikePlatform, type Platform } from "./platforms.js";
 import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type PackageEffects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type PlatformEffects, type Libraries } from "./effects.js";
 import { bodyOf } from "./syntax.js";
 
@@ -66,12 +67,13 @@ export interface PuritySettings {
 /** The setting `effects`. */
 export interface Effects {
   /**
-   * What your code runs on, such as `browser`. This is required. Functions of other
-   * platforms are unknown. It also decides which build of a package counts, for
-   * which the first one in a list goes. If parts of your code run on something else,
-   * name the `tsconfig.json` of each: `{ "tsconfig.worker.json": cloudflare }`.
+   * What your code runs on, such as `browser`. This is required. It lists the
+   * functions that are there, and says which build of a package counts. Others are
+   * unknown. For a platform of your own, copy one and change it. If parts of your
+   * code run on something else, name the `tsconfig.json` of each:
+   * `{ "tsconfig.worker.json": cloudflare }`.
    */
-  platform?: Platforms | Readonly<Record<string, Platforms>>;
+  platform?: Platform | Readonly<Record<string, Platform>>;
   /**
    * What global functions do, by name. An entry for one of the platform, such as
    * `Math.random`, replaces the effects that it has by default. You can also describe
@@ -103,10 +105,19 @@ export interface ContentMapper {
   hidesErrors?: RegExp;
 }
 
+/** A platform, as what differs from the lists that the analysis has itself. */
+export interface ParsedPlatform {
+  /** Which of those lists count. */
+  names: PlatformNames;
+  /** Like those of the settings, which go before these. */
+  globals: PlatformEffects;
+  effects: readonly Libraries[];
+}
+
 /** Settings from every source together, with full paths. */
 export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
   /** For a config with one for each `tsconfig.json`, those have full paths. */
-  platform?: PlatformNames | Readonly<Record<string, PlatformNames>>;
+  platform?: ParsedPlatform | Readonly<Record<string, ParsedPlatform>>;
   /** Those of each source, with the ones that count most last. */
   effects?: readonly Libraries[];
   /** Those of the platform by name, from all sources together. Others are in `effects`, under `GLOBALS`. */
@@ -146,7 +157,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
 };
 
 /** Those of one project. */
-export interface ProjectSettings extends Settings {
+export interface ProjectSettings extends Omit<Settings, "platform"> {
   platform?: PlatformNames;
 }
 
@@ -154,13 +165,23 @@ export interface ProjectSettings extends Settings {
 export const settingsFor = (settings: Settings, configFile: string | undefined): ProjectSettings => {
   const { platform, ...others } = settings;
   if (platform === undefined) return others;
-  if (isForAll(platform)) return { ...others, platform };
+  if (isForAll(platform)) return withPlatform(others, platform);
   const own = configFile === undefined ? undefined : platform[configFile.replaceAll("\\", "/")];
   if (!own) throw new Error(`\`effects.platform\` in the config says nothing about ${configFile === undefined ? "a project without a tsconfig.json" : relative(settings.root, configFile).replaceAll("\\", "/")}`);
-  return { ...others, platform: own };
+  return withPlatform(others, own);
 };
 
-const isForAll = (platform: NonNullable<ParsedSettings["platform"]>): platform is PlatformNames => Array.isArray(platform);
+/** What the rest of the settings says goes before what the platform says. */
+const withPlatform = ({ effects = [], globals, ...others }: Omit<Settings, "platform">, platform: ParsedPlatform): ProjectSettings => ({
+  ...others,
+  platform: platform.names,
+  effects: [...platform.effects, ...effects],
+  globals: { ...platform.globals, ...globals },
+});
+
+const isForAll = (platform: NonNullable<ParsedSettings["platform"]>): platform is ParsedPlatform => Array.isArray(platform.names);
+
+const platformsOf = ({ platform }: ParsedSettings): readonly ParsedPlatform[] => (platform === undefined ? [] : isForAll(platform) ? [platform] : Object.values(platform));
 
 /** What is no setting of the analysis, and the rest. */
 const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: unknown; runExternalCode: unknown } => {
@@ -178,9 +199,11 @@ export const mayRunExternalCode = (all: Readonly<Record<string, unknown>>, cwd: 
 };
 
 /** Adds settings to others. What a person wrote about a library goes before what was made, wherever it comes from, so `effects` stay apart. */
-export const combine = ({ effects: first = [], ...others }: ParsedSettings, { effects: second = [], ...own }: ParsedSettings): ParsedSettings => ({
+export const combine = ({ effects: first = [], platform: before, ...others }: ParsedSettings, { effects: second = [], platform = before, ...own }: ParsedSettings): ParsedSettings => ({
   ...(merge(others, own) as ParsedSettings),
   effects: [...first, ...second],
+  // A platform says everything itself, so that nothing of another one is added to it.
+  ...(platform && { platform: before && !isForAll(before) && !isForAll(platform) ? { ...before, ...platform } : platform }),
 });
 
 /** Combines settings as ESLint does: a list replaces another one, but objects are added together. */
@@ -202,6 +225,7 @@ const namesOfSettings = new WeakMap<ParsedSettings, ReadonlySet<string>>();
 
 const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   const { effects = [], globals = {} } = settings;
+  const platforms = platformsOf(settings);
   const limits = new Set<unknown>(parametersIn(settings));
   const names = new Set<string>(Object.values(DEFAULT_NAMES));
   const visit = (value: unknown): void => {
@@ -213,7 +237,7 @@ const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
       else visit(item);
     }
   };
-  for (const all of [...effects, globals]) visit(all);
+  for (const all of [...effects, globals, ...platforms.flatMap((platform) => [...platform.effects, platform.globals])]) visit(all);
   return names;
 };
 
@@ -225,8 +249,8 @@ const parametersIn = (settings: ParsedSettings): readonly ParameterEffects[] => 
 
 const parametersOfSettings = new WeakMap<ParsedSettings, readonly ParameterEffects[]>();
 
-const findParameters = ({ effects = [] }: ParsedSettings): readonly ParameterEffects[] =>
-  effects
+const findParameters = (settings: ParsedSettings): readonly ParameterEffects[] =>
+  [...platformsOf(settings).flatMap(({ effects }) => effects), ...(settings.effects ?? [])]
     .flatMap((libraries) => Object.values(libraries))
     .flatMap(versionsOf)
     .flatMap(({ functions = {} }) => Object.values(functions))
@@ -322,31 +346,47 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects.packages") };
   };
   /** Those of the platform have effects of their own already. For others, an entry is all that is known. */
-  const readGlobals = (value: unknown): { ofPlatform: PlatformEffects; others: Libraries } => {
-    if (value !== undefined && !isRecord(value)) return fail(".effects.globals must give the effects of functions by name");
-    const where = `${source}.effects.globals`;
+  const readGlobals = (value: unknown, path = ".effects.globals"): { ofPlatform: PlatformEffects; others: Libraries } => {
+    if (value !== undefined && !isRecord(value)) return fail(`${path} must give the effects of functions by name`);
+    const where = `${source}${path}`;
     const entries = Object.entries(value ?? {});
-    if (entries.some(([name]) => name === "*")) return fail(".effects.globals must name each function");
+    if (entries.some(([name]) => name === "*")) return fail(`${path} must name each function`);
     const isOther = ([name]: (typeof entries)[number]): boolean => !isOfPlatform(name);
     const ofPlatform = parseGlobalEffects(Object.fromEntries(entries.filter((entry) => !isOther(entry))), where);
     for (const name of Object.keys(ofPlatform)) {
       const mistake = mistakeInGlobal(name);
-      if (mistake !== undefined) fail(`.effects.globals: ${mistake}`);
+      if (mistake !== undefined) fail(`${path}: ${mistake}`);
     }
     const functions = Object.fromEntries(entries.filter(isOther));
     return { ofPlatform, others: Object.keys(functions).length === 0 ? {} : { [GLOBALS]: parseLibraryEffects({ functions }, where) } };
   };
 
-  const readPlatforms = (value: unknown): PlatformNames | Record<string, PlatformNames> => {
-    const all = platformsIn(value);
-    if (all) return all;
-    const wrong = (where: string) => fail(`${where} must be \`browser\`, \`node\`, \`cloudflare\`, or a list of those, which you import from "pure-program"`);
-    if (!isRecord(value) || Object.keys(value).length === 0) return wrong(".effects.platform");
+  const readPlatform = (value: Readonly<Record<string, unknown>>, path: string): ParsedPlatform => {
+    const { build, globals, packages, ...others } = value;
+    rejectOthers(others, path);
+    if (!isPlatformName(build)) return fail(`${path}.build must be "browser", "node" or "cloudflare"`);
+    if (!isRecord(globals)) return fail(`${path}.globals must give the effects of functions by name`);
+    if (!isRecord(packages)) return fail(`${path}.packages must give a declaration for each import path`);
+    // This finds mistakes in all of it, also in what is the same as in the lists.
+    readGlobals(globals, `${path}.globals`);
+    const libraries = readLibraries(packages, `${source}${path}.packages`);
+    const difference = differenceOf(build, globals as GlobalEffects, libraries);
+    const { ofPlatform, others: own } = readGlobals(difference.globals, `${path}.globals`);
+    return { names: difference.names, globals: { ...difference.changed, ...ofPlatform }, effects: [difference.packages, own].filter((layer) => Object.keys(layer).length > 0) };
+  };
+  const readPlatforms = (value: unknown): NonNullable<ParsedSettings["platform"]> => {
+    const read = (item: unknown, path: string): ParsedPlatform => {
+      if (isLikePlatform(item)) return readPlatform(item, path);
+      if (Array.isArray(item)) return fail(`${path} cannot be a list. Put the functions of several platforms in one: { ...node, globals: { ...browser.globals, ...node.globals }, packages: { ...browser.packages, ...node.packages } }`);
+      return fail(`${path} must be \`browser\`, \`node\` or \`cloudflare\`, which you import from "pure-program", or a platform of your own with \`build\`, \`globals\` and \`packages\``);
+    };
+    const path = ".effects.platform";
+    if (isLikePlatform(value) || !isRecord(value) || Object.keys(value).length === 0) return read(value, path);
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => {
-        const path = resolve(folder, key);
-        if (!ts.sys.fileExists(path)) return fail(`.effects.platform: there is no file ${key}`);
-        return [path.replaceAll("\\", "/"), platformsIn(item) ?? wrong(`.effects.platform["${key}"]`)];
+        const fileName = resolve(folder, key);
+        if (!ts.sys.fileExists(fileName)) return fail(`${path}: there is no file ${key}`);
+        return [fileName.replaceAll("\\", "/"), read(item, `${path}["${key}"]`)];
       }),
     );
   };

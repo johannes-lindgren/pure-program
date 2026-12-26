@@ -90,7 +90,7 @@ In your own code, all branches count.
 
 ## Builds for each platform
 
-A package can contain a different build for each platform. The first [platform](../guide/platforms.md) in the config determines which one is analysed:
+A package can contain a different build for each platform. The `build` property of the [platform](../guide/platforms.md#contents-of-a-platform) in the config determines which one is analysed:
 
 | Platform | Conditions in `exports` | Other fields |
 | --- | --- | --- |
