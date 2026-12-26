@@ -1,4 +1,4 @@
-// VitePress finds links to pages that do not exist, but not links to headings that do not. Run it after a build.
+// Checks what VitePress does not: links to headings, the list of rules, and the structure of pages. Run it after a build.
 import { readFileSync, globSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DESCRIPTIONS } from "@pure-program/checker";
@@ -19,9 +19,29 @@ for (const [name, html] of pages) {
   }
 }
 
-const errors = readFileSync(join(import.meta.dirname, "reference/errors.md"), "utf8");
+const errors = readFileSync(join(import.meta.dirname, "correctness/index.md"), "utf8");
 for (const name of Object.keys(DESCRIPTIONS)) {
-  if (!errors.includes(`\`${name}\``)) problems.push(`reference/errors.md: \`${name}\` is missing`);
+  if (!errors.includes(`\`${name}\``)) problems.push(`correctness/index.md: \`${name}\` is missing`);
+}
+
+// Each heading introduces its section with a sentence, before any subheading, list, table, or code
+const sources = [...globSync("**/*.md", { cwd: import.meta.dirname, exclude: ["node_modules/**", ".vitepress/**"] }), "../README.md", "../CONTRIBUTING.md"];
+for (const source of sources) {
+  const file = readFileSync(join(import.meta.dirname, source), "utf8");
+  const text = file.replace(/^---\r?\n.*?\r?\n---\r?\n/s, "");
+  // Comments in a shell script look like headings
+  const blocks = text.replace(/^(\s*)(`{3,}).*?^\1\2$/gms, "$1$2").split(/\r?\n(?:\s*\r?\n)+/);
+  // The layout of the start page has the title
+  let level = /^layout: home$/m.test(file) ? 1 : 0;
+  for (const [index, block] of blocks.entries()) {
+    const heading = /^(#+) .+$/m.exec(block);
+    if (heading === null) continue;
+    const next = blocks[index + 1]?.trim() ?? "";
+    if (next === "" || /^(#+ |[-*] |\d+\. |\||```|:::)/.test(next)) problems.push(`${source}: no text after the heading "${heading[0]}"`);
+    if (heading[1].length > level + 1) problems.push(`${source}: the heading "${heading[0]}" skips a level`);
+    if (heading[1].length === 1 && level > 0) problems.push(`${source}: "${heading[0]}" is a second title`);
+    level = heading[1].length;
+  }
 }
 
 for (const problem of problems) console.error(problem);

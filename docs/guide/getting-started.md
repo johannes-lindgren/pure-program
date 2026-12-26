@@ -1,14 +1,14 @@
 # Getting started
 
-`pure-program` checks TypeScript projects. It reports type errors, code that TypeScript accepts although it can fail, and side effects where you do not want any.
+`pure-program` checks TypeScript projects for type errors, unsafe code, and unwanted side effects.
 
 ::: warning
-**Status: early.** Nothing is published to npm yet, so the commands that install it do not work yet. To try it now, see [Run it from the repository](#run-it-from-the-repository).
+The package is not yet published to npm. Until then, [build it from source](#build-from-source).
 :::
 
 ## Install
 
-You need Node.js 22.13 or later, and a project with a `tsconfig.json`.
+Requires Node.js 22.13 or later, and a project with a `tsconfig.json`.
 
 ::: code-group
 
@@ -26,9 +26,9 @@ yarn add -D pure-program
 
 :::
 
-## Your first check
+## Run a check
 
-Here is a small project. The tag `@pure` in the comment asks for a check: this function may not have side effects, throw an error, or depend on something that changes.
+The `@pure` tag below states that `total` has no side effects, does not throw, and does not depend on mutable state.
 
 ::: code-group
 
@@ -56,11 +56,13 @@ export const discount = (): number => (new Date().getDay() === 5 ? 0.9 : 1);
 
 :::
 
-`tsc` finds nothing wrong with it. Now run this:
+This project compiles without errors. Check it:
 
 ```sh
 pnpm pure-program check
 ```
+
+It reports four problems:
 
 ```
 src/cart.ts:9:22 This function must be `@pure`, but it calls `discount` → `Date` (src/discount.ts:1). [require-pure]
@@ -73,9 +75,9 @@ tsconfig.json:1:1 Add this to `compilerOptions`, because TypeScript accepts code
 
 ## Fix the errors
 
-**A hidden dependency.** `total` gives another result on Fridays, and its type does not tell. Pass the day as an argument instead.
+**`require-pure`**: `total` returns a different result on Fridays, which its signature does not show. Pass the date as an argument.
 
-**A type that nothing checks.** The server can send anything. Look at the data before you use it.
+**`no-assertion`** and **`no-unsafe-any`**: the response is never validated. Check its shape with a type guard.
 
 ::: code-group
 
@@ -112,15 +114,15 @@ export const discount = (today: Date): number => (today.getDay() === 5 ? 0.9 : 1
 
 :::
 
-`load` cannot be pure, because it uses the network. Its tag `@effects` says what it does, so that nothing else gets in unnoticed.
+`load` uses the network, so it cannot be pure. Its `@effects` tag lists the effects that it may have, and any other effect is an error.
 
-**Options of TypeScript.** Add those from the error to your `tsconfig.json`. [Here is why](../correctness/typescript-options.md).
+**`typescript-options`**: add the options to `tsconfig.json`. [Compiler options](../correctness/typescript-options.md) explains each of them.
 
-Now the command says `0 problems`.
+The check now reports `0 problems`.
 
-## Use modules without side effects
+## Keep modules free of side effects
 
-Importing a file should not do anything yet, except for the file that starts your program. The rule `pure-modules` checks that. Turn it on in a file next to your `tsconfig.json`:
+The `pure-modules` rule reports modules that have side effects when they are imported. Enable it, and list the entry point as a script:
 
 ```ts
 // pure-program.config.ts
@@ -131,7 +133,7 @@ export default defineConfig({
 });
 ```
 
-This gives your program a pure core, with the effects at the edge, in `main.ts`:
+Effects then belong in the entry point:
 
 ```ts
 // src/main.ts
@@ -141,17 +143,19 @@ const items = await load();
 document.title = `Total: ${total(items, new Date())}`;
 ```
 
-## Where to go next
+## Next steps
 
-- [Check a project](./checking.md): choose rules, and accept an error in one place.
-- [Adopt it step by step](./adopting.md), if your project gets too many errors at once.
-- [Tags](./tags.md) and [What counts as pure](./pure-functions.md).
-- [Correctness](../correctness/index.md): the mistakes that TypeScript does not find.
-- [React](../frameworks/react.md), and [Vue, Svelte and others](../frameworks/vue.md).
+These pages describe the main features:
 
-## Run it from the repository
+- [Check a project](./checking.md): configure rules and suppress errors.
+- [Gradual adoption](./adopting.md): introduce the tool in an existing project.
+- [Purity](./pure-functions.md): what counts as a side effect.
+- [Rules](../correctness/index.md): unsafe code that TypeScript accepts.
+- [React](../frameworks/react.md), and [Vue](../frameworks/vue.md).
 
-Until it is on npm, you can build the command yourself, with [Rust](https://rustup.rs), Node.js and pnpm:
+## Build from source
+
+Requires [Rust](https://rustup.rs), Node.js, and pnpm.
 
 ```sh
 git clone https://github.com/johannes-lindgren/pure-program.git
@@ -160,10 +164,14 @@ pnpm install
 pnpm build
 ```
 
-Then run it in the folder of your own project:
+Run the command in your own project:
 
 ```sh
 node ../pure-program/packages/pure-program/bin/pure-program.js check
 ```
 
-A `pure-program.config.ts` imports the package, so for that, link it first: `pnpm link ../pure-program/packages/pure-program`.
+To use a config file, link the package first, because the config imports it:
+
+```sh
+pnpm link ../pure-program/packages/pure-program
+```

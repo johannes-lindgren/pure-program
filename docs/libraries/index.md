@@ -1,36 +1,40 @@
 # Effect files
 
-An effect file says what the functions of a package do, as a `.d.ts` file does for types. It is read instead of the code of the package, which would take too long each time.
+An effect file describes the effects of a package, as a `.d.ts` file describes its types.
 
-## Effects during a check
+## Analysis during a check
 
-`pure-program check` makes effect files itself for the libraries that it needs to know about, unless the config already has one that fits. It reads the JavaScript that is installed, not the `.d.ts` files. An error in a library is never reported, only what it means for your code. What a package from npm says about its own effects is ignored, because then a package could turn off the check for itself. To trust it anyway, name its file [in the config](./trust.md).
+`pure-program check` generates effect files automatically for the libraries that it needs. It reads the installed JavaScript, not the `.d.ts` files. Errors in a library are not reported, only their consequences for your code.
 
-The files go to a cache in the `node_modules` folder of the package where the command runs, so that no package changes files of another one or of the root. Each has a digest of all code that was read. If that is different, for instance because someone patched the library, the check reads it again.
+Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such a file, name it [in the config](./trust.md).
 
-To commit the files instead, name a folder in [`pure-program.config.ts`](../reference/config.md):
+The files are cached in the `node_modules` directory of the package that is checked. Each contains a digest of the analysed code, so a changed or patched library is analysed again.
+
+To commit the files instead, set a directory in [`pure-program.config.ts`](../reference/config.md):
 
 ```ts
 export default defineConfig({ effectsFolder: "./effects" });
 ```
 
-Then `pure-program check --frozen` makes sure in CI that they are up to date: what is missing or old is an error, and nothing is written.
+In CI, use `pure-program check --frozen`. Missing or outdated files are then errors, and nothing is written.
 
-## Libraries from npm
+## Generate effect files
 
-ESLint only reads effect files that the config has. They also save time in a repository with many packages, because `check` would read a library once for each package that uses it. When a file imports a library without an effect file, the error names the command to run. The first time, say where the files go:
+The ESLint plugin does not analyse libraries, so it needs effect files in the config. In a monorepo, they also save time for `check`, which otherwise analyses a library once for each package that uses it.
 
 ```sh
 pnpm pure-program generate dayjs --out packages/effects
 ```
 
+The command writes three files:
+
 ```
-packages/effects/index.json      What the functions of each library do, by import path
-packages/effects/index.d.ts      Its types
-packages/effects/package.json    An ordinary package, `@repo/effects`
+packages/effects/index.json      The effects of each library, by import path
+packages/effects/index.d.ts      Type declarations
+packages/effects/package.json    A package named `@repo/effects`, which you can rename
 ```
 
-You can give the package another name. Import it in [`pure-program.config.ts`](../reference/config.md), in the root or in each package that needs it, as you would share a config of ESLint:
+Import the package in [`pure-program.config.ts`](../reference/config.md):
 
 ```ts
 import effects from "@repo/effects";
@@ -39,71 +43,65 @@ import { defineConfig } from "pure-program";
 export default defineConfig({ effects });
 ```
 
-In a repository with one package, use `--out effects`, and name the file instead, from the folder of the config:
+If the repository has only one package, use `--out effects`, and refer to the file by its path:
 
 ```ts
 export default defineConfig({ effects: "./effects/index.json" });
 ```
 
-The command then finds the folder through the config, so it does not need `--out` again:
+Afterwards, `--out` is not needed, because the command finds the files through the config:
 
 ```sh
-pnpm pure-program generate dayjs        # One library, or an import path such as react-dom/client
-pnpm pure-program generate --all        # Every library in `dependencies` that your code imports, if it has no entry or an old one
+pnpm pure-program generate dayjs   # One library, or an import path such as react-dom/client
+pnpm pure-program generate --all   # Every imported library in `dependencies` that has no entry or an outdated one
 ```
 
-`--all` looks at the packages in `pnpm-workspace.yaml`, or under `workspaces` in `package.json`, and at the root. For each of them, it takes what the code imports and `dependencies` lists. So one run fills the file for the whole repository.
+`--all` covers the root package and all workspace packages, as listed in `pnpm-workspace.yaml` or under `workspaces` in `package.json`.
 
-Commit the files. The JSON names a [JSON Schema](https://json-schema.org), which comes with `pure-program`, so that an editor explains the fields and marks mistakes. Nothing depends on how the file is made: `effects` takes any object of the type `Effects`, which `pure-program` exports, with `LibraryEffects` for one library, or the path of a JSON file. A mistake in it is an error.
+Commit the files. They refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `Effects` and `LibraryEffects` from `pure-program`.
 
-In the config of ESLint itself, which Node.js runs, the import needs `import effects from "@repo/effects" with { type: "json" }`.
+To import the package in the ESLint config, use `import effects from "@repo/effects" with { type: "json" }`.
 
-### Old JavaScript
+## Updates
 
-The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as under [Corrections](#corrections).
+An entry applies only to the exact version of the library and its dependencies, and to the files that were analysed. After an update or a patch, the entry is outdated, and an error says so. Run `pure-program generate --all` to renew outdated entries.
 
-### Yarn Plug'n'Play
+If packages in the repository use different versions of a library, its entry contains a declaration for each. The version installed for the importing package applies.
 
-TypeScript 7 cannot find packages in it [yet](https://github.com/microsoft/TypeScript/issues/63769), so `generate` and `check` need `nodeLinker: node-modules`. The ESLint plugin works with both, also with files that were made with the other setting.
+## Corrections
 
-### Versions
-
-A file has the exact version of the library and of the packages it uses, and whether [only production counts](#development-and-production). It also has a digest of the files that the analysis read, in the library and in those packages. If the installed version or the contents of those files differ, the file does not count, and the error says so. So a library that was patched or linked needs `pure-program generate` again too, although its version is the same. After an update, run `pure-program generate --all`: it renews what is out of date and leaves the rest.
-
-### Several versions
-
-If packages of the repository have different versions of a library, its entry is a list with one declaration for each version. The one that is installed where the import is counts. The same goes for one version that is installed twice, with other versions of what it uses. A package can also have files of its own: run the command in its folder with `--out effects`, and name them in a config there.
-
-### Corrections
-
-If the file has a function as unknown and you know better, say so [in the config](./trust.md). You can also change the entry itself, and add the version that you looked at:
+If the analysis is wrong or incomplete, correct it [in the config](./trust.md), or edit the entry and add the version that you reviewed:
 
 ```json
 "format": { "effects": [], "reviewed": "1.11.13" }
 ```
 
-The command keeps those entries, and writes what it found next to them, under `generated`. That is used for what your entry leaves out. They stop counting when the version changes, so that someone looks again. With `reviewed: "*"`, they count for every version.
+`generate` keeps such entries and stores its own result under `generated`, which supplies the fields that you omit. The entry becomes outdated with the next version. Use `"reviewed": "*"` to apply it to every version.
 
-## Development and production
+## Development code
 
-Many libraries have extra checks and warnings for development. Bundlers leave those out of a production build, by looking at `process.env.NODE_ENV`. pure-program does the same with the code of npm packages: a branch that cannot run if `NODE_ENV` is `"production"` is skipped, and of the conditions in `exports`, `production` counts and `development` does not. It is the same for every package.
+Many libraries contain additional checks for development, which bundlers remove. The checker treats packages in the same way: it skips branches that cannot run if `process.env.NODE_ENV` is `"production"`, and uses the `production` condition of `exports`.
 
-Replacements for what every browser has had since 2020 are skipped too: with `typeof Map === "undefined" ? OwnMap : Map`, only `Map` counts.
+Set `productionOnly: false` to include development code, and run `generate` again.
 
-Set `productionOnly: false` to look at the development build. Then code for both counts, and `development` is the condition that is followed. Run `pure-program generate` after changing this, since the old effect files stop counting.
+Polyfills for features that all browsers have supported since 2020 are also skipped. In `typeof Map === "undefined" ? OwnMap : Map`, only `Map` counts.
 
-In your own code, both branches always count.
+In your own code, all branches count.
 
-## Which file is checked
+## Browser and Node.js builds
 
-A package can have separate files for browsers and for Node.js. The checker takes the file that Vite would put in a browser bundle: it follows the conditions `browser`, `module` and `import` in `exports`, and otherwise the fields `browser`, `module` and `main`. tslib is an example: bundlers get `tslib.es6.mjs`, which is pure, and Node.js gets `tslib.js`, which sets global variables. If your code runs in Node.js without a bundler for browsers, set `platform: "node"`. Then the condition is `node` instead of `browser`, and the field `browser` is ignored. Run `pure-program generate` after changing this.
+By default, the checker analyses the file that Vite would include in a browser bundle. It follows the conditions `browser`, `module`, and `import` in `exports`, and otherwise the fields `browser`, `module`, and `main`.
 
-This is for [production](#development-and-production). With `productionOnly: false`, fewer pass. React fails then, because its development build calls the React extension, and so do packages that import it.
+For code that runs in Node.js, set `platform: "node"`, and run `generate` again. The two can differ: the browser build of tslib is pure, but its Node.js build sets global variables.
 
 ## Hidden functions
 
-A library can create an object with a `toString` or a getter that has an effect. Importing it is pure as long as nothing in the library runs that function. The effect file then lists its name under `hidden`, and code that uses such an object, or a function that could give you one, is an error where purity is required.
+A library can create an object whose `toString` or getter has an effect. Importing the library is pure as long as nothing calls that function. The effect file lists it under `hidden`, and using such an object where purity is required is an error.
 
-## Time limit
+## Limitations
 
-The analysis may take 10 seconds for each file that is linted. What is not known by then is an error, which says so. Set `timeLimit` to another number of milliseconds if you need to. `pure-program generate` has 2 minutes for each library.
+Some libraries cannot be analysed, or only in part:
+
+- **Constructor functions.** TypeScript 7 has no types for classes written as `function Box() {}` with `Box.prototype.open = ...`. Code that uses them is unknown, so [describe it by hand](./trust.md).
+- **Yarn Plug'n'Play.** `check` and `generate` require `nodeLinker: node-modules`, because TypeScript 7 does not [support Plug'n'Play](https://github.com/microsoft/TypeScript/issues/63769). The effect rules of the ESLint plugin work with both.
+- **Time.** ESLint may spend 10 seconds on each file, and `generate` two minutes on each library. What is not known by then is an error. To change the limit for ESLint, set `timeLimit`.
