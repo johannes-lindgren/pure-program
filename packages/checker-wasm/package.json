@@ -1,0 +1,31 @@
+{
+  "name": "@pure-program/checker-wasm",
+  "version": "0.0.0",
+  "description": "The checker of pure-program as WebAssembly, which runs on every system and can only read the repository",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johannes-lindgren/pure-program.git",
+    "directory": "packages/checker-wasm"
+  },
+  "type": "module",
+  "exports": {
+    "./run": "./dist/run.js"
+  },
+  "files": [
+    "dist",
+    "pure-program.wasm",
+    "licenses"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "build:wasm": "node build-wasm.mjs",
+    "test": "vitest run",
+    "test:checker": "node test-checker.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

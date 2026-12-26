@@ -3,7 +3,8 @@ target/
 dist/
 .turbo/
 /packages/core/wasm/
-/packages/checker-*/pure-program*
+/packages/checker-*/pure-program
+/packages/checker-*/pure-program.*
 *.tsbuildinfo
 
 /apps/stress-test/generated/

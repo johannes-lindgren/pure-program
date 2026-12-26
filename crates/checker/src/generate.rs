@@ -4,8 +4,10 @@
 //! has. This does the rest. Each library is read by a process of its own: that gives all of its
 //! memory back, and if it fails, the others still get their effects.
 
+#[cfg(not(target_os = "wasi"))]
 use std::io::Write;
 use std::path::Path;
+#[cfg(not(target_os = "wasi"))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -241,6 +243,23 @@ pub fn read_apart(input: &Value, files: &[&String]) -> Result<Described, String>
 pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result<Answer, String> {
     let mut input = input.clone();
     input["generate"]["task"] = task;
+    let output = generate_apart(&input.to_string())?;
+    let stopped = |_| "reading it stopped too early".to_owned();
+    let answer: Value = serde_json::from_slice(&output).map_err(stopped)?;
+    match answer.get("error").and_then(Value::as_str) {
+        Some(error) => Err(error.to_owned()),
+        None => serde_json::from_value(answer).map_err(|error| error.to_string()),
+    }
+}
+
+#[cfg(target_os = "wasi")]
+fn generate_apart(input: &str) -> Result<Vec<u8>, String> {
+    Ok(pure_typescript::generate_apart(input).unwrap_or_default())
+}
+
+/// What this program prints with `--generate` and this input.
+#[cfg(not(target_os = "wasi"))]
+fn generate_apart(input: &str) -> Result<Vec<u8>, String> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut process = Command::new(program)
         .arg("--generate")
@@ -251,16 +270,14 @@ pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result
         .map_err(|error| error.to_string())?;
     let mut stdin = process.stdin.take().expect("it was asked for");
     // If it stopped before it read this, what it answers says why.
-    let _ = stdin.write_all(input.to_string().as_bytes());
+    let _ = stdin.write_all(input.as_bytes());
     drop(stdin);
     let output = process.wait_with_output();
     let output = output.map_err(|error| error.to_string())?;
-    let stopped = || format!("reading it stopped too early ({})", output.status);
-    let answer: Value = serde_json::from_slice(&output.stdout).map_err(|_| stopped())?;
-    match answer.get("error").and_then(Value::as_str) {
-        Some(error) => Err(error.to_owned()),
-        None => serde_json::from_value(answer).map_err(|error| error.to_string()),
+    if output.stdout.is_empty() {
+        return Err(format!("reading it stopped too early ({})", output.status));
     }
+    Ok(output.stdout)
 }
 
 /// What one thread needs to describe libraries.
@@ -441,7 +458,7 @@ impl Describer<'_> {
 
 /// How many libraries to read at once.
 pub fn workers_for(memory: u64, libraries: usize) -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let cores = System::processors();
     let most = usize::try_from(memory / MEMORY).unwrap_or(cores);
     cores.min(most).min(libraries).max(1)
 }

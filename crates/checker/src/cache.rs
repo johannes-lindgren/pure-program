@@ -104,7 +104,7 @@ fn file_name_of(specifier: &str, environments: Environments) -> String {
 fn write(folder: &str, name: &str, text: &str) -> std::io::Result<()> {
     let path = join(folder, name);
     std::fs::create_dir_all(folder_of(&path))?;
-    let part = format!("{path}.{}.part", std::process::id());
+    let part = format!("{path}.{}.part", System::process_id());
     std::fs::write(&part, text)
         .and_then(|()| std::fs::rename(&part, &path))
         .inspect_err(|_| {

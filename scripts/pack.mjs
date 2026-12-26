@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { nextBeta } from "./next-version.mjs";
-import { isWithoutProgram, publishedPackages, publishedVersions, readJson, ROOT, systemOf } from "./packages.mjs";
+import { isWithoutProgram, peersOf, publishedPackages, publishedVersions, readJson, ROOT, systemOf } from "./packages.mjs";
 
 const [folder, option] = process.argv.slice(2);
 if (folder === undefined) throw new Error("Say where to put the packages: node scripts/pack.mjs <folder>");
@@ -20,7 +20,7 @@ const version = nextBeta(readJson(join(ROOT, "package.json")).version, published
 
 // All of them first: packing replaces `workspace:*` with the version of the other package.
 for (const { folder, manifest } of packages) {
-  writeFileSync(join(folder, "package.json"), `${JSON.stringify({ ...manifest, ...systemOf(manifest), version }, null, 2)}\n`);
+  writeFileSync(join(folder, "package.json"), `${JSON.stringify({ ...manifest, ...systemOf(manifest), ...peersOf(manifest, version), version }, null, 2)}\n`);
 }
 // What npm shows on the page of the main package.
 const main = packages.find(({ manifest }) => manifest.name === "pure-program");

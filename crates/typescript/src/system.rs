@@ -33,6 +33,13 @@ impl System {
     }
 
     /// The path that links lead to.
+    #[cfg(target_os = "wasi")]
+    pub fn real_path(path: &str) -> String {
+        crate::sandbox::real_path(path).unwrap_or_else(|| path.to_owned())
+    }
+
+    /// The path that links lead to.
+    #[cfg(not(target_os = "wasi"))]
     pub fn real_path(path: &str) -> String {
         std::fs::canonicalize(path).map_or_else(
             |_| path.to_owned(),
@@ -41,7 +48,26 @@ impl System {
     }
 
     pub fn is_case_sensitive() -> bool {
+        #[cfg(target_os = "wasi")]
+        return crate::sandbox::is_case_sensitive();
+        #[cfg(not(target_os = "wasi"))]
         !cfg!(any(windows, target_os = "macos"))
+    }
+
+    /// Tells processes that run at the same time apart.
+    pub fn process_id() -> u32 {
+        #[cfg(target_os = "wasi")]
+        return crate::sandbox::process_id();
+        #[cfg(not(target_os = "wasi"))]
+        std::process::id()
+    }
+
+    /// How many threads can run at the same time.
+    pub fn processors() -> usize {
+        #[cfg(target_os = "wasi")]
+        return crate::sandbox::processors();
+        #[cfg(not(target_os = "wasi"))]
+        std::thread::available_parallelism().map_or(1, usize::from)
     }
 }
 

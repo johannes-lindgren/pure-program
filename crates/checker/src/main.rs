@@ -1,9 +1,16 @@
 //! `pure-program check` and `pure-program generate`. The config comes as JSON on the standard input, because it is a program that only Node.js can run.
 
+#[cfg(any(target_os = "wasi", test))]
+mod allocator;
+
 use std::io::{Read, Write};
 use std::process::exit;
 
 use pure_checker::Terminal;
+
+#[cfg(target_os = "wasi")]
+#[global_allocator]
+static ALLOCATOR: allocator::PerThread = allocator::PerThread;
 
 fn run() -> i32 {
     let mut input = String::new();

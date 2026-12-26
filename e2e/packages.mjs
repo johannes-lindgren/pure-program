@@ -21,11 +21,14 @@ export const run = (folder, command, args, { canFail = false } = {}) => {
 export const read = (...path) => JSON.parse(readFileSync(join(...path), "utf8"));
 export const write = (content, ...path) => writeFileSync(join(...path), typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
 
-/** Packs what is published, and returns the file for each package. */
-export const pack = (folder) =>
+export const WASM = "@pure-program/checker-wasm";
+
+/** Packs what is published, and returns the file for each package. The checker as WebAssembly would be used if it is among them. */
+export const pack = (folder, { withWasm = false } = {}) =>
   Object.fromEntries(
     readdirSync(PACKAGES)
       .filter((name) => !read(PACKAGES, name, "package.json").private)
+      .filter((name) => withWasm || read(PACKAGES, name, "package.json").name !== WASM)
       .map((name) => {
         const { filename } = JSON.parse(run(join(PACKAGES, name), "pnpm", ["pack", "--json", "--pack-destination", folder]));
         return [read(PACKAGES, name, "package.json").name, `file:${filename.replaceAll("\\", "/")}`];
