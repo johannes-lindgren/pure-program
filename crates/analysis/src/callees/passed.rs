@@ -141,7 +141,7 @@ impl<'a> Context<'a> {
             Passed {
                 argument,
                 methods,
-                is_called: self.may_be_passed_function(argument, env) && is_any_called(false),
+                is_called: is_any_called(false) && self.may_be_passed_function(argument, env),
                 is_inside_called: is_any_called(true),
                 is_description: targets
                     .iter()

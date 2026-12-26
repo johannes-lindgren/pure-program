@@ -124,15 +124,23 @@ fn with_project<Answer>(
     shared: Option<&SharedProject>,
     worker: Worker,
     can_ignore: bool,
+    is_last: bool,
     work: impl FnOnce(&Project) -> Result<Answer, String>,
 ) -> Result<Answer, String> {
     let input = read_input(input)?;
     let session = input.start_typescript()?;
-    let store = Store::default();
-    let room = Room::default();
+    let (own_store, own_room);
+    // At the end, the memory goes back with the process, which is faster than piece by piece.
+    let (store, room): (&Store, &Room) = if is_last {
+        (Box::leak(Box::default()), Box::leak(Box::default()))
+    } else {
+        own_store = Store::default();
+        own_room = Room::default();
+        (&own_store, &own_room)
+    };
     let program = match shared {
-        Some(shared) => Program::share(&store, shared, worker.index),
-        None => Program::open(&store, &session, config_file, input.texts)?,
+        Some(shared) => Program::share(store, shared, worker.index),
+        None => Program::open(store, &session, config_file, input.texts)?,
     };
     let Config {
         mut settings,
@@ -144,7 +152,7 @@ fn with_project<Answer>(
         return Err(error);
     }
     settings.time_limit.get_or_insert(TIME_LIMIT);
-    let context = room.context(&store, &session, program, settings, worker.clone())?;
+    let context = room.context(store, &session, program, settings, worker.clone())?;
     context.check_shapes()?;
     let purity = Purity::new(Analysis::new(context), &input.folder);
     let selector = Selector::new(check.as_ref(), &folder, &purity.named_effects)?;
@@ -157,7 +165,11 @@ fn with_project<Answer>(
         selector,
         can_ignore,
     };
-    work(&project)
+    let answer = work(&project);
+    if is_last {
+        std::mem::forget(project);
+    }
+    answer
 }
 
 /// Changes places in made code to those in the file that somebody wrote.
@@ -442,9 +454,22 @@ pub fn check_project(
     workers: Option<usize>,
     can_ignore: bool,
     cache: Option<&Arc<Cache>>,
+    is_last: bool,
 ) -> Result<ProjectResult, String> {
     let at_once = workers.map_or_else(processors, |workers| workers + 1);
-    let check = |plans| check_once(input, config_file, workers, can_ignore, cache, plans);
+    let check = |plans| {
+        // After a plan, everything can be checked once more.
+        let is_last = is_last && !(plans && cache.is_some());
+        check_once(
+            input,
+            config_file,
+            workers,
+            can_ignore,
+            cache,
+            plans,
+            is_last,
+        )
+    };
     let result = check(at_once > 1);
     let missing = cache.map(|cache| cache.take_plan()).unwrap_or_default();
     match cache {
@@ -468,6 +493,7 @@ fn check_once(
     can_ignore: bool,
     cache: Option<&Arc<Cache>>,
     plans: bool,
+    is_last: bool,
 ) -> Result<ProjectResult, String> {
     let worker = Worker {
         count: 1,
@@ -504,6 +530,7 @@ fn check_once(
             shared,
             worker.clone(),
             can_ignore,
+            is_last,
             |project| {
                 let mut names = project.files_to_check();
                 if let Some(files) = &own.files {
@@ -547,7 +574,15 @@ fn check_once(
                         let check = &check;
                         move || {
                             without_panic(|| {
-                                with_project(input, config_file, shared, worker, can_ignore, check)
+                                with_project(
+                                    input,
+                                    config_file,
+                                    shared,
+                                    worker,
+                                    can_ignore,
+                                    is_last,
+                                    check,
+                                )
                             })
                         }
                     };
