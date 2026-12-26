@@ -7,7 +7,7 @@ mod analyzer;
 mod effects;
 
 pub use analyzer::Analyzer;
-pub use effects::{Effect, Effects, Purity};
+pub use effects::{Effect, Effects, Outside, Purity};
 
 use serde::{Deserialize, Serialize};
 

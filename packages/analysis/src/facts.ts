@@ -1,8 +1,18 @@
-/** Reads blocks of facts, which are JSON5. `.pts` files have these. */
+/** Reads blocks of facts, which are JSON5, with effects such as `mutates(param(0))` written as in a config. `.pts` files have these. */
 import ts from "@pure-program/typescript";
+import { escapes, global, mutates, param, thisObject, variable } from "./effects.js";
 
 /** Stands between a signature and its facts. In logic, it means "satisfies". */
 export const SATISFIES = "⊨";
+
+/** What can be called in facts. The result is checked where it is used. */
+const FUNCTIONS: ReadonlyMap<string, (...given: never[]) => unknown> = new Map<string, (...given: never[]) => unknown>([
+  ["mutates", mutates],
+  ["escapes", escapes],
+  ["param", param],
+  ["global", global],
+  ["variable", variable],
+]);
 
 const LOOK_ALIKES = "⊧⊢⊦⊩⊫⊬⊭⊮⊯╞╟├┠┝";
 
@@ -83,7 +93,7 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
     const { kind, text, value } = token();
     if (kind === "string") return next().value;
     if (is("{")) return object();
-    if (is("[")) return list();
+    if (is("[")) return items("[", "]");
     const sign = is("-") ? -1 : 1;
     if (is("-") || is("+")) index++;
     if (token().kind === "number") {
@@ -96,17 +106,28 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
       index++;
       return value === "null" ? null : value === "true";
     }
+    if (kind === "word" && value === "thisObject") {
+      index++;
+      return thisObject;
+    }
+    const called = kind === "word" && at(index + 1).text === "(" ? FUNCTIONS.get(value) : undefined;
+    if (called) {
+      index++;
+      const given = items("(", ")");
+      if (given.length !== called.length) fail(`${text} takes ${called.length === 1 ? "one argument" : `${called.length} arguments`}`);
+      return called(...(given as never[]));
+    }
     return fail(`A value was expected, but this is ${text || "the end of the file"}${kind === "word" ? `. A text needs quotes: "${text}"` : ""}`);
   };
-  const list = (): unknown[] => {
-    const items: unknown[] = [];
-    take("[");
-    while (!is("]")) {
-      items.push(value());
-      if (!is("]")) take(",");
+  const items = (open: string, close: string): unknown[] => {
+    const all: unknown[] = [];
+    take(open);
+    while (!is(close)) {
+      all.push(value());
+      if (!is(close)) take(",");
     }
-    take("]");
-    return items;
+    take(close);
+    return all;
   };
   const object = (): Record<string, unknown> => {
     const fields = new Map<string, unknown>();

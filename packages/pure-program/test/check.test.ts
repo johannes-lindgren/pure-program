@@ -271,7 +271,7 @@ src/theme.ts:5:1 - error pure-modules: \`applyTheme\` runs as soon as this file 
   src/theme.ts:2:2
     2  document.title = name;
        ~~~~~~~~~~~~~~
-    The side effect happens here.
+    \`document.title\` is changed here.
 
   Importing a file should only define things. Move this into a function, and call it where it is needed.
 
@@ -297,5 +297,5 @@ Checked 2 files`);
   expect(plain).toEqual(await run(files));
   expect(plain.lines).toHaveLength(5);
   const { runs } = JSON.parse((await run(files, "--format", "sarif")).lines.join("\n"));
-  expect(runs[0].results[1].relatedLocations).toMatchObject([{ physicalLocation: { artifactLocation: { uri: "file:///src/theme.ts" }, region: { startLine: 2, startColumn: 2 } }, message: { text: "The side effect happens here." } }]);
+  expect(runs[0].results[1].relatedLocations).toMatchObject([{ physicalLocation: { artifactLocation: { uri: "file:///src/theme.ts" }, region: { startLine: 2, startColumn: 2 } }, message: { text: "`document.title` is changed here." } }]);
 }, 60_000);

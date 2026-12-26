@@ -38,13 +38,13 @@ test("a list allows what is in it, and nothing else", async () => {
       export const roll = (sides: number) ⊨ { effects: ["random"] } => Math.random() * sides;
       export const late = () ⊨ { effects: ["random"] } => Date.now();
       export const parse = (text: string) ⊨ { effects: ["throws"] } => { if (!text) throw new Error("empty"); return text; };
-      export const add = (list: number[], item: number) ⊨ { effects: [{ mutates: 0 }] } => { list.push(item); };
-      export const wrong = (list: number[], other: number[]) ⊨ { effects: [{ mutates: 0 }] } => { other.push(1); };
-      export class Box { n = 0; set(n: number) ⊨ { effects: [{ mutates: "this" }] } { this.n = n; } }
+      export const add = (list: number[], item: number) ⊨ { effects: [mutates(param(0))] } => { list.push(item); };
+      export const wrong = (list: number[], other: number[]) ⊨ { effects: [mutates(param(0))] } => { other.push(1); };
+      export class Box { n = 0; set(n: number) ⊨ { effects: [mutates(thisObject)] } { this.n = n; } }
       export function run<T>(callback: () ⊨ { effects: ["random"] } => T) { return callback(); }
       run(() => Math.random());
       run(() => Date.now());
-      export const far = (a: number[]) ⊨ { effects: [{ mutates: 3 }] } => a.length;
+      export const far = (a: number[]) ⊨ { effects: [mutates(param(3))] } => a.length;
       export const typo = () ⊨ { effects: ["randon"] } => 1;
       /** Has a text of its own. */
       export function told() ⊨ { effects: ["random"] } { return Date.now(); }

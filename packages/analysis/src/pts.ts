@@ -8,7 +8,7 @@
  * other file. Nothing here is taken on trust. Each line stays where it is.
  */
 import ts from "@pure-program/typescript";
-import { isRecord } from "./effects.js";
+import { isAboutArgument, isEffect, isRecord, placeOf as placeIn, type Escapes, type Mutates } from "./effects.js";
 import { createReader, failAt, lookAlike, SATISFIES } from "./facts.js";
 
 /** What the last line of a file starts with, if this made it. */
@@ -172,11 +172,15 @@ const tagFor = (facts: Facts, reject: (message: string) => never): string => {
   return effects.length === 0 ? "@pure" : `@effects ${effects.map((effect) => nameOf(effect, reject)).join(", ")}`;
 };
 
-/** In a tag, `{ mutates: 0 }` is `mutates(0)`. */
+/** In a tag, `mutates(param(0))` is `mutates(0)`. */
 const nameOf = (effect: unknown, reject: (message: string) => never): string => {
   // Nothing in it may end the comment.
   if (typeof effect === "string" && /^[\w:.-]+$/.test(effect)) return effect;
-  const [[key, place] = ["", undefined], ...others] = isRecord(effect) ? Object.entries(effect) : [];
-  const isPlace = place === "this" || (Number.isInteger(place) && (place as number) >= 0);
-  return /^\w+$/.test(key) && isPlace && others.length === 0 ? `${key}(${String(place)})` : reject(`${JSON.stringify(effect)} is not an effect. It is a name such as "network", or a place such as { mutates: 0 }`);
+  if (isRecord(effect) && isEffect(effect) === true) {
+    const declared = effect as unknown as Mutates | Escapes;
+    if (isAboutArgument(declared)) return `${declared.kind}(${placeIn(declared.target)})`;
+    const { target } = declared;
+    if (target.kind === "global" && /^[\w$]+(?:\.[\w$]+)*$/.test(target.name)) return `mutates(window.${target.name})`;
+  }
+  return reject(`${JSON.stringify(effect)} is not an effect that a tag can have. It is a name such as "network", or a change such as mutates(param(0))`);
 };

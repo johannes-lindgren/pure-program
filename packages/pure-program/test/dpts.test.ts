@@ -1,6 +1,7 @@
 /** `effects` can name a `.json` file, which counts as much as the same declarations in the config, and `convert` writes that as a `.d.pts` file for people to read. */
 import { describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
+import { mutates, param } from "../src/index.js";
 
 const setup = `import { each, load, withLock } from "box"; const log = () => { console.log(1); }; const data = { n: 1 }; export { data, each, load, log, withLock };\n`;
 const createBox = () =>
@@ -25,8 +26,8 @@ describe("a file", () => {
   test.each<[string, object, string | undefined]>([
     [`load({});`, { load: { effects: [] } }, undefined],
     [`load({});`, { load: { effects: ["network"] } }, "load"],
-    [`load({});`, { load: { effects: [{ mutates: 0 }] } }, undefined],
-    [`load(globalThis);`, { load: { effects: [{ mutates: 0 }] } }, "globalThis"],
+    [`load({});`, { load: { effects: [mutates(param(0))] } }, undefined],
+    [`load(globalThis);`, { load: { effects: [mutates(param(0))] } }, "globalThis"],
     // What is not described stays unknown.
     [`load({});`, { each: { effects: [] } }, "load"],
     [`load({});`, { load: { returns: "new" } }, "load"],

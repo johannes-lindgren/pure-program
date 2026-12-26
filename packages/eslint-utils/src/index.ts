@@ -6,6 +6,7 @@ import {
   describeImport,
   distance,
   EFFECTS,
+  isAboutArgument,
   isAction,
   isFunctionDefinition,
   isInSetup,
@@ -13,7 +14,9 @@ import {
   isVueFile,
   labelOf,
   mistakeIn,
+  nameOfEffect,
   namesIn,
+  placeOf,
   readSettings,
   taggedIn,
   tagNamesIn,
@@ -23,6 +26,7 @@ import {
   type Call,
   type DeclaredEffect,
   type Effect,
+  type EffectOutside,
   type Explanation,
   type FunctionList,
   type FunctionNode,
@@ -38,8 +42,8 @@ import {
 import { AST_NODE_TYPES, ESLintUtils, type TSESLint, type TSESTree } from "@typescript-eslint/utils";
 import ts from "typescript";
 
-export { distance, EFFECTS, isNamed, labelOf, tagNamesIn, TAGS, unknownEffectIn };
-export type { AcceptedImport, DeclaredEffect, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
+export { distance, EFFECTS, isAboutArgument, isNamed, labelOf, nameOfEffect, placeOf, tagNamesIn, TAGS, unknownEffectIn };
+export type { AcceptedImport, DeclaredEffect, EffectOutside, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
 
 /** Why a statement at the top level of a module has effects on import. */
 export interface ImportProblem {

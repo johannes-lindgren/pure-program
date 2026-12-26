@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import type { LibraryEffects, WrittenEffects } from "../src/index.js";
 import { createRepo, library } from "./repo.js";
+import { escapes, mutates, param } from "../src/index.js";
 
 const PURE = { effects: [] } as const;
 
@@ -99,8 +100,8 @@ test.each<[Record<string, WrittenEffects>, message: string, key?: string]>([
   [{ load: { ...PURE, returns: PURE } }, "`returns` is not a function"],
   [{ run: now({ 0: { runs: "now", returns: { runs: "now" } } }) }, "`params.0.returns` is not a function"],
   [{ produce: { ...PURE, returns: { ...PURE, returns: { ...PURE, returns: PURE } } } }, "`returns.returns.returns` is not a function"],
-  [{ act: { effects: [{ mutates: 1 }] } }, "has no parameter at position 1"],
-  [{ act: { effects: ["log", { escapes: 1 }] } }, "has no parameter at position 1"],
+  [{ act: { effects: [mutates(param(1))] } }, "has no parameter at position 1"],
+  [{ act: { effects: ["log", escapes(param(1))] } }, "has no parameter at position 1"],
   [{ act: { ...PURE, returns: { param: 2 } } }, "`returns.param` is about a parameter that does not exist"],
   [{ Dispatch: now({ 1: { runs: "later" } }) }, "`params.1` does not exist"],
   [{ two: PURE }, "does not exist", "whole"],
@@ -111,7 +112,7 @@ test.each<[Record<string, WrittenEffects>, message: string, key?: string]>([
 ])("rejects %j", async (functions, message, key) => expect(await mistakeIn(functions, key)).toContain(message), 60_000);
 
 test("what was made is not compared, but what a person changed in it is", async () => {
-  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 10, productionOnly: true, environment: ["browser"], dependencies: {}, files: {} } as const;
+  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 11, productionOnly: true, environment: ["browser"], dependencies: {}, files: {} } as const;
   expect(await mistakeIn({ hidden: { effects: [] } }, "shapes", made)).toBe(undefined);
   expect(await mistakeIn({ hidden: { effects: [], reviewed: "*" } }, "shapes", made)).toContain("does not exist");
 }, 60_000);

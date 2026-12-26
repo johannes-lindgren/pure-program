@@ -254,7 +254,7 @@ mod tests {
     fn writes_each_function_on_a_line() {
         let index = json!({
             "$schema": "./a.json",
-            "day": { "files": {}, "import": { "effects": [] }, "functions": { "add": { "effects": ["throws", { "mutates": 0 }] } } },
+            "day": { "files": {}, "import": { "effects": [] }, "functions": { "add": { "effects": ["throws", { "kind": "mutates", "target": { "kind": "param", "index": 0 } }] } } },
             "two": [{ "version": "1" }, { "version": "2" }],
         });
         let Value::Object(index) = index else {
@@ -266,7 +266,7 @@ mod tests {
     "files": {},
     "import": { "effects": [] },
     "functions": {
-      "add": { "effects": ["throws", { "mutates": 0 }] }
+      "add": { "effects": ["throws", { "kind": "mutates", "target": { "kind": "param", "index": 0 } }] }
     }
   },
   "two": [

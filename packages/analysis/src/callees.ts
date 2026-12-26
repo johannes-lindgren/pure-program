@@ -14,7 +14,7 @@ import { isOutdated, startsEmpty } from "./checker.js";
 import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isInherits, isStatelessRegExp, objectsAt } from "./builtins.js";
 import type { Place } from "./catalog.js";
 import type { Context } from "./context.js";
-import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
+import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, nameOfEffect, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
 import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, type HiddenFunction } from "./implicit.js";
 import { isPatternTarget, mayBeInherited, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
@@ -414,7 +414,8 @@ const restrictedBy = (context: Context, argument: ts.Expression, passed: Passabl
   const visit = (argument: ts.Expression, { targets, classes }: Passable, parameter: ParameterEffects): void => {
     if (!hasLimitIn(parameter)) return;
     const functions = targets.map((target) => (run ? withGiven(run, target, parameter) : target));
-    const { effects: allow, returns } = parameter;
+    const { returns } = parameter;
+    const allow = parameter.effects?.map(nameOfEffect);
     if (parameter.promise) found.push({ argument, targets: [], promise: parameter.promise, allow: parameter.promise.effects });
     if (allow) {
       found.push({ argument, targets: functions, allow, ...(returns?.promise && { isPromiseApart: true }) });

@@ -24,7 +24,7 @@ pub fn problems_in(name: &str, rules: &[&str], before: &str, cases: &[Case]) -> 
     }
     let folder_name = System::real_path(folder.to_str().expect("it is a text"));
     let typescript = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
-    let mut on = json!({ "correctness": false, "require-pure": false, "allowed-effects": false });
+    let mut on = json!({ "correctness": false, "require-pure": false, "allowed-effects": false, "forbidden-effects": false });
     for rule in rules {
         on[rule] = json!(true);
     }

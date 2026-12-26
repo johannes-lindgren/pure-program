@@ -1,25 +1,26 @@
 /** Which arguments `pure-program generate` finds that a function keeps, and what the linter then does with that. */
-import type { LibraryEffects } from "@pure-program/analysis";
+import { isAboutArgument, type LibraryEffects } from "@pure-program/analysis";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
+import { escapes, mutates, param, thisObject } from "../src/index.js";
 
 /** Name, code, type, and the list of effects. */
 const functions: [name: string, code: string, type: string, effects: unknown[]][] = [
   // Kept outside.
-  ["remember", "(item) => { cache.set(1, item); }", "(item: object) => void", [{ escapes: 0 }]],
-  ["assign", "(item) => { last = item; }", "(item: object) => void", [{ escapes: 0 }]],
-  ["second", "(a, b) => { all.push({ b }); return a; }", "(a: object, b: object) => object", [{ escapes: 1 }]],
-  ["both", "(a, b) => { all.push(a); last = { b }; }", "(a: object, b: object) => void", [{ escapes: 0 }, { escapes: 1 }]],
-  ["part", "(item) => { all.push(item.tags); }", "(item: { tags: string[] }) => void", [{ escapes: 0 }]],
-  ["closure", "(item) => { all.push(() => item); }", "(item: object) => void", [{ escapes: 0 }]],
-  ["through", "(item) => remember(item)", "(item: object) => void", [{ escapes: 0 }]],
-  ["loop", "(items) => { for (const item of items) all.push(item); }", "(items: object[]) => void", [{ escapes: 0 }]],
+  ["remember", "(item) => { cache.set(1, item); }", "(item: object) => void", [escapes(param(0))]],
+  ["assign", "(item) => { last = item; }", "(item: object) => void", [escapes(param(0))]],
+  ["second", "(a, b) => { all.push({ b }); return a; }", "(a: object, b: object) => object", [escapes(param(1))]],
+  ["both", "(a, b) => { all.push(a); last = { b }; }", "(a: object, b: object) => void", [escapes(param(0)), escapes(param(1))]],
+  ["part", "(item) => { all.push(item.tags); }", "(item: { tags: string[] }) => void", [escapes(param(0))]],
+  ["closure", "(item) => { all.push(() => item); }", "(item: object) => void", [escapes(param(0))]],
+  ["through", "(item) => remember(item)", "(item: object) => void", [escapes(param(0))]],
+  ["loop", "(items) => { for (const item of items) all.push(item); }", "(items: object[]) => void", [escapes(param(0))]],
   // Kept in another argument.
-  ["add", "/** @type {(list: object[], item: object) => void} */ (list, item) => { list.push(item); }", "(list: object[], item: object) => void", [{ mutates: 0 }, { escapes: 1 }]],
-  ["set", "(target, item) => { target.item = item; }", "(target: { item: object }, item: object) => void", [{ mutates: 0 }, { escapes: 1 }]],
-  ["swap", "(a, b) => { a.other = b; b.other = a; }", "(a: { other: object }, b: { other: object }) => void", [{ mutates: 0 }, { mutates: 1 }, { escapes: 0 }, { escapes: 1 }]],
-  ["addTo", "(list, item) => { add(list, item); }", "(list: object[], item: object) => void", [{ mutates: 0 }, { escapes: 1 }]],
+  ["add", "/** @type {(list: object[], item: object) => void} */ (list, item) => { list.push(item); }", "(list: object[], item: object) => void", [mutates(param(0)), escapes(param(1))]],
+  ["set", "(target, item) => { target.item = item; }", "(target: { item: object }, item: object) => void", [mutates(param(0)), escapes(param(1))]],
+  ["swap", "(a, b) => { a.other = b; b.other = a; }", "(a: { other: object }, b: { other: object }) => void", [mutates(param(0)), mutates(param(1)), escapes(param(0)), escapes(param(1))]],
+  ["addTo", "(list, item) => { add(list, item); }", "(list: object[], item: object) => void", [mutates(param(0)), escapes(param(1))]],
   // Not kept.
   ["copy", "(item) => ({ ...item })", "(item: object) => object", []],
   ["same", "(item) => item", "(item: object) => object", []],
@@ -47,7 +48,7 @@ const repo = createRepo({
 describe("generate", () => {
   repo.generate("keeper", "box");
   const { keeper, box } = repo.json("effects/index.json") as Record<"keeper" | "box", LibraryEffects>;
-  const placesOf = (name: string, library = keeper): unknown[] => library.functions![name]!.effects!.filter((effect) => typeof effect === "object");
+  const placesOf = (name: string, library = keeper): unknown[] => library.functions![name]!.effects!.filter(isAboutArgument);
 
   test.each(functions)("%s: %s", (name, _, __, effects) => {
     expect(placesOf(name)).toEqual(effects);
@@ -55,9 +56,9 @@ describe("generate", () => {
 
   test("methods, and a constructor, which only makes a new object", () => {
     expect(placesOf("Box", box)).toEqual([]);
-    expect(placesOf("Box.put", box)).toEqual([{ mutates: "this" }, { escapes: 0 }]);
+    expect(placesOf("Box.put", box)).toEqual([mutates(thisObject), escapes(param(0))]);
     expect(placesOf("Box.show", box)).toEqual([]);
-    expect(placesOf("Box.join", box)).toEqual([{ mutates: 0 }, { escapes: "this" }]);
+    expect(placesOf("Box.join", box)).toEqual([mutates(param(0)), escapes(thisObject)]);
   });
 });
 
@@ -77,11 +78,11 @@ test("keeping something is an effect, also if the config gives it no name", asyn
   repo.write({ "src/main.ts": `import { remember } from "keeper";\nremember({});` });
   const lint = (effects: unknown[]) => repo.lint("src/main.ts", { effects: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } });
   expect(await lint([])).toEqual([]);
-  expect(await lint([{ escapes: 0 }])).toEqual([expect.stringContaining("`remember`")]);
+  expect(await lint([escapes(param(0))])).toEqual([expect.stringContaining("`remember`")]);
 }, 60_000);
 
 test("a change after something was kept is reported, whatever name the config gives to that", async () => {
-  const lint = (code: string, effects: unknown[] = ["cache", { escapes: 0 }]) => {
+  const lint = (code: string, effects: unknown[] = ["cache", escapes(param(0))]) => {
     repo.write({ "src/main.ts": `import { remember } from "keeper";\nexport const f = () => { ${code} };` });
     const rules = { "pure-program/allowed-effects": ["error", { selector: ":function", allow: ["cache"] }] } as never;
     return repo.lint("src/main.ts", { effects: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } }, ".", rules);

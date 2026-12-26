@@ -15,10 +15,10 @@ effects: {
 
 ## Effects
 
-`effects` lists everything that the function does besides returning a value: [names of effects](../guide/effects.md), and `{ mutates: 0 }` or `{ escapes: 0 }` for an argument that it mutates or [retains](../guide/tags.md#list-effects). Use `"this"` for the object of a method:
+`effects` lists everything that the function does besides returning a value: [names of effects](../guide/effects.md), and [mutations](../guide/effects.md#mutations), such as `mutates(param(0))` or `escapes(param(0))`, for an argument that it mutates or [retains](../guide/tags.md#list-effects). Use `thisObject` for the object of a method:
 
 ```ts
-insert: { effects: ["database", "throws", { mutates: "this" }, { escapes: 0 }] },
+insert: { effects: ["database", "throws", mutates(thisObject), escapes(param(0))] },
 ```
 
 The list is complete: without `"throws"`, the function does not throw.

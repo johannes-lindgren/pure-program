@@ -1,15 +1,15 @@
 /** A `.d.pts` file says what the JSON says about a library. */
 import { expect, test } from "vitest";
-import { writeDpts, type Effects } from "../src/index.js";
+import { mutates, param, thisObject, writeDpts, type Effects } from "../src/index.js";
 
 /** What a file has for a library with these functions. */
 const linesOf = (functions: object): string => writeDpts({ lib: { functions } } as Effects);
 
 test.each<[string, object]>([
   [`add() ⊨ { effects: [] }`, { add: { effects: [] } }],
-  [`sort(a) ⊨ { effects: [{ mutates: 0 }] }`, { sort: { effects: [{ mutates: 0 }] } }],
+  [`sort(a) ⊨ { effects: [mutates(param(0))] }`, { sort: { effects: [mutates(param(0))] } }],
   [`load(a, b: () ⊨ { runs: "later", effects: ["dom"] }) ⊨ { effects: ["network", "throws"] }`, { load: { effects: ["network", "throws"], params: { 1: { runs: "later", effects: ["dom"] } } } }],
-  [`makeCounter() => () ⊨ { effects: [{ mutates: "this" }] }`, { makeCounter: { returns: { effects: [{ mutates: "this" }] } } }],
+  [`makeCounter() => () ⊨ { effects: [mutates(thisObject)] }`, { makeCounter: { returns: { effects: [mutates(thisObject)] } } }],
   // Without a signature, for something that can be no function.
   [`on(a, b ⊨ { runs: "later" }) ⊨ { effects: [] }`, { on: { effects: [], params: { 1: { runs: "later" } } } }],
   [`all(* ⊨ { runs: "later" })`, { all: { params: { "*": { runs: "later" } } } }],

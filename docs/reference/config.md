@@ -46,9 +46,10 @@ If several entries match a file, the last one that sets a rule applies.
 | `ignores` | None | Files to exclude, in the same format |
 | `rules` | Required | [Rules](../correctness/index.md) by name, each `true`, `false`, or options |
 
-Two rules have options:
+Three rules have options:
 
 - `pure-modules`: an object with [`allow` and `scripts`](../guide/pure-modules.md#permit-effects).
+- `forbidden-effects`: an array of [mutations of global objects](../guide/globals.md#choose-what-is-forbidden).
 - `allowed-effects`: an array of objects with [`functions`, `allow`, and `message`](../guide/effects.md#restrict-effects-by-name), and `wrappers`. The latter names functions that wrap another one, such as `["memo"]` for `const Todo = memo(() => ...)`.
 
 ## ESLint

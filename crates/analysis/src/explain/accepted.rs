@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 
 use super::{Analysis, Explanation};
 use crate::effect_files::fits;
-use crate::effects::is_action;
+use crate::effects::{is_action, is_allowed};
 use crate::facts::{Facts, is_imported};
 
 /// The only effects that importing something may have.
@@ -74,18 +74,18 @@ impl<'a> Analysis<'a> {
         imports: &[AcceptedImport],
     ) -> Option<Option<Node<'a>>> {
         let cause = *facts.effects.get(effect)?;
-        if !cause.is_some_and(is_imported) && !accepted.contains(effect) {
+        if !cause.is_some_and(is_imported) && !is_allowed(accepted, effect) {
             return Some(cause);
         }
         let is_left = |specifier: Node<'a>| {
-            !accepted_for(accepted, imports, specifier).contains(effect)
+            !is_allowed(&accepted_for(accepted, imports, specifier), effect)
                 || (*effect == Effect::Unknown && self.is_missing(specifier))
         };
         let mut imported = facts.imported.iter();
         let imported = imported.find(|(other, specifier)| other == effect && is_left(*specifier));
         let own = || {
             let own = facts.besides_imports.get(effect).copied();
-            own.filter(|_| !accepted.contains(effect))
+            own.filter(|_| !is_allowed(accepted, effect))
         };
         imported
             .map(|(_, specifier)| *specifier)
@@ -176,7 +176,7 @@ impl<'a> Analysis<'a> {
                 }
                 // Something unknown can be a library without effects, which is never accepted.
                 let matters = |effect: &Effect| {
-                    (*effect == Effect::Unknown || !key.1.contains(effect))
+                    (*effect == Effect::Unknown || !is_allowed(&key.1, effect))
                         && !found.iter().any(|(other, _)| other == effect)
                 };
                 if self.actions_of(callee).iter().any(matters) {

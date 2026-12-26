@@ -1,6 +1,6 @@
 /** What browsers, Node.js and Cloudflare Workers have, in the code of packages. In the code of a project, that is tested in `packages/pure-program`. */
 import { expect, test } from "vitest";
-import type { EnvironmentName } from "@pure-program/analysis";
+import { global, mutates, type EnvironmentName } from "@pure-program/analysis";
 import { effectsOfAll } from "./effects-of.js";
 import type { Module } from "./modules.js";
 import { impure, other, pure } from "./node-programs.js";
@@ -58,5 +58,5 @@ test("the first environment decides which build of a package counts", () => {
   const effects = (environment: readonly EnvironmentName[]) => effectsOfAll({ module }, environment)[0]![1];
   expect(effects(["browser", "node"])).toEqual([]);
   expect(effects(["node", "browser"])).toEqual(["log"]);
-  expect(effects(["cloudflare", "node"])).toEqual(["sideEffect"]);
+  expect(effects(["cloudflare", "node"])).toEqual([mutates(global("a"))]);
 });

@@ -159,6 +159,7 @@ fn with_project<Answer>(
         found => found?,
     };
     settings.time_limit.get_or_insert(TIME_LIMIT);
+    settings.folder.clone_from(&folder);
     let context = room.context(store, &session, program, settings, worker.clone())?;
     context.check_shapes()?;
     let purity = Purity::new(Analysis::new(context), &input.folder);
