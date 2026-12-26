@@ -174,10 +174,10 @@ describe("globals", () => {
 });
 
 test("a library can have effects with a name, and calls what it gets", async () => {
-  expect(await lint(`import { track } from "hooks"; track();`, pureModules)).toEqual(["Importing this module must not have side effects, but this calls `track`, which has the effect `app:track`."]);
+  expect(await lint(`import { track } from "hooks"; track();`, pureModules)).toEqual(["`track` runs as soon as this file is imported, and it has the effect `app:track`. Importing a file should only define things. Move this into a function, and call it where it is needed."]);
   expect(await lint(`import { useState } from "hooks"; export const f = () => useState(() => Math.random());`, allowed({ selector: "VariableDeclarator > :function", allow: ["react:hook"] }))).toEqual([expect.stringContaining("`random`")]);
   const loud = { effects: { hooks: { import: { effects: ["app:start"] }, functions: {} } } };
-  expect(await lint(`import "hooks";`, pureModules, loud)).toEqual(["Importing this module must not have side effects, but this imports `hooks`, which has side effects, according to `effects` in the config."]);
+  expect(await lint(`import "hooks";`, pureModules, loud)).toEqual(["Importing this file also imports `hooks`, which has side effects, according to `effects` in the config. Import it in the file that starts the program instead, or accept it in the config: add `{ path: \"hooks\", effects: [\"app:start\"] }` to `allow` of `pure-modules`."]);
 });
 
 describe("arguments that may be changed or kept", () => {

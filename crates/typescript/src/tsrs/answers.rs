@@ -10,7 +10,9 @@ use tsrs_ast::{
 };
 use tsrs_checker::{Checker, LiteralValue, Type as RawType, TypeFormatFlags};
 use tsrs_compiler::Program as RawProgram;
-use tsrs_compiler::diagnosticwriter::{FileLike, diagnostic_file, diagnostic_loc};
+use tsrs_compiler::diagnosticwriter::{
+    FileLike, diagnostic_file, diagnostic_loc, diagnostic_message_chain,
+};
 use tsrs_core::context::Context;
 use tsrs_core::stringutil::js_string_for_json;
 use tsrs_core::{P, utf16_len};
@@ -53,12 +55,15 @@ fn diagnostic(raw: P<RawDiagnostic>) -> Diagnostic {
         })
     });
     let [pos, end] = place.unwrap_or_default();
+    let all = |raw: &[P<RawDiagnostic>]| raw.iter().map(|&each| diagnostic(each)).collect();
     Diagnostic {
         file_name: file.map(|file| file.file_name().to_owned()),
         pos,
         end,
         text: raw.localize().to_string(),
         code: u32::try_from(raw.code()).unwrap_or(0),
+        message_chain: all(&diagnostic_message_chain(raw)),
+        related_information: all(raw.related_information()),
     }
 }
 

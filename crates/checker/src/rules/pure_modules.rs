@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::config::Given;
 use crate::effect_names::read_names;
 use crate::glob::Matcher;
-use crate::purity::{Doubt, names_of};
+use crate::purity::{ImportDoubt, names_of};
 use crate::rule::{Checked, FileContext, Rule};
 
 /// Files that are there to do something when they run.
@@ -130,37 +130,35 @@ impl Rule for PureModules {
             Some(Limit::Only(effects)) => effects.as_slice(),
             None => &[],
         };
-        let must = if limit.is_some() {
-            "This script must only do what the config accepts"
-        } else {
-            "Importing this module must not have side effects"
-        };
         for statement in context.file.root().statements().iter() {
             if !context.purity.runs_on_import(statement) {
                 continue;
             }
-            let Some(options) = &self.0 else {
-                if let Some(doubt) = context.purity.import_reason(statement) {
-                    let message = format!("{must}, but this {}.", doubt.reason);
-                    context.report_unless_missing(self, statement, message, doubt.missing.as_ref());
+            let found = match &self.0 {
+                None => context.purity.import_reason(statement),
+                Some(options) => {
+                    context
+                        .purity
+                        .import_reason_besides(statement, accepted, &options.allow)
                 }
+            };
+            let Some(found) = found else {
                 continue;
             };
-            let found = context
-                .purity
-                .import_reason_besides(statement, accepted, &options.allow);
-            if let Some((
-                Doubt {
-                    reason, missing, ..
-                },
+            let ImportDoubt {
+                doubt,
                 effects,
-            )) = found
-            {
+                help,
+            } = found;
+            if limit.is_some() {
                 let effects = names_of(&effects);
-                let message = format!(
-                    "{must}, but this {reason}. The config does not accept {effects} here."
-                );
-                context.report_unless_missing(self, statement, message, missing.as_ref());
+                context.report_doubt(self, statement, &doubt, None, |reason| {
+                    format!("{reason}. The config does not accept {effects} in this script.")
+                });
+            } else {
+                context.report_doubt(self, statement, &doubt, Some(&help), |reason| {
+                    format!("{reason}.")
+                });
             }
         }
         Ok(())

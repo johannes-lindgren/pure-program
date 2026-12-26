@@ -27,7 +27,7 @@ test.runIf(isChecker)("reports type errors, effects and unsafe code together, in
   });
   expect(lines).toEqual([
     "src/a.ts:1:18 Nothing checks that this has the type `string`. Check it in code, or give the value the right type where it is made. [no-assertion]",
-    "src/a.ts:2:1 Importing this module must not have side effects, but this calls `console.log` (src/a.ts:2). [pure-modules]",
+    "src/a.ts:2:1 `console.log` runs as soon as this file is imported, and it writes to the console (src/a.ts:2). Importing a file should only define things. Move this into a function, and call it where it is needed. [pure-modules]",
     "src/b.ts:2:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
     "src/b.ts:4:18 This function must be `@pure`, but it calls `now` → `Date.now` (src/clock.ts:1). [require-pure]",
     "",
@@ -44,12 +44,12 @@ test.runIf(isChecker)("a script can do what the config accepts, without ignore c
     const { lines } = await run({ ...files, "pure-program.config.ts": config(options) }, "--no-ignores");
     return lines.filter((line) => line.includes("[pure-modules]") || line.includes("config")).map((line) => line.replace(/^.*?pure-program\.config\.ts/, "pure-program.config.ts"));
   };
-  const other = "src/other.ts:1:1 Importing this module must not have side effects, but this imports `./main.js`, which calls `Math.random` (src/main.ts:2). The config does not accept `random`, `time` here. [pure-modules]";
+  const other = "src/other.ts:1:1 Importing this file also imports `./main.js`, which calls `Math.random` (src/main.ts:2). Importing a file should only define things. Move that code into a function, and call it where it is needed. [pure-modules]";
   // It still counts for a file that imports the script.
   expect(await problemsOf(`{ scripts: [{ path: "src/main.ts" }] }`)).toEqual([other]);
   expect(await problemsOf(`{ scripts: [{ path: "src/main.ts", effects: ["random", "time"] }] }`)).toEqual([other]);
   expect(await problemsOf(`{ scripts: [{ path: "src/main.ts", effects: ["random"] }, { path: "src/other.ts" }] }`)).toEqual([
-    "src/main.ts:2:1 This script must only do what the config accepts, but this calls `now` → `Date.now` (src/clock.ts:1). The config does not accept `time` here. [pure-modules]",
+    "src/main.ts:2:1 `now` runs as soon as this file is imported, and it calls `Date.now` (src/clock.ts:1). The config does not accept `time` in this script. [pure-modules]",
   ]);
   expect((await problemsOf(`{ allow: [{ path: "vue" }] }`)).join()).toContain('"pure-modules": `allow` for "vue" must have `effects`');
 }, 60_000);
@@ -239,4 +239,58 @@ test.runIf(isChecker)("reads files that start with a long number", async () => {
     "",
     "2 problems in 2 files",
   ]);
+}, 60_000);
+
+test.runIf(isChecker)("shows the code of each problem as TypeScript does, if asked to", async () => {
+  const files = {
+    "src/theme.ts": `const applyTheme = (name: string) => {\n\tdocument.title = name;\n};\n\napplyTheme("dark");\nexport const size: { width: number } = { width: "1" };\n`,
+    "src/main.ts": `import { size } from "./theme.js";\nexport const width: string = size.width;\n`,
+    "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] }, include: ["src"] },
+    "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ files: "src/theme.ts", rules: { "pure-modules": true } }] };`,
+  };
+  const { code, lines } = await run(files, "--pretty");
+  const text = lines.join("\n");
+  expect(code).toBe(1);
+  expect(text).toContain("\u001b[96msrc/main.ts\u001b[0m:\u001b[93m2\u001b[0m:\u001b[93m14\u001b[0m - \u001b[91merror\u001b[0m \u001b[90mTS2322:\u001b[0m Type 'number' is not assignable to type 'string'.\n\n\u001b[7m2\u001b[0m export const");
+  // eslint-disable-next-line no-control-regex
+  expect(text.replace(/\u001b\[\d+m/g, "").replace(/ in [\d.]+ s\.$/, "")).toBe(`src/main.ts:2:14 - error TS2322: Type 'number' is not assignable to type 'string'.
+
+2 export const width: string = size.width;
+               ~~~~~
+
+src/theme.ts:5:1 - error pure-modules: \`applyTheme\` runs as soon as this file is imported, and it assigns to \`document.title\`.
+
+5 applyTheme("dark");
+  ~~~~~~~~~~~~~~~~~~~
+
+  src/theme.ts:2:2
+    2  document.title = name;
+       ~~~~~~~~~~~~~~
+    The side effect happens here.
+
+  Importing a file should only define things. Move this into a function, and call it where it is needed.
+
+src/theme.ts:6:42 - error TS2322: Type 'string' is not assignable to type 'number'.
+
+6 export const size: { width: number } = { width: "1" };
+                                           ~~~~~
+
+  src/theme.ts:6:22
+    6 export const size: { width: number } = { width: "1" };
+                           ~~~~~
+    The expected type comes from property 'width' which is declared here on type '{ width: number; }'
+
+Found 3 errors in 2 files.
+
+Errors  Files
+     1  src/main.ts:2
+     2  src/theme.ts:5
+
+Checked 2 files`);
+
+  const plain = await run(files, "--pretty", "false");
+  expect(plain).toEqual(await run(files));
+  expect(plain.lines).toHaveLength(5);
+  const { runs } = JSON.parse((await run(files, "--format", "sarif")).lines.join("\n"));
+  expect(runs[0].results[1].relatedLocations).toMatchObject([{ physicalLocation: { artifactLocation: { uri: "file:///src/theme.ts" }, region: { startLine: 2, startColumn: 2 } }, message: { text: "The side effect happens here." } }]);
 }, 60_000);

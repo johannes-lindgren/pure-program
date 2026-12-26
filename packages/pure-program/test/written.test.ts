@@ -87,7 +87,7 @@ test("the version of the whole declaration has to fit too", async () => {
   repo.write({ "src/main.ts": `import { other } from "box"; other();` });
   const lint = (version: string) => repo.lint("src/main.ts", { effects: { box: { version, import: { effects: [] }, functions: { other: { effects: [] } } } } });
   expect(await lint("1.0.0")).toEqual([]);
-  expect(await lint("2.0.0")).toEqual([expect.stringContaining("imports `box`, which was reviewed for another version than 1.0.0"), expect.stringContaining("calls `other`, which was reviewed for another version")]);
+  expect(await lint("2.0.0")).toEqual([expect.stringContaining("imports `box`, which was reviewed for another version than 1.0.0"), expect.stringContaining("`other` was reviewed for another version")]);
 }, 60_000);
 
 test("a file of the project can be trusted, but not what is passed to it", async () => {

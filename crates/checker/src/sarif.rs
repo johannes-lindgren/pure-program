@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use indexmap::IndexSet;
 use serde_json::{Value, json};
 
-use crate::rule::Problem;
+use crate::rule::{Problem, Related};
 
 /// Paths can have any character, but a URI cannot.
 fn uri_of(path: &str) -> String {
@@ -41,6 +41,26 @@ fn result_of(problem: &Problem, rules: &IndexSet<&str>) -> Value {
                 },
             },
         }]);
+    }
+    let related: Vec<_> = problem
+        .related()
+        .map(|Related { place, message }| {
+            json!({
+                "physicalLocation": {
+                    "artifactLocation": { "uri": uri_of(&place.file_name) },
+                    "region": {
+                        "startLine": place.line,
+                        "startColumn": place.column,
+                        "endLine": place.end_line,
+                        "endColumn": place.end_column,
+                    },
+                },
+                "message": { "text": message },
+            })
+        })
+        .collect();
+    if !related.is_empty() {
+        result["relatedLocations"] = related.into();
     }
     result
 }

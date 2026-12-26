@@ -1,4 +1,5 @@
 import { describedIn } from "../../checker/test/described.js";
+import { shortened } from "../../checker/test/shortened.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
@@ -18,7 +19,7 @@ const write = (files: Record<string, string>): void => {
 };
 
 /** Returns what is wrong with a module. */
-const lint = async (code: string, settings: object = {}, options: object[] = []): Promise<string[]> => {
+const lint = async (code: string, settings: object = {}, options: object[] = [], shorten = shortened): Promise<string[]> => {
   write({ "main.ts": code });
   // Most cases are about what is found out about a package.
   const { effects = {}, ...others } = settings as { effects?: object };
@@ -36,7 +37,7 @@ const lint = async (code: string, settings: object = {}, options: object[] = [])
   });
   const [result] = await eslint.lintFiles("main.ts");
   return result!.messages.map(({ line, message }) =>
-    `${line}: ${message.replace("Importing this module must not have side effects, but this ", "").slice(0, -1)}`,
+    `${line}: ${shorten(message).slice(0, -1)}`,
   );
 };
 
@@ -97,16 +98,16 @@ test.each([
 });
 
 test.each([
-  [`const start = Date.now();`, ["1: calls `Date.now` (main.ts:1)"]],
-  [`window.addEventListener("resize", () => {});`, ["1: calls `window.addEventListener` (main.ts:1)"]],
+  [`const start = Date.now();`, ["1: `Date.now` reads the clock (main.ts:1)"]],
+  [`window.addEventListener("resize", () => {});`, ["1: `window.addEventListener` works with the page (main.ts:1)"]],
   [`document.title = "a";`, ["1: assigns to `document.title` (main.ts:1)"]],
-  [`const setUp = () => { console.log(1); };\nsetUp();`, ["2: calls `setUp` → `console.log` (main.ts:1)"]],
-  [`if (Math.random() > 0.5) { console.log(1); }`, ["1: calls `console.log` (main.ts:1)"]],
+  [`const setUp = () => { console.log(1); };\nsetUp();`, ["2: `setUp` calls `console.log` (main.ts:1)"]],
+  [`if (Math.random() > 0.5) { console.log(1); }`, ["1: `console.log` writes to the console (main.ts:1)"]],
   [`declare const register: () => void; register();`, ["1: uses a function that cannot be traced: `register` (main.ts:1)"]],
-  [`class A { static id = Math.random(); }`, ["1: calls `Math.random` (main.ts:1)"]],
-  [`const log = (target: unknown) => { console.log(target); };\n@log class A {}`, ["2: calls `log` → `console.log` (main.ts:1)"]],
+  [`class A { static id = Math.random(); }`, ["1: `Math.random` gives a random value (main.ts:1)"]],
+  [`const log = (target: unknown) => { console.log(target); };\n@log class A {}`, ["2: `log` calls `console.log` (main.ts:1)"]],
   // Every statement gets an error of its own.
-  [`console.log(1);\nexport const a = 1;\nexport const b = Math.random();`, ["1: calls `console.log` (main.ts:1)", "3: calls `Math.random` (main.ts:3)"]],
+  [`console.log(1);\nexport const a = 1;\nexport const b = Math.random();`, ["1: `console.log` writes to the console (main.ts:1)", "3: `Math.random` gives a random value (main.ts:3)"]],
   // Imports.
   [`import { started } from "./impure"; export { started };`, ["1: imports `./impure`, which calls `Date.now` (impure.ts:1)"]],
   [`export { started } from "./impure";`, ["1: imports `./impure`, which calls `Date.now` (impure.ts:1)"]],
@@ -147,15 +148,15 @@ test("adds imports to the ones that are built in", async () => {
 test("does not count functions that a call only keeps for later", async () => {
   expect(await lint(`import { compileKept } from "wraps"; const wrap = (f: () => void) => () => f(); export const log = wrap(() => console.log(1)); export const compile = () => compileKept("1");`)).toEqual([]);
   expect(await lint(`import { compileKept } from "wraps";\nexport const f = compileKept("1");`)).toEqual([
-    expect.stringMatching(/^2: calls `compileKept`/),
+    expect.stringMatching(/^2: `compileKept` has a side effect/),
   ]);
 });
 
 test("follows functions that a package creates", async () => {
   const code = (last: string) => `import { all, isList, loose } from "wraps"; const noisy = (x: unknown) => { console.log(x); return true; };\n${last}`;
   expect(await lint(code(`export const a = isList([1]); export const b = all([isList])([1]); export const c = all([noisy]);`))).toEqual([]);
-  expect(await lint(code(`export const a = all([isList, noisy])([1]);`))).toEqual([expect.stringMatching(/^2: calls .* → `console.log`/)]);
-  expect(await lint(code(`export const a = loose(noisy)([1]);`))).toEqual([expect.stringMatching(/^2: calls .* → `console.log`/)]);
+  expect(await lint(code(`export const a = all([isList, noisy])([1]);`))).toEqual([expect.stringMatching(/^2: .* calls `console.log`/)]);
+  expect(await lint(code(`export const a = loose(noisy)([1]);`))).toEqual([expect.stringMatching(/^2: .* calls `console.log`/)]);
 });
 
 test("a result is only trusted if it is described, and not what is passed to it", async () => {
@@ -166,7 +167,7 @@ test("a result is only trusted if it is described, and not what is passed to it"
   expect(await lint(code(`export const a = (f as any as (o: object) => () => number)({ b: () => 1 })();`), settings)).toEqual([]);
   expect(await lint(code(`export const a = make({ b: () => 1 })();`), settingsWith(pure))).toHaveLength(1);
   expect(await lint(code(`export const a = make({ b: () => console.log(1) })();`), settings)).toEqual([
-    expect.stringMatching(/^2: calls .*console.log/),
+    expect.stringMatching(/^2: .* calls `console.log`/),
   ]);
 });
 
@@ -452,29 +453,45 @@ test.each<[string, object]>([
   expect(await lint(code, NET, [options])).toEqual([]);
 });
 
-const IN_SCRIPT = "This script must only do what the config accepts, but this";
-
 test.each<[string, object, string[]]>([
   // The library has another effect than what is accepted.
-  [`import { h } from "both"; export { h };`, { allow: [{ path: "both", effects: ["network"] }] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1). The config does not accept `random` here"]],
-  [`import { h } from "both"; export { h };`, { allow: [] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1). The config does not accept `network`, `random` here"]],
+  [`import { h } from "both"; export { h };`, { allow: [{ path: "both", effects: ["network"] }] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1)"]],
+  [`import { h } from "both"; export { h };`, { allow: [] }, ["1: imports `both`, which has side effects, according to `effects` in the config (main.ts:1)"]],
   // The same effect from somewhere else.
-  [`import { g } from "net"; export { g };\nfetch("a");`, { allow: [net] }, ["2: calls `fetch` (main.ts:2). The config does not accept `network` here"]],
-  [`import { later } from "./uses-net-and-more"; export { later };`, { allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1). The config does not accept `log` here"]],
-  [`import { a } from "./two"; export { a };`, { allow: [net] }, ["1: imports `./two`, which imports `both`, which has side effects, according to `effects` in the config (two.js:1). The config does not accept `network`, `random` here"]],
-  [`import { a } from "./mixed"; export { a };`, { allow: [net] }, ["1: imports `./mixed`, which calls `fetch` (mixed.js:1). The config does not accept `network` here"]],
+  [`import { g } from "net"; export { g };\nfetch("a");`, { allow: [net] }, ["2: `fetch` uses the network (main.ts:2)"]],
+  [`import { later } from "./uses-net-and-more"; export { later };`, { allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1)"]],
+  [`import { a } from "./two"; export { a };`, { allow: [net] }, ["1: imports `./two`, which imports `both`, which has side effects, according to `effects` in the config (two.js:1)"]],
+  [`import { a } from "./mixed"; export { a };`, { allow: [net] }, ["1: imports `./mixed`, which calls `fetch` (mixed.js:1)"]],
   // Calling something from the library is not importing it.
   [`import { g } from "net"; export const x = g();`, { allow: [net] }, ["1: No effects are known for `net`. Run `pure-program generate net`. The code here calls `g` (main.ts:1)"]],
   // Nothing says what it does, so there is no telling what would be accepted.
   [`import { f } from "closed"; export { f };`, { allow: [{ path: "closed", effects: ["unknown"] }] }, ["1: No effects are known for `closed`. Run `pure-program generate closed`. The code here imports `closed` (main.ts:1)"]],
   // Scripts.
-  [`console.log(Math.random());`, { scripts: [{ path: "main.ts", effects: ["log"] }] }, [`1: ${IN_SCRIPT} calls \`Math.random\` (main.ts:1). The config does not accept \`random\` here`]],
-  [`console.log(1);`, { scripts: [{ path: "main.ts", effects: [] }] }, [`1: ${IN_SCRIPT} calls \`console.log\` (main.ts:1). The config does not accept \`log\` here`]],
-  [`console.log(1);`, { scripts: [{ path: "src/main.ts" }] }, ["1: calls `console.log` (main.ts:1). The config does not accept `log` here"]],
+  [`console.log(Math.random());`, { scripts: [{ path: "main.ts", effects: ["log"] }] }, [`1: \`Math.random\` gives a random value (main.ts:1). The config does not accept \`random\` in this script`]],
+  [`console.log(1);`, { scripts: [{ path: "main.ts", effects: [] }] }, [`1: \`console.log\` writes to the console (main.ts:1). The config does not accept \`log\` in this script`]],
+  [`console.log(1);`, { scripts: [{ path: "src/main.ts" }] }, ["1: `console.log` writes to the console (main.ts:1)"]],
   // What a script does still counts for a file that imports it.
-  [`import { later } from "./uses-net-and-more"; export { later };`, { scripts: [{ path: "uses-net-and-more.ts" }], allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1). The config does not accept `log` here"]],
+  [`import { later } from "./uses-net-and-more"; export { later };`, { scripts: [{ path: "uses-net-and-more.ts" }], allow: [net] }, ["1: imports `./uses-net-and-more`, which calls `console.log` (uses-net-and-more.ts:1)"]],
 ])("reports %s with %j", async (code, options, problems) => {
   expect(await lint(code, NET, [options])).toEqual(problems);
+});
+
+const MOVE = "Importing a file should only define things. Move this into a function, and call it where it is needed";
+const ACCEPT = "Import it in the file that starts the program instead, or accept it in the config: add";
+
+test.each<[string, string]>([
+  [`const setUp = () => { console.log(1); };\nsetUp();`, `\`setUp\` runs as soon as this file is imported, and it calls \`console.log\` (main.ts:1). ${MOVE}`],
+  [`document.title = "a";`, `This runs as soon as the file is imported, and it assigns to \`document.title\` (main.ts:1). ${MOVE}`],
+  // The callback runs later.
+  [`addEventListener("load", () => { document.title = "a"; });`, `This runs as soon as the file is imported, and it assigns to \`document.title\` (main.ts:1). ${MOVE}`],
+  [`const page = import("./pure");`, `This runs as soon as the file is imported, and it loads a module with \`import()\` (main.ts:1). ${MOVE.replace("function,", 'function, such as `() => import("./module.js")`,')}`],
+  [`import "./impure";`, `Importing this file also imports \`./impure\`, which calls \`Date.now\` (impure.ts:1). ${MOVE.replace("this", "that code")}`],
+  [`import "./a.css";`, `Importing this file also imports the styles in \`./a.css\` (main.ts:1). ${ACCEPT} \`{ path: "./a.css", effects: ["sideEffect"] }\` to \`allow\` of \`pure-modules\``],
+  // All effects of the library, unless another file imports it.
+  [`import { h } from "both"; export { h };`, `Importing this file also imports \`both\`, which has side effects, according to \`effects\` in the config (main.ts:1). ${ACCEPT} \`{ path: "both", effects: ["network", "random"] }\` to \`allow\` of \`pure-modules\``],
+  [`import { a } from "./two"; export { a };`, `Importing this file also imports \`./two\`, which imports \`net\`, which has side effects, according to \`effects\` in the config (two.js:1). ${ACCEPT} \`{ path: "net", effects: ["network"] }\` to \`allow\` of \`pure-modules\``],
+])("explains %s, and says what to do", async (code, message) => {
+  expect(await lint(code, NET, [], (message) => message)).toEqual([`${code.split("\n").length}: ${message}`]);
 });
 
 test.each<[object, string]>([

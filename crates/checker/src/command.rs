@@ -1,6 +1,7 @@
 //! The command: what it is asked for, and how it tells what it found.
 
 use std::collections::HashMap;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -10,13 +11,15 @@ use pure_analysis::{ContentMappers, folder_of, join, relative};
 use serde_json::{Value, json};
 
 use crate::cache::Cache;
+use crate::pretty::Pretty;
 use crate::project::{Input, ProjectResult, TYPES, check_project, read_input};
 use crate::rule::Problem;
 use crate::sarif::sarif;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
-                          [--format sarif] [--workers <number>]
-                          [--frozen] [--runExternalCode] [--tsc]
+                          [--format sarif] [--pretty [false]]
+                          [--workers <number>] [--frozen] [--runExternalCode]
+                          [--tsc]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
@@ -27,6 +30,9 @@ assertions. "check" in pure-program.config.ts says which rules run where.
                       errors themselves.
   --format sarif      Prints the problems as SARIF, which GitHub and other tools
                       can read.
+  --pretty            Shows the code of each problem, in color, as tsc does. That
+                      is the default in a terminal. With --pretty false, each
+                      problem is one line.
   --frozen            Libraries whose effects are not known yet, or out of date,
                       are errors, instead of working those out. For CI, if you
                       commit the files with the effects.
@@ -41,6 +47,7 @@ struct Options {
     paths: Vec<String>,
     workers: Option<usize>,
     is_sarif: bool,
+    is_pretty: Option<bool>,
     forbids_ignores: bool,
     runs_external_code: bool,
     uses_official: bool,
@@ -69,6 +76,18 @@ fn read_options(args: &[String]) -> Result<Options, String> {
                     Some("text") => false,
                     _ => return Err("--format has to be sarif or text".to_owned()),
                 };
+            }
+            ("--pretty", Some(value)) => {
+                let value = value.parse();
+                options.is_pretty = Some(value.map_err(|_| "--pretty has to be true or false")?);
+            }
+            ("--pretty", None) => {
+                // As for tsc, the value can be left out.
+                let value = rest.clone().next().and_then(|next| next.parse().ok());
+                if value.is_some() {
+                    rest.next();
+                }
+                options.is_pretty = Some(value.unwrap_or(true));
             }
             ("--workers", value) => {
                 let value = value
@@ -244,6 +263,7 @@ fn unread_files<'f>(
         };
         problems.push(Problem {
             rule: TYPES.to_owned(),
+            details: None,
             message: format!("Nothing reads this file, so nothing checks it. Install {package}, add `\"contentMappers\": [{{ \"package\": \"{package}\" }}]` to the tsconfig.json, and use --runExternalCode.{others}"),
             file_name: first.clone(),
             start: 0,
@@ -258,7 +278,40 @@ fn unread_files<'f>(
     problems
 }
 
-fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i32, String> {
+/// What the output goes to.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Terminal {
+    /// Whether somebody reads it there, and not another program.
+    pub is_pretty: bool,
+    pub has_colors: bool,
+}
+
+impl Terminal {
+    /// The same rules as those of `tsc`.
+    pub fn of_output() -> Self {
+        let variable = |name: &str| std::env::var(name).ok();
+        // The console of Windows needs this once.
+        let has_colors = anstyle_query::windows::enable_ansi_colors() != Some(false);
+        let is_pretty = if let Some(forced) = variable("FORCE_COLOR") {
+            matches!(forced.as_str(), "" | "1" | "2" | "3" | "true")
+        } else {
+            !variable("NO_COLOR").is_some_and(|value| !value.is_empty())
+                && variable("TERM").as_deref() != Some("dumb")
+                && std::io::stdout().is_terminal()
+        };
+        Self {
+            is_pretty,
+            has_colors,
+        }
+    }
+}
+
+fn check(
+    args: &[String],
+    input: &str,
+    terminal: Terminal,
+    print: &mut dyn FnMut(&str),
+) -> Result<i32, String> {
     let options = read_options(args)?;
     if options.is_help {
         print(HELP);
@@ -343,8 +396,14 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
     } else if options.is_sarif {
         print(&sarif(&all, &own.descriptions).to_string());
     } else {
+        let is_pretty = options.is_pretty.unwrap_or(terminal.is_pretty);
+        let mut pretty = is_pretty.then(|| Pretty::new(folder, terminal.has_colors));
         for problem in &all {
-            print(&text_of(problem, folder));
+            let text = match &mut pretty {
+                Some(pretty) => pretty.problem(problem),
+                None => text_of(problem, folder),
+            };
+            print(&text);
         }
         if files.is_empty() {
             let names: Vec<_> = configs.iter().map(|name| relative(folder, name)).collect();
@@ -354,14 +413,15 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
             ));
         }
         if !all.is_empty() {
-            print("");
+            print(&pretty.map_or_else(String::new, |pretty| pretty.summary(&all) + "\n"));
         }
-        print(&format!(
-            "{} in {} ({:.1} s)",
-            count(all.len(), "problem"),
-            count(files.len(), "file"),
-            start.elapsed().as_secs_f64()
-        ));
+        let (checked, time) = (count(files.len(), "file"), start.elapsed().as_secs_f64());
+        print(&if is_pretty && !all.is_empty() {
+            format!("Checked {checked} in {time:.1} s.")
+        } else {
+            let problems = count(all.len(), "problem");
+            format!("{problems} in {checked} ({time:.1} s)")
+        });
     }
     Ok(i32::from(!all.is_empty()))
 }
@@ -374,9 +434,9 @@ pub fn keep_panics_quiet() {
 }
 
 /// Runs the command, and returns the exit code: 1 for problems in the code, 2 if it could not be checked.
-pub fn run(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> i32 {
+pub fn run(args: &[String], input: &str, terminal: Terminal, print: &mut dyn FnMut(&str)) -> i32 {
     keep_panics_quiet();
-    check(args, input, print).unwrap_or_else(|error| {
+    check(args, input, terminal, print).unwrap_or_else(|error| {
         print(&format!("Error: {error}"));
         2
     })

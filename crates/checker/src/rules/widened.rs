@@ -1,12 +1,12 @@
 //! Values that get a wider type, which hides something that matters to other code.
 //! These errors belong to `correctness`, but need to know what functions do.
 
-use pure_analysis::{Harm, Widened, code_of};
+use pure_analysis::{Harm, Location, Widened, code_of};
 use pure_correctness::{Errors, UNSAFE_MUTATION, UNSAFE_SPREAD};
 use pure_typescript::Node;
 
 use crate::purity::Purity;
-use crate::rule::FileContext;
+use crate::rule::{FileContext, Related};
 
 pub fn check<'a>(node: Node<'a>, context: &FileContext<'_, 'a>, errors: Errors) {
     const BOTH: [Errors; 2] = [Errors::one(UNSAFE_MUTATION), Errors::one(UNSAFE_SPREAD)];
@@ -21,7 +21,16 @@ pub fn check<'a>(node: Node<'a>, context: &FileContext<'_, 'a>, errors: Errors) 
         };
         if errors.has(Errors::one(name)) {
             let message = message_of(&widened, context.purity);
-            context.report_error(name, widened.value, message);
+            let related = Related {
+                place: Location::of(widened.site),
+                message: match widened.harm {
+                    Harm::Spread { .. } => "The spread is here.",
+                    Harm::MayWrite { .. } => "The value may change here.",
+                    _ => "The value changes here.",
+                }
+                .to_owned(),
+            };
+            context.report_with(name, widened.value, message, vec![related]);
         }
     }
 }

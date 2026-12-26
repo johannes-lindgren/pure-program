@@ -2,7 +2,7 @@
 //! without another process, and all threads share the project that it has read.
 
 mod answers;
-mod host;
+pub(crate) mod host;
 mod project;
 mod resolutions;
 
