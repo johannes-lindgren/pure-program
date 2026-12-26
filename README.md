@@ -1379,7 +1379,7 @@ module "my-library" ⊨ { import: { effects: [] } } {
 }
 ```
 
-The file is only for you to read. The JSON is what counts, so a config that names a `.d.pts` file is an error, and changes go in the JSON or in the config. Do not commit the file, and add `*.d.pts` to your `.gitignore`. The next time, the command writes over it.
+The file is only for you to read, so it leaves out what `generate` needs for itself, such as the digests of files. The JSON is what counts, so a config that names a `.d.pts` file is an error, and changes go in the JSON or in the config. Do not commit the file, and add `*.d.pts` to your `.gitignore`. The next time, the command writes over it.
 
 After `⊨`, which means "satisfies", come the [same fields](#what-you-take-on-trust) as in the JSON. Only what the signature shows is not in the block:
 

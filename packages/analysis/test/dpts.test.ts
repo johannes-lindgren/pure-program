@@ -1,4 +1,4 @@
-/** A `.d.pts` file says the same as the JSON, and leaves nothing out. */
+/** A `.d.pts` file says what the JSON says about a library. */
 import { expect, test } from "vitest";
 import { writeDpts, type Effects } from "../src/index.js";
 
@@ -79,4 +79,13 @@ test("the names of parameters come from the caller, if there are any", () => {
 
 test("a kind of fact that does not exist yet is written too", () => {
   expect(linesOf({ f: { effects: [], total: { proof: ["x"] } } })).toContain(`f() ⊨ { effects: [], total: { proof: ["x"] } }\n`);
+});
+
+test("how the declaration was made is left out", () => {
+  const made = (version: string, dependencies: Record<string, string>) =>
+    ({ package: "lib", version, checker: "0.0.0", format: 9, productionOnly: true, platform: "browser", dependencies, files: { ".": { digest: "x", names: ["a.js"] } }, import: { effects: [] }, commonJs: true, functions: {} }) as const;
+  expect(writeDpts({ lib: made("1.0.0", { other: "2.0.0" }) })).toBe(`module "lib" ⊨ { version: "1.0.0", import: { effects: [] }, commonJs: true } {}\n`);
+  // Unless nothing else tells two of them apart.
+  const text = writeDpts({ lib: [made("1.0.0", { other: "2.0.0" }), made("1.0.0", { other: "3.0.0" }), made("2.0.0", {})] });
+  expect(text.match(/dependencies: .*?\}/g)).toEqual([`dependencies: { other: "2.0.0" }`, `dependencies: { other: "3.0.0" }`]);
 });
