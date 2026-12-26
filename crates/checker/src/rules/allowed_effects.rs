@@ -5,11 +5,13 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::{
-    DeclaredEffect, EffectList, Place, PromiseFrom, Requirement, Tag, effect_name, effect_named,
+    DeclaredEffect, EffectList, PromiseFrom, Requirement, Tag, declared_name, effect_name,
+    effect_named,
 };
 use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
 use regress::Regex;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::effect_names::check_names;
@@ -24,7 +26,7 @@ struct Allowed {
     /// Functions that give the function that they get, or one like it. In
     /// `const Todo = memo(() => ...)`, the inner function has the name `Todo` if `memo` is listed.
     wrappers: Vec<String>,
-    /// Effects, and places such as `{ mutates: 0 }` for an argument that may be changed or kept.
+    /// Effects, also those about an argument that may be changed or kept.
     allow: Vec<DeclaredEffect>,
     /// Why, for the error. Without this, it lists what is allowed.
     message: Option<String>,
@@ -55,23 +57,21 @@ fn read_entry(entry: &Value, named_effects: &IndexSet<String>) -> Result<Allowed
         wrappers.ok_or("`wrappers` must be a list of names")?,
         allow.ok_or("`allow` must be a list of effects")?,
     );
-    let places = allow.iter().filter(|effect| !effect.is_string());
-    for effect in places {
-        if read_place(effect).is_none() {
-            return Err(format!(
-                "`allow` has {effect}, but it can only have names of effects, and places such as {{ mutates: 0 }} and {{ escapes: \"this\" }}"
-            ));
-        }
-    }
     check_names(allow.iter().filter_map(Value::as_str), named_effects)?;
-    let read_effect = |effect: &Value| match effect {
-        Value::String(name) => Some(DeclaredEffect::Named(effect_named(name))),
-        place => read_place(place),
+    let read_effect = |effect: &Value| {
+        match effect {
+        Value::String(name) => Ok(DeclaredEffect::Named(effect_named(name))),
+        effect => DeclaredEffect::deserialize(effect).map_err(|_| {
+            format!(
+                "`allow` has {effect}, but it can only have names of effects, and changes such as mutates(param(0)) and escapes(thisObject)"
+            )
+        }),
+    }
     };
     Ok(Allowed {
         functions,
         wrappers,
-        allow: allow.iter().filter_map(read_effect).collect(),
+        allow: allow.iter().map(read_effect).collect::<Result<_, _>>()?,
         message: entry.get("message").and_then(is_text),
     })
 }
@@ -84,22 +84,6 @@ fn read_expression(value: &Value) -> Result<Regex, String> {
     };
     Regex::with_flags(source, flags)
         .map_err(|error| format!("`functions` has an expression that cannot be used: {error}"))
-}
-
-fn read_place(value: &Value) -> Option<DeclaredEffect> {
-    let mut entries = value.as_object()?.iter();
-    let (Some((name, place)), None) = (entries.next(), entries.next()) else {
-        return None;
-    };
-    let place = match place {
-        Value::String(text) if text == "this" => Place::This,
-        place => Place::At(usize::try_from(place.as_u64()?).ok()?),
-    };
-    match name.as_str() {
-        "mutates" => Some(DeclaredEffect::Mutates { mutates: place }),
-        "escapes" => Some(DeclaredEffect::Escapes { escapes: place }),
-        _ => None,
-    }
 }
 
 impl Rule for AllowedEffects {
@@ -136,7 +120,12 @@ impl AllowedEffects {
             for found in problems_of(context.purity, node, &entry.allow) {
                 let Found { effect, doubt } = &found;
                 let effect = effect.as_ref();
-                if !reported.insert(effect.cloned()) {
+                // One error is enough for all changes of a function.
+                let kind = effect.map(|effect| match effect {
+                    Effect::Mutates(_) => Effect::SideEffect,
+                    other => other.clone(),
+                });
+                if !reported.insert(kind) {
                     continue;
                 }
                 let subject = name.map_or("This".to_owned(), |name| {
@@ -251,8 +240,8 @@ fn problems_of<'a>(purity: &Purity<'a>, node: Node<'a>, allow: &[DeclaredEffect]
     for effect in allow {
         match effect {
             DeclaredEffect::Named(effect) => names.push(effect.clone()),
-            DeclaredEffect::Mutates { mutates: place } => mutates.push(*place),
-            DeclaredEffect::Escapes { escapes: place } => escapes.push(*place),
+            DeclaredEffect::Mutates(place) => mutates.push(*place),
+            DeclaredEffect::Escapes(place) => escapes.push(*place),
         }
     }
     if names.len() == allow.len() {
@@ -264,14 +253,20 @@ fn problems_of<'a>(purity: &Purity<'a>, node: Node<'a>, allow: &[DeclaredEffect]
             })
             .collect();
     }
+    let mut others = vec![];
+    let mut outside = vec![];
+    for effect in names {
+        match effect {
+            Effect::Mutates(target) => outside.push(target),
+            effect => others.push(effect_name(&effect).into_owned()),
+        }
+    }
     let list = EffectList {
         text: String::new(),
-        names: names
-            .iter()
-            .map(|name| effect_name(name).to_owned())
-            .collect(),
+        names: others,
         mutates,
         escapes,
+        outside,
         count: 0,
         mistake: None,
     };
@@ -287,24 +282,11 @@ fn problems_of<'a>(purity: &Purity<'a>, node: Node<'a>, allow: &[DeclaredEffect]
     found.into_iter().collect()
 }
 
-fn text_of(effect: &DeclaredEffect) -> String {
-    let place = |place: &Place| match place {
-        Place::At(index) => index.to_string(),
-        Place::This => "this".to_owned(),
-        Place::Every => "*".to_owned(),
-    };
-    match effect {
-        DeclaredEffect::Named(effect) => effect_name(effect).to_owned(),
-        DeclaredEffect::Mutates { mutates } => format!("mutates({})", place(mutates)),
-        DeclaredEffect::Escapes { escapes } => format!("escapes({})", place(escapes)),
-    }
-}
-
 /// What is allowed, for an error about an effect or an argument.
 fn listed(effect: Option<&Effect>, allow: &[DeclaredEffect]) -> String {
     let allowed: Vec<_> = allow
         .iter()
-        .map(|effect| format!("`{}`", text_of(effect)))
+        .map(|effect| format!("`{}`", declared_name(effect)))
         .collect();
     let allowed = allowed.join(", ");
     match effect {

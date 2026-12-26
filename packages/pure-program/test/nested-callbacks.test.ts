@@ -82,7 +82,7 @@ test("describes what a library passes to a callback", async () => {
     [
       "withLoud: { effects: ["log"], params: { 0: { runs: "now", params: { 0: { effects: ["log"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",
       "withQuiet: { effects: [], params: { 0: { runs: "now", params: { 0: { effects: [], params: { "*": { runs: "later" } } } } } } }",
-      "withLock: { effects: ["sideEffect"], params: { 0: { runs: "now", params: { 0: { effects: ["sideEffect"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",
+      "withLock: { effects: [{ kind: "mutates", target: { kind: "variable", name: "isLocked", file: "nested/index.js" } }], params: { 0: { runs: "now", params: { 0: { effects: [{ kind: "mutates", target: { kind: "variable", name: "isLocked", file: "nested/index.js" } }], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",
       "through: { effects: ["log"], params: { 0: { runs: "now", params: { 0: { effects: ["log"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } }",
       "deep: { effects: ["random"], params: { 0: { runs: "now", params: { 0: { effects: ["random"], params: { 0: { runs: "now", params: { 0: { effects: ["random"], params: { "*": { runs: "later" } }, returns: "primitive" } } } } } } } } }",
       "each: { effects: [], params: { 1: { runs: "now" }, "*": { runs: "later" } }, passesOnInside: [0], returns: "primitive" }",

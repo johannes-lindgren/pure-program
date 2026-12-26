@@ -1,11 +1,14 @@
 //! The list of a tag such as `@effects network, throws, mutates(items)`: the most that a function may do.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use regex::Regex;
 use std::sync::LazyLock;
 
-use crate::effects::{EFFECTS, Place, effect_name};
+use pure_core::{Effect, Outside};
+
+use crate::effects::{EFFECTS, Place, effect_name, effect_named, is_allowed};
 use crate::spelling::distance;
 
 /// What goes before a list is resolved: a place can still be the name of a parameter.
@@ -27,6 +30,8 @@ pub struct EffectList {
     pub names: Vec<String>,
     pub mutates: Vec<Place>,
     pub escapes: Vec<Place>,
+    /// What may be changed that is not an argument.
+    pub outside: Vec<Outside>,
     /// How many parameters there are where the list is written.
     pub count: usize,
     pub mistake: Option<String>,
@@ -107,13 +112,28 @@ pub fn parse_list(text: &str) -> WrittenList {
     list
 }
 
+impl EffectList {
+    /// The effects that are not about an argument.
+    pub fn others(&self) -> Vec<Effect> {
+        let names = self.names.iter().map(|name| effect_named(name));
+        let outside = self.outside.iter().cloned().map(Effect::Mutates);
+        names.chain(outside).collect()
+    }
+}
+
+/// `fetch` for `window.fetch` in a list.
+fn global_in(place: &str) -> Option<Outside> {
+    let name = place.strip_prefix("window.")?;
+    Some(Outside::Global { name: name.into() })
+}
+
 /// Replaces the names of parameters by positions. A place that does not exist allows nothing.
 pub fn resolve_list(list: &WrittenList, parameters: &[Option<&str>]) -> EffectList {
     let mut mistake = list.mistake.clone();
-    let mut resolve = |places: &[String]| -> Vec<Place> {
+    let mut resolve = |places: &[&String]| -> Vec<Place> {
         let mut found = vec![];
         for place in places {
-            if place == "this" {
+            if *place == "this" {
                 found.push(Place::This);
                 continue;
             }
@@ -134,12 +154,21 @@ pub fn resolve_list(list: &WrittenList, parameters: &[Option<&str>]) -> EffectLi
         }
         found
     };
-    let (mutates, escapes) = (resolve(&list.mutates), resolve(&list.escapes));
+    let is_global = |place: &&String| global_in(place).is_some();
+    let (globals, places): (Vec<_>, Vec<_>) = list.mutates.iter().partition(is_global);
+    let (mutates, escapes) = (
+        resolve(&places),
+        resolve(&list.escapes.iter().collect::<Vec<_>>()),
+    );
     EffectList {
         text: list.text.clone(),
         names: list.names.clone(),
         mutates,
         escapes,
+        outside: globals
+            .into_iter()
+            .filter_map(|place| global_in(place))
+            .collect(),
         count: parameters.len(),
         mistake,
     }
@@ -150,15 +179,15 @@ pub fn mistake_in(list: &EffectList, named: &[String]) -> Option<String> {
     if list.mistake.is_some() {
         return list.mistake.clone();
     }
-    let known: Vec<&str> = EFFECTS
+    let known: Vec<Cow<str>> = EFFECTS
         .iter()
         .map(effect_name)
-        .chain(named.iter().map(String::as_str))
+        .chain(named.iter().map(|name| name.into()))
         .collect();
     let unknown = list
         .names
         .iter()
-        .find(|name| !known.contains(&name.as_str()))?;
+        .find(|name| !known.iter().any(|known| known == *name))?;
     let similar = known.iter().find(|name| {
         distance(&unknown.to_lowercase(), &name.to_lowercase()) <= (name.chars().count() / 3).max(1)
     });
@@ -221,6 +250,7 @@ impl Requirement {
             names,
             mutates,
             escapes,
+            outside,
             mistake,
             ..
         } = list;
@@ -232,9 +262,9 @@ impl Requirement {
         }
         let has_places = !mutates.is_empty() || !escapes.is_empty();
         match self.tag {
-            Tag::Pure => names.is_empty() && !has_places,
+            Tag::Pure => names.is_empty() && outside.is_empty() && !has_places,
             Tag::NoThrow => !has(names, "throws"),
-            Tag::NoMutation => !has_places && !has(names, "sideEffect"),
+            Tag::NoMutation => !has_places && outside.is_empty() && !has(names, "sideEffect"),
             Tag::Effects => own.is_some_and(|own| {
                 let is_within =
                     |some: &[Place], all: &[Place]| some.iter().all(|place| all.contains(place));
@@ -245,7 +275,8 @@ impl Requirement {
                     } else {
                         is_within(mutates, &own.mutates) && is_within(escapes, &own.escapes)
                     };
-                is_place_fine && names.iter().all(|name| has(&own.names, name))
+                let own = own.others();
+                is_place_fine && list.others().iter().all(|effect| is_allowed(&own, effect))
             }),
         }
     }
@@ -267,7 +298,7 @@ pub fn covers(tags: &[Requirement], required: &Requirement, is_called: bool) -> 
 }
 
 /// What a function with these tags can do at most.
-pub fn effects_allowed_by(tags: &[Requirement]) -> Option<Vec<String>> {
+pub fn effects_allowed_by(tags: &[Requirement]) -> Option<Vec<Effect>> {
     if covers(tags, &Requirement::of(Tag::Pure), false) {
         return Some(vec![]);
     }
@@ -275,14 +306,14 @@ pub fn effects_allowed_by(tags: &[Requirement]) -> Option<Vec<String>> {
         .iter()
         .filter_map(|tag| tag.list.as_deref())
         .find(|list| list.mistake.is_none())?;
-    let mut names: Vec<String> = vec![];
-    let places = (list.mutates.len() + list.escapes.len() > 0).then(|| "sideEffect".to_owned());
-    for name in list.names.iter().cloned().chain(places) {
-        if !names.contains(&name) {
-            names.push(name);
+    let mut effects: Vec<Effect> = vec![];
+    let places = (list.mutates.len() + list.escapes.len() > 0).then_some(Effect::SideEffect);
+    for effect in list.others().into_iter().chain(places) {
+        if !effects.contains(&effect) {
+            effects.push(effect);
         }
     }
-    Some(names)
+    Some(effects)
 }
 
 #[cfg(test)]

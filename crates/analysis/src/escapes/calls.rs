@@ -42,7 +42,7 @@ pub fn is_kept_outside(builtin: &Builtin) -> bool {
     }
     let effects = builtin.effects.iter().cloned().map(DeclaredEffect::Named);
     let mutated = builtin.mutates.iter();
-    let mutated = mutated.map(|&mutates| DeclaredEffect::Mutates { mutates });
+    let mutated = mutated.copied().map(DeclaredEffect::Mutates);
     keeps_outside(&effects.chain(mutated).collect::<Vec<_>>())
 }
 

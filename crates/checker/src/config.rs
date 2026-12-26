@@ -14,6 +14,7 @@ use crate::options::OPTIONS;
 use crate::rule::Rule;
 use crate::rules::allowed_effects::AllowedEffects;
 use crate::rules::correctness::{CORRECTNESS, Correctness};
+use crate::rules::forbidden_effects::ForbiddenEffects;
 use crate::rules::pure_modules::PureModules;
 use crate::rules::require_pure::RequirePure;
 
@@ -38,7 +39,7 @@ struct KnownRule {
 }
 
 /// To add a rule, write it in `rules/`, and add it here. The errors of `correctness` are not in this list.
-const RULES: [KnownRule; 3] = [
+const RULES: [KnownRule; 4] = [
     KnownRule {
         name: "allowed-effects",
         is_on: true,
@@ -46,6 +47,16 @@ const RULES: [KnownRule; 3] = [
             Ok(match options {
                 Some(options) => Rc::new(AllowedEffects::read(options, given.names)?),
                 None => Rc::new(AllowedEffects::default()),
+            })
+        },
+    },
+    KnownRule {
+        name: "forbidden-effects",
+        is_on: true,
+        create: |options, _| {
+            Ok(match options {
+                Some(options) => Rc::new(ForbiddenEffects::read(options)?),
+                None => Rc::new(ForbiddenEffects::default()),
             })
         },
     },
@@ -376,7 +387,9 @@ mod tests {
                 "`allow` for \"vue\" must have `effects`",
             ),
             (
-                modules(json!({ "scripts": [{ "path": "a.ts", "effects": [{ "mutates": 0 }] }] })),
+                modules(
+                    json!({ "scripts": [{ "path": "a.ts", "effects": [{ "kind": "mutates", "target": { "kind": "param", "index": 0 } }] }] }),
+                ),
                 "`effects` can only have names",
             ),
             (
@@ -398,8 +411,8 @@ mod tests {
                 "it allows the effect \"react:hok\", but nothing in the settings has it",
             ),
             (
-                allowed(json!([{ "allow": [{ "mutates": -1 }] }])),
-                "`allow` has {\"mutates\":-1}",
+                allowed(json!([{ "allow": [{ "kind": "mutates", "target": -1 }] }])),
+                "`allow` has {\"kind\":\"mutates\",\"target\":-1}",
             ),
             (
                 allowed(json!([{ "wrappers": "memo", "allow": [] }])),

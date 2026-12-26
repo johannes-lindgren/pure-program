@@ -1,21 +1,15 @@
-import { createPurityRule, unknownEffectIn, type DeclaredEffect, type Effect, type PurityServices } from "@pure-program/eslint-utils";
-import { AST_NODE_TYPES, type JSONSchema, type TSESTree } from "@typescript-eslint/utils";
+import { createPurityRule, isAboutArgument, nameOfEffect, placeOf, unknownEffectIn, type DeclaredEffect, type Effect, type PurityServices } from "@pure-program/eslint-utils";
+import { AST_NODE_TYPES, type TSESTree } from "@typescript-eslint/utils";
+import { argumentSchema, changeOutsideSchema } from "./effect-schemas.js";
 
 /** Which functions this is about, as a selector of ESLint, and the only effects that those may have. */
 export interface Allowed {
   selector: string;
-  /** The names of effects, and `{ mutates: 0 }` or `{ escapes: 0 }` for an argument that may be changed or kept. */
+  /** The names of effects, and `mutates(param(0))` or `escapes(param(0))` for an argument that may be changed or kept. */
   allow: DeclaredEffect[];
   /** Why, for the error. Without this, it lists what is allowed. */
   message?: string;
 }
-
-const placeSchema = (name: "mutates" | "escapes"): JSONSchema.JSONSchema4 => ({
-  type: "object",
-  properties: { [name]: { anyOf: [{ type: "integer", minimum: 0 }, { type: "string", enum: ["this"] }] } },
-  required: [name],
-  additionalProperties: false,
-});
 
 export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "impure" | "unknown" | "rendered", Allowed[]>({
   meta: {
@@ -34,7 +28,7 @@ export const allowedEffects = createPurityRule<"notAllowed" | "notFunction" | "i
         type: "object",
         properties: {
           selector: { type: "string", minLength: 1 },
-          allow: { type: "array", items: { anyOf: [{ type: "string" }, placeSchema("mutates"), placeSchema("escapes")] } },
+          allow: { type: "array", items: { anyOf: [{ type: "string" }, argumentSchema("mutates"), argumentSchema("escapes"), changeOutsideSchema] } },
           message: { type: "string" },
         },
         required: ["selector", "allow"],
@@ -106,20 +100,19 @@ const namesOf = (effects: readonly string[]): string => effects.map((name) => `\
 
 /** Without places, any change of an argument is a side effect. With them, each argument is looked at. */
 const problemsOf = (purity: PurityServices, node: TSESTree.Node, allow: readonly DeclaredEffect[]): { effect: string; reason: string }[] => {
-  const names = allow.filter((effect): effect is Effect => typeof effect === "string");
-  if (names.length === allow.length) return purity.effectsBesides(node, names);
-  const mutates = allow.flatMap((effect) => (typeof effect === "object" && "mutates" in effect ? [effect.mutates] : []));
-  const escapes = allow.flatMap((effect) => (typeof effect === "object" && "escapes" in effect ? [effect.escapes] : []));
+  const aboutArguments = allow.filter(isAboutArgument);
+  const names = allow.filter((effect) => !isAboutArgument(effect)).map(nameOfEffect);
+  if (aboutArguments.length === 0) return purity.effectsBesides(node, names);
+  const placesOf = (kind: "mutates" | "escapes") => aboutArguments.flatMap((effect) => (effect.kind === kind ? [placeOf(effect.target)] : []));
+  const [mutates, escapes] = [placesOf("mutates"), placesOf("escapes")];
   const problem = purity.tagProblem(node, { tag: "effects", list: { text: "", names, mutates, escapes } });
   // It can be about an argument instead of an effect.
   const effect = "";
   return problem ? [{ effect, reason: problem.reason }] : [];
 };
 
-const textOf = (effect: DeclaredEffect): string => (typeof effect === "string" ? effect : "mutates" in effect ? `mutates(${effect.mutates})` : `escapes(${effect.escapes})`);
-
 const listed = (effect: string, allow: readonly DeclaredEffect[]): string => {
-  const allowed = namesOf(allow.map(textOf));
+  const allowed = namesOf(allow.map(nameOfEffect));
   if (effect === "") return `Only ${allowed} is allowed here.`;
   return `The effect \`${effect}\` is not allowed here${allow.length > 0 ? `, only ${allowed}` : ""}.`;
 };

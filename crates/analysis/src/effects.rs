@@ -2,15 +2,16 @@
 //! `effects` in the config has this for each library, and `pure-program generate`
 //! writes it. The types in `packages/analysis/src/effects.ts` explain every field.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use pure_core::Effect;
+use pure_core::{Effect, Outside};
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::environment::Environments;
@@ -42,12 +43,73 @@ impl<'de> Deserialize<'de> for Place {
 }
 
 /// Something that a function does. Most effects are only a name, and two are about an argument.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
-#[serde(untagged)]
+/// A change of something that is not an argument is one of the others.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DeclaredEffect {
-    Mutates { mutates: Place },
-    Escapes { escapes: Place },
+    Mutates(Place),
+    Escapes(Place),
     Named(Effect),
+}
+
+/// How [`DeclaredEffect::Mutates`] and [`DeclaredEffect::Escapes`] are written:
+/// `{ "kind": "mutates", "target": { "kind": "param", "index": 0 } }`.
+#[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "target",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+enum AboutArgument {
+    Mutates(Argument),
+    Escapes(Argument),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Argument {
+    Param { index: usize },
+    This {},
+}
+
+impl From<Argument> for Place {
+    fn from(argument: Argument) -> Self {
+        match argument {
+            Argument::Param { index } => Self::At(index),
+            Argument::This {} => Self::This,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DeclaredEffect {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Written {
+            AboutArgument(AboutArgument),
+            Other(Effect),
+        }
+        Ok(match Written::deserialize(deserializer)? {
+            Written::AboutArgument(AboutArgument::Mutates(target)) => Self::Mutates(target.into()),
+            Written::AboutArgument(AboutArgument::Escapes(target)) => Self::Escapes(target.into()),
+            Written::Other(effect) => Self::Named(effect),
+        })
+    }
+}
+
+impl Serialize for DeclaredEffect {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let argument = |place: &Place| match place {
+            Place::At(index) => Ok(Argument::Param { index: *index }),
+            Place::This => Ok(Argument::This {}),
+            Place::Every => Err(serde::ser::Error::custom("an effect is about one argument")),
+        };
+        match self {
+            Self::Mutates(place) => AboutArgument::Mutates(argument(place)?).serialize(serializer),
+            Self::Escapes(place) => AboutArgument::Escapes(argument(place)?).serialize(serializer),
+            Self::Named(effect) => effect.serialize(serializer),
+        }
+    }
 }
 
 /// When a function that is passed runs.
@@ -432,7 +494,7 @@ pub fn mutated_by(effects: &[DeclaredEffect]) -> Vec<Place> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            DeclaredEffect::Mutates { mutates } => Some(*mutates),
+            DeclaredEffect::Mutates(place) => Some(*place),
             _ => None,
         })
         .collect()
@@ -442,7 +504,7 @@ pub fn escaping_in(effects: &[DeclaredEffect]) -> Vec<Place> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            DeclaredEffect::Escapes { escapes } => Some(*escapes),
+            DeclaredEffect::Escapes(place) => Some(*place),
             _ => None,
         })
         .collect()
@@ -492,16 +554,75 @@ pub const EFFECTS: [Effect; 5] = [
     Effect::Unknown,
 ];
 
-/// How it is written.
-pub fn effect_name(effect: &Effect) -> &str {
-    match effect {
+/// How it is written, for a message. For a change, that is how a config can write it.
+pub fn effect_name(effect: &Effect) -> Cow<'_, str> {
+    Cow::Borrowed(match effect {
         Effect::SideEffect => "sideEffect",
         Effect::Throws => "throws",
         Effect::ReadsMutable => "readsMutable",
         Effect::ReadsReactive => "readsReactive",
         Effect::Unknown => "unknown",
+        Effect::Mutates(Outside::Global { name }) => {
+            return format!("mutates(global(\"{name}\"))").into();
+        }
+        Effect::Mutates(Outside::Variable { name, file }) => {
+            return format!("mutates(variable(\"{name}\", \"{file}\"))").into();
+        }
         Effect::Named(name) => name,
+    })
+}
+
+/// The same for all effects.
+pub fn declared_name(effect: &DeclaredEffect) -> Cow<'_, str> {
+    let target = |place: &Place| match place {
+        Place::At(index) => format!("param({index})"),
+        Place::This => "thisObject".to_owned(),
+        Place::Every => "*".to_owned(),
+    };
+    match effect {
+        DeclaredEffect::Named(effect) => effect_name(effect),
+        DeclaredEffect::Mutates(place) => format!("mutates({})", target(place)).into(),
+        DeclaredEffect::Escapes(place) => format!("escapes({})", target(place)).into(),
     }
+}
+
+/// Whether it changes something outside, with or without a name for what that is.
+pub fn is_change(effect: &Effect) -> bool {
+    matches!(effect, Effect::SideEffect | Effect::Mutates(_))
+}
+
+/// Whether a list allows an effect. `sideEffect` stands for every change of something outside.
+pub fn is_allowed(allowed: &[Effect], effect: &Effect) -> bool {
+    allowed.iter().any(|allowed| match (allowed, effect) {
+        (Effect::SideEffect, effect) => is_change(effect),
+        (Effect::Mutates(pattern), Effect::Mutates(target)) => pattern.covers(target, false),
+        _ => allowed == effect,
+    })
+}
+
+/// With more changes than these, naming each says little, and makes effect files large.
+const MOST_VARIABLES: usize = 8;
+const MOST_GLOBALS: usize = 16;
+
+/// Shortens a list for an effect file: many variables are only a side effect, and many
+/// globals are `**`.
+pub fn summarized(mut effects: Vec<Effect>) -> Vec<Effect> {
+    let is_global = |effect: &Effect| matches!(effect, Effect::Mutates(Outside::Global { .. }));
+    let is_variable = |effect: &Effect| matches!(effect, Effect::Mutates(Outside::Variable { .. }));
+    let count =
+        |is_one: &dyn Fn(&Effect) -> bool| effects.iter().filter(|each| is_one(each)).count();
+    let (globals, variables) = (count(&is_global), count(&is_variable));
+    if variables > MOST_VARIABLES {
+        effects.retain(|effect| !is_variable(effect));
+        if !effects.contains(&Effect::SideEffect) {
+            effects.push(Effect::SideEffect);
+        }
+    }
+    if globals > MOST_GLOBALS {
+        effects.retain(|effect| !is_global(effect));
+        effects.push(Effect::Mutates(Outside::Global { name: "**".into() }));
+    }
+    effects
 }
 
 pub fn effect_named(name: &str) -> Effect {
@@ -576,7 +697,7 @@ impl LibraryEffects {
 }
 
 /// Goes up when declarations say more than before, so that the old ones have to be made again.
-pub const FORMAT: i64 = 10;
+pub const FORMAT: i64 = 11;
 
 /// Something that is the same only if it is the very same object.
 #[derive(Debug)]
@@ -918,10 +1039,28 @@ mod tests {
     }
 
     #[test]
+    fn long_lists_of_changes_become_short() {
+        let variable = |index: usize| {
+            let (name, file) = (format!("v{index}").into(), "a.js".into());
+            Effect::Mutates(Outside::Variable { name, file })
+        };
+        let global = |name: &str| Effect::Mutates(Outside::Global { name: name.into() });
+        let few: Vec<_> = (0..MOST_VARIABLES).map(variable).collect();
+        assert_eq!(summarized(few.clone()), few);
+        let many = (0..=MOST_VARIABLES).map(variable).chain([global("a")]);
+        assert_eq!(
+            summarized(many.collect()),
+            [global("a"), Effect::SideEffect]
+        );
+        let many = (0..=MOST_GLOBALS).map(|index| global(&index.to_string()));
+        assert_eq!(summarized(many.collect()), [global("**")]);
+    }
+
+    #[test]
     fn fills_in_what_a_person_left_out() {
         let written = entry(r#"{ "effects": ["log"], "params": { "0": { "effects": [] } } }"#);
         let made = entry(
-            r#"{ "effects": ["throws", { "mutates": 1 }], "params": { "0": { "runs": "later" }, "*": { "runs": "now" } }, "returns": "new" }"#,
+            r#"{ "effects": ["throws", { "kind": "mutates", "target": { "kind": "param", "index": 1 } }], "params": { "0": { "runs": "later" }, "*": { "runs": "now" } }, "returns": "new" }"#,
         );
         let memory = EffectMemory::default();
         let Completed { entry, missing } = memory.complete(&written, Some(&made));
@@ -944,9 +1083,13 @@ mod tests {
 
     #[test]
     fn counts_what_escapes_as_a_side_effect() {
-        let keeps = entry(r#"{ "effects": [{ "escapes": 0 }] }"#);
+        let keeps = entry(
+            r#"{ "effects": [{ "kind": "escapes", "target": { "kind": "param", "index": 0 } }] }"#,
+        );
         assert_eq!(keeps.names(), [Effect::SideEffect]);
-        let adds = entry(r#"{ "effects": [{ "escapes": 0 }, { "mutates": "this" }] }"#);
+        let adds = entry(
+            r#"{ "effects": [{ "kind": "escapes", "target": { "kind": "param", "index": 0 } }, { "kind": "mutates", "target": { "kind": "this" } }] }"#,
+        );
         assert_eq!(adds.names(), []);
     }
 }

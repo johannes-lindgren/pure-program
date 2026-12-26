@@ -6,11 +6,11 @@ use pure_typescript::{Node, SyntaxKind as K};
 use super::{Analysis, EFFECTS, Explanation, MayChange, code_of};
 use crate::callees::Target;
 use crate::effect_list::{EffectList, Requirement, Tag};
-use crate::effects::effect_name;
+use crate::effects::{is_allowed, is_change};
 
-/// Whether the effect has a name of its own.
+/// Whether the effect, or what it changes, has a name of its own.
 fn is_named(effect: &Effect) -> bool {
-    matches!(effect, Effect::Named(_))
+    matches!(effect, Effect::Named(_) | Effect::Mutates(_))
 }
 
 /// What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this.
@@ -118,9 +118,9 @@ impl<'a> Analysis<'a> {
         targets: &[Target<'a>],
         list: &EffectList,
     ) -> Option<Explanation> {
-        let is_allowed = |name: &str| list.names.iter().any(|each| each == name);
+        let allowed = list.others();
         // This stands for every change of something that the function did not create.
-        let is_any_change_fine = is_allowed("sideEffect");
+        let is_any_change_fine = allowed.contains(&Effect::SideEffect);
         let may_change = if is_any_change_fine {
             MayChange::Nothing
         } else if list.mutates.contains(&crate::effects::Place::This) {
@@ -129,11 +129,13 @@ impl<'a> Analysis<'a> {
             MayChange::Arguments
         };
         let mut found = self.effects_of_all(targets, may_change);
-        found.retain(|effect| !is_allowed(effect_name(effect)));
+        found.retain(|effect| !is_allowed(&allowed, effect));
         let known = EFFECTS
             .iter()
             .filter(|effect| **effect != Effect::Unknown && found.contains(effect));
-        let first = known
+        let changes = found.iter().filter(|effect| is_change(effect));
+        let first = changes
+            .chain(known)
             .chain(found.iter().filter(|effect| is_named(effect)))
             .chain(found.iter().filter(|effect| **effect == Effect::Unknown))
             .next();
@@ -162,7 +164,7 @@ impl<'a> Analysis<'a> {
             return Some(Explanation::about(node, problem, Effect::Unknown));
         }
         let effects = self.effects_of_target(target, MayChange::Nothing);
-        if !effects.contains(&Effect::SideEffect) && !effects.contains(&Effect::Unknown) {
+        if !effects.iter().any(is_change) && !effects.contains(&Effect::Unknown) {
             return None;
         }
         let id = self.target_id(function, MayChange::Nothing);

@@ -125,7 +125,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
   for (const effect of parametersIn(settings).flatMap(({ effects = [] }) => effects)) {
-    if (!isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
+    if (typeof effect === "string" && !isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
   }
   known.set(all, { cwd, file, changed, settings });
   return settings;

@@ -241,6 +241,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       return ts.isStatement(site) ? [] : [site];
     });
     const imports = sites.filter(isImported).map(codeOf);
+    const called = cause && effect === "sideEffect" ? calledWith(cause) : undefined;
+    if (called) sites.push(called);
     const { isOutOfTime: isLate } = sitesOf(path.at(-1)!);
     const site = cause ?? sites.at(-1);
     const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
@@ -511,6 +513,10 @@ const isUsedUp = (node: ts.Node): boolean =>
 
 const isPassed = (node: ts.Node): boolean =>
   ts.isCallExpression(node.parent) && !ts.isFunctionLike(node) && (node.parent.arguments.some((argument) => argument === node) || node.parent.expression === node);
+
+/** What is called, for one of the arguments of a call. */
+const calledWith = (node: ts.Node): ts.Expression | undefined =>
+  (ts.isCallExpression(node.parent) || ts.isNewExpression(node.parent)) && node.parent.expression !== node && !ts.isFunctionLike(node) ? node.parent.expression : undefined;
 
 const codeOf = (node: ts.Node): string => {
   if (isImported(node)) return (node as ts.StringLiteral).text;

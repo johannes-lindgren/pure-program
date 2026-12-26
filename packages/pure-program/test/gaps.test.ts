@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import type { Effects, LibraryEffects, WrittenEffects } from "../src/index.js";
 import { createRepo, library } from "./repo.js";
+import { mutates, param } from "../src/index.js";
 
 const repo = createRepo({
   "package.json": { name: "app", dependencies: { gaps: "1.0.0", dark: "1.0.0" } },
@@ -158,7 +159,7 @@ describe("if nothing tells, a function could do anything", () => {
 
   test.each<[tag: string, effect: DeclaredEffect]>([
     ["@noThrow", "throws"],
-    ["@noMutation", { mutates: 0 }],
+    ["@noMutation", mutates(param(0))],
     ["@effects throws, mutates(0)", "log"],
   ])("for %s", async (tag, effect) => {
     const lintTagged = async (code: string, entry: WrittenEffects) => {
