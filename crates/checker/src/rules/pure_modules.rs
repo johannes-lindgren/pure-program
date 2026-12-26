@@ -7,7 +7,7 @@ use pure_core::Effect;
 use serde_json::Value;
 
 use crate::config::Given;
-use crate::effect_names::read_names;
+use crate::effect_names::read_effects;
 use crate::glob::Matcher;
 use crate::purity::{Doubt, names_of};
 use crate::rule::{Checked, FileContext, Rule};
@@ -62,7 +62,7 @@ fn read_list(options: &Value, name: &str, given: &Given) -> Result<Vec<PathAndEf
         let path = path.filter(|path| !path.is_empty()).ok_or_else(shape)?;
         let effects = entry.get("effects").map(|effects| {
             let effects = effects.as_array().ok_or_else(shape)?;
-            read_names(effects, given.names)
+            read_effects(effects, given.names)
                 .map_err(|mistake| format!("`{name}` for \"{path}\": {mistake}"))
         });
         Ok((path.to_owned(), effects.transpose()?))

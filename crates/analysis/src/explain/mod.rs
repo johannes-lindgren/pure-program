@@ -7,19 +7,19 @@ mod words;
 
 use std::rc::Rc;
 
-use pure_core::{Effect, FunctionId};
+use pure_core::{Effect, FunctionId, Outside};
 use pure_typescript::{Node, SyntaxKind as K, type_flags};
 
 use crate::callees::{FunctionTarget, Restricted, Target, Targets};
 use crate::context::Context;
 use crate::effect_files::{Missing, Problem};
 use crate::effect_list::effects_allowed_by;
-use crate::effects::{EFFECTS, effect_named, is_action};
+use crate::effects::{EFFECTS, is_action, is_allowed, is_change};
 use crate::errors::may_be_promise;
 use crate::facts::{Analyzer, Circumstances, Functions, is_imported};
 use crate::modules::{is_inert, top_level_statement};
 use crate::react::name_node_of;
-use crate::syntax::unwrap;
+use crate::syntax::{arguments_of, assignment_targets, callee_of, is_call, unwrap};
 use crate::trust::FunctionList;
 
 pub use accepted::AcceptedImport;
@@ -164,6 +164,13 @@ fn is_passed(node: Node) -> bool {
     })
 }
 
+/// What is called, for the callee of a call or one of its arguments.
+fn called_at(node: Node) -> Option<Node> {
+    let call = node.parent().filter(|parent| is_call(*parent))?;
+    let is_part = callee_of(call) == node || arguments_of(call).contains(&node);
+    is_part.then(|| callee_of(call))
+}
+
 fn is_definition(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -250,10 +257,7 @@ impl<'a> Analysis<'a> {
                 let allowed = (!parameter.is_inside)
                     .then(|| effects_allowed_by(&self.context.tags_of(parameter.declaration)))
                     .flatten();
-                allowed.map_or_else(
-                    || vec![Effect::Unknown],
-                    |names| names.iter().map(|name| effect_named(name)).collect(),
-                )
+                allowed.unwrap_or_else(|| vec![Effect::Unknown])
             }
             Target::Unresolved => vec![Effect::Unknown],
             Target::Pure | Target::Data => vec![],
@@ -320,7 +324,10 @@ impl<'a> Analysis<'a> {
                 explanation.missing = missing;
             }
         }
-        for site in sites {
+        // `list.push` changes the list, but it is the call that a reader looks for.
+        let called = cause.filter(|_| is_change(effect)).and_then(called_at);
+        let cause = cause.filter(|_| called != cause);
+        for site in sites.into_iter().chain(called) {
             let code = code_of(site);
             if is_imported(site) {
                 explanation.imports.push(code);
@@ -493,7 +500,7 @@ impl<'a> Analysis<'a> {
             Some(id) => self.analyzer.effects_of(id),
             None => self.effects_of_all(&targets, MayChange::Nothing),
         };
-        effects.retain(|effect| !allow.contains(effect));
+        effects.retain(|effect| !is_allowed(&allow, effect));
         if is_promise_apart
             && effects.contains(&Effect::Throws)
             && self
@@ -521,6 +528,15 @@ impl<'a> Analysis<'a> {
     fn import_id_of(&self, node: Node<'a>) -> Option<FunctionId> {
         let statement = top_level_statement(node).filter(|&statement| !is_inert(statement))?;
         Some(self.functions.id_of(statement, Circumstances::default()))
+    }
+
+    /// The global variables that a node changes, or what is inside of them, with where it does that.
+    pub fn global_changes_at(&self, node: Node<'a>) -> Vec<(Node<'a>, Outside)> {
+        // Most nodes are neither, and looking up the time limit takes longer than this.
+        if !is_call(node) && assignment_targets(node).is_empty() {
+            return vec![];
+        }
+        self.limited(node, || self.functions.global_changes_at(node))
     }
 
     /// Whether the expression is a function.

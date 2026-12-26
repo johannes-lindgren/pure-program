@@ -1,5 +1,5 @@
 /** What `check` in `pure-program.config.ts` can have. The checker itself is written in Rust, and also looks for mistakes in it. */
-import type { AcceptedImport, DeclaredEffect, Effect } from "@pure-program/analysis";
+import type { AcceptedImport, DeclaredEffect, EffectOutside, Mutates, Outside } from "@pure-program/analysis";
 import type { CorrectnessError } from "./correctness.js";
 
 /** Which functions this is about, and the only effects that those may have. */
@@ -11,7 +11,7 @@ export interface Allowed {
    * `const Todo = memo(() => ...)`, the inner function has the name `Todo` if `memo` is listed.
    */
   wrappers?: readonly string[];
-  /** The names of effects, and `{ mutates: 0 }` or `{ escapes: 0 }` for an argument that may be changed or kept. */
+  /** The names of effects, and `mutates(param(0))` or `escapes(param(0))` for an argument that may be changed or kept. */
   allow: readonly DeclaredEffect[];
   /** Why, for the error. Without this, it lists what is allowed. */
   message?: string;
@@ -22,7 +22,7 @@ export interface Script {
   /** A file, or a pattern such as `scripts/*.ts`, from the folder of the config. */
   path: string;
   /** The only effects that they may have, at the top level and through what they import. Without it, they can have any. */
-  effects?: readonly Effect[];
+  effects?: readonly EffectOutside[];
 }
 
 export interface PureModules {
@@ -36,6 +36,11 @@ export interface PureModules {
 export interface Rules extends Partial<Record<CorrectnessError, boolean>> {
   /** Which functions may have which effects. An empty list only checks what is passed to functions of libraries. */
   "allowed-effects"?: readonly Allowed[] | boolean;
+  /**
+   * What no code of the project may change, such as `mutates(global("fetch"))` for `window.fetch`. In a
+   * name, `*` stands for one name. If not set, that is all of `window` and the prototypes of built-in classes.
+   */
+  "forbidden-effects"?: readonly Mutates<Extract<Outside, { kind: "global" }>>[] | boolean;
   /** Importing a module must not do anything, besides what this accepts. Off if not set, because the module that starts an app has to. */
   "pure-modules"?: PureModules | boolean;
   /** Functions with a tag such as `@pure` must be what that says. */

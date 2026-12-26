@@ -5,9 +5,10 @@ use std::rc::Rc;
 use indexmap::IndexSet;
 use pure_analysis::{
     AcceptedImport, Analysis, EFFECTS, Explanation, Missing, NarrowedFile, PromiseFrom,
-    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, mistake_in,
+    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, is_allowed,
+    mistake_in,
 };
-use pure_core::Effect;
+use pure_core::{Effect, Outside};
 use pure_typescript::{File, Node, SyntaxKind as K};
 
 /// Why something is not what it has to be.
@@ -129,7 +130,7 @@ impl<'a> Purity<'a> {
         } else {
             vec![Effect::Unknown]
         };
-        effects.retain(|effect| !allowed.contains(effect));
+        effects.retain(|effect| !is_allowed(allowed, effect));
         in_order(&effects)
             .into_iter()
             .map(|effect| {
@@ -261,6 +262,11 @@ impl<'a> Purity<'a> {
     pub fn code_at(&self, site: Node<'a>) -> String {
         let place = self.analysis.place_of(site, &self.folder);
         format!("`{}` ({place})", code_of(site))
+    }
+
+    /// The global variables that a node changes, or what is inside of them, with where it does that.
+    pub fn global_changes_at(&self, node: Node<'a>) -> Vec<(Node<'a>, Outside)> {
+        self.analysis.global_changes_at(node)
     }
 
     /// Whether a statement of a module runs when it is imported. Some code of a component runs later.

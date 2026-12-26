@@ -11,7 +11,7 @@ use crate::callees::{ParameterKey, Target, Value};
 use crate::context::Context;
 use crate::effects::{
     DeclaredEffect, FunctionEffects, Inside, IsRun, Moment, ParameterEffects, Place, Positions,
-    PromiseEffects, ValueEffects, effect_name, has_effect, inside_at,
+    PromiseEffects, ValueEffects, declared_name, has_effect, inside_at,
 };
 use crate::errors::is_generator;
 use crate::exported::is_name;
@@ -120,16 +120,13 @@ fn all_inside() -> Inside<Rc<ParameterEffects>> {
 /// Puts effects together, in a fixed order.
 fn unite(effects: impl IntoIterator<Item = DeclaredEffect>) -> Vec<DeclaredEffect> {
     fn order_of(effect: &DeclaredEffect) -> (u8, String) {
-        let name = |place: &Place| match place {
-            Place::At(index) => index.to_string(),
-            Place::This => "this".to_owned(),
-            Place::Every => "*".to_owned(),
+        let kind = match effect {
+            DeclaredEffect::Named(Effect::Mutates(_)) => 3,
+            DeclaredEffect::Named(_) => 0,
+            DeclaredEffect::Mutates(_) => 1,
+            DeclaredEffect::Escapes(_) => 2,
         };
-        match effect {
-            DeclaredEffect::Named(effect) => (0, effect_name(effect).to_owned()),
-            DeclaredEffect::Mutates { mutates } => (1, name(mutates)),
-            DeclaredEffect::Escapes { escapes } => (2, name(escapes)),
-        }
+        (kind, declared_name(effect).into_owned())
     }
     let mut all: Vec<_> = effects.into_iter().collect();
     all.sort_by_cached_key(order_of);
@@ -580,12 +577,8 @@ impl<'a> Describer<'a> {
         let id = self.functions.id_of(function, Circumstances::of_caller());
         let reached = self.functions.reached_from(id);
         let escapes = context.escaping_from(function, &reached, &names);
-        let mutates = mutates
-            .into_iter()
-            .map(|mutates| DeclaredEffect::Mutates { mutates });
-        let escapes = escapes
-            .into_iter()
-            .map(|escapes| DeclaredEffect::Escapes { escapes });
+        let mutates = mutates.into_iter().map(DeclaredEffect::Mutates);
+        let escapes = escapes.into_iter().map(DeclaredEffect::Escapes);
         let names = names.into_iter().map(DeclaredEffect::Named);
         let places =
             |places: Vec<usize>| some_if_any(places.into_iter().map(Place::At).collect::<Vec<_>>());
@@ -902,9 +895,9 @@ impl<'a> Describer<'a> {
         }
         if !builtin.mutates.is_empty() {
             let mutates = builtin.mutates.iter();
-            effects.extend(mutates.map(|&mutates| DeclaredEffect::Mutates { mutates }));
+            effects.extend(mutates.copied().map(DeclaredEffect::Mutates));
             let stores = builtin.stores.iter();
-            effects.extend(stores.map(|&escapes| DeclaredEffect::Escapes { escapes }));
+            effects.extend(stores.copied().map(DeclaredEffect::Escapes));
         }
         let called: Vec<_> = builtin
             .calls

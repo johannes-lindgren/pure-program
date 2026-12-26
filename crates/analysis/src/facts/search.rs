@@ -6,6 +6,7 @@ use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use rustc_hash::FxHashSet;
 
 use super::imports::{is_imported, required_by};
+use super::outside::Named;
 use super::{Circumstances, Facts, Functions, Variant, is_promise_unit};
 use crate::callees::{extended_by, is_global_getter, is_name_of_property};
 use crate::context::Context;
@@ -125,6 +126,16 @@ impl<'a, 'f> Search<'a, 'f> {
             besides_imports.entry(effect.clone()).or_insert(site);
         }
         effects.entry(effect).or_insert(Some(site));
+    }
+
+    /// Adds changes of what the run did not create. What has no name is only a side effect.
+    pub fn add_changes(&mut self, named: Named, site: Node<'a>) {
+        for target in named.targets {
+            self.add_effect(Effect::Mutates(target), site);
+        }
+        if !named.is_complete {
+            self.add_effect(Effect::SideEffect, site);
+        }
     }
 
     /// Adds a function that runs, with all of its errors.
@@ -324,12 +335,14 @@ impl<'a, 'f> Search<'a, 'f> {
                     context.is_local_variable(place, self.run) || context.is_own_replacement(place)
                 };
             if !is_inside {
-                self.add_effect(Effect::SideEffect, target);
+                let named = self.assigned_outside(target);
+                self.add_changes(named, target);
             }
         }
         for iterator in context.iterators_used_in(node) {
             if !self.is_changeable(iterator) {
-                self.add_effect(Effect::SideEffect, iterator);
+                let named = self.changed_outside(iterator);
+                self.add_changes(named, iterator);
             }
         }
         // There is no telling whose iterator that is.

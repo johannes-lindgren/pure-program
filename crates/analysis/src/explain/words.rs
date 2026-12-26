@@ -5,12 +5,12 @@ use pure_typescript::Node;
 
 use super::{Analysis, Cause, Explanation, Location};
 use crate::builtins::DEFAULT_NAMES;
-use crate::effects::effect_name;
+use crate::effects::{effect_name, is_change};
 use crate::paths::relative;
 
 fn action_of(effect: &Effect, code: &str) -> String {
     match effect {
-        Effect::SideEffect => format!("assigns to `{code}`"),
+        Effect::SideEffect | Effect::Mutates(_) => format!("assigns to `{code}`"),
         Effect::Unknown => format!("uses a function that cannot be traced: `{code}`"),
         Effect::ReadsReactive => format!("reads `{code}`, a reactive value"),
         Effect::ReadsMutable => format!("reads `{code}`, which can change"),
@@ -35,14 +35,14 @@ fn ability_of(effect: &Effect) -> Option<String> {
         Effect::ReadsReactive => "reads a reactive value".to_owned(),
         Effect::ReadsMutable => "reads something that can change".to_owned(),
         Effect::Named(name) => format!("has the effect `{name}`"),
-        Effect::SideEffect | Effect::Unknown => return None,
+        Effect::SideEffect | Effect::Mutates(_) | Effect::Unknown => return None,
     })
 }
 
 fn action_in(cause: &Cause) -> String {
     if cause.is_out_of_time {
         "takes longer to check than the time limit allows".to_owned()
-    } else if cause.is_change && cause.effect == Effect::SideEffect {
+    } else if cause.is_change && is_change(&cause.effect) {
         format!("changes `{}`", cause.code)
     } else if cause.is_import {
         import_of(&cause.effect, &cause.code)
@@ -96,7 +96,7 @@ impl Analysis<'_> {
         } else {
             // What a standard function does is only clear from its name if it is a side effect.
             // The same goes for one with a name, unless that is from the settings.
-            let is_default = DEFAULT_NAMES.contains(&effect_name(effect));
+            let is_default = DEFAULT_NAMES.contains(&&*effect_name(effect));
             let is_named = matches!(effect, Effect::Named(_));
             if (parts.is_empty() && is_named) || (!parts.is_empty() && !is_default) {
                 parts.extend(ability_of(effect));

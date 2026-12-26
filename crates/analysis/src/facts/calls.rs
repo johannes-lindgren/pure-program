@@ -4,6 +4,7 @@ use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::Circumstances;
+use super::outside::Named;
 use super::search::Search;
 use super::targets::Use;
 use crate::builtins::objects_at;
@@ -73,8 +74,14 @@ impl<'a> Search<'a, '_> {
         self.is_own(object) || self.is_fixed(object) || self.context.is_stateless_reg_exp(object)
     }
 
-    /// Whether a function only changes objects that this run created, of those that a call passes.
-    fn passes_own(&self, call: Node<'a>, called: Node<'a>, is_bound: bool) -> bool {
+    /// What a function changes of the objects that a call passes, besides those that this run
+    /// created. `None` if that cannot be told.
+    fn passed_outside(
+        &self,
+        call: Node<'a>,
+        called: Node<'a>,
+        is_bound: bool,
+    ) -> Option<Vec<(Node<'a>, Named)>> {
         let context = self.context;
         let own = context.context_of(called.file);
         let parameters = called.parameters();
@@ -86,30 +93,39 @@ impl<'a> Search<'a, '_> {
                 .any(|argument| context.may_be_function(argument))
             && parameters.iter().any(|source| own.changes(called, source))
         {
-            return false;
+            return None;
         }
         if is_bound {
-            return !own.changes(called, called)
-                && !parameters.iter().any(|source| own.changes(called, source));
+            let changes_any = own.changes(called, called)
+                || parameters.iter().any(|source| own.changes(called, source));
+            return (!changes_any).then(Vec::new);
         }
+        let mut outside = vec![];
         // `new Box()` creates what is `this` in `function Box() { ... }`.
-        if own.changes(called, called)
-            && !call.is(K::NewExpression)
-            && !object_of_call(call).is_some_and(|receiver| self.is_own(receiver))
-        {
-            return false;
-        }
-        parameters.iter().enumerate().all(|(index, parameter)| {
-            if parameter.dot_dot_dot_token().is_some() || !own.changes(called, parameter) {
-                return true;
+        if own.changes(called, called) && !call.is(K::NewExpression) {
+            let receiver = object_of_call(call)?;
+            if !self.is_own(receiver) {
+                outside.push((receiver, self.named_outside(receiver)?));
             }
-            passed_at(call, index).is_some_and(|passed| {
-                passed.into_iter().all(|argument| {
-                    self.is_changeable(argument)
-                        && !context.may_change_shared_prototype(argument, own, parameter)
-                })
-            })
-        })
+        }
+        for (index, parameter) in parameters.iter().enumerate() {
+            if parameter.dot_dot_dot_token().is_some() || !own.changes(called, parameter) {
+                continue;
+            }
+            for argument in passed_at(call, index)? {
+                if context.may_change_shared_prototype(argument, own, parameter) {
+                    return None;
+                }
+                if !self.is_changeable(argument) {
+                    outside.push((argument, self.named_outside(argument)?));
+                }
+            }
+        }
+        Some(outside)
+    }
+
+    fn named_outside(&self, object: Node<'a>) -> Option<Named> {
+        Some(self.changed_outside(object)).filter(|named| named.is_complete)
     }
 
     /// Whether nothing else has what is inside of the arguments, as in `sums([[1, 2], [3]])`.
@@ -219,15 +235,20 @@ impl<'a> Search<'a, '_> {
         let context = self.context;
         if matches!(target, Target::Data) {
             let changed = list_changed_by(node);
-            if changed.is_some_and(|changed| !self.is_changeable(changed)) {
-                self.add_effect(Effect::SideEffect, callee);
+            if let Some(changed) = changed.filter(|&changed| !self.is_changeable(changed)) {
+                let named = self.changed_outside(changed);
+                self.add_changes(named, callee);
             }
         }
         let function = target.function();
-        let may_change = function.is_some_and(|target| {
-            target.declaration.body().is_some()
-                && self.passes_own(node, target.declaration, target.is_bound)
-        });
+        let outside = function
+            .filter(|target| target.declaration.body().is_some())
+            .and_then(|target| self.passed_outside(node, target.declaration, target.is_bound));
+        let may_change = outside.is_some();
+        // What it changes there is an effect of this run, and not of the function in general.
+        for (object, named) in outside.into_iter().flatten() {
+            self.add_changes(named, object);
+        }
         let builtin = function
             .filter(|target| !target.is_bound)
             .and_then(|target| context.builtin_in(node, target.declaration));
@@ -251,13 +272,22 @@ impl<'a> Search<'a, '_> {
             .into_iter()
             .filter(|object| !object.is_some_and(|object| self.is_changeable(object)))
             .collect();
-        // Name what it changes, and not only the function that does.
-        if builtin
-            .as_ref()
-            .is_some_and(|builtin| builtin.described.is_some())
-        {
+        let mut is_all_named = true;
+        if let Some(builtin) = &builtin {
+            let is_described = builtin.described.is_some();
             for object in &foreign {
-                self.add_effect(Effect::SideEffect, object.unwrap_or(callee));
+                let named = object
+                    .map(|object| self.changed_by_builtin(object, builtin, node))
+                    .unwrap_or_default();
+                is_all_named &= named.is_complete;
+                // Name what it changes, and not only the function that does.
+                if is_described {
+                    self.add_changes(named, object.unwrap_or(callee));
+                } else {
+                    for target in named.targets {
+                        self.add_effect(Effect::Mutates(target), callee);
+                    }
+                }
             }
         }
         let is_excepted = function
@@ -268,7 +298,7 @@ impl<'a> Search<'a, '_> {
                     .is_none_or(|general| general.effects != builtin.effects)
             });
         let circumstances = Circumstances {
-            is_on_own_object: builtin.is_some() && foreign.is_empty(),
+            is_on_own_object: builtin.is_some() && is_all_named,
             cannot_throw: !context.can_throw(builtin.as_deref(), Some(node)),
             is_excepted,
             is_called: true,

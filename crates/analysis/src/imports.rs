@@ -102,7 +102,7 @@ impl<'a> Imports<'a> {
                 roots.extend(hidden.callees);
             }
         }
-        effects.sort_by(|a, b| effect_name(a).cmp(effect_name(b)));
+        effects.sort_by(|a, b| effect_name(a).cmp(&effect_name(b)));
         effects.dedup();
         let left = found.hidden.iter().filter(|hidden| self.has_effect(hidden));
         let hidden: BTreeSet<_> = left.map(|hidden| hidden.name.to_string()).collect();

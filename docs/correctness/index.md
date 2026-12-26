@@ -11,6 +11,7 @@ These rules restrict what a function or a module may do besides returning a valu
 | Rule | Reports |
 | --- | --- |
 | [`require-pure`](../guide/tags.md) | Functions that do not match their tag |
+| [`forbidden-effects`](../guide/globals.md) | Changes to global objects |
 | [`allowed-effects`](../guide/effects.md#restrict-effects-by-name) | Effects that a function may not have |
 | [`pure-modules`](../guide/pure-modules.md) | Side effects on import |
 

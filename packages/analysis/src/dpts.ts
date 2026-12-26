@@ -74,7 +74,7 @@ const withoutOrigin = (library: LibraryEffects, all: VersionedEffects): LibraryE
 };
 
 const factsOf = (facts: Fields): string[] => {
-  const text = spaced(facts, keyOf);
+  const text = spaced(facts, keyOf, true);
   return text === "{}" ? [] : [SATISFIES, text];
 };
 
@@ -82,7 +82,7 @@ const writeNode = (value: unknown, side: Side, scope: Scope, names: Names | unde
   if (!isRecord(value)) return String(value);
   if (isRecord(value.promise) && !isEntry) {
     const { promise, ...others } = value;
-    const text = `${PROMISE} ${SATISFIES} ${spaced(promise, keyOf)}`;
+    const text = `${PROMISE} ${SATISFIES} ${spaced(promise, keyOf, true)}`;
     return Object.values(others).some((field) => field !== undefined) ? `${text} & ${writeNode(others, side, scope, names)}` : text;
   }
   const { params, returns, inside, ...others } = value;

@@ -19,7 +19,7 @@ test.each([
   [`function f(a: number, g?: ((x: (y) => void) ⊨ { effects: ["log", "dom"] } => void) | undefined) ⊨ { effects: ["log"] } {}`, `/** @effects log */ function f(a: number, /** @effects log, dom */ g?: ((x: (y) => void) => void) | undefined) {}`],
   [`class A { constructor(private g: () ⊨ { effects: [] } => void) {} }`, `class A { constructor(/** @pure */ private g: () => void) {} }`],
   // The facts.
-  [`function f(a) ⊨ { effects: ["network", "react:hook", "throws", { mutates: 0 }, { escapes: "this" }] } {}`, `/** @effects network, react:hook, throws, mutates(0), escapes(this) */ function f(a) {}`],
+  [`function f(a) ⊨ { effects: ["network", "react:hook", "throws", mutates(param(0)), escapes(thisObject)] } {}`, `/** @effects network, react:hook, throws, mutates(0), escapes(this) */ function f(a) {}`],
   [`function f(a) ⊨ { /* why */ 'effects': ['log',], } {}`, `/** @effects log */ function f(a) {}`],
   [`function f(a)⊨{effects:[]}{}`, `/** @pure */ function f(a){}`],
   // Editors show the comment that is closest to the function.
@@ -61,8 +61,8 @@ describe("reports", () => {
     [`function f() ⊨ { effects: ["*/ alert(1) /*"] } {}`, "is not an effect"],
     [`function f() ⊨ { effects: ["a, b"] } {}`, "is not an effect"],
     [`function f() ⊨ { effects: [{ "*/": 0 }] } {}`, "is not an effect"],
-    [`function f() ⊨ { effects: [{ mutates: "*/" }] } {}`, "is not an effect"],
-    [`function f() ⊨ { effects: [{ mutates: 0, escapes: 0 }] } {}`, "is not an effect"],
+    [`function f() ⊨ { effects: [mutates(global("*/"))] } {}`, "is not an effect"],
+    [`function f() ⊨ { effects: [mutates(param(0), 0)] } {}`, "mutates takes one argument"],
     [`function f() ⊨ { effects: [{}] } {}`, "is not an effect"],
     [`function f() ⊨ { effects: [[]] } {}`, "is not an effect"],
     // At the wrong place, or with a mistake.

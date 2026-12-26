@@ -71,14 +71,15 @@ class Cart {
 | --- | --- |
 | [An effect](./effects.md), such as `network` or `throws` | have this effect |
 | `mutates(lines)` | mutate this argument, or anything inside it |
+| `mutates(window.fetch)` | mutate this property of `window`. For `document.title`, write `mutates(window.document.title)` |
 | `escapes(line)` | retain this argument after the call: in an outer variable, in `this`, or in another argument |
 
-The argument of `mutates` and `escapes` is a parameter name, a position starting at 0, or `this`. Entries are separated by commas. A line that ends with a comma continues on the next line.
+The argument of `mutates` and `escapes` is a parameter name, a position starting at 0, or `this`. `mutates` also accepts a property of `window`. Entries are separated by commas. A line that ends with a comma continues on the next line.
 
 - The list is an upper bound. Callers get the effects found in the code, not those in the list.
 - An empty list is an error: use `@pure`. An unknown effect name is also an error.
 - `sideEffect` covers every mutation of outer state, including `mutates` and `escapes`. It does not cover effects with a name of their own.
-- Retaining an argument in an outer variable also mutates that variable, which is a `sideEffect`. `escapes` is therefore mainly useful together with `mutates`, or in [descriptions of library functions](../libraries/callbacks.md).
+- Retaining an argument in an outer variable also mutates that variable, which is a [mutation](./effects.md#mutations) that `sideEffect` permits. `escapes` is therefore mainly useful together with `mutates`, or in [descriptions of library functions](../libraries/callbacks.md).
 - The contents of an argument count as part of it: `save(item.tags)` retains `item`.
 - A callback that runs later, such as a timer, can use the arguments for as long as it exists. This alone does not count as `escapes`.
 

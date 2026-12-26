@@ -8,11 +8,39 @@ These effects do not depend on a specific function:
 
 | Effect | Meaning |
 | --- | --- |
-| `sideEffect` | Mutates outer state, or has another side effect without a name of its own |
+| `sideEffect` | Has a side effect without a name of its own, or mutates outer state that the checker cannot name |
 | `readsMutable` | Reads [mutable state](./pure-functions.md#mutable-state) |
 | `readsReactive` | Reads a [reactive value](../frameworks/vue.md#reactive-values) |
 | `throws` | Can [throw](./errors.md), or return a promise that rejects |
 | `unknown` | Calls code that cannot be followed |
+
+## Mutations
+
+A mutation states what the function changes. Functions exported by `pure-program` create these effects:
+
+| Effect | The function mutates |
+| --- | --- |
+| `mutates(param(0))` | The argument at this position, starting at 0, or anything inside it |
+| `mutates(thisObject)` | The object of a method |
+| `mutates(global("fetch"))` | `window.fetch`. For a property of another global object, include the path, as in `document.title` |
+| `mutates(variable("cache", "src/api.ts"))` | A variable outside the function, or anything inside its value, with the file relative to the config |
+
+`escapes(param(0))` and `escapes(thisObject)` state that the function [retains](./tags.md#list-effects) an argument after the call.
+
+A caller that created the argument has no effect itself, because no other code can observe the mutation. A mutation of a global object or a variable is an effect of every caller.
+
+Each function returns a plain object with a `kind`, which is also the format of [effect files](../libraries/index.md):
+
+```json
+{ "kind": "mutates", "target": { "kind": "global", "name": "fetch" } }
+```
+
+In a list of permitted effects:
+
+- `sideEffect` permits every mutation of a global object or a variable.
+- `*` in the name of a global stands for one property: `mutates(global("document.*"))` permits `document.title = "Cart"`.
+
+To forbid mutations in all code, use [`forbidden-effects`](./globals.md).
 
 ## Built-in functions
 
@@ -28,7 +56,7 @@ Calls to these functions of browsers, Node.js, and Cloudflare Workers have effec
 | `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and the functions that cancel them |
 | `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
 
-These names apply only to calls. Assigning to `document.title` is a `sideEffect`, and reading `window.innerWidth` is `readsMutable`. Functions that the checker does not recognize are `unknown`, and so are functions of an [environment](./environments.md) that the config does not name.
+These names apply only to calls. Assigning to `document.title` is a [mutation](#mutations), and reading `window.innerWidth` is `readsMutable`. Functions that the checker does not recognize are `unknown`, and so are functions of an [environment](./environments.md) that the config does not name.
 
 Effects are bound to the declaration of a function, not to its name. If you define your own `fetch`, the checker analyses your implementation.
 

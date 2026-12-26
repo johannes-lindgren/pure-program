@@ -1,6 +1,7 @@
 /** The tag `@effects`, which is the most that a function may do. Mostly attempts to get something past the list. */
 import { describe, expect, test } from "vitest";
 import { reasonsFor } from "./required.js";
+import { escapes, mutates, param, thisObject } from "@pure-program/analysis";
 
 const setup = `import { attach, save, saveAll, Store } from "keeper";
 type Item = { name: string; price: number; tags: string[]; next?: Item };
@@ -22,11 +23,11 @@ const settings = {
     keeper: {
       import: { effects: [] },
       functions: {
-        save: { effects: ["disk", { escapes: 0 }] },
-        saveAll: { effects: ["disk", { escapes: 0 }], rest: 0 },
-        attach: { effects: [{ mutates: 0 }, { escapes: 1 }] },
+        save: { effects: ["disk", escapes(param(0))] },
+        saveAll: { effects: ["disk", escapes(param(0))], rest: 0 },
+        attach: { effects: [mutates(param(0)), escapes(param(1))] },
         Store: { effects: [], returns: "new" },
-        "Store.add": { effects: [{ mutates: "this" }, { escapes: 0 }] },
+        "Store.add": { effects: [mutates(thisObject), escapes(param(0))] },
       },
     },
   },

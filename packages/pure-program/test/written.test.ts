@@ -1,7 +1,7 @@
 /** What a person writes in `effects` counts for what it says, and no more. */
 import { join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
-import { withChanges, type Effects } from "../src/index.js";
+import { mutates, param, withChanges, type Effects } from "../src/index.js";
 import { createRepo, library } from "./repo.js";
 
 const repo = createRepo({
@@ -39,7 +39,7 @@ test.each([
   [`keep(one)();`, { keep: { effects: [], returns: { effects: [], keeps: [0] } } }],
   [`keep(one)(); other();`, { "*": { effects: [], returns: { effects: [], keeps: [0] } } }],
   [`other();`, { "*": { effects: [] } }],
-  [`set({}, data);`, { set: { effects: [{ mutates: 0 }] } }],
+  [`set({}, data);`, { set: { effects: [mutates(param(0))] } }],
   [`callAll(log);`, { callAll: { effects: [], params: { "*": { runs: "later" } } } }],
   [`box.get(); new Box().get();`, { "Box.get": { effects: [] }, Box: { effects: [] } }],
   [`other();`, { other: { effects: [], reviewed: "1.0.0" } }],
@@ -62,7 +62,7 @@ test.each([
   [`box.set();`, { set: { effects: [] } }],
   [`parts.set();`, { set: { effects: [] }, "Box.set": { effects: [] } }],
   [`sub.keep(one);`, { "*": { effects: [] } }],
-  [`set(globalThis, {});`, { set: { effects: [{ mutates: 0 }] } }],
+  [`set(globalThis, {});`, { set: { effects: [mutates(param(0))] } }],
   // Another version than the one that is installed.
   [`other();`, { other: { effects: [], reviewed: "1.0.1" } }],
   // Something can be put in its place, or in that of a method of a class.
@@ -100,16 +100,16 @@ describe("withChanges", () => {
   const made = { package: "box", version: "1.0.0", checker: "0.0.0", import: { effects: ["sideEffect"], hidden: ["toString"] }, functions: { a: { effects: ["unknown"] }, b: { effects: [] } } } as const;
 
   test("changes some functions, and keeps the rest", () => {
-    expect(withChanges(made, { functions: { a: { effects: [] }, c: { effects: [{ mutates: 0 }], reviewed: "1.0.0" } } })).toEqual({
+    expect(withChanges(made, { functions: { a: { effects: [] }, c: { effects: [mutates(param(0))], reviewed: "1.0.0" } } })).toEqual({
       ...made,
-      functions: { a: { effects: [], reviewed: "*", generated: { effects: ["unknown"] } }, b: { effects: [] }, c: { effects: [{ mutates: 0 }], reviewed: "1.0.0" } },
+      functions: { a: { effects: [], reviewed: "*", generated: { effects: ["unknown"] } }, b: { effects: [] }, c: { effects: [mutates(param(0))], reviewed: "1.0.0" } },
     });
     expect(withChanges(made, { import: { effects: [] } })).toEqual({ ...made, import: { effects: [], hidden: ["toString"], reviewed: "*" } });
   });
 
   test("adds to what was changed before", () => {
     const once = withChanges(made, { functions: { b: { returns: "new" } } });
-    expect(withChanges(once, { functions: { b: { effects: [{ mutates: 0 }] } } }).functions!.b).toEqual({ returns: "new", effects: [{ mutates: 0 }], reviewed: "*", generated: { effects: [] } });
+    expect(withChanges(once, { functions: { b: { effects: [mutates(param(0))] } } }).functions!.b).toEqual({ returns: "new", effects: [mutates(param(0))], reviewed: "*", generated: { effects: [] } });
     const byHand = { functions: { "*": { effects: [] }, b: { returns: "new" } } } as const;
     expect(withChanges(byHand, { functions: { a: { effects: ["log"] }, b: { effects: [] } } })).toEqual({ functions: { "*": { effects: [] }, a: { effects: ["log"], reviewed: "*" }, b: { returns: "new", effects: [], reviewed: "*" } } });
   });

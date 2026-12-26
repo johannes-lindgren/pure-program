@@ -46,6 +46,7 @@ export default defineConfig({
           { text: "Purity", link: "/guide/pure-functions" },
           { text: "Tags", link: "/guide/tags" },
           { text: "Effects", link: "/guide/effects" },
+          { text: "Changes to globals", link: "/guide/globals" },
           { text: "Errors and promises", link: "/guide/errors" },
           { text: "Limitations", link: "/guide/limits" },
         ],
