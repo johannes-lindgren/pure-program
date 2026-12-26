@@ -537,7 +537,7 @@ Rules share what they find out, so together they take less than the sum. The thr
 
 With `pure-program check --no-ignores`, no comment can turn off an error. `pure-program-ignore`, `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` are errors themselves, also in `.d.ts` files, and `pure-program-ignore` has no effect. What the three of TypeScript hide only shows up once they are gone. The config can still turn off rules, because it is in one place that you can review.
 
-**Libraries.** As in ESLint, a check never analyzes the code of libraries. If one needs an effect file and has none, that is one error for the whole run, with the command to make it.
+**Libraries.** If the check needs to know what a function of a library does, it reads the JavaScript of that library, and keeps the answer. So there is nothing to set up, but the first run takes longer: 12 seconds for 120 libraries, on 4 cores. See [Effects during a check](#effects-during-a-check). ESLint does not do this: it needs [effect files](#effect-files).
 
 **Next to ESLint.** The command brings its own version of TypeScript, so your project can keep TypeScript 6, which typescript-eslint needs. The two versions sort some errors in another order, but find the same effects. There is no support for editors yet: until then, the ESLint plugin shows problems while you type, with the same rules.
 
@@ -1305,11 +1305,25 @@ The last one has about 70 rules, also about style, so the work is not the same.
 
 ## Effect files
 
-An effect file says what the functions of a package do, as a `.d.ts` file does for types. ESLint reads it instead of the code of the package, which would take too long each time.
+An effect file says what the functions of a package do, as a `.d.ts` file does for types. It is read instead of the code of the package, which would take too long each time.
+
+### Effects during a check
+
+`pure-program check` makes effect files itself for the libraries that it needs to know about, unless the config already has one that fits. It reads the JavaScript that is installed, not the `.d.ts` files. An error in a library is never reported, only what it means for your code. What a package from npm says about its own effects is ignored, because then a package could turn off the check for itself. To trust it anyway, name its file [in the config](#what-you-take-on-trust).
+
+The files go to a cache in the `node_modules` folder of the package where the command runs, so that no package changes files of another one or of the root. Each has a digest of all code that was read. If that is different, for instance because someone patched the library, the check reads it again.
+
+To commit the files instead, name a folder in [`pure-program.config.ts`](#pure-programconfigts):
+
+```ts
+export default defineConfig({ effectsFolder: "./effects" });
+```
+
+Then `pure-program check --frozen` makes sure in CI that they are up to date: what is missing or old is an error, and nothing is written.
 
 ### Libraries from npm
 
-When a file imports a library without an effect file, the error names the command to run. The first time, say where the files go:
+ESLint only reads effect files that the config has. They also save time in a repository with many packages, because `check` would read a library once for each package that uses it. When a file imports a library without an effect file, the error names the command to run. The first time, say where the files go:
 
 ```sh
 pnpm pure-program generate dayjs --out packages/effects
@@ -1420,6 +1434,8 @@ A package that exports its source needs nothing: ESLint reads that. A package wi
 
 A path instead of the name of a library stands for a package of your own. The command writes the files that its `exports` name, from `src/index.ts` in this example. If the source is somewhere else, add `"source": "./lib/main.ts"`. They are output of the build, so do not commit them.
 
+Each file has a digest of the source files that it depends on, and of the libraries that those use. If any of them changed since the build, the check says to build the package again. Only packages whose code is in your repository can do this. Where the files are decides that, not the name of the package.
+
 ### `pure-program.config.ts`
 
 This file is optional. The command and ESLint both read it. [`check`](#checking-without-eslint) says which rules `pure-program check` runs. Which rules ESLint runs stays in the config of ESLint, where you can also add settings under `settings["pure-program"]`.
@@ -1438,7 +1454,7 @@ All settings are listed under [Options](#options).
 
 The file can import other files and packages, in TypeScript, JavaScript or JSON. The nearest one counts, from the folder where ESLint runs, so there can be one in the root or one in each package.
 
-ESLint never analyzes libraries, because that would take time in each run. If your code needs to know what a library does and nothing says so, that is an error, which names the command to run:
+ESLint never analyzes libraries, because that would take time in each run. `pure-program check` [does it once](#effects-during-a-check). In ESLint, if your code needs to know what a library does and nothing says so, that is an error, which names the command to run:
 
 ```
 No effects are known for `dayjs` 1.11.13. Run `pure-program generate dayjs`. The code here calls `format` → `dayjs` (src/dates.ts:3).
@@ -1576,6 +1592,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 | `react` | `false` | Whether to trust that hooks from packages follow the rules of React: they have no side effects while rendering, and call their callbacks later |
 | `jsx` | none | The module with the function `jsx` that [JSX stands for](#jsx), such as `react/jsx-runtime` |
 | `contentMappers` | `{}` | What [content mappers](#vue-svelte-and-others) do not tell: which files need them, and which code does not run on import |
+| `effectsFolder` | A cache in `node_modules` | Where `pure-program check` keeps [what it found out about libraries](#effects-during-a-check). The ESLint plugin does not read it |
 | `runExternalCode` | `false` | Whether TypeScript may run [content mappers](#vue-svelte-and-others), as with the option `--runExternalCode` of the command |
 | `extends` | `[]` | Settings to start from, such as `react` and `vue` from `pure-program`, or [your own](#adopting-it-step-by-step). Only in `pure-program.config.ts` |
 | `check` | `[]` | [Which rules `pure-program check` runs, and where](#checking-without-eslint). Only in `pure-program.config.ts`. ESLint does not use it |
@@ -1605,6 +1622,7 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | `--workers <number>` | How many threads to use besides the first one. The default depends on the number of files and the computer |
 | `--runExternalCode` | Lets TypeScript run the [content mappers](#vue-svelte-and-others) that a `tsconfig.json` names. That runs code of these packages |
 | `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](#checking-without-eslint), which is slower |
+| `--frozen` | [Effects of libraries](#effects-during-a-check) that are missing or out of date are errors |
 | `--no-ignores` | [Comments that turn off errors](#forbidding-ignores) are errors |
 | `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |

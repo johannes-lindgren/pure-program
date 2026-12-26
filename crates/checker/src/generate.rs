@@ -7,20 +7,22 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, FORMAT, LibraryEffects, Platform, Settings, Target, describe_import,
-    describe_library, describe_source, folder_of, join, package_id_of, relative,
+    Described, EffectFiles, FORMAT, Generator, LibraryEffects, Platform, Settings, Target,
+    describe_import, describe_library, describe_source, folder_of, join, package_id_of,
+    package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::cache::Cache;
 use crate::effect_index::{Entry, INDEX, Index, write_lines};
 use crate::installed::{Finder, Libraries, Library};
 use crate::project::{Input, read_input};
@@ -202,6 +204,57 @@ fn is_unknown(entry: &Value) -> bool {
     effects.is_some_and(|effects| effects.iter().any(|effect| effect == "unknown"))
 }
 
+/// Everything that is written about one import path, without what a person wrote.
+pub fn content_of(
+    files: &EffectFiles,
+    (specifier, module): (&str, &ResolvedModule),
+    answer: &Described,
+    made: Map<String, Value>,
+    (version, target): (&str, Target),
+) -> Result<Map<String, Value>, String> {
+    let id = package_id_of(module);
+    let name = if id.name.is_empty() {
+        package_name_of(specifier).unwrap_or(specifier)
+    } else {
+        &id.name
+    };
+    let mut content = Map::new();
+    content.insert("package".to_owned(), name.into());
+    content.insert("version".to_owned(), id.version.as_str().into());
+    content.extend(made_with(version, target));
+    content.insert("dependencies".to_owned(), json!(answer.dependencies));
+    let digests = files.digest(module, &answer.files)?;
+    content.insert("files".to_owned(), digests);
+    content.extend(made);
+    Ok(content)
+}
+
+/// Lets another process read these files of a library.
+pub fn read_apart(input: &Value, files: &[&String]) -> Result<Described, String> {
+    let mut input = input.clone();
+    input["generate"]["task"] = json!({ "describe": files });
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    let mut process = Command::new(program)
+        .arg("--generate")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdin = process.stdin.take().expect("it was asked for");
+    // If it stopped before it read this, what it answers says why.
+    let _ = stdin.write_all(input.to_string().as_bytes());
+    drop(stdin);
+    let output = process.wait_with_output();
+    let output = output.map_err(|error| error.to_string())?;
+    let stopped = || format!("reading it stopped too early ({})", output.status);
+    let answer: Value = serde_json::from_slice(&output.stdout).map_err(|_| stopped())?;
+    match answer.get("error").and_then(Value::as_str) {
+        Some(error) => Err(error.to_owned()),
+        None => serde_json::from_value(answer).map_err(|error| error.to_string()),
+    }
+}
+
 /// What one thread needs to describe libraries.
 struct Describer<'t> {
     finder: Finder<'t>,
@@ -266,7 +319,7 @@ impl Describer<'_> {
             .task
             .names
             .iter()
-            .any(|name| pure_analysis::package_name_of(name) == Some(&library.name));
+            .any(|name| package_name_of(name) == Some(&library.name));
         let mut added = vec![];
         let mut outdated = vec![];
         for (specifier, module) in &library.modules {
@@ -298,7 +351,7 @@ impl Describer<'_> {
             });
         }
         if !outdated.is_empty() {
-            added.extend(self.describe(library, &outdated, &mut group.lines)?);
+            added.extend(self.describe(&outdated, &mut group.lines)?);
         }
         for (specifier, (entry, library)) in added {
             let all = group.entries.entry(specifier.to_owned()).or_default();
@@ -310,31 +363,27 @@ impl Describer<'_> {
 
     fn describe<'l>(
         &self,
-        library: &Library,
         outdated: &[Outdated<'l>],
         lines: &mut Vec<String>,
     ) -> Result<Vec<(&'l str, Made)>, String> {
         let start = Instant::now();
         let files = outdated.iter().map(|each| &each.module.resolved_file_name);
-        let answer = self.read_apart(files.collect())?;
-        let first = outdated[0].module;
-        let id = package_id_of(first);
-        let name = if id.name.is_empty() {
-            &library.name
-        } else {
-            &id.name
-        };
+        let mut answer = read_apart(self.input, &files.collect::<Vec<_>>())?;
+        let id = package_id_of(outdated[0].module);
         let mut entries = vec![];
-        for (made, each) in answer.entry_points.into_iter().zip(outdated) {
-            let mut content = Map::new();
-            content.insert("package".to_owned(), name.as_str().into());
-            content.insert("version".to_owned(), id.version.as_str().into());
-            content.extend(made_with(self.version, self.target));
-            content.insert("dependencies".to_owned(), json!(answer.dependencies));
-            let digests = self.finder.files.digest(each.module, &answer.files)?;
-            content.insert("files".to_owned(), digests);
+        for (made, each) in std::mem::take(&mut answer.entry_points)
+            .into_iter()
+            .zip(outdated)
+        {
             let old = each.old.as_ref().map(|old| &*old.content);
-            content.extend(with_reviewed(made, old));
+            let made = with_reviewed(made, old);
+            let content = content_of(
+                &self.finder.files,
+                (each.specifier, each.module),
+                &answer,
+                made,
+                (self.version, self.target),
+            )?;
             entries.push((each.specifier, content));
         }
 
@@ -380,36 +429,10 @@ impl Describer<'_> {
         };
         entries.into_iter().map(entry).collect()
     }
-
-    /// Lets another process read these files of a library.
-    fn read_apart(&self, files: Vec<&String>) -> Result<Described, String> {
-        let mut input = self.input.clone();
-        input["generate"]["task"] = json!({ "describe": files });
-        let program = std::env::current_exe().map_err(|error| error.to_string())?;
-        let mut process = Command::new(program)
-            .arg("--generate")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| error.to_string())?;
-        let mut stdin = process.stdin.take().expect("it was asked for");
-        // If it stopped before it read this, what it answers says why.
-        let _ = stdin.write_all(input.to_string().as_bytes());
-        drop(stdin);
-        let output = process.wait_with_output();
-        let output = output.map_err(|error| error.to_string())?;
-        let stopped = || format!("reading it stopped too early ({})", output.status);
-        let answer: Value = serde_json::from_slice(&output.stdout).map_err(|_| stopped())?;
-        match answer.get("error").and_then(Value::as_str) {
-            Some(error) => Err(error.to_owned()),
-            None => serde_json::from_value(answer).map_err(|error| error.to_string()),
-        }
-    }
 }
 
 /// How many libraries to read at once.
-fn workers_for(memory: u64, libraries: usize) -> usize {
+pub fn workers_for(memory: u64, libraries: usize) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let most = usize::try_from(memory / MEMORY).unwrap_or(cores);
     cores.min(most).min(libraries).max(1)
@@ -579,11 +602,20 @@ fn generate_own(
         Ok(sources.clone())
     };
     let config_file = &task.config_file;
-    let found = describe_source(&session, config_file, find_files, settings, TIME_LIMIT)?;
+    let cache = Cache::of(own).map(|cache| Arc::new(cache) as Arc<dyn Generator>);
+    let (found, read) = describe_source(
+        &session,
+        config_file,
+        find_files,
+        settings,
+        cache,
+        TIME_LIMIT,
+    )?;
     for ((file, source), entry) in task.files.iter().zip(&sources).zip(found.entry_points) {
         let made = made_with(version, target);
-        let content: Map<_, _> = made.into_iter().chain(entry).collect();
         let file_name = join(&task.package, &file.effects);
+        let read = read.digest(&file_name)?;
+        let content: Map<_, _> = made.into_iter().chain(read).chain(entry).collect();
         std::fs::create_dir_all(Path::new(folder_of(&file_name)))
             .and_then(|()| std::fs::write(&file_name, write_lines(&content) + "\n"))
             .map_err(|error| format!("{file_name} cannot be written: {error}"))?;

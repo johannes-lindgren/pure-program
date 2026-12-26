@@ -172,7 +172,8 @@ impl<'a> Room<'a> {
             session: session.clone(),
             main_options: program.options(),
             resolver: Resolver::new(session, program.options())?,
-            effect_files: EffectFiles::new(session, &library_options, &settings, target),
+            effect_files: EffectFiles::new(session, &library_options, &settings, target)
+                .with_generator(worker.generator.clone()),
             library_options,
             settings,
             packages: PackageNames::default(),

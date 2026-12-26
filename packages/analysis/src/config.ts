@@ -17,6 +17,11 @@ export interface SharedConfig extends PuritySettings {
    * This file is code that runs too, so allowing it here is no more of a risk.
    */
   runExternalCode?: boolean;
+  /**
+   * The folder where `pure-program check` keeps the effects of libraries that it worked out, from the folder of this file.
+   * Without it, that is a cache in `node_modules`. Name another folder to commit the files. The ESLint plugin does not read them.
+   */
+  effectsFolder?: string;
 }
 
 export interface PureConfig extends SharedConfig {
@@ -47,6 +52,8 @@ export interface RunOptions {
   /** As it is written there, since the checker looks for mistakes in it. */
   check?: unknown;
   runExternalCode?: boolean | undefined;
+  /** The full path. */
+  effectsFolder?: string | undefined;
 }
 
 interface ReadConfig {
@@ -98,7 +105,7 @@ const configsIn = (value: unknown): unknown[] => {
 const partsOf = (value: unknown): unknown[] =>
   configsIn(value).map((config) => {
     if (!isRecord(config)) return config;
-    const { check: _, runExternalCode: __, ...settings } = config;
+    const { check: _, runExternalCode: __, effectsFolder: ___, ...settings } = config;
     return settings;
   });
 
@@ -109,7 +116,14 @@ const runOptionsIn = (value: unknown, fileName: string): RunOptions => {
   if (checks.length > 1 && !checks.every(Array.isArray)) throw new Error(`${fileName}: check must be a list, also in what it extends`);
   const allowed = configs.map(({ runExternalCode }) => runExternalCode).filter((each) => each !== undefined);
   if (!allowed.every((each) => typeof each === "boolean")) throw new Error(`${fileName}: runExternalCode must be true or false`);
-  return { check: checks.length > 1 ? checks.flat() : checks[0], runExternalCode: allowed.at(-1) };
+  const folders = configs.map(({ effectsFolder }) => effectsFolder).filter((each) => each !== undefined);
+  if (!folders.every((each) => typeof each === "string" && each !== "")) throw new Error(`${fileName}: effectsFolder must be the path of a folder`);
+  const folder = folders.at(-1) as string | undefined;
+  return {
+    check: checks.length > 1 ? checks.flat() : checks[0],
+    runExternalCode: allowed.at(-1),
+    ...(folder !== undefined && { effectsFolder: resolve(dirname(fileName), folder) }),
+  };
 };
 
 const parseConfig = (value: unknown, fileName: string): ParsedSettings => {

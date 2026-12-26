@@ -2,7 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { readForCommand } from "@pure-program/analysis/config";
-import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, VERSION, type Print } from "./workspace.js";
+import { VERSION } from "./version.js";
+import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, type Print } from "./workspace.js";
 
 const NAME = "@repo/effects";
 const INDEX = "index.json";

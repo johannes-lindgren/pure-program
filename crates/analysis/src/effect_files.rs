@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use indexmap::IndexSet;
 use pure_core::Effect;
@@ -17,7 +18,7 @@ use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
     Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, is_action,
 };
-use crate::library_source::Reference;
+use crate::library_source::{Reference, is_script_name};
 use crate::paths::{find_package_file, folder_of, installed_at, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
 use crate::trust::{Libraries, Settings, Versions};
@@ -122,6 +123,14 @@ enum Found {
     },
 }
 
+/// Where the effects of a library come from.
+pub enum Known {
+    /// The file of another package in the repository.
+    Own(String),
+    /// What was found in a package from npm, and its version.
+    Installed(Rc<LibraryEffects>, String),
+}
+
 /// Whether a path fits a key, where `*` stands for any text.
 pub fn fits(key: &str, specifier: &str) -> bool {
     let mut parts = key.split('*');
@@ -210,6 +219,23 @@ impl Declarations {
     }
 }
 
+/// Works out the effects of a library for which no file fits.
+pub trait Generator: Send + Sync {
+    /// `library` is the JavaScript that the import leads to. If there are no effects, this tells why.
+    fn effects_of(
+        &self,
+        files: &EffectFiles,
+        specifier: &str,
+        library: &ResolvedModule,
+    ) -> Result<LibraryEffects, NotGenerated>;
+}
+
+/// Why there are no effects, as text to go after "which", and what solves that if it is not to run `generate`.
+pub struct NotGenerated {
+    pub reason: Option<String>,
+    pub todo: Option<String>,
+}
+
 pub struct EffectFiles {
     root: String,
     target: Target,
@@ -219,6 +245,8 @@ pub struct EffectFiles {
     /// The same with the condition `effects`.
     with_effects: ScriptResolver,
     digests: Digests,
+    /// Without it, a library that has no file is an error.
+    generator: Option<Arc<dyn Generator>>,
     found: Memory<(String, String), Option<Found>>,
     unknown: Rc<FunctionEffects>,
     pub entries: EffectMemory,
@@ -243,10 +271,16 @@ impl EffectFiles {
             with_effects: scripts.with_options(with_effects),
             scripts,
             digests: Digests::default(),
+            generator: None,
             found: Memory::default(),
             unknown: Rc::new(FunctionEffects::unknown()),
             entries: EffectMemory::default(),
         }
+    }
+
+    /// The same, but with something that works out what is missing.
+    pub fn with_generator(self, generator: Option<Arc<dyn Generator>>) -> Self {
+        Self { generator, ..self }
     }
 
     /// The JavaScript that an import leads to.
@@ -347,6 +381,17 @@ impl EffectFiles {
                 id.version
             ));
         }
+        self.changes(made, library, &id.name)
+            .map(|change| format!("was described {change}"))
+    }
+
+    /// What is different from when a declaration was made, in the library and in what it uses.
+    fn changes(
+        &self,
+        made: &LibraryEffects,
+        library: &ResolvedModule,
+        name: &str,
+    ) -> Option<String> {
         for (path, version) in &made.dependencies {
             let found = self.follow(library, path);
             let installed = found
@@ -359,9 +404,7 @@ impl EffectFiles {
                 } else {
                     &installed
                 };
-                return Some(format!(
-                    "was described with `{path}` {version} instead of {installed}"
-                ));
+                return Some(format!("with `{path}` {version} instead of {installed}"));
             }
         }
         for (path, files) in &made.files {
@@ -369,9 +412,9 @@ impl EffectFiles {
                 .follow(library, path)
                 .and_then(|found| self.digests.of(&found.resolved_file_name, &files.names));
             if digest.as_ref() != Some(&files.digest) {
-                let path = if path == "." { &id.name } else { path };
+                let path = if path == "." { name } else { path };
                 return Some(format!(
-                    "was described with other files of `{path}` than those that are installed"
+                    "with other files of `{path}` than those that are installed"
                 ));
             }
         }
@@ -456,13 +499,38 @@ impl EffectFiles {
                 is_unusable: false,
             }))
         };
-        let command = format!("run `pure-program generate {specifier}`");
         let declared = self.declarations.of(specifier);
         let made = declared
             .iter()
             .map(|versions| self.installed(versions, specifier, from_file))
             .find(|library| library.is_made());
-        let Some(made) = made else {
+        let stale = made
+            .as_ref()
+            .zip(library.as_ref())
+            .and_then(|(made, library)| self.staleness(made, library));
+        if let Some(made) = made
+            .as_ref()
+            .filter(|_| library.is_some() && stale.is_none())
+        {
+            return Ok(Some(Found::Described(made.clone())));
+        }
+        let mut command = format!("run `pure-program generate {specifier}`");
+        if let Some((generator, library)) = self.generator.as_ref().zip(library.as_ref())
+            && is_script_name(&library.resolved_file_name)
+        {
+            match generator.effects_of(self, specifier, library) {
+                Ok(made) => return Ok(Some(Found::Described(Rc::new(made)))),
+                Err(NotGenerated { reason, todo }) => {
+                    command = todo.unwrap_or(command);
+                    if let Some(reason) = reason {
+                        let what = format!("could not be described: {reason}");
+                        let message = format!("`{specifier}` {what}.");
+                        return problem(missing(specifier, &what, &command, Some(message)));
+                    }
+                }
+            }
+        }
+        if made.is_none() {
             let version = library
                 .as_ref()
                 .map(|library| package_id_of(library).version)
@@ -476,17 +544,50 @@ impl EffectFiles {
                 &command,
                 Some(message),
             ));
-        };
-        // Without the JavaScript, there is no telling which version this is.
-        let Some(library) = library else {
+        }
+        let Some(stale) = stale else {
+            // Without the JavaScript, there is no telling which version this is.
             let what = "is in `effects` of the config, but its JavaScript cannot be found";
             let message = format!("`{specifier}` {what}.");
             return problem(missing(specifier, what, &command, Some(message)));
         };
-        match self.staleness(&made, &library) {
-            Some(stale) => problem(missing(specifier, &stale, &command, None)),
-            None => Ok(Some(Found::Described(made))),
+        problem(missing(specifier, &stale, &command, None))
+    }
+
+    /// Why a package of the repository has to be built again. `None` if it does not.
+    fn outdated(
+        &self,
+        made: &LibraryEffects,
+        effect_file: &str,
+        library: &ResolvedModule,
+    ) -> Option<String> {
+        if let Some(other) = self.other_way(made) {
+            return Some(other);
         }
+        let mut others = made.clone();
+        let own = others.files.shift_remove(".");
+        if own.is_none_or(|own| self.digests.of(effect_file, &own.names) != Some(own.digest)) {
+            return Some("was made from other source files".to_owned());
+        }
+        self.changes(&others, library, "")
+            .map(|change| format!("was described {change}"))
+    }
+
+    /// The effects of a library, if something needed them.
+    pub fn known(&self, specifier: &str, from_file: &str) -> Option<Known> {
+        let key = (folder_of(from_file).to_owned(), specifier.to_owned());
+        let Found::Described(effects) = self.found.known(&key)?? else {
+            return None;
+        };
+        let library = self.find_library(specifier, from_file)?;
+        let is_own = is_in_repo(&library.resolved_file_name, &self.root);
+        let file = is_own
+            .then(|| self.with_effects.resolve(specifier, from_file, None))
+            .flatten();
+        Some(match file {
+            Some(file) => Known::Own(file.resolved_file_name),
+            None => Known::Installed(effects, package_id_of(&library).version),
+        })
     }
 
     fn find_in_exports(
@@ -513,8 +614,8 @@ impl EffectFiles {
                 all.extend(own);
             }
             let made = parse_library_effects(all, &file)?;
-            return match self.other_way(&made) {
-                Some(other) => unbuilt(&other, format!("build `{package}` again"), None),
+            return match self.outdated(&made, &file, library) {
+                Some(what) => unbuilt(&what, format!("build `{package}` again"), None),
                 None => Ok(Some(Found::Described(Rc::new(made)))),
             };
         }

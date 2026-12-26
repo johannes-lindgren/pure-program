@@ -1,8 +1,9 @@
 /** Runs the checker, which is a program of its own, written in Rust. */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { totalmem } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import type { Settings } from "@pure-program/analysis";
 import { DESCRIPTIONS } from "./correctness.js";
 import { findProgram } from "./program.js";
@@ -13,6 +14,8 @@ export interface Config {
   check?: unknown;
   /** Whether TypeScript may start content mappers, as with `--runExternalCode`. */
   runExternalCode?: boolean | undefined;
+  /** Where the effects of libraries go, as a full path. */
+  effectsFolder?: string | undefined;
   /** Patterns in `check` start here. */
   folder: string;
 }
@@ -29,6 +32,8 @@ export interface Input {
   isForLinter?: boolean;
   /** Whether TypeScript may start the content mappers that a `tsconfig.json` names, which runs code of packages. */
   runsExternalCode?: boolean;
+  /** Where to keep the effects of libraries that the checker works out itself. Without it, a library that has none is an error. */
+  cache?: { folder: string; version: string; isChosen: boolean };
 }
 
 export const slashed = (path: string): string => path.replaceAll("\\", "/");
@@ -42,6 +47,26 @@ export const withExpressions = (_: string, value: unknown): unknown => {
 
 /** The official TypeScript is found from here. */
 export const typescriptFolder = dirname(createRequire(import.meta.url).resolve("@pure-program/typescript/seven"));
+
+/** The folder of the package around a folder. */
+const packageAround = (folder: string): string => {
+  for (let current = folder; ; current = dirname(current)) {
+    if (existsSync(join(current, "package.json"))) return current;
+    if (dirname(current) === current) return folder;
+  }
+};
+
+/**
+ * The folder for what can be made again. It belongs to the package where the command
+ * runs, and not to the repository, so that no package changes what others depend on.
+ * Node.js says where that package has its dependencies.
+ */
+export const cacheFolderFor = (folder: string): string => {
+  const own = packageAround(folder);
+  const [first] = createRequire(join(own, "package.json")).resolve.paths("pure-program") ?? [];
+  if (first === undefined) throw new Error("Node.js does not say where packages go, so name a folder in pure-program.config.ts: effectsFolder");
+  return slashed(join(first, ".cache/pure-program"));
+};
 
 /** Returns the exit code and what it printed, if that does not go to the terminal. */
 export const runChecker = (args: readonly string[], { folder, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {

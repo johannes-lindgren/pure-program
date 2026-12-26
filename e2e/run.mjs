@@ -139,9 +139,22 @@ const test = (manager, folder, files) => {
   else check("finds errors of correctness in ESLint", about, ["src/loose.ts:1 `any` turns off type checking. Use `unknown` instead, or the real type."]);
   if (!isPnp) {
     // The config of ESLint also has `pure-modules`.
-    const found = JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--format", "sarif"), { canFail: true })).runs[0].results;
-    const problems = found.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`);
-    check("checks the app without ESLint", problems.sort(), expected.web.filter((problem) => problem.includes("must be `@pure`")));
+    const problemsNow = () =>
+      JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--format", "sarif"), { canFail: true }))
+        .runs[0].results.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`)
+        .sort();
+    const impure = expected.web.filter((problem) => problem.includes("must be `@pure`"));
+    check("checks the app without ESLint", problemsNow(), impure);
+
+    // Without the file, the command reads the libraries itself.
+    const file = join(root, "apps/web/pure-program.config.ts");
+    const config = readFileSync(file, "utf8");
+    write(config.replace("{ ...effects, ", "{ "), file);
+    check("checks the app without effect files", step("reads the libraries", problemsNow), impure);
+    assert(existsSync(join(root, "apps/web/node_modules/.cache/pure-program/clsx.json")));
+    assert(!existsSync(join(root, "node_modules/.cache/pure-program")));
+    step("does not read them again", problemsNow);
+    write(config, file);
   }
   check("uses the entry for the version that is installed", lint("apps/old"), expected.old);
   check("everything is up to date", generate("apps/web", "--all").trim().split("\n").at(-1), "Every effect file is up to date.");

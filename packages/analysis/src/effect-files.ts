@@ -49,14 +49,30 @@ export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, opt
   if (other) return other;
   const { name, version = "" } = packageIdOf(library);
   if (name !== made.package || version !== made.version) return `was described for \`${made.package}\` ${made.version} instead of ${version}`;
+  const change = changes(made, library, options, name);
+  return change && `was described ${change}`;
+};
+
+/** Why a package of the repository has to be built again. Undefined if it does not. */
+const outdated = (made: MadeEffects, effectFile: string, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, target: Target): string | undefined => {
+  const other = otherWay(made, target);
+  if (other) return other;
+  const { ".": own, ...files } = made.files;
+  if (!own || digestOf(effectFile, own.names) !== own.digest) return "was made from other source files";
+  const change = changes({ ...made, files }, library, options, "");
+  return change && `was described ${change}`;
+};
+
+/** What is different from when a declaration was made, in the library and in what it uses. */
+const changes = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, name: string): string | undefined => {
   for (const [path, version] of Object.entries(made.dependencies)) {
     const found = follow(library, path, options);
     const installed = (found && packageIdOf(found).version) ?? "";
-    if (!found || installed !== version) return `was described with \`${path}\` ${version} instead of ${installed || "none"}`;
+    if (!found || installed !== version) return `with \`${path}\` ${version} instead of ${installed || "none"}`;
   }
   for (const [path, { digest, names }] of Object.entries(made.files)) {
     const found = follow(library, path, options);
-    if (!found || digestOf(found.resolvedFileName, names) !== digest) return `was described with other files of \`${path === "." ? name : path}\` than those that are installed`;
+    if (!found || digestOf(found.resolvedFileName, names) !== digest) return `with other files of \`${path === "." ? name : path}\` than those that are installed`;
   }
   return undefined;
 };
@@ -236,8 +252,8 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     const file = findLibrary(specifier, fromFile, withEffects)?.resolvedFileName;
     if (file?.endsWith(".json") && file !== library.resolvedFileName) {
       const made = parseLibraryEffects({ package: "", version: "", dependencies: {}, files: {}, ...(readJson(file) as object) }, file);
-      const other = otherWay(made, target);
-      return other ? { kind: "problem", problem: missing(specifier, other, `build \`${packageNameOf(specifier)}\` again`), isUnbuilt: true } : { kind: "described", library: made };
+      const what = outdated(made as MadeEffects, file, library, options, target);
+      return what ? { kind: "problem", problem: missing(specifier, what, `build \`${packageNameOf(specifier)}\` again`), isUnbuilt: true } : { kind: "described", library: made };
     }
     // Without the file, TypeScript goes on to the next condition.
     const packageFile = ts.findConfigFile(dirname(library.resolvedFileName), ts.sys.fileExists, "package.json");
