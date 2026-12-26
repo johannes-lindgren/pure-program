@@ -16,9 +16,46 @@ use crate::syntax::{
     optional_expression, outermost, unwrap,
 };
 
-const CONVERT: &[&str] = &["toString", "valueOf", "__@toPrimitive"];
-const ITERATE: &[&str] = &["__@iterator", "__@asyncIterator"];
-const THEN: &[&str] = &["then"];
+/// What JavaScript does with an object that runs one of its methods.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Conversion {
+    ToPrimitive,
+    Iterate,
+    Then,
+    ToJson,
+    HasInstance,
+    Dispose,
+    /// `set.union(other)` calls these of `other`, which can be any object that has them.
+    ReadAsSet,
+}
+
+impl Conversion {
+    fn names(self) -> &'static [&'static str] {
+        match self {
+            Self::ToPrimitive => &["toString", "valueOf", "__@toPrimitive"],
+            Self::Iterate => &["__@iterator", "__@asyncIterator"],
+            Self::Then => &["then"],
+            Self::ToJson => &["toJSON"],
+            Self::HasInstance => &["__@hasInstance"],
+            Self::Dispose => &["__@dispose", "__@asyncDispose"],
+            Self::ReadAsSet => &["has", "keys"],
+        }
+    }
+
+    fn is_by(self, property: Symbol) -> bool {
+        // Names from `Symbol` have a number at the end.
+        self.names().iter().any(|name| {
+            if name.starts_with("__@") {
+                property
+                    .escaped_name()
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with('@'))
+            } else {
+                property.name() == *name
+            }
+        })
+    }
+}
 
 pub struct ImplicitCall<'a> {
     /// `None` if it is not known which function runs.
@@ -155,7 +192,7 @@ impl<'a> Context<'a> {
     pub fn implicit_calls_in(self, node: Node<'a>) -> Vec<ImplicitCall<'a>> {
         let mut found = self.conversions_in(node);
         if let Some(result) = result_in(node) {
-            found.extend(self.conversions_of(result, THEN));
+            found.extend(self.conversions_of(result, Conversion::Then));
         }
         found
     }
@@ -168,25 +205,27 @@ impl<'a> Context<'a> {
             return self.getters_in(node);
         }
         if node.is(K::BinaryExpression) && node.operator() == K::InstanceOfKeyword {
-            return self.conversions_of(node.right(), &["__@hasInstance"]);
+            return self.conversions_of(node.right(), Conversion::HasInstance);
         }
         if let Some(converted) = converted_in(node) {
             let converted = converted.into_iter();
             return converted
-                .flat_map(|object| self.conversions_of(object, CONVERT))
+                .flat_map(|object| self.conversions_of(object, Conversion::ToPrimitive))
                 .collect();
         }
         match node.kind() {
             K::CallExpression | K::NewExpression => return self.conversions_by_builtin(node),
-            K::AwaitExpression => return self.conversions_of(node.expression(), THEN),
+            K::AwaitExpression => return self.conversions_of(node.expression(), Conversion::Then),
             K::VariableDeclaration if is_using(node) => {
                 if let Some(value) = node.initializer() {
-                    return self.conversions_of(value, &["__@dispose", "__@asyncDispose"]);
+                    return self.conversions_of(value, Conversion::Dispose);
                 }
             }
             _ => {}
         }
-        iterated_in(node).map_or_else(Vec::new, |iterated| self.conversions_of(iterated, ITERATE))
+        iterated_in(node).map_or_else(Vec::new, |iterated| {
+            self.conversions_of(iterated, Conversion::Iterate)
+        })
     }
 
     fn accessors_used_by(self, node: Node<'a>) -> Vec<ImplicitCall<'a>> {
@@ -294,17 +333,16 @@ impl<'a> Context<'a> {
         let Some(implicit) = &builtin.implicit else {
             return found;
         };
-        // `set.union(other)` calls methods of `other`, which can be any object that has these.
         let is_set = builtin.name.starts_with("Set.") || builtin.name.starts_with("ReadonlySet.");
         let as_set = if is_set { &implicit.getters[..] } else { &[] };
-        let kinds: [(&[Place], &[&str]); 5] = [
-            (&implicit.convert, CONVERT),
-            (&implicit.iterate, ITERATE),
-            (&implicit.then, THEN),
-            (&implicit.to_json, &["toJSON"]),
-            (as_set, &["has", "keys"]),
+        let kinds: [(&[Place], Conversion); 5] = [
+            (&implicit.convert, Conversion::ToPrimitive),
+            (&implicit.iterate, Conversion::Iterate),
+            (&implicit.then, Conversion::Then),
+            (&implicit.to_json, Conversion::ToJson),
+            (as_set, Conversion::ReadAsSet),
         ];
-        for (places, names) in kinds {
+        for (places, conversion) in kinds {
             if places.is_empty() {
                 continue;
             }
@@ -320,7 +358,7 @@ impl<'a> Context<'a> {
             }
             for object in objects {
                 if !object.is(K::SpreadElement) {
-                    found.extend(self.conversions_of(object, names));
+                    found.extend(self.conversions_of(object, conversion));
                 }
             }
         }
@@ -340,12 +378,12 @@ impl<'a> Context<'a> {
         accessors_among(properties, K::SetAccessor, Some(object))
     }
 
-    /// The methods of an object with these names.
-    fn conversions_of(self, expression: Node<'a>, names: &[&str]) -> Vec<ImplicitCall<'a>> {
+    /// The methods of an object that a conversion of it can run.
+    fn conversions_of(self, expression: Node<'a>, conversion: Conversion) -> Vec<ImplicitCall<'a>> {
         // `box as unknown` is still a box.
         let object = unwrap(expression);
         let mut found = vec![];
-        self.add_conversions(self.type_at(object), names, &mut |declaration| {
+        self.add_conversions(self.type_at(object), conversion, &mut |declaration| {
             found.push(ImplicitCall {
                 declaration,
                 object: Some(object),
@@ -357,33 +395,24 @@ impl<'a> Context<'a> {
     fn add_conversions(
         self,
         r#type: Type<'a>,
-        names: &[&str],
+        conversion: Conversion,
         add: &mut impl FnMut(Option<Node<'a>>),
     ) {
         if r#type.is_union_or_intersection() {
             for &part in r#type.types() {
-                self.add_conversions(part, names, add);
+                self.add_conversions(part, conversion, add);
             }
             return;
         }
         if !r#type.has_flags(type_flags::OBJECT) {
             return;
         }
-        for &property in r#type.properties() {
-            // Names from `Symbol` have a number at the end.
-            let is_meant = names.iter().any(|name| {
-                if name.starts_with("__@") {
-                    property
-                        .escaped_name()
-                        .strip_prefix(name)
-                        .is_some_and(|rest| rest.starts_with('@'))
-                } else {
-                    property.name() == *name
-                }
-            });
-            if !is_meant {
-                continue;
-            }
+        let known = &self.shared.implicit.conversions;
+        let properties = known.get((r#type, conversion), || {
+            let all = r#type.properties().iter().copied();
+            all.filter(|&property| conversion.is_by(property)).collect()
+        });
+        for &property in &*properties {
             let declared = property
                 .value_declaration()
                 .filter(|&declared| !self.is_standard_library(declared));

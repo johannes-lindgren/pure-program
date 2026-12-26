@@ -1,4 +1,4 @@
-//! Memory for WebAssembly. The allocator of WASI has one lock for all threads, which made four threads slower than one.
+//! Memory for each thread. The allocator of WASI has one lock for all threads, which made four threads slower than one, and those of other systems take longer too.
 //! This keeps small blocks for each thread, and asks the other one only for large pieces.
 //!
 //! A block that is freed stays with the thread that freed it, for blocks of the same size. That wastes some memory, which

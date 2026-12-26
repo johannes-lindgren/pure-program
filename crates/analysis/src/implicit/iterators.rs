@@ -22,9 +22,9 @@ pub fn iterated_in(node: Node) -> Option<Node> {
 }
 
 /// Whether this is an iterator that gives itself to `for`, as those of JavaScript do, and not a list or another object that creates one each time.
-fn is_iterator(r#type: Type) -> bool {
+fn finds_iterator<'a>(context: Context<'a>, r#type: Type<'a>) -> bool {
     if r#type.is_union() {
-        return r#type.types().iter().any(|&part| is_iterator(part));
+        return r#type.types().iter().any(|&part| context.is_iterator(part));
     }
     if !r#type.has_flags(type_flags::OBJECT | type_flags::INTERSECTION) {
         return false;
@@ -69,6 +69,11 @@ fn inside<'a>(types: Vec<Type<'a>>, key: Option<&str>) -> Vec<Type<'a>> {
 }
 
 impl<'a> Context<'a> {
+    fn is_iterator(self, r#type: Type<'a>) -> bool {
+        let known = &self.shared.implicit.iterators;
+        known.get(r#type, || finds_iterator(self, r#type))
+    }
+
     /// The iterators that this uses up. `[...items]` leaves a list as it is, but after
     /// `[...list.values()]` with an iterator that has a name, nothing is left in it.
     /// That is a change like any other: the next one to read it gets something else.
@@ -126,8 +131,8 @@ impl<'a> Context<'a> {
                 })?
                 .initializer()
         };
-        is_iterator(self.type_at(node))
-            || given().is_some_and(|given| is_iterator(self.type_at(unwrap(given))))
+        self.is_iterator(self.type_at(node))
+            || given().is_some_and(|given| self.is_iterator(self.type_at(unwrap(given))))
     }
 
     /// The same for a list pattern that has no expression for what it takes apart:
@@ -137,9 +142,9 @@ impl<'a> Context<'a> {
             let parent = node.outer();
             let is_variable = parent.is(K::VariableDeclaration);
             return match parent.initializer() {
-                Some(value) if is_iterator(self.type_at(value)) => !is_variable,
+                Some(value) if self.is_iterator(self.type_at(value)) => !is_variable,
                 Some(_) if is_variable => false,
-                _ => is_iterator(self.type_at(node)),
+                _ => self.is_iterator(self.type_at(node)),
             };
         }
         if !node.is(K::ArrayLiteralExpression) {
@@ -151,7 +156,7 @@ impl<'a> Context<'a> {
         !(is_whole && !is_in_pattern(parent))
             && self
                 .taken_apart_by(node)
-                .is_some_and(|types| types.into_iter().any(is_iterator))
+                .is_some_and(|types| types.into_iter().any(|part| self.is_iterator(part)))
     }
 
     /// The types of what a pattern in an assignment takes apart: that of `box.items`

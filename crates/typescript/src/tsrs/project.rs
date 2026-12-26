@@ -1,8 +1,10 @@
 //! A project that all threads share: its files, and one type checker for each thread.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::thread;
 
 use rustc_hash::FxHashMap;
 use tsrs_api_codec::{NodeIndexTable, encode_source_file, set_source_file_id};
@@ -18,6 +20,7 @@ use super::host::{ConfigHost, Host, MadeTexts, Texts, files_with};
 use super::resolutions::Resolutions;
 use crate::ast::File;
 use crate::program::Resolution;
+use crate::stack::spawn_deep;
 use crate::system::to_slashes;
 
 /// Bytes that a checker needs at least.
@@ -282,6 +285,24 @@ impl SharedProject {
                 self.file(source);
             }
         }
+    }
+
+    /// Reads all files with code on as many threads as can use the project. With one, they are read when
+    /// something needs them.
+    pub fn read_ahead(&self) -> io::Result<()> {
+        if self.threads() == 1 {
+            return Ok(());
+        }
+        thread::scope(|scope| {
+            let others = (1..self.threads()).map(|_| spawn_deep(scope, || self.read_code()));
+            let others: Vec<_> = others.collect::<Result<_, _>>()?;
+            self.read_code();
+            for other in others {
+                // A file that cannot be read stops the thread that needs it, which says why.
+                other.join().ok();
+            }
+            Ok(())
+        })
     }
 
     /// The checker for one of the threads. It waits until no other thread has it.
