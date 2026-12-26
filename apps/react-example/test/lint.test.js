@@ -8,7 +8,7 @@ import { reactImports } from "pure-program";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
+    execFile(process.execPath, ["node_modules/pure-program/bin/pure-program.js", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
 
 const lint = async (overrideConfig = {}) => {
@@ -40,13 +40,13 @@ test("reports each mistake, and nothing else", async () => {
     "Mistakes.tsx:21: `useState` needs a pure function, but this calls `Math.random` (src/Mistakes.tsx:21).",
     "Mistakes.tsx:22: `useReducer` needs a pure function, but this assigns to `renders` (src/Mistakes.tsx:9).",
     "Mistakes.tsx:26: `setNames` needs a pure function, but this calls `old.push` (src/Mistakes.tsx:27).",
-    `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13). ${ONLY_HOOKS}`,
-    "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/people.ts:13).",
+    `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/parsePeople.ts:13). ${ONLY_HOOKS}`,
+    "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/parsePeople.ts:13).",
     "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7). The config does not accept `dom`, `log`, `time` here.",
     `Visit.tsx:11: ${UNSAFE}`,
     // The components with mistakes are also reported where they are rendered.
     `main.tsx:12: ${UNSAFE}`,
-    `main.tsx:19: \`People\` ${RENDERED} calls \`parseLoggedPeople\` → \`console.log\` (src/people.ts:13).`,
+    `main.tsx:19: \`People\` ${RENDERED} calls \`parseLoggedPeople\` → \`console.log\` (src/parsePeople.ts:13).`,
     `main.tsx:20: \`Mistakes\` ${RENDERED} calls \`names.sort\` (src/Mistakes.tsx:18).`,
     `main.tsx:21: \`FrozenClock\` ${RENDERED} calls \`timeNow\` → \`Date\` (src/Clock.tsx:5).`,
     `main.tsx:22: \`OpenedCount\` ${RENDERED} reads \`opened\`, which can change (src/Clock.tsx:45).`,

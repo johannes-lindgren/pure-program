@@ -27,6 +27,7 @@
     "docs:dev": "pnpm --filter docs dev",
     "docs:build": "pnpm --filter docs build",
     "e2e": "node e2e/run.mjs",
+    "e2e:basic": "node e2e/basic.mjs",
     "generate": "pnpm --filter @repo/effects generate"
   },
   "devDependencies": {

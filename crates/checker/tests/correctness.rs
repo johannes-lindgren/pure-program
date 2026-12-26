@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use pure_typescript::System;
 use serde_json::{Value, json};
 
 /// Runs the command on a project, and returns the exit code and what is wrong where.
@@ -22,8 +23,7 @@ fn run_with(
         fs::create_dir_all(path.parent().expect("it is in a folder")).expect("it can be made");
         fs::write(path, text).expect("it can be written");
     }
-    let folder = folder.canonicalize().expect("it is there");
-    let folder_name = folder.to_str().expect("it is a text").replace('\\', "/");
+    let folder_name = System::real_path(folder.to_str().expect("it is a text"));
     let typescript = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
     let input = json!({
         "folder": folder_name,

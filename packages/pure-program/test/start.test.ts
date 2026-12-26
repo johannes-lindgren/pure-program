@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { createRepo, library, type Files } from "./repo.js";
+import { createRepo, library, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
 const program = join(import.meta.dirname, "../bin/pure-program.js");
@@ -10,7 +10,7 @@ const program = join(import.meta.dirname, "../bin/pure-program.js");
 const run = (files: Files): { lines: string[]; errors: string; status: number | null } => {
   const { root } = createRepo(files);
   const { stdout, stderr, status } = spawnSync(process.execPath, [program, "check"], { cwd: root, encoding: "utf8" });
-  return { lines: (stdout || stderr).replaceAll(root, "").trim().split("\n"), errors: stderr, status };
+  return { lines: withoutRoot(stdout || stderr, root).trim().split("\n"), errors: stderr, status };
 };
 
 const code = `import { roll } from "dice";\n/** @pure */\nexport const f = () => roll();\nexport const a = 1 as unknown as string;\n`;

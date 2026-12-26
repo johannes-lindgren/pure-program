@@ -13,7 +13,7 @@ export const describedIn = (folder: string, specifiers: readonly string[], setti
     return library?.isExternalLibraryImport === true && /\.[cm]?js$/.test(library.resolvedFileName);
   });
   if (names.length === 0) return {};
-  const out = realpathSync(mkdtempSync(join(tmpdir(), "described-")));
+  const out = realpathSync.native(mkdtempSync(join(tmpdir(), "described-")));
   try {
     const lines: string[] = [];
     const task = { root: folder, folders: [folder], names, isAll: false, out: out.replaceAll("\\", "/"), schema: "" };

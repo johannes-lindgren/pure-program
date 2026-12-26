@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import plugin from "@pure-program/eslint-plugin";
 import * as parser from "@typescript-eslint/parser";
 import { ESLint, type Linter } from "eslint";
@@ -35,7 +36,8 @@ export type Files = Record<string, string | object>;
 
 /** A repository in a temporary folder. */
 export const createRepo = (files: Files) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-")));
+  // On Windows, the usual one does not write out short names such as `RUNNER~1`.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pure-program-")));
   folders.push(root);
 
   const write = (files: Files): void => {
@@ -61,7 +63,7 @@ export const createRepo = (files: Files) => {
       const link = join(root, from, "node_modules", name);
       if (existsSync(link)) return;
       mkdirSync(dirname(link), { recursive: true });
-      symlinkSync(join(root, folder), link, "junction");
+      symlinkSync(resolve(root, folder), link, "junction");
     },
     /** Runs `pure-program` with these arguments. */
     run,
@@ -92,6 +94,9 @@ export const createRepo = (files: Files) => {
     },
   };
 };
+
+/** Leaves out the folder of the repository, in which paths have `/` on each system. */
+export const withoutRoot = (text: string, root: string): string => text.replaceAll(pathToFileURL(root).href, "file://").replaceAll(root.replaceAll("\\", "/"), "");
 
 /** What `pure-program check` needs besides `strict`. */
 export const OPTIONS = { noUncheckedIndexedAccess: true, exactOptionalPropertyTypes: true, noImplicitReturns: true, noImplicitOverride: true, noFallthroughCasesInSwitch: true, allowUnreachableCode: false, allowUnusedLabels: false };

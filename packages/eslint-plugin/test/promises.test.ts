@@ -1,4 +1,5 @@
 /** A promise can be rejected, which is something else than a function that throws right away. */
+import { relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, expect, it, test } from "vitest";
 import plugin from "../src/index.js";
@@ -259,7 +260,7 @@ new RuleTester({ languageOptions }).run("allowed-effects for promises", plugin.r
     { name: "a callback that rejects", code: `${imports}run(async () => { await load(); });`, settings: returning({ effects: ["throws"], returns: { promise: { effects: [] } } }), errors: [{ messageId: "impure" }] },
     { name: "only the promise of a callback", code: `${imports}run(load);`, settings: returning({ returns: { promise: { effects: [] } } }), errors: [{ messageId: "impure" }] },
     { name: "a promise in an object", code: `${imports}run({ p: load() });`, settings: settings({ run: { effects: [], params: { 0: { runs: "later", inside: { p: { runs: "later", promise: { effects: [] } } } } } } }), errors: [{ messageId: "impure" }] },
-    { name: "rejected", code: `${imports}const p = load(); run(p);`, settings: never, errors: [{ messageId: "impure", data: { callee: "run", needed: "a promise that is never rejected", reason: `calls \`p\` → \`load\`, which throws \`1\` (${import.meta.dirname.replace(/^\//, "")}/file.ts:1)` } }] },
+    { name: "rejected", code: `${imports}const p = load(); run(p);`, settings: never, errors: [{ messageId: "impure", data: { callee: "run", needed: "a promise that is never rejected", reason: `calls \`p\` → \`load\`, which throws \`1\` (${relative("/", import.meta.dirname).replaceAll("\\", "/")}/file.ts:1)` } }] },
   ],
 } as never);
 

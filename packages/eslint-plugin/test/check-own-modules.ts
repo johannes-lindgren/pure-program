@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import plugin from "../src/index.js";
 import { impure, pure, type OwnModule } from "./own-modules.js";
 
-const directory = mkdtempSync(join(tmpdir(), "own-modules-"));
+const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "own-modules-")));
 afterAll(() => rmSync(directory, { recursive: true }));
 
 const options: ts.CompilerOptions = {

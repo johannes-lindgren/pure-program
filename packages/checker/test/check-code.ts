@@ -11,7 +11,7 @@ export interface Problem {
   end: number;
 }
 
-const folder = realpathSync(mkdtempSync(join(tmpdir(), "checker-")));
+const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "checker-")));
 afterAll(() => rmSync(folder, { recursive: true }));
 writeFileSync(
   join(folder, "tsconfig.json"),

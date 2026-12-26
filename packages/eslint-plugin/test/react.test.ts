@@ -18,7 +18,7 @@ interface Todo { text: string; done: boolean; tags: string[]; due: Date }
 let clicks = 0;
 const click = () => { clicks++; };
 `;
-const path = relative("/", import.meta.dirname);
+const path = relative("/", import.meta.dirname).replaceAll("\\", "/");
 
 const [, inReact] = plugin.configs.react.rules["pure-program/allowed-effects"];
 const options = [inReact] as never;

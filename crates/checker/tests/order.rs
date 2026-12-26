@@ -4,6 +4,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 
+use pure_typescript::System;
 use serde_json::{Value, json};
 
 /// The problems of each file, by its name.
@@ -148,8 +149,7 @@ fn compare(seed: u32) {
         let code = program.file(index);
         fs::write(folder.join(format!("m{index}.ts")), code).expect("it can be written");
     }
-    let name = folder.canonicalize().expect("it is there");
-    let name = name.to_str().expect("it is a text").replace('\\', "/");
+    let name = System::real_path(folder.to_str().expect("it is a text"));
 
     let all = problems_in(&name, None, 0);
     assert!(!all.is_empty(), "program {seed} has no problems");

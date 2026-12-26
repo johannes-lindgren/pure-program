@@ -4,7 +4,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
-import { createRepo, library, OPTIONS, type Files } from "./repo.js";
+import { createRepo, library, OPTIONS, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
 const { check } = isChecker ? await import("../src/check.js") : { check: undefined };
@@ -29,7 +29,7 @@ const run = (files: Files, ...args: string[]): string[] => {
   }
   const lines: string[] = [];
   check!(["--runExternalCode", ...args], root, (text) => lines.push(...text.split("\n")));
-  return lines.map((line) => line.replaceAll(root, "").replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, ""));
+  return lines.map((line) => withoutRoot(line, root).replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, ""));
 };
 
 test.runIf(isChecker)("checks scripts and templates", () => {

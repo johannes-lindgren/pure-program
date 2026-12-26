@@ -3,7 +3,7 @@ import { correctnessOf } from "@pure-program/checker";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { cards } from "./mapper.js";
-import { createRepo, library, OPTIONS, type Files } from "./repo.js";
+import { createRepo, library, OPTIONS, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
 const { check } = isChecker ? await import("../src/check.js") : { check: undefined };
@@ -22,7 +22,7 @@ const project: Files = {
 const checkIn = (root: string, args: string[]): { code: number; lines: string[] } => {
   const lines: string[] = [];
   const code = check!(args, root, (text) => lines.push(...text.split("\n")));
-  return { code, lines: lines.map((line) => line.replaceAll(root, "").replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, "")) };
+  return { code, lines: lines.map((line) => withoutRoot(line, root).replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, "")) };
 };
 
 const run = (files: Files, ...args: string[]) => checkIn(createRepo({ ...project, ...files }).root, args);
