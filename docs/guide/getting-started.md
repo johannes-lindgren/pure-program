@@ -37,9 +37,29 @@ import { browser, defineConfig } from "pure-program";
 export default defineConfig({ effects: { platform: browser } });
 ```
 
+## Tag your functions
+
+A pure function depends only on its arguments, and does nothing except return a result. To require that a function is pure, add the `@pure` tag:
+
+```ts
+/** @pure */
+const subtotal = (prices: number[]) => prices.reduce((sum, price) => sum + price, 0);
+```
+
+If a function needs side effects, list them with `@effects`. All others are errors:
+
+```ts
+/** @effects network, throws */
+const loadCart = () => fetch("/cart");
+```
+
+`@pure` means the same as `@effects` with nothing listed. These two [tags](./tags.md) are the only syntax that pure-program adds to your code. They are in JSDoc comments, so your code is still ordinary TypeScript. A function without a tag may have any effect.
+
+[Why pure-program](./why.md#hidden-effects) explains the benefits of pure functions.
+
 ## Run a check
 
-The `@pure` tag below states that `total` has no side effects, does not throw, and does not depend on mutable state.
+This code is invalid. `total` must be pure, but it calls a function that reads the clock, and `load` returns data that nothing has checked:
 
 ::: code-group
 
@@ -67,7 +87,7 @@ export const discount = (): number => (new Date().getDay() === 5 ? 0.9 : 1);
 
 :::
 
-This project compiles without errors. Check it:
+TypeScript reports no errors here. Check it with pure-program:
 
 ```sh
 pnpm pure-program check
@@ -125,7 +145,7 @@ export const discount = (today: Date): number => (today.getDay() === 5 ? 0.9 : 1
 
 :::
 
-`load` uses the network, so it cannot be pure. Its `@effects` tag lists the effects that it may have, and any other effect is an error.
+`load` uses the network and throws if the data is invalid, so its tag lists both effects.
 
 **`typescript-options`**: add the options to `tsconfig.json`. [Compiler options](../correctness/typescript-options.md) explains each of them.
 

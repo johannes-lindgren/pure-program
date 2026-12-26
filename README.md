@@ -1,6 +1,8 @@
 # pure-program
 
-A command that checks TypeScript projects for type errors, unsafe code, and side effects.
+**Correct TypeScript. No syntax, no runtime.**
+
+pure-program fills gaps in TypeScript. It analyses your code to find incorrect types, and infers the side effects that types do not show. You add it to your existing stack, without new syntax or dependencies at run time. If you remove it, your program works as before.
 
 [Documentation](https://johannes-lindgren.github.io/pure-program/)
 
@@ -44,7 +46,7 @@ The command also reports incorrect type guards, unhandled promises, and other un
 
 The `pure-modules` rule finds [side effects on import](https://johannes-lindgren.github.io/pure-program/guide/pure-modules): modules that start timers, send requests, or change global objects when they are imported, even indirectly.
 
-A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions), including calls into libraries. Your source files, framework, and build stay [as they are](https://johannes-lindgren.github.io/pure-program/guide/why#no-change-to-your-stack), because tags are comments.
+A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions), including calls into libraries. Your source files, framework, and build stay [as they are](https://johannes-lindgren.github.io/pure-program/guide/why#no-syntax-no-runtime), because tags are comments.
 
 The checker is written in Rust, and checks a project of 1,000 files in [a few seconds](https://johannes-lindgren.github.io/pure-program/reference/performance) on four cores.
 
