@@ -1,11 +1,11 @@
 //! Checks that no longer count, because a function or other code changed the value since.
 //! This error belongs to `correctness`, but needs to know what functions do.
 
-use pure_analysis::{Checked, Narrowed, code_of};
+use pure_analysis::{Checked, Location, Narrowed, code_of};
 use pure_correctness::{Problem, UNNECESSARY_CONDITION, UNSAFE_NARROWING};
 use pure_typescript::{Node, SyntaxKind as K};
 
-use crate::rule::FileContext;
+use crate::rule::{FileContext, Related};
 
 /// Leaves out the conditions that only seem to be unnecessary: they check again what a function changed.
 pub fn check(context: &FileContext<'_, '_>, problems: &mut Vec<Problem>) {
@@ -21,7 +21,23 @@ pub fn check(context: &FileContext<'_, '_>, problems: &mut Vec<Problem>) {
     });
     for narrowed in &found.errors {
         let message = message_of(narrowed, context);
-        context.report_error(UNSAFE_NARROWING, narrowed.value, message);
+        let is_wait = matches!(narrowed.call.kind(), K::AwaitExpression | K::ForOfStatement);
+        let text = if is_wait {
+            "Other code runs while this waits."
+        } else {
+            "This may change the value."
+        };
+        let mut related = vec![Related {
+            place: Location::of(narrowed.call),
+            message: text.to_owned(),
+        }];
+        if narrowed.site != narrowed.call {
+            related.push(Related {
+                place: Location::of(narrowed.site),
+                message: format!("`{}` may change here.", narrowed.changed),
+            });
+        }
+        context.report_with(UNSAFE_NARROWING, narrowed.value, message, related);
     }
 }
 

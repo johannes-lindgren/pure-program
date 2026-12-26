@@ -38,7 +38,7 @@ try {
   const problems = [
     "src/parts/names.ts:7:21 This function must be `@pure`, but it calls `nanoid` (src/parts/names.ts:7). [require-pure]",
     "src/parts/names.ts:8:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
-    "src/parts/names.ts:9:1 Importing this module must not have side effects, but this calls `console.log` (src/parts/names.ts:9). [pure-modules]",
+    "src/parts/names.ts:9:1 `console.log` runs as soon as this file is imported, and it writes to the console (src/parts/names.ts:9). Importing a file should only define things. Move this into a function, and call it where it is needed. [pure-modules]",
     "",
     "3 problems in 2 files",
   ];
@@ -46,6 +46,9 @@ try {
   assert.deepEqual(read(root, "node_modules/.cache/pure-program/nanoid.json").version, "5.1.6");
   expectLines("checks it again, with the effects it has kept", command("check"), problems);
   expectLines("checks it with more threads", command("check", "--workers=3"), problems);
+
+  assert.match(command("check", "--pretty").join("\n"), /\d+ .*from "nanoid"|~~~/);
+  console.log("✓ shows the code of the errors");
 
   command("generate", "nanoid", "--out", "effects");
   assert.deepEqual(Object.keys(read(root, "effects/index.json").nanoid.functions).sort(), ["customAlphabet", "customRandom", "nanoid", "random"]);

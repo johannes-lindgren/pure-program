@@ -27,7 +27,11 @@ const module = await WebAssembly.compile(readFileSync(join(import.meta.dirname, 
 
 const env = [`PURE_PROGRAM_PROCESSORS=${availableParallelism()}`, `PURE_PROGRAM_PROCESS=${process.pid}`];
 if (IGNORES_CASE) env.push("PURE_PROGRAM_IGNORES_CASE=1");
-if (process.env["RUST_BACKTRACE"] !== undefined) env.push(`RUST_BACKTRACE=${process.env["RUST_BACKTRACE"]}`);
+// These say what the output looks like. It gets no others.
+for (const name of ["FORCE_COLOR", "NO_COLOR", "TERM", "RUST_BACKTRACE"]) {
+  const value = process.env[name];
+  if (value !== undefined) env.push(`${name}=${value}`);
+}
 
 const tell = (error: unknown): void => console.error(`Error: the checker stopped too early: ${error instanceof Error ? error.message : error}`);
 

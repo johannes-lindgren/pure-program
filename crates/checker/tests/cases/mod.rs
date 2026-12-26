@@ -41,6 +41,7 @@ pub fn problems_in(name: &str, rules: &[&str], before: &str, cases: &[Case]) -> 
     let code = pure_checker::run(
         &["--format=sarif".to_owned()],
         &input.to_string(),
+        pure_checker::Terminal::default(),
         &mut |line| {
             lines.push_str(line);
         },

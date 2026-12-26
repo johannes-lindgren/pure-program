@@ -233,11 +233,18 @@ impl File {
 
     /// The line and column of a node in the file that somebody wrote. What a content mapper added counts as its start.
     pub fn written_line_and_column(&self, node: Node<'_>) -> (usize, usize) {
+        self.written_lines_and_columns(node)[0]
+    }
+
+    /// The same for the start and the end of a node.
+    pub fn written_lines_and_columns(&self, node: Node<'_>) -> [(usize, usize); 2] {
         match &self.written {
-            None => self.line_and_column(node.start()),
+            None => [node.start(), node.end()].map(|position| self.line_and_column(position)),
             Some(written) => written
                 .place(node.start()..node.end())
-                .map_or((1, 1), |place| written.line_and_column(place.start)),
+                .map_or([(1, 1); 2], |place| {
+                    [place.start, place.end].map(|position| written.line_and_column(position))
+                }),
         }
     }
 

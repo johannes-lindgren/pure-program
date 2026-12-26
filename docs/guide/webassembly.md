@@ -33,7 +33,7 @@ The native program is an optional dependency, so package managers still download
 
 ## Permissions
 
-The module has no access to the network, to environment variables, or to other programs. It has this access to files:
+The module has no access to the network, to other programs, or to environment variables, except those that control the format of the output. It has this access to files:
 
 | Access | Files |
 | --- | --- |

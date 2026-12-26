@@ -56,7 +56,9 @@ pub use effects::{
     DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, effect_name, effect_named, is_action,
 };
 pub use environment::{Environment, Environments};
-pub use explain::{AcceptedImport, Analysis, Exceeded, Explanation, PromiseFrom, code_of};
+pub use explain::{
+    AcceptedImport, Analysis, Exceeded, Explanation, Location, PromiseFrom, code_of, meaning_of,
+};
 pub use exported::{
     Described, EntryPoint, describe_import, describe_library, describe_source, options_for,
 };

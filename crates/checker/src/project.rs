@@ -9,7 +9,8 @@ use std::sync::{Arc, LazyLock};
 use std::thread;
 
 use pure_analysis::{
-    Analysis, Context, Generator, Room, Settings, Worker, folder_of, has_other_extension, join,
+    Analysis, Context, Generator, Location, Room, Settings, Worker, folder_of, has_other_extension,
+    join,
 };
 use pure_correctness::Correctness;
 use pure_typescript::{
@@ -26,7 +27,7 @@ use crate::config::Selector;
 use crate::ignores::{IGNORES, NO_TS_COMMENT};
 use crate::options::{OPTIONS, mistake_in};
 use crate::purity::Purity;
-use crate::rule::{Problem, Range, Rule};
+use crate::rule::{Details, Problem, Range, Related, Rule};
 use crate::rules::correctness::CORRECTNESS;
 
 /// The name in the place of a rule, for errors of TypeScript itself.
@@ -191,7 +192,7 @@ fn to_written(problem: &mut Problem, file: &File, written: &Written) {
     // Rules leave out what only is about the added code. Whatever is left must not get lost.
     let code = file.text.slice(problem.start, problem.end);
     let Written { mapper, .. } = written;
-    problem.message = format!("In code that {mapper} added, `{code}`: {}", problem.message);
+    problem.change_text(|text| format!("In code that {mapper} added, `{code}`: {text}"));
     (problem.line, problem.column) = (1, 1);
     (problem.end_line, problem.end_column) = (1, 1);
     (problem.start, problem.end) = (0, 0);
@@ -358,6 +359,7 @@ impl<'a> Project<'a> {
         Some(Problem {
             rule: OPTIONS.to_owned(),
             message,
+            details: None,
             file_name: config_file.to_owned(),
             start: 0,
             end: 0,
@@ -392,22 +394,36 @@ impl<'a> Project<'a> {
 
     fn to_problems(&self, errors: Vec<Diagnostic>) -> Vec<Problem> {
         let to_problem = |error: Diagnostic| {
-            let name = error.file_name.as_deref();
-            let file = name.and_then(|name| self.program.file(name));
-            let place = |position: u32| {
-                let first_line = (1, position as usize + 1);
-                // TypeScript already gives the place in the file that somebody wrote.
-                file.map_or(first_line, |file| match &file.written {
-                    Some(written) => written.line_and_column(position),
-                    None => file.line_and_column(position),
+            let place = self.place_of(&error);
+            let related = error.related_information.iter().filter_map(|related| {
+                related.file_name.as_ref()?;
+                Some(Related {
+                    place: self.place_of(related),
+                    message: related.full_text(),
                 })
+            });
+            let text = error.full_text();
+            // One line for each problem, for tools that read them.
+            let lines: Vec<_> = text.lines().map(str::trim).collect();
+            let message = format!("{} (TS{})", lines.join(" "), error.code);
+            let details = Details {
+                label: Some(format!("TS{}", error.code)),
+                related: related.collect(),
+                text,
+                help: None,
             };
-            let (line, column) = place(error.pos);
-            let (end_line, end_column) = place(error.end);
+            let Location {
+                file_name,
+                line,
+                column,
+                end_line,
+                end_column,
+            } = place;
             Problem {
                 rule: TYPES.to_owned(),
-                message: format!("{} (TS{})", error.text, error.code),
-                file_name: error.file_name.unwrap_or_default(),
+                message,
+                details: Some(Box::new(details)),
+                file_name,
                 start: error.pos,
                 end: error.end,
                 library: None,
@@ -418,6 +434,28 @@ impl<'a> Project<'a> {
             }
         };
         errors.into_iter().map(to_problem).collect()
+    }
+
+    fn place_of(&self, error: &Diagnostic) -> Location {
+        let name = error.file_name.as_deref();
+        let file = name.and_then(|name| self.program.file(name));
+        let place = |position: u32| {
+            let first_line = (1, position as usize + 1);
+            // TypeScript already gives the place in the file that somebody wrote.
+            file.map_or(first_line, |file| match &file.written {
+                Some(written) => written.line_and_column(position),
+                None => file.line_and_column(position),
+            })
+        };
+        let (line, column) = place(error.pos);
+        let (end_line, end_column) = place(error.end);
+        Location {
+            file_name: error.file_name.clone().unwrap_or_default(),
+            line,
+            column,
+            end_line,
+            end_column,
+        }
     }
 }
 

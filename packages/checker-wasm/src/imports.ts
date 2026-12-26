@@ -8,6 +8,7 @@
 import { randomFillSync } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, statSync, unlinkSync, writeSync, type BigIntStats, type Dirent } from "node:fs";
 import { posix } from "node:path";
+import { isatty } from "node:tty";
 import { normalized, type Guard } from "./access.js";
 
 /** What only the first thread can do. */
@@ -40,6 +41,8 @@ const { EBADF = 0, EINVAL = 0, EIO = 0, ENOENT = 0, ENOTDIR = 0 } = ERRORS;
 const ROOT = 3;
 const ALL_RIGHTS = (1n << 29n) - 1n;
 const RIGHT_TO_WRITE = 1n << 6n;
+/** Without the rights to change and to ask for the position, WASI takes something for a terminal. */
+const RIGHTS_OF_TERMINAL = ALL_RIGHTS & ~((1n << 2n) | (1n << 5n));
 const CREATES = 1;
 const IS_FOLDER = 2;
 const IS_NEW = 4;
@@ -166,7 +169,7 @@ export const createImports = ({ memory, args, env, input, guard, files, host }: 
       const start = target >>> 0;
       const kind: Kind = file === undefined ? 2 : "path" in file ? 3 : 4;
       data.setBigUint64(start, BigInt(kind), true);
-      data.setBigUint64(start + 8, ALL_RIGHTS, true);
+      data.setBigUint64(start + 8, file === undefined && isatty(number) ? RIGHTS_OF_TERMINAL : ALL_RIGHTS, true);
       data.setBigUint64(start + 16, ALL_RIGHTS, true);
       return OK;
     },

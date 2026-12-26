@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::effect_names::check_names;
 use crate::names::{is_around, is_function_node, name_of};
-use crate::purity::{Purity, names_of};
+use crate::purity::{Doubt, Purity, names_of};
 use crate::rule::{Checked, FileContext, Rule};
 
 /// Which functions this is about, and the only effects that those may have.
@@ -134,8 +134,9 @@ impl AllowedEffects {
             }
             let name = name_of(node);
             for found in problems_of(context.purity, node, &entry.allow) {
-                let effect = found.effect.as_ref();
-                if !reported.insert(found.effect.clone()) {
+                let Found { effect, doubt } = &found;
+                let effect = effect.as_ref();
+                if !reported.insert(effect.cloned()) {
                     continue;
                 }
                 let subject = name.map_or("This".to_owned(), |name| {
@@ -143,12 +144,9 @@ impl AllowedEffects {
                 });
                 let why = entry.message.clone();
                 let why = why.unwrap_or_else(|| listed(effect, &entry.allow));
-                context.report_unless_missing(
-                    self,
-                    name.unwrap_or(node),
-                    format!("{subject} {}. {why}", found.reason),
-                    found.missing.as_ref(),
-                );
+                context.report_doubt(self, name.unwrap_or(node), doubt, None, |reason| {
+                    format!("{subject} {reason}. {why}")
+                });
             }
         }
     }
@@ -171,15 +169,9 @@ impl AllowedEffects {
                 ""
             };
             let callee = call.expression().code();
-            context.report_unless_missing(
-                self,
-                restricted.argument,
-                format!(
-                    "`{callee}` needs {needed}, but {doubt}this {}.",
-                    first.reason
-                ),
-                first.missing.as_ref(),
-            );
+            context.report_doubt(self, restricted.argument, &first, None, |reason| {
+                format!("`{callee}` needs {needed}, but {doubt}this {reason}.")
+            });
         }
         Ok(())
     }
@@ -196,13 +188,13 @@ impl AllowedEffects {
                 continue;
             };
             let tag = element.tag_name();
-            let message = format!(
-                "`{}` is used in JSX here, which needs {}, but it {}.",
-                tag.written_code(),
-                needed_for(&restricted.allow),
-                first.reason
-            );
-            context.report_unless_missing(self, tag, message, first.missing.as_ref());
+            context.report_doubt(self, tag, &first, None, |reason| {
+                format!(
+                    "`{}` is used in JSX here, which needs {}, but it {reason}.",
+                    tag.written_code(),
+                    needed_for(&restricted.allow),
+                )
+            });
         }
         Ok(())
     }
@@ -250,8 +242,7 @@ fn needed_for(allow: &[Effect]) -> String {
 struct Found {
     /// `None` if it is about an argument.
     effect: Option<Effect>,
-    reason: String,
-    missing: Option<pure_analysis::Missing>,
+    doubt: Doubt,
 }
 
 /// Without places, any change of an argument is a side effect. With them, each argument is looked at.
@@ -268,9 +259,8 @@ fn problems_of<'a>(purity: &Purity<'a>, node: Node<'a>, allow: &[DeclaredEffect]
         let others = purity.effects_besides(node, &names).into_iter();
         return others
             .map(|other| Found {
-                effect: Some(other.effect),
-                reason: other.reason,
-                missing: other.missing,
+                effect: Some(other.effect.clone()),
+                doubt: other,
             })
             .collect();
     }
@@ -290,10 +280,9 @@ fn problems_of<'a>(purity: &Purity<'a>, node: Node<'a>, allow: &[DeclaredEffect]
         list: Some(Rc::new(list)),
     };
     let problem = purity.tag_problem(node, &required);
-    let found = problem.map(|problem| Found {
+    let found = problem.map(|doubt| Found {
         effect: None,
-        reason: problem.reason,
-        missing: problem.missing,
+        doubt,
     });
     found.into_iter().collect()
 }

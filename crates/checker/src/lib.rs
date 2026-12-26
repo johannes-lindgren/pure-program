@@ -15,13 +15,14 @@ mod ignores;
 mod installed;
 mod names;
 mod options;
+mod pretty;
 mod project;
 mod purity;
 mod rule;
 mod rules;
 mod sarif;
 
-pub use command::run;
+pub use command::{Terminal, run};
 pub use generate::generate;
 
 /// Makes JavaScript of the code of one file, for the config. See [`Session::transpile`](pure_typescript::Session::transpile).

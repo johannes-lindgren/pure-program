@@ -8,6 +8,7 @@ name = "pure-program"
 path = "src/main.rs"
 
 [dependencies]
+anstyle-query = "1"
 indexmap = { version = "2", features = ["serde"] }
 pure-analysis = { path = "../analysis" }
 pure-correctness = { path = "../correctness" }
