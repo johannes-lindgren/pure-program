@@ -1,5 +1,6 @@
 # Everything that has to pass. Other workflows call it: continuous-integration.yml and release.yml.
-# The rule for main requires only this job, so new checks belong here. It is known as `checks / Code Inspection`.
+# The rule for main requires only the job "Code Inspection", which is known as `checks / Code Inspection` and needs all
+# others. So new checks belong here, and new jobs in its `needs`.
 name: Code Integration Checks
 
 on:
@@ -15,11 +16,10 @@ permissions:
   pull-requests: read # For the title
 
 jobs:
-  # One job, because each job would have to build again.
-  integration-checks:
-    name: Code Inspection
+  build:
+    name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.heavy && 60 || 30 }}
+    timeout-minutes: 30
     steps:
       # First, because it takes seconds. Conventional titles, such as `fix: …`, because Release Please will need them.
       # After correcting a title, run the failed job again.
@@ -33,26 +33,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # What each task has built or tested, so that Turborepo skips the tasks for which nothing changed: see turbo.json.
-      # A pull request reads the cache of main and its own, but can't write to that of main, also not from a fork.
-      # The key has what Turborepo does not look at.
-      - name: Versions of the tools
-        id: tools
-        run: echo "versions=$ImageOS-$RUNNER_ARCH-node$(node --version)-rust$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache
-          key: turbo-${{ steps.tools.outputs.versions }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: turbo-${{ steps.tools.outputs.versions }}-
       # The strictest settings. The online audits ask GitHub about each action: whether it has known vulnerabilities, and
       # whether its digest belongs to the version in the comment. No SARIF upload, because then findings would not fail.
       - name: Audit workflows
@@ -63,19 +43,21 @@ jobs:
           online-audits: true
           strict-collection: true
           advanced-security: false
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run format:rust lint:rust
-      # Builds everything first, the example apps too. Vitest leaves one processor free, which is half of a small runner.
-      - run: VITEST_MAX_WORKERS="$(nproc)" pnpm test
-      - name: Heavy tests
-        if: ${{ inputs.heavy }}
-        run: pnpm test:heavy
-      # Also after a failure, so that the next run only repeats what failed.
+      # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: build
+      - run: pnpm build
+      # For the jobs that need it, and for the next run.
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ always() && steps.tools.outputs.versions }}
+        if: ${{ always() && steps.set-up.outputs.key }}
         with:
           path: .turbo/cache
-          key: turbo-${{ steps.tools.outputs.versions }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.set-up.outputs.key }}
       # Last, because it changes every package.json.
       - name: Dry run of publishing
         run: |
@@ -83,3 +65,105 @@ jobs:
           for file in ./packed/*.tgz; do
             npm publish "$file" --access public --tag next --dry-run
           done
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: rust
+      - run: pnpm turbo run format:rust lint:rust test:rust
+      # Also after a failure, so that the next run only repeats what failed.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && steps.set-up.outputs.key }}
+        with:
+          path: .turbo/cache
+          key: ${{ steps.set-up.outputs.key }}
+
+  test:
+    name: Tests of ${{ matrix.name }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Takes longer than all others together.
+          - { name: the ESLint plugin 1, job: eslint-plugin-1, run: "test:1-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the ESLint plugin 2, job: eslint-plugin-2, run: "test:2-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the ESLint plugin 3, job: eslint-plugin-3, run: "test:3-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the command, job: command, run: "test --filter pure-program" }
+          # Whatever is not above, so that a new package can't be forgotten.
+          - name: the rest
+            job: rest
+            run: "test test:scripts --filter // --filter * --filter !@pure-program/eslint-plugin --filter !pure-program --filter !libraries --filter !stress-test"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: ${{ matrix.job }}
+          needs-build: true
+      # Vitest leaves one processor free, which is a lot of a small runner.
+      - run: |
+          set -f # The filters are not names of files.
+          VITEST_MAX_WORKERS="$(nproc)" pnpm turbo run $TASKS
+        env:
+          TASKS: ${{ matrix.run }}
+      # The job "build" keeps the programs, which are large.
+      - if: ${{ always() }}
+        run: find .turbo/cache -size +1M -delete
+      # Also after a failure, so that the next run only repeats what failed.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && steps.set-up.outputs.key }}
+        with:
+          path: .turbo/cache
+          key: ${{ steps.set-up.outputs.key }}
+
+  heavy:
+    name: Heavy tests
+    needs: build
+    if: ${{ inputs.heavy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: heavy
+          needs-build: true
+      - run: pnpm test:heavy
+
+  # GitHub counts a check that was skipped as passed, so this always runs.
+  integration-checks:
+    name: Code Inspection
+    needs: [build, rust, test, heavy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job has to pass
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          IS_HEAVY: ${{ inputs.heavy }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          # Only the heavy tests may be skipped, when nobody asked for them.
+          jq --exit-status --argjson heavy "$IS_HEAVY" \
+            'to_entries | all(.value.result == "success" or (.key == "heavy" and ($heavy | not) and .value.result == "skipped"))' <<< "$JOBS"
