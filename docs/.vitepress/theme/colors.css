@@ -1,0 +1,20 @@
+/* The colours and the logo are those of PureParse, https://pureparse.dev */
+:root {
+  --water-light: #3d9efe;
+  --water: #2b7df5;
+  --water-dark: #266be9;
+
+  --vp-c-brand-1: var(--water-dark);
+  --vp-c-brand-2: var(--water);
+  --vp-c-brand-3: var(--water-dark);
+  --vp-c-brand-soft: rgb(43 125 245 / 14%);
+  --vp-home-hero-name-color: var(--water);
+}
+
+.dark {
+  --vp-c-brand-1: var(--water-light);
+  --vp-c-brand-2: var(--water);
+  --vp-c-brand-3: var(--water-dark);
+  --vp-c-brand-soft: rgb(61 158 254 / 16%);
+  --vp-home-hero-name-color: var(--water-light);
+}

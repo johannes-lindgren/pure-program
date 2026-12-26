@@ -1,0 +1,58 @@
+/* The start page shows a code example where the theme expects a picture. */
+.VPHero .image-bg {
+  display: none;
+}
+
+.VPHero.has-image .container {
+  gap: 40px;
+  text-align: left;
+}
+
+.VPHero.has-image .actions {
+  justify-content: flex-start;
+}
+
+.VPHero.has-image :is(.name, .text, .tagline) {
+  margin: 0;
+}
+
+.VPHero .image {
+  order: 3;
+  min-width: 0;
+  margin: 0;
+}
+
+.VPHero .image-container {
+  width: 100%;
+  height: auto;
+  transform: none;
+}
+
+@media (min-width: 960px) {
+  .VPHero.has-image :is(.name, .text) {
+    line-height: 58px;
+    font-size: 50px;
+  }
+
+  .VPHero.has-image .main {
+    flex-shrink: 1;
+    width: 50%;
+  }
+
+  .VPHero.has-image .tagline {
+    line-height: 32px;
+    font-size: 20px;
+  }
+
+  .VPHero .image {
+    width: 50%;
+    align-self: center;
+  }
+}
+
+@media (min-width: 960px) and (max-width: 1200px) {
+  .VPHero.has-image :is(.name, .text) {
+    line-height: 46px;
+    font-size: 38px;
+  }
+}
