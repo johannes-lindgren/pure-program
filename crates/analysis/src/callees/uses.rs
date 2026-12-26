@@ -744,7 +744,7 @@ impl<'a> Search<'a> {
             self.called.extend(keys);
         }
         for (index, argument) in arguments_of(call).into_iter().enumerate() {
-            let values = if context.may_be_function(argument) {
+            let values = if context.may_be_passed_function(argument, None) {
                 context.functions_of(argument, None)
             } else {
                 [].into()

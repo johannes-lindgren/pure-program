@@ -252,7 +252,7 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
   /** For `items.forEach(remember)`: it is not known what the callback gets, so that can be everything that is passed along with it. */
   const keepWithCallback = (argument: ts.Expression, all: ReadonlySet<Source>): void => {
     const expression = ts.isSpreadElement(argument) ? argument.expression : argument;
-    if (!mayBeFunction(checker, expression)) return;
+    if (!mayBeFunction(context, expression)) return;
     const { targets, captured } = evaluate(context, expression);
     for (const target of [...targets, ...captured]) {
       if (target.kind !== "function") continue;
@@ -554,7 +554,7 @@ const leakedBy = (context: Context, declaration: ts.SignatureDeclaration, call: 
   // `list.forEach(save)`. What a function that is written here does is looked at as well.
   const isPassedOn = argumentsOf(call).some((argument) => {
     const expression = ts.isSpreadElement(argument) ? argument.expression : argument;
-    return mayBeFunction(context.checker, expression) && evaluate(context, expression).targets.some((target) => target.kind === "function" && !isWithin(target.declaration, declaration) && keepsAnyOutside(context, target.declaration));
+    return mayBeFunction(context, expression) && evaluate(context, expression).targets.some((target) => target.kind === "function" && !isWithin(target.declaration, declaration) && keepsAnyOutside(context, target.declaration));
   });
   if (isPassedOn) return all;
   return calleeOf(context, call).targets.flatMap((target): readonly ts.Expression[] => {

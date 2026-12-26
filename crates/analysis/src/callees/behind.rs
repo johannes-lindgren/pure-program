@@ -147,13 +147,7 @@ impl<'a> Context<'a> {
             .filter(|callee| callee.body().is_none())
             .and_then(|callee| self.passed_on_by(call, callee));
         if let Some(parts) = parts {
-            let of_part = |part: Node<'a>| {
-                if self.is_callable(part) {
-                    self.evaluate(part, env).all().to_vec()
-                } else {
-                    self.functions_inside(part, env).to_vec()
-                }
-            };
+            let of_part = |part: Node<'a>| self.functions_of_part(part, env);
             return parts.into_iter().flat_map(of_part).collect();
         }
         let value = self.evaluate(call, env);
@@ -298,7 +292,7 @@ impl<'a> Context<'a> {
         self.returned_by(declaration)
             .iter()
             .flat_map(|&value| {
-                let own = if called.may_be_function(value) {
+                let own = if called.may_be_passed_function(value, Some(&inner)) {
                     called.evaluate(value, Some(&inner))
                 } else {
                     Value::nothing()
@@ -319,7 +313,7 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
     ) -> Binding<'a> {
         Binding {
-            value: if self.may_be_function(argument) {
+            value: if self.may_be_passed_function(argument, env) {
                 self.evaluate(argument, env)
             } else {
                 Value::nothing()

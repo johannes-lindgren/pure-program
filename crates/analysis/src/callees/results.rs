@@ -399,7 +399,7 @@ impl<'a> Context<'a> {
             return binding;
         };
         // The default can be used instead of the argument.
-        let value = if self.may_be_function(initializer) {
+        let value = if self.may_be_passed_function(initializer, None) {
             Value::merge([binding.value, self.evaluate(initializer, None)])
         } else {
             binding.value
@@ -511,7 +511,8 @@ impl<'a> Context<'a> {
         }
         // It does not show which arguments those are, so nothing in them may be a function.
         let has_functions = given.iter().any(|&argument| {
-            !self.functions_inside(argument, env).is_empty() || self.may_be_function(argument)
+            !self.functions_inside(argument, env).is_empty()
+                || self.may_be_passed_function(argument, env)
         });
         if has_functions {
             return None;

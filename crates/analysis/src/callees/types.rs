@@ -4,7 +4,7 @@ use indexmap::IndexMap;
 use pure_typescript::{Node, Signature, SignatureKind, SyntaxKind as K, Type, type_flags};
 use rustc_hash::FxBuildHasher;
 
-use super::extended_by;
+use super::{Environment, extended_by};
 use crate::context::Context;
 use crate::syntax::{is_class_like, is_const, is_function_literal, unwrap};
 
@@ -29,7 +29,7 @@ impl<'a> Context<'a> {
 
     fn holds_functions_after(self, r#type: Type<'a>, if_unknown: bool, seen: &[Type<'a>]) -> bool {
         const UNKNOWN: u32 = type_flags::ANY | type_flags::UNKNOWN | type_flags::TYPE_PARAMETER;
-        if r#type.has_flags(UNKNOWN) {
+        if r#type.has_flags(UNKNOWN) || self.tells_nothing(r#type) {
             return if_unknown;
         }
         if r#type.is_union_or_intersection() {
@@ -68,6 +68,26 @@ impl<'a> Context<'a> {
                 let is_only_method = !declarations.is_empty() && declarations.iter().all(is_method);
                 !is_only_method && is_held(property.r#type())
             })
+    }
+
+    /// Whether it is `object`, `{}` or `Object`, which fit any object.
+    fn tells_nothing(self, r#type: Type<'a>) -> bool {
+        if r#type.has_flags(type_flags::NON_PRIMITIVE) {
+            return true;
+        }
+        let written = || r#type.symbol().map(|symbol| symbol.name().to_string());
+        r#type.has_flags(type_flags::OBJECT)
+            && match written().as_deref() {
+                Some("Object") => true,
+                // Not that of the literal `{}`, which is named `__object`.
+                Some("__type") => {
+                    r#type.properties().is_empty()
+                        && r#type.index_infos().is_empty()
+                        && !self.is_function_type(r#type)
+                        && r#type.construct_signatures().is_empty()
+                }
+                _ => false,
+            }
     }
 
     /// The functions that a type belongs to. For `flag ? Box : Object`, TypeScript only
@@ -252,6 +272,34 @@ impl<'a> Context<'a> {
         r#type.has_flags(type_flags::ANY | type_flags::UNKNOWN)
             || self.is_function_type(r#type)
             || is_generic(r#type)
+    }
+
+    /// The same for something that is passed on. Code that gets it can call it as `any`, also if
+    /// the type here does not tell that it is a function.
+    pub fn may_be_passed_function(
+        self,
+        expression: Node<'a>,
+        env: Option<&Environment<'a>>,
+    ) -> bool {
+        self.may_be_function(expression)
+            || (!self.is_list(expression) && self.hides_function(expression, env))
+    }
+
+    /// Whether it is known to be a function, although its type does not tell: `{ length: number }`.
+    fn hides_function(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> bool {
+        const OBJECTS: u32 =
+            type_flags::OBJECT | type_flags::NON_PRIMITIVE | type_flags::UNION_OR_INTERSECTION;
+        let node = unwrap(expression);
+        !matches!(
+            node.kind(),
+            K::ObjectLiteralExpression | K::ArrayLiteralExpression | K::NewExpression
+        ) && self.type_at(expression).has_flags(OBJECTS)
+            && !self.is_primitive(expression)
+            && self
+                .evaluate(expression, env)
+                .all()
+                .iter()
+                .any(|target| target.function().is_some())
     }
 
     pub fn is_callable(self, expression: Node<'a>) -> bool {

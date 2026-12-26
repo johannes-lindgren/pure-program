@@ -80,7 +80,7 @@ impl<'a> Context<'a> {
         let passed: Vec<_> = arguments
             .iter()
             .map(|argument| Binding {
-                value: if self.may_be_function(argument) {
+                value: if self.may_be_passed_function(argument, None) {
                     self.evaluate(argument, None)
                 } else {
                     Value::nothing()
@@ -141,7 +141,7 @@ impl<'a> Context<'a> {
             Passed {
                 argument,
                 methods,
-                is_called: self.may_be_function(argument) && is_any_called(false),
+                is_called: self.may_be_passed_function(argument, env) && is_any_called(false),
                 is_inside_called: is_any_called(true),
                 is_description: targets
                     .iter()
@@ -169,7 +169,7 @@ impl<'a> Context<'a> {
         if is_inside {
             return is_known(&self.functions_inside(argument, env));
         }
-        self.may_be_function(argument)
+        self.may_be_passed_function(argument, env)
             && (is_known(&self.functions_of(argument, env)) || self.is_callable(argument))
     }
 
@@ -345,7 +345,7 @@ impl<'a> Context<'a> {
         }
         let mut targets = callee.captured.to_vec();
         for argument in arguments_of(call) {
-            if self.may_be_function(argument) && !argument.is(K::SpreadElement) {
+            if self.may_be_passed_function(argument, None) && !argument.is(K::SpreadElement) {
                 targets.extend(self.functions_of(argument, None).iter().cloned());
             }
             targets.extend(self.functions_inside(argument, None).iter().cloned());
@@ -416,7 +416,7 @@ impl<'a> Context<'a> {
             .chain(others)
             .filter_map(|data| {
                 let mut known = vec![];
-                if Some(data) != receiver && self.may_be_function(data) {
+                if Some(data) != receiver && self.may_be_passed_function(data, None) {
                     known.extend(self.functions_of(data, None).iter().cloned());
                 }
                 known.extend(self.functions_inside(data, None).iter().cloned());

@@ -121,7 +121,7 @@ const handledForOuter = (context: Context, unit: ErrorUnit): Handled => {
     if (ts.isTypeNode(node)) return;
     if (node.kind === ts.SyntaxKind.ThisKeyword) found.push(NOTHING);
     const variable = ts.isIdentifier(node) && isRead(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
-    if (variable && !isWithin(variable, unit.node) && ts.findAncestor(variable, (parent) => parent !== variable && ts.isFunctionLike(parent)) && mayBeFunction(context.checker, node as ts.Identifier)) {
+    if (variable && !isWithin(variable, unit.node) && ts.findAncestor(variable, (parent) => parent !== variable && ts.isFunctionLike(parent)) && mayBeFunction(context, node as ts.Identifier)) {
       if (ts.findAncestor(variable, ts.isParameter)) found.push(handledForUse(context, node as ts.Identifier, unit));
       else if (!ts.isFunctionDeclaration(variable) && !ts.isClassLike(variable) && !(ts.isVariableDeclaration(variable) && variable.initializer && isFunctionLiteral(unwrap(variable.initializer)))) found.push(NOTHING);
     }
@@ -189,7 +189,7 @@ const handledForUse = (context: Context, name: ts.Identifier, unit: ErrorUnit): 
     const property = ts.isPropertyAccessExpression(parent) ? symbolOf(checker, parent) : undefined;
     const { parent: outer } = userOf(parent);
     const isStandard = property?.declarations?.some((declaration) => isStandardLibrary(program, declaration as ts.SignatureDeclaration)) ?? false;
-    if (isStandard && !(isCall(outer) && isIndirect(outer))) return mayBeFunction(checker, parent) || isCall(outer) ? NOTHING : EVERYTHING;
+    if (isStandard && !(isCall(outer) && isIndirect(outer))) return mayBeFunction(context, parent) || isCall(outer) ? NOTHING : EVERYTHING;
     ({ child, parent } = userOf(parent));
   }
   if (isCall(parent)) {
@@ -203,7 +203,7 @@ const handledForUse = (context: Context, name: ts.Identifier, unit: ErrorUnit): 
     ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === child) ||
     (ts.isConditionalExpression(parent) && parent.condition === child) ||
     (ts.isBinaryExpression(parent) && (/^[!=]==?$/.test(ts.tokenToString(parent.operatorToken.kind) ?? "") || (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && parent.left === child)));
-  return isOnlyTested || !mayBeFunction(checker, child as ts.Expression) ? EVERYTHING : NOTHING;
+  return isOnlyTested || !mayBeFunction(context, child as ts.Expression) ? EVERYTHING : NOTHING;
 };
 
 /** Whether a name stands for a value here, and is not only the name of something. */
