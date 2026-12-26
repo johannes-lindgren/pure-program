@@ -52,6 +52,12 @@ export const createRepo = (files: Files) => {
     }
   };
   write({ "tsconfig.json": tsconfig, [CONFIG]: DEFAULT_CONFIG, ...files });
+  // The config imports it.
+  const own = join(root, "node_modules/pure-program");
+  if (!existsSync(own)) {
+    mkdirSync(dirname(own), { recursive: true });
+    symlinkSync(resolve(import.meta.dirname, ".."), own, "junction");
+  }
   const run = (args: string[], folder = "."): { code: number; output: string } => {
     const lines: string[] = [];
     const code = main(args, join(root, folder), (line) => lines.push(line));
