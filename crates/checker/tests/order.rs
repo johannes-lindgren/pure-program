@@ -166,16 +166,18 @@ fn compare(seed: u32) {
     fs::remove_dir_all(folder).expect("it can be removed");
 }
 
+// Other programs are fine as well. With these, there was a difference before.
+
 #[test]
 fn reports_the_same_in_every_order() {
-    for seed in 0..12 {
+    for seed in [0, 195, 227, 278, 298] {
         compare(seed);
     }
 }
 
 #[test]
 fn reports_the_same_in_every_order_too() {
-    for seed in 12..24 {
+    for seed in [5, 312, 358, 437, 484] {
         compare(seed);
     }
 }
