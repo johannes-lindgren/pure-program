@@ -12,3 +12,9 @@ edition = "2024"
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+
+# For the browser, which has to download it.
+[profile.small]
+inherits = "dist"
+opt-level = "s"
+strip = true

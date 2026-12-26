@@ -35,6 +35,7 @@ export default defineConfig({
       { text: "Rules", link: "/correctness/", activeMatch: "/correctness/" },
       { text: "Libraries", link: "/libraries/", activeMatch: "/libraries/" },
       { text: "Reference", link: "/reference/config", activeMatch: "/reference/" },
+      { text: "Playground", link: "/playground" },
     ],
     sidebar: [
       {

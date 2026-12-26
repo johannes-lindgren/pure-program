@@ -40,6 +40,7 @@ The documentation is in `docs`, with one Markdown file for each page. `pnpm docs
 - `pnpm --filter docs test` builds the site, checks the links, and runs the command on the examples of the rules.
 - Begin each section with a sentence, not with a list, a table, code, or another heading. The tests check this.
 - Headings use sentence case. Headings of tasks begin with a verb, such as "Generate effect files".
+- The playground needs the checker as WebAssembly. `pnpm --filter docs build:checker` compiles it, which takes several minutes, and `pnpm --filter docs test:playground` runs it on the examples in `docs/.vitepress/playground/examples.js`. Without it, the page shows an error, and the rest of the documentation works.
 - The tables on the page about performance show the newest results of [benchmark.yml](.github/workflows/benchmark.yml), which runs every week. A build outside GitHub shows `docs/reference/benchmark.json` instead. To update that file, run `pnpm benchmark --eslint --json docs/reference/benchmark.json`.
 - Write concisely, in British English with Oxford spelling (`-ize`) and the serial comma. To check the wording, install [Vale](https://vale.sh), and run `vale .` in `docs`.
 

@@ -15,4 +15,5 @@ dist/
 *.d.pts
 
 /docs/.vitepress/cache/
+/docs/public/checker.wasm.gz
 /docs/reference/benchmark-latest.json

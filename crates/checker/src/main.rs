@@ -45,6 +45,12 @@ fn run() -> i32 {
     code
 }
 
+#[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
+fn main() {
+    exit(pure_typescript::run_deep(run));
+}
+
+#[cfg(not(all(target_os = "wasi", not(target_feature = "atomics"))))]
 fn main() {
     std::thread::scope(|scope| {
         let thread = pure_typescript::spawn_deep(scope, run);

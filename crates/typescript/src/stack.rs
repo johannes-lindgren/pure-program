@@ -36,6 +36,14 @@ pub fn spawn_deep<'scope, Answer: Send + 'scope>(
     })
 }
 
+/// Runs something on the stack of this thread, for WebAssembly without threads, as in a browser. The program must have been
+/// linked with a stack of this size: see `.cargo/config.toml`.
+#[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
+pub fn run_deep<Answer>(work: impl FnOnce() -> Answer) -> Answer {
+    END.set(here().saturating_sub(SIZE - RESERVE));
+    work()
+}
+
 /// Panics if the stack is nearly full. Everything that asks TypeScript something comes
 /// here, and so does all that looks into a type, since those can contain themselves.
 #[inline]

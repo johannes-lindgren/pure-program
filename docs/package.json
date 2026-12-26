@@ -5,11 +5,24 @@
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
+    "build:checker": "node build-checker.mjs",
     "preview": "vitepress preview",
-    "test": "vitepress build && node check-docs.mjs && node check-examples.mjs"
+    "test": "vitepress build && node check-docs.mjs && node check-examples.mjs",
+    "test:playground": "node test-playground.mjs"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/lint": "^6.9.8",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/highlight": "^1.2.5",
     "@pure-program/checker": "workspace:*",
+    "base64-js": "^1.5.1",
+    "currency-codes": "2.2.0",
+    "pure-parse": "^1.1.0",
     "pure-program": "workspace:*",
     "vitepress": "^1.6.4"
   }
