@@ -259,7 +259,7 @@ test("accepts functions of a package that only change certain arguments", async 
   expect(await run(`vec3.add([], [1], [2]); const out: number[] = []; vec3.add(out, [1], [2]); new List().sort();`)).toEqual([]);
   expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add([]);`)).toEqual([]);
   expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add(globalThis as any);`)).toHaveLength(1);
-  expect(await run(`vec3.add(globalThis as any, [1], [2]);`)).toEqual([expect.stringMatching(/^2: calls `vec3\.add`, which changes `globalThis as any`/)]);
+  expect(await run(`vec3.add(globalThis as any, [1], [2]);`)).toEqual([expect.stringMatching(/^2: `vec3\.add` changes `globalThis as any`/)]);
   expect(await run(`const args = [globalThis] as any; (vec3.add as any)(...args);`)).toHaveLength(1);
   expect(await run(`other(vec3.add);`)).toHaveLength(1);
   expect(await run(`vec3.add.call(null, globalThis as any, [], []);`)).toHaveLength(1);

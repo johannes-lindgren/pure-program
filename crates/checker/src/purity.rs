@@ -89,6 +89,9 @@ fn in_order(effects: &[Effect]) -> Vec<&Effect> {
     let mut sorted: Vec<_> = effects.iter().collect();
     // The names that settings give come right after side effects.
     sorted.sort_by_key(|&effect| {
+        if matches!(effect, Effect::Mutates(_)) {
+            return 0;
+        }
         EFFECTS
             .iter()
             .position(|known| known == effect)

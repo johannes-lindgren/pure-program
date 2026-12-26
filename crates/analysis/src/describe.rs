@@ -11,7 +11,7 @@ use crate::callees::{ParameterKey, Target, Value};
 use crate::context::Context;
 use crate::effects::{
     DeclaredEffect, FunctionEffects, Inside, IsRun, Moment, ParameterEffects, Place, Positions,
-    PromiseEffects, ValueEffects, declared_name, has_effect, inside_at,
+    PromiseEffects, ValueEffects, declared_name, has_effect, inside_at, summarized,
 };
 use crate::errors::is_generator;
 use crate::exported::is_name;
@@ -128,7 +128,17 @@ fn unite(effects: impl IntoIterator<Item = DeclaredEffect>) -> Vec<DeclaredEffec
         };
         (kind, declared_name(effect).into_owned())
     }
-    let mut all: Vec<_> = effects.into_iter().collect();
+    let (mut names, mut places) = (vec![], vec![]);
+    for effect in effects {
+        match effect {
+            DeclaredEffect::Named(effect) => names.push(effect),
+            place => places.push(place),
+        }
+    }
+    names.sort();
+    names.dedup();
+    let names = summarized(names).into_iter().map(DeclaredEffect::Named);
+    let mut all: Vec<_> = names.chain(places).collect();
     all.sort_by_cached_key(order_of);
     all.dedup();
     all

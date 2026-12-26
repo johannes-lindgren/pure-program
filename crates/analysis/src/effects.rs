@@ -600,6 +600,31 @@ pub fn is_allowed(allowed: &[Effect], effect: &Effect) -> bool {
     })
 }
 
+/// With more changes than these, naming each says little, and makes effect files large.
+const MOST_VARIABLES: usize = 8;
+const MOST_GLOBALS: usize = 16;
+
+/// Shortens a list for an effect file: many variables are only a side effect, and many
+/// globals are `**`.
+pub fn summarized(mut effects: Vec<Effect>) -> Vec<Effect> {
+    let is_global = |effect: &Effect| matches!(effect, Effect::Mutates(Outside::Global { .. }));
+    let is_variable = |effect: &Effect| matches!(effect, Effect::Mutates(Outside::Variable { .. }));
+    let count =
+        |is_one: &dyn Fn(&Effect) -> bool| effects.iter().filter(|each| is_one(each)).count();
+    let (globals, variables) = (count(&is_global), count(&is_variable));
+    if variables > MOST_VARIABLES {
+        effects.retain(|effect| !is_variable(effect));
+        if !effects.contains(&Effect::SideEffect) {
+            effects.push(Effect::SideEffect);
+        }
+    }
+    if globals > MOST_GLOBALS {
+        effects.retain(|effect| !is_global(effect));
+        effects.push(Effect::Mutates(Outside::Global { name: "**".into() }));
+    }
+    effects
+}
+
 pub fn effect_named(name: &str) -> Effect {
     EFFECTS
         .into_iter()
@@ -1011,6 +1036,24 @@ mod tests {
 
     fn entry(text: &str) -> Rc<FunctionEffects> {
         Rc::new(serde_json::from_str(text).expect("it is an entry"))
+    }
+
+    #[test]
+    fn long_lists_of_changes_become_short() {
+        let variable = |index: usize| {
+            let (name, file) = (format!("v{index}").into(), "a.js".into());
+            Effect::Mutates(Outside::Variable { name, file })
+        };
+        let global = |name: &str| Effect::Mutates(Outside::Global { name: name.into() });
+        let few: Vec<_> = (0..MOST_VARIABLES).map(variable).collect();
+        assert_eq!(summarized(few.clone()), few);
+        let many = (0..=MOST_VARIABLES).map(variable).chain([global("a")]);
+        assert_eq!(
+            summarized(many.collect()),
+            [global("a"), Effect::SideEffect]
+        );
+        let many = (0..=MOST_GLOBALS).map(|index| global(&index.to_string()));
+        assert_eq!(summarized(many.collect()), [global("**")]);
     }
 
     #[test]

@@ -120,7 +120,12 @@ impl AllowedEffects {
             for found in problems_of(context.purity, node, &entry.allow) {
                 let Found { effect, doubt } = &found;
                 let effect = effect.as_ref();
-                if !reported.insert(effect.cloned()) {
+                // One error is enough for all changes of a function.
+                let kind = effect.map(|effect| match effect {
+                    Effect::Mutates(_) => Effect::SideEffect,
+                    other => other.clone(),
+                });
+                if !reported.insert(kind) {
                     continue;
                 }
                 let subject = name.map_or("This".to_owned(), |name| {

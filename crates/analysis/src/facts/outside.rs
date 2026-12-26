@@ -1,6 +1,7 @@
 //! Finds the name of something that a run changes but did not create: `fetch` for
 //! `window.fetch = ...`, or a variable outside of it.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use pure_core::{Effect, Outside};
@@ -40,8 +41,24 @@ const OF_MODULE: [&str; 6] = [
     "__filename",
 ];
 
-/// More steps than this from one variable to the next are not followed.
-const MOST_STEPS: usize = 20;
+/// How many expressions are looked at to name what is changed. Each can lead to several others.
+const MOST_STEPS: usize = 100;
+
+/// Counts down over all branches of a search.
+struct Steps(Cell<usize>);
+
+impl Steps {
+    fn new() -> Self {
+        Self(Cell::new(MOST_STEPS))
+    }
+
+    /// Whether there are any left.
+    fn take(&self) -> bool {
+        let left = self.0.get();
+        self.0.set(left.saturating_sub(1));
+        left > 0
+    }
+}
 
 /// Where an object is that a run did not create.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,9 +222,12 @@ impl<'a> Context<'a> {
     }
 
     /// A quick answer for the many objects that are not global. The others need a closer look.
-    fn may_be_global(self, object: Node<'a>, steps: usize) -> bool {
+    fn may_be_global(self, object: Node<'a>, steps: &Steps) -> bool {
+        if !steps.take() {
+            return true;
+        }
         let mut node = unwrap(object);
-        let next = |node| self.may_be_global(node, steps + 1);
+        let next = |node| self.may_be_global(node, steps);
         match node.kind() {
             K::ConditionalExpression => return next(node.when_true()) || next(node.when_false()),
             K::BinaryExpression => return next(node.left()) || next(node.right()),
@@ -225,7 +245,7 @@ impl<'a> Context<'a> {
         if !node.is(K::Identifier) {
             return false;
         }
-        if steps > MOST_STEPS || self.is_global_variable(node) {
+        if self.is_global_variable(node) {
             return true;
         }
         let declaration = self
@@ -250,7 +270,8 @@ impl<'a> Context<'a> {
 
     /// Whether a name stands for something that all files share.
     fn is_global_variable(self, node: Node<'a>) -> bool {
-        if OF_MODULE.contains(&node.text()) {
+        // Code that cannot be read, such as Flow types, can have a name without text.
+        if node.text().is_empty() || OF_MODULE.contains(&node.text()) {
             return false;
         }
         let Some(declaration) = self
@@ -327,16 +348,20 @@ impl<'a> Search<'a, '_> {
         let is_name = unwrap(object).is(K::Identifier) || is_property_or_element(unwrap(object));
         let is_global = |root: &Root| matches!(root, Root::Global(_));
         is_name
-            && self.context.may_be_global(object, 0)
-            && self.roots_of(object, 0).found.iter().any(is_global)
+            && self.context.may_be_global(object, &Steps::new())
+            && self
+                .roots_of(object, &Steps::new())
+                .found
+                .iter()
+                .any(is_global)
     }
 
-    fn roots_of(&self, expression: Node<'a>, steps: usize) -> Roots {
+    fn roots_of(&self, expression: Node<'a>, steps: &Steps) -> Roots {
         let node = unwrap(expression);
-        if steps > MOST_STEPS {
+        if !steps.take() {
             return Roots::unclear();
         }
-        let next = |node| self.roots_of(node, steps + 1);
+        let next = |node| self.roots_of(node, steps);
         match node.kind() {
             K::Identifier => return self.roots_of_name(node, steps),
             K::ConditionalExpression => return next(node.when_true()).and(next(node.when_false())),
@@ -388,7 +413,7 @@ impl<'a> Search<'a, '_> {
         }
     }
 
-    fn roots_of_name(&self, node: Node<'a>, steps: usize) -> Roots {
+    fn roots_of_name(&self, node: Node<'a>, steps: &Steps) -> Roots {
         let context = self.context;
         if context.is_global_variable(node) {
             return Roots::one(Root::Global(vec![]).property(Some(node.text())));
@@ -406,7 +431,7 @@ impl<'a> Search<'a, '_> {
                 .filter(|_| is_outside)
                 .map_or_else(|| self.other(node), Roots::one)
         };
-        let next = |node| self.roots_of(node, steps + 1);
+        let next = |node| self.roots_of(node, steps);
         let found = match declaration.kind() {
             K::VariableDeclaration if is_loop_variable(declaration) => {
                 next(declaration.outer().outer().expression()).property(None)
@@ -487,7 +512,7 @@ impl<'a> Search<'a, '_> {
     pub fn assigned_outside(&self, target: Node<'a>) -> Named {
         let place = unwrap(target);
         if is_property_or_element(place) {
-            let object = self.roots_of(place.expression(), 0);
+            let object = self.roots_of(place.expression(), &Steps::new());
             return object
                 .property(self.name_in(place))
                 .into_named(Root::into_target);
@@ -522,7 +547,8 @@ impl<'a> Search<'a, '_> {
 
     /// What is changed if something is done with an object that is not own.
     pub fn changed_outside(&self, object: Node<'a>) -> Named {
-        self.roots_of(object, 0).into_named(Root::into_changed)
+        self.roots_of(object, &Steps::new())
+            .into_named(Root::into_changed)
     }
 
     /// The same for a function of the language, which can tell the names of the properties.
@@ -559,7 +585,7 @@ impl<'a> Search<'a, '_> {
             return self.changed_outside(object);
         };
         let named = names.into_iter().map(|name| {
-            let object = self.roots_of(object, 0);
+            let object = self.roots_of(object, &Steps::new());
             object.property(name)
         });
         named
