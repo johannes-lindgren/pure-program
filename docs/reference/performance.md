@@ -2,29 +2,24 @@
 import { data } from "./benchmark.data.mjs";
 import BenchmarkTable from "../.vitepress/components/BenchmarkTable.vue";
 
-const tools = [
-  { tool: "TypeScript 6", label: "tsc 6", cells: ["Yes", "", ""] },
-  { tool: "TypeScript 7.1", label: "tsc 7.1", cells: ["Yes", "", ""] },
-  { tool: "Oxlint, rules without types", label: "Oxlint, rules without types", cells: ["", "Partly", ""] },
-  { tool: "Oxlint, type-aware (tsgolint)", label: "Oxlint, type-aware, with tsgolint", cells: ["", "Yes", ""] },
-  { tool: "Oxlint, type-aware (tsrs)", label: "Oxlint, type-aware, with tsrs", cells: ["", "Yes", ""] },
-  { tool: "Oxlint, type-aware and type errors (tsgolint)", label: "Oxlint, type-aware and --type-check, with tsgolint", cells: ["Yes", "Yes", ""] },
-  { tool: "Oxlint, type-aware and type errors (tsrs)", label: "Oxlint, type-aware and --type-check, with tsrs", cells: ["Yes", "Yes", ""] },
-  { tool: "ESLint, type-aware", label: "ESLint, type-aware", cells: ["", "Yes", ""] },
-  { tool: "ESLint, type-aware and our plugin", label: "ESLint, type-aware, with @pure-program/eslint-plugin", cells: ["", "Yes", "Yes"] },
-  { tool: "`pure-program check`, without purity", label: "pure-program check, without effect rules", cells: ["Yes", "Yes", ""] },
-  { tool: "`pure-program check`", label: "pure-program check", cells: ["Yes", "Yes", "Yes"] },
-];
 const sameRules = [
-  { tool: "Oxlint, same rules (tsgolint)", label: "Oxlint, with tsgolint" },
-  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs" },
-  { tool: "`pure-program check`, same rules", label: "pure-program check" },
+  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs", cells: ["Yes"] },
+  { tool: "Oxlint, same rules (tsgolint)", label: "Oxlint, with tsgolint", cells: ["Yes"] },
+  { tool: "`pure-program check`, same rules", label: "pure-program check", cells: ["Yes"] },
+  { tool: "ESLint, same rules", label: "ESLint", cells: ["No"] },
+];
+const effects = [
+  { tool: "`pure-program check`, same rules", label: "pure-program check", cells: ["No"] },
+  { tool: "`pure-program check`, same rules with effects", label: "pure-program check", cells: ["Yes"] },
+  { tool: "ESLint, same rules", label: "ESLint", cells: ["No"] },
+  { tool: "ESLint, same rules with effects", label: "ESLint, with @pure-program/eslint-plugin", cells: ["Yes"] },
 ];
 const compilers = [
-  { tool: "`pure-program check`, without purity", label: "Without effect rules" },
-  { tool: "`pure-program check --tsc`, without purity", label: "Without effect rules, --tsc" },
-  { tool: "`pure-program check`", label: "All rules" },
-  { tool: "`pure-program check --tsc`", label: "All rules, --tsc" },
+  { tool: "TypeScript 7.1", label: "tsc, only type errors" },
+  { tool: "`pure-program check`, without purity", label: "pure-program check, without effect rules" },
+  { tool: "`pure-program check --tsc`, without purity", label: "pure-program check --tsc, without effect rules" },
+  { tool: "`pure-program check`", label: "pure-program check" },
+  { tool: "`pure-program check --tsc`", label: "pure-program check --tsc" },
 ];
 </script>
 
@@ -34,30 +29,38 @@ All measurements use a generated React app from `apps/stress-test`. Figures from
 
 ## Comparison with other tools
 
-These are the median times of {{ data.repetitions }} runs on {{ data.files.toLocaleString("en") }} files with {{ data.lines.toLocaleString("en") }} lines, measured on {{ new Date(data.date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" }) }}. In the first table, each tool reports type errors and applies the {{ data.rules.same }} rules that both Oxlint and `pure-program check` support:
+These are the median times of {{ data.repetitions }} runs on {{ data.files.toLocaleString("en") }} files with {{ data.lines.toLocaleString("en") }} lines, measured on {{ new Date(data.date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" }) }}. All tools apply the same {{ data.rules.same }} rules of typescript-eslint, and `pure-program check` runs without effect rules and without the {{ data.rules.ownOnly }} rules that only it has:
 
-<BenchmarkTable :rows="sameRules" />
+<BenchmarkTable :headings="['Type errors']" :rows="sameRules" />
 
-In the second table, each tool applies its own set of rules. `pure-program check` then has {{ data.rules.ownOnly }} rules that the other tools do not apply here:
+ESLint does not report type errors, so a project also needs `tsc`, which is not included in its time.
 
-<BenchmarkTable :headings="['Types', 'Unsafe code', 'Effects']" :rows="tools" />
+### Cost of the effect rules
 
-- **Rules.** "Without types" means the {{ data.rules.untyped }} rules of typescript-eslint's `recommended` config, and "type-aware" the {{ data.rules.typed }} rules of `recommendedTypeChecked`. ESLint and Oxlint ran the same rules. `pure-program check` ran its own [correctness rules](../correctness/index.md).
-- **Effect rules.** `allowed-effects`, `forbidden-effects`, `require-pure`, and `pure-modules`.
+This table adds the effect rules to the same {{ data.rules.same }} rules, in the command and in ESLint. The difference between the two rows of a tool is the cost of the effect rules:
+
+<BenchmarkTable :headings="['Effect rules']" :rows="effects" />
+
+### Setup
+
+The tools ran with these settings:
+
+- **Rules.** The {{ data.rules.same }} rules are those of `recommendedTypeChecked` that `pure-program check` also has, some of them under [another name](../correctness/index.md).
+- **Effect rules.** `allowed-effects`, `require-pure`, and `pure-modules`.
 - **Threads.** On four cores, ESLint ran with `--concurrency 4`, Oxlint with `--threads 4`, and `pure-program` with `--workers 3`, which gives four threads.
 - **Backends.** tsgolint uses the Go implementation of TypeScript 7. tsrs is a Rust port of it, which `pure-program` also uses.
-- **Versions.** TypeScript {{ data.versions.typescript }} and {{ data.versions.typescript7 }}, Oxlint {{ data.versions.oxlint }}, tsgolint {{ data.versions["oxlint-tsgolint"] }}, tsrs {{ data.versions.tsrs }}, ESLint {{ data.versions.eslint }}, and typescript-eslint {{ data.versions["typescript-eslint"] }}.
+- **Versions.** TypeScript {{ data.versions.typescript7 }}, Oxlint {{ data.versions.oxlint }}, tsgolint {{ data.versions["oxlint-tsgolint"] }}, tsrs {{ data.versions.tsrs }}, ESLint {{ data.versions.eslint }}, and typescript-eslint {{ data.versions["typescript-eslint"] }}.
 - **Computer.** {{ data.machine.cpu }}, {{ data.machine.cores }} cores, {{ data.machine.memory }} GB of memory, and Node.js {{ data.machine.node }}.
 
 The benchmark fails if a tool does not find exactly the errors that the app contains.
 
 GitHub Actions runs the [benchmark](https://github.com/johannes-lindgren/pure-program/actions/workflows/benchmark.yml) every week and publishes the results here. The runners of GitHub are shared computers, so the times vary from week to week. All tools run on the same computer, and take turns.
 
-To run it yourself, use `pnpm benchmark`, which takes about 6 minutes, or `pnpm benchmark --eslint`, which takes about 15. Do not run other programs at the same time. On macOS, the benchmark cannot restrict a tool to one core.
+To run it yourself, use `pnpm benchmark`, which takes about 4 minutes, or `pnpm benchmark --eslint`, which takes about 15. Do not run other programs at the same time. On macOS, the benchmark cannot restrict a tool to one core.
 
 ## tsrs and the official compiler
 
-These are the times of `pure-program check` in the same benchmark, with tsrs and with the official TypeScript {{ data.versions.typescript7 }}:
+These are the times of `pure-program check` with all of its rules, in the same benchmark. It uses tsrs by default, and the official TypeScript {{ data.versions.typescript7 }} with `--tsc`:
 
 <BenchmarkTable :rows="compilers" />
 

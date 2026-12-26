@@ -1,7 +1,10 @@
 /**
- * Times TypeScript, Oxlint, ESLint and `pure-program check` on the same app,
- * each on its own: first with one core, and then with four. Each run is a new
- * process, and the tools take turns.
+ * Times Oxlint, ESLint and `pure-program check` on the same app, each on its
+ * own: first with one core, and then with four. Each run is a new process, and
+ * the tools take turns.
+ *
+ * "Same rules" are those that all three have. "With effects" adds our rules
+ * about effects to them, for the command and for the ESLint plugin.
  *
  *     node measure-check.js [repetitions] [files] [--eslint] [--json <file>]
  *
@@ -42,55 +45,50 @@ export const start = (): void => {
   );
 }
 
-/** Oxlint gets the same rules as ESLint, instead of its own defaults. */
-const writeOxlintConfig = (name, configs, isMeant = () => true) => {
-  const all = Object.assign({}, ...configs.map((config) => config.rules));
-  const rules = Object.fromEntries(Object.entries(all).filter(([rule]) => isMeant(rule.replace("@typescript-eslint/", ""))));
-  const on = Object.entries(rules).filter(([, value]) => [value].flat()[0] !== "off");
-  const named = on.map(([rule, value]) => [rule.replace("@typescript-eslint/", "typescript/"), value]);
-  const file = join(root, name);
-  writeFileSync(file, JSON.stringify({ plugins: ["typescript"], categories: { correctness: "off" }, rules: Object.fromEntries(named) }));
-  return { file, count: on.length };
-};
-const untyped = writeOxlintConfig("oxlint-untyped.json", tseslint.configs.recommended);
-const typed = writeOxlintConfig("oxlint-typed.json", tseslint.configs.recommendedTypeChecked);
+const PREFIX = "@typescript-eslint/";
+/** The rules that `recommendedTypeChecked` of typescript-eslint turns on, with their options. Oxlint has them too. */
+const recommended = Object.entries(Object.assign({}, ...tseslint.configs.recommendedTypeChecked.map(({ rules }) => rules)))
+  .filter(([, value]) => [value].flat()[0] !== "off");
 
-/** The rules that Oxlint and our command both have. Those with another name in ours come with that name. */
+/** The rules that both typescript-eslint and our command have. Those with another name in ours come with that name. */
 const OTHER_NAMES = {
   "no-any": ["no-explicit-any"],
   "no-ts-comment": ["ban-ts-comment"],
   "no-unsafe-any": ["no-unsafe-argument", "no-unsafe-assignment", "no-unsafe-call", "no-unsafe-member-access", "no-unsafe-return"],
 };
-const typedNames = JSON.parse(readFileSync(typed.file, "utf8")).rules;
 const inBoth = Object.keys(CORRECTNESS_ERRORS).flatMap((ours) => {
-  const theirs = (OTHER_NAMES[ours] ?? [ours]).filter((rule) => `typescript/${rule}` in typedNames || rule in typedNames);
+  const theirs = (OTHER_NAMES[ours] ?? [ours]).filter((name) => recommended.some(([rule]) => rule.replace(PREFIX, "") === name));
   return theirs.length > 0 ? [{ ours, theirs }] : [];
 });
-const theirsInBoth = inBoth.flatMap(({ theirs }) => theirs);
-const same = writeOxlintConfig("oxlint-same.json", tseslint.configs.recommendedTypeChecked, (rule) => theirsInBoth.includes(rule));
+const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some(({ ours }) => ours === rule));
+const same = Object.fromEntries(recommended.filter(([rule]) => inBoth.some(({ theirs }) => theirs.includes(rule.replace(PREFIX, "")))));
+const sameInOxlint = Object.fromEntries(Object.entries(same).map(([rule, value]) => [rule.replace(PREFIX, "typescript/"), value]));
+
+const oxlintConfig = join(root, "oxlint.json");
+writeFileSync(oxlintConfig, JSON.stringify({ plugins: ["typescript"], categories: { correctness: "off" }, rules: sameInOxlint }));
+// benchmark/eslint-same.config.js reads it.
+writeFileSync(join(root, "eslint-rules.json"), JSON.stringify(same));
 
 const writeCheckConfig = (text) => () => writeFileSync(join(root, "pure-program.config.ts"), text);
-const withoutPurity = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
+const off = (names) => Object.fromEntries(names.map((name) => [name, false]));
+const OF_EFFECTS = ["require-pure", "allowed-effects", "forbidden-effects"];
+/** What only the command has, except for its rules about effects. */
+const EXTRA = [...onlyInOurs, "typescript-options"];
+const withoutEffects = (rules) =>
+  writeCheckConfig(`import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
   effects: { platform: browser },
-  check: [{ rules: { "require-pure": false, "allowed-effects": false, "forbidden-effects": false } }],
+  check: [{ rules: ${JSON.stringify(off([...OF_EFFECTS, ...rules]))} }],
 });
 `);
-const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some(({ ours }) => ours === rule));
-const sameRules = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
-
-export default defineConfig({
-  effects: { platform: browser },
-  check: [{ rules: ${JSON.stringify(Object.fromEntries(["require-pure", "allowed-effects", ...onlyInOurs].map((rule) => [rule, false])))} }],
-});
-`);
-const withPurity = writeCheckConfig(`import { componentsAndHooks, defineConfig, react } from "pure-program";
+const withEffects = (rules) =>
+  writeCheckConfig(`import { componentsAndHooks, defineConfig, react } from "pure-program";
 import shared from "../../pure-program.config";
 
 export default defineConfig({
   extends: [shared, react],
-  check: [{ rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } }],
+  check: [{ rules: { ...${JSON.stringify(off(rules))}, "pure-modules": true, "allowed-effects": [componentsAndHooks] } }],
 });
 `);
 
@@ -123,9 +121,9 @@ const eslint = (config) => (cores) => [
   ...["--format", "json", "src"],
 ];
 // The app is in `.gitignore`.
-const oxlint = (config, ...args) => (cores) => [
+const oxlint = (cores) => [
   join(packageFolder("oxlint"), "bin/oxlint"),
-  ...["--config", config, "--no-ignore", "--threads", String(cores), "--format", "json", ...args, "src"],
+  ...["--config", oxlintConfig, "--no-ignore", "--threads", String(cores), "--format", "json", "--type-aware", "--type-check", "src"],
 ];
 const check = (...args) => (cores) => [
   join(packageFolder("pure-program"), "bin/pure-program.js"),
@@ -136,48 +134,29 @@ const TSRS = { OXLINT_TSGOLINT_PATH: join(packageFolder("tsrs"), "bin/tsrs-lint"
 
 /** The arguments for Node.js, and what each finds. */
 const setups = {
-  "TypeScript 6": { args: () => [require.resolve("typescript/bin/tsc"), "--noEmit"], read: readTsc, finds: [TYPES] },
   "TypeScript 7.1": { args: () => [join(packageFolder("typescript7"), "bin/tsc"), "--noEmit"], read: readTsc, finds: [TYPES] },
-  "Oxlint, rules without types": { args: oxlint(untyped.file), read: readOxlint, finds: [ANY] },
-  "Oxlint, type-aware (tsgolint)": { args: oxlint(typed.file, "--type-aware"), env: TSGOLINT, read: readOxlint, finds: [ANY, PROMISE] },
-  "Oxlint, type-aware (tsrs)": { args: oxlint(typed.file, "--type-aware"), env: TSRS, read: readOxlint, finds: [ANY, PROMISE] },
-  "Oxlint, type-aware and type errors (tsgolint)": {
-    args: oxlint(typed.file, "--type-aware", "--type-check"),
-    env: TSGOLINT,
-    read: readOxlint,
-    finds: [TYPES, ANY, PROMISE],
+  "Oxlint, same rules (tsgolint)": { args: oxlint, env: TSGOLINT, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
+  "Oxlint, same rules (tsrs)": { args: oxlint, env: TSRS, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check`, same rules": { prepare: withoutEffects(EXTRA), args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "ESLint, same rules": { args: eslint("eslint-same.config.js"), read: readEslint, finds: [ANY, PROMISE] },
+  // The plugin does not have `forbidden-effects`.
+  "`pure-program check`, same rules with effects": {
+    prepare: withEffects([...EXTRA, "forbidden-effects"]),
+    args: check(),
+    read: readCheck,
+    finds: [TYPES, ANY, PROMISE, PURITY],
   },
-  "Oxlint, type-aware and type errors (tsrs)": {
-    args: oxlint(typed.file, "--type-aware", "--type-check"),
-    env: TSRS,
-    read: readOxlint,
-    finds: [TYPES, ANY, PROMISE],
-  },
-  "Oxlint, same rules (tsgolint)": {
-    args: oxlint(same.file, "--type-aware", "--type-check"),
-    env: TSGOLINT,
-    read: readOxlint,
-    finds: [TYPES, ANY, PROMISE],
-  },
-  "Oxlint, same rules (tsrs)": {
-    args: oxlint(same.file, "--type-aware", "--type-check"),
-    env: TSRS,
-    read: readOxlint,
-    finds: [TYPES, ANY, PROMISE],
-  },
-  "`pure-program check`, same rules": { prepare: sameRules, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "ESLint, type-aware": { args: eslint("eslint-types.config.js"), read: readEslint, finds: [ANY, PROMISE] },
-  "ESLint, type-aware and our plugin": {
+  "ESLint, same rules with effects": {
     // Our plugin reads this file too.
-    prepare: withPurity,
-    args: eslint("eslint-types-and-purity.config.js"),
+    prepare: withEffects([...EXTRA, "forbidden-effects"]),
+    args: eslint("eslint-same-and-effects.config.js"),
     read: readEslint,
     finds: [ANY, PROMISE, PURITY],
   },
-  "`pure-program check`, without purity": { prepare: withoutPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "`pure-program check --tsc`, without purity": { prepare: withoutPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
-  "`pure-program check`": { prepare: withPurity, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
-  "`pure-program check --tsc`": { prepare: withPurity, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check`, without purity": { prepare: withoutEffects([]), args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check --tsc`, without purity": { prepare: withoutEffects([]), args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  "`pure-program check`": { prepare: withEffects([]), args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
+  "`pure-program check --tsc`": { prepare: withEffects([]), args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY] },
 };
 
 /** Limits this process, and with it those that it starts. Returns whether that worked. */
@@ -224,10 +203,10 @@ for (const cores of coreCounts) {
   }
 }
 
-const TOOLS = ["typescript", "typescript7", "oxlint", "oxlint-tsgolint", "tsrs", "eslint", "typescript-eslint"];
+const TOOLS = ["typescript7", "oxlint", "oxlint-tsgolint", "tsrs", "eslint", "typescript-eslint"];
 const machine = { cpu: cpus()[0].model, cores: available, memory: Math.round(totalmem() / 2 ** 30), node: process.version };
 const size = { files: files + features.length + 1, lines: lines + 7 * features.length };
-const rules = { untyped: untyped.count, typed: typed.count, same: same.count, sameInOurs: inBoth.length, ownOnly: onlyInOurs.length };
+const rules = { typed: recommended.length, same: Object.keys(same).length, sameInOurs: inBoth.length, ownOnly: onlyInOurs.length };
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];
 const cell = (values) => `${median(values).toFixed(1)} (${Math.min(...values).toFixed(1)}–${Math.max(...values).toFixed(1)})`;
 
@@ -239,7 +218,7 @@ console.log(`| --- | ${coreCounts.map(() => "---:").join(" | ")} | --- |`);
 for (const name of names) {
   console.log(`| ${name} | ${coreCounts.map((cores) => cell(runs.get(`${name} ${cores}`))).join(" | ")} | ${setups[name].finds.join(", ")} |`);
 }
-console.log(`\nRules without types: the ${rules.untyped} of \`recommended\` in typescript-eslint. Type-aware: the ${rules.typed} of \`recommendedTypeChecked\`. Same rules: the ${rules.same} of those that our command has too, there as ${rules.sameInOurs} rules.`);
+console.log(`\nSame rules: the ${rules.same} of the ${rules.typed} in \`recommendedTypeChecked\` of typescript-eslint that our command has too, there as ${rules.sameInOurs} rules.`);
 
 if (options.json !== undefined) {
   const versions = Object.fromEntries(TOOLS.map((name) => [name, versionOf(name)]));
