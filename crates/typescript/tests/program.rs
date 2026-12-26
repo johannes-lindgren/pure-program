@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use pure_typescript::{
-    Engine, File, Node, Program, Session, Store, SyntaxKind, element_flags, find_executable,
-    symbol_flags, type_flags,
+    Engine, File, Node, Program, Session, Store, SyntaxKind, System, element_flags,
+    find_executable, symbol_flags, type_flags,
 };
 
 const FOLDER: &str = "/pure-program-test";
@@ -88,6 +88,17 @@ fn follows_imports_to_declarations() {
                 .collect::<Vec<_>>(),
             ["a", "b"]
         );
+    });
+}
+
+#[test]
+fn gives_one_file_for_names_that_differ_in_case() {
+    if System::is_case_sensitive() {
+        return;
+    }
+    with_files(&[("a.ts", "export const a = 1;")], |program| {
+        let other = file(program, "A.TS");
+        assert!(std::ptr::eq(other, file(program, "a.ts")));
     });
 }
 
