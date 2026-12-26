@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
 import { ESLint, type Linter } from "eslint";
 import { afterAll, describe, expect, test } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 
 const directory = mkdtempSync(join(import.meta.dirname, "tmp-"));
@@ -42,7 +43,7 @@ const lint = async (code: string, rules: Rules, settings: object = {}): Promise<
       languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
       plugins: { "pure-program": plugin },
       rules,
-      settings: { "pure-program": { effects, ...settings } },
+      settings: { "pure-program": { environment: browser, effects, ...settings } },
     } as unknown as Linter.Config,
   });
   const [result] = await eslint.lintFiles("main.ts");

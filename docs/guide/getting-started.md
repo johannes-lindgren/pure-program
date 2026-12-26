@@ -26,6 +26,17 @@ yarn add -D pure-program
 
 :::
 
+## Create a config file
+
+Add `pure-program.config.ts` next to `tsconfig.json`, and name what your code runs on: `browser`, `node`, `cloudflare`, or [several of these](./environments.md).
+
+```ts
+// pure-program.config.ts
+import { browser, defineConfig } from "pure-program";
+
+export default defineConfig({ environment: browser });
+```
+
 ## Run a check
 
 The `@pure` tag below states that `total` has no side effects, does not throw, and does not depend on mutable state.
@@ -126,9 +137,10 @@ The `pure-modules` rule reports modules that have side effects when they are imp
 
 ```ts
 // pure-program.config.ts
-import { defineConfig } from "pure-program";
+import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   check: [{ rules: { "pure-modules": { scripts: [{ path: "src/main.ts" }] } } }],
 });
 ```
@@ -170,7 +182,7 @@ Run the command in your own project:
 node ../pure-program/packages/pure-program/bin/pure-program.js check
 ```
 
-To use a config file, link the package first, because the config imports it:
+The config file imports the package, so link it first:
 
 ```sh
 pnpm link ../pure-program/packages/pure-program

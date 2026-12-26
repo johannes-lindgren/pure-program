@@ -11,6 +11,7 @@ use pure_typescript::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
+use crate::environment::types_for;
 use crate::library_source::is_script_name;
 use crate::paths::{folder_of, installed_at};
 use crate::production::without_dead_code;
@@ -261,15 +262,19 @@ impl<'s, 'a> Loader<'s, 'a> {
             )
         });
         let entry = imports.collect::<String>() + code;
-        let own = BTreeMap::from([
+        let mut own = BTreeMap::from([
             (entry_name.clone(), entry),
             (browser.clone(), MORE_OF_BROWSER.to_owned()),
         ]);
+        let mut roots = vec![entry_name.clone(), browser];
+        for (name, text) in types_for(self.scripts.environments, first) {
+            roots.push(name.clone());
+            own.insert(name, text);
+        }
         let mut graph = self.follow(own, first)?;
         let texts = std::mem::take(&mut graph.texts);
         let dependencies = std::mem::take(&mut graph.dependencies);
         let packages = std::mem::take(&mut graph.packages);
-        let roots = [entry_name.clone(), browser];
         let program = Program::of_files(
             self.store,
             self.session,

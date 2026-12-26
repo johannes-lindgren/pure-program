@@ -1,6 +1,7 @@
 import { relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, it } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 
 RuleTester.afterAll = afterAll;
@@ -9,7 +10,7 @@ RuleTester.it = it;
 
 const parserOptions = { project: "./tsconfig.react.json", tsconfigRootDir: import.meta.dirname };
 const filename = "component.tsx";
-const settings = plugin.configs.react.settings as unknown as Record<string, unknown>;
+const settings: Record<string, unknown> = { "pure-program": { ...plugin.configs.react.settings["pure-program"], environment: browser } };
 const tester = new RuleTester({ languageOptions: { parserOptions }, settings });
 
 const imports = `import * as React from "react";

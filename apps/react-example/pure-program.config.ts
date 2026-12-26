@@ -1,8 +1,9 @@
 import effects from "@repo/effects";
-import { componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
+import { browser, componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
 
 /** For `pnpm check`. */
 export default defineConfig({
+  environment: browser,
   effects,
   extends: [react],
   check: [

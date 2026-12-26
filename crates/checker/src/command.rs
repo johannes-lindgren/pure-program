@@ -332,11 +332,20 @@ fn check(
         add_projects(&own, path, &mut configs)?;
     }
 
-    let cache = Cache::of(&own).map(Arc::new);
+    let mut caches = HashMap::new();
     // A file can be in more than one project.
     let mut problems = IndexMap::new();
     let mut files = IndexSet::new();
     for (index, config_file) in configs.iter().enumerate() {
+        let settings = &own.config.settings;
+        // If this project has none, checking it says so.
+        let target = settings
+            .clone()
+            .for_project(config_file)
+            .map_or_else(|_| settings.target(), |settings| settings.target());
+        let cache = caches
+            .entry(target)
+            .or_insert_with(|| Cache::of(&own, target).map(Arc::new));
         let ProjectResult {
             problems: found,
             files: checked,

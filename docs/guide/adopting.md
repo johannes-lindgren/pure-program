@@ -31,10 +31,11 @@ A project can enable a rule earlier for some of its files. Its own entries take 
 
 ```ts
 // apps/shop/pure-program.config.ts
-import { defineConfig } from "pure-program";
+import { browser, defineConfig } from "pure-program";
 import { shared } from "@acme/config/pure-program";
 
 export default defineConfig({
+  environment: browser,
   extends: [shared],
   check: [{ files: "src/new", rules: { "no-assertion": true } }],
 });

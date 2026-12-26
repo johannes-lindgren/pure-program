@@ -11,10 +11,11 @@ use serde_json::Value;
 use crate::builtins::DEFAULT_NAMES;
 use crate::context::Context;
 use crate::effects::{
-    DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Platform, Same, ValueEffects,
+    DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Same, ValueEffects,
 };
+use crate::environment::{Environments, Setting};
 use crate::mapped::ContentMappers;
-use crate::paths::{find_package_file, folder_of, installed_at, package_part};
+use crate::paths::{find_package_file, folder_of, installed_at, package_part, relative};
 use crate::resolve::Target;
 use crate::syntax::{is_javascript, is_string_literal_like};
 
@@ -117,7 +118,8 @@ pub struct Settings {
     /// In milliseconds, for each file.
     pub time_limit: Option<f64>,
     pub production_only: Option<bool>,
-    pub platform: Option<Platform>,
+    /// Without it, all of them count. The command does not accept a config that leaves it out.
+    pub environment: Option<Setting>,
     /// What the packages that make TypeScript from other files do not tell.
     pub content_mappers: ContentMappers,
 }
@@ -127,8 +129,28 @@ impl Settings {
     pub fn for_libraries(target: Target) -> Self {
         Self {
             production_only: Some(target.production_only),
-            platform: Some(target.platform),
+            environment: Some(Setting::All(target.environments)),
             ..Self::default()
+        }
+    }
+
+    /// The settings for the project of a `tsconfig.json`, which can have environments of its own.
+    pub fn for_project(mut self, config_file: &str) -> Result<Self, String> {
+        if let Some(Setting::Each(each)) = &self.environment {
+            let own = each.get(config_file).copied().ok_or_else(|| {
+                let name = relative(&self.root, config_file);
+                format!("`environment` in the config says nothing about {name}")
+            })?;
+            self.environment = Some(Setting::All(own));
+        }
+        Ok(self)
+    }
+
+    /// What the code runs on. If each project has its own, that is only known for one of them.
+    pub fn environments(&self) -> Environments {
+        match self.environment {
+            Some(Setting::All(environments)) => environments,
+            _ => Environments::default(),
         }
     }
 
@@ -136,7 +158,7 @@ impl Settings {
     pub fn target(&self) -> Target {
         Target {
             production_only: self.production_only.unwrap_or(true),
-            platform: self.platform.unwrap_or(Platform::Browser),
+            environments: self.environments(),
         }
     }
 

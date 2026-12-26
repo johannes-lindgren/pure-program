@@ -1,5 +1,6 @@
 import { join, parse, relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
+import { browser } from "@pure-program/presets";
 import { afterAll, describe, it } from "vitest";
 import { requirePure } from "../src/require-pure.js";
 
@@ -11,6 +12,7 @@ const tester = new RuleTester({
   languageOptions: {
     parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
+  settings: { "pure-program": { environment: browser } },
 });
 
 const setup = `

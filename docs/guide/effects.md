@@ -16,7 +16,7 @@ These effects do not depend on a specific function:
 
 ## Built-in functions
 
-Calls to these functions of the browser and Node.js have effects with names of their own:
+Calls to these functions of browsers, Node.js, and Cloudflare Workers have effects with names of their own:
 
 | Effect | Functions |
 | --- | --- |
@@ -28,7 +28,7 @@ Calls to these functions of the browser and Node.js have effects with names of t
 | `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and the functions that cancel them |
 | `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
 
-These names apply only to calls. Assigning to `document.title` is a `sideEffect`, and reading `window.innerWidth` is `readsMutable`. Browser functions that the checker does not recognize are `unknown`.
+These names apply only to calls. Assigning to `document.title` is a `sideEffect`, and reading `window.innerWidth` is `readsMutable`. Functions that the checker does not recognize are `unknown`, and so are functions of an [environment](./environments.md) that the config does not name.
 
 Effects are bound to the declaration of a function, not to its name. If you define your own `fetch`, the checker analyses your implementation.
 
@@ -57,6 +57,7 @@ A [tag](./tags.md) applies to one function. The `allowed-effects` rule applies t
 
 ```ts
 export default defineConfig({
+  environment: browser,
   check: [
     {
       files: "src/**",

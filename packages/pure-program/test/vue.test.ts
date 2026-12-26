@@ -20,7 +20,7 @@ const run = (files: Files, ...args: string[]): string[] => {
   const { root } = createRepo({
     "tsconfig.json": tsconfig,
     "package.json": { name: "app", dependencies: { vue: "3.5.0", buttons: "1.0.0" } },
-    "pure-program.config.ts": `import { vue } from "@pure-program/presets";\nexport default { extends: [vue], check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
+    "pure-program.config.ts": `import { vue } from "@pure-program/presets";\nexport default { environment: { name: "browser" }, extends: [vue], check: [{ rules: { "pure-modules": true } }, { files: "src/Loose.vue", rules: { correctness: false } }] };`,
     ...files,
   });
   for (const name of ["vue", "@vue/content-mapper", "@typescript/native", "@pure-program/presets"]) {

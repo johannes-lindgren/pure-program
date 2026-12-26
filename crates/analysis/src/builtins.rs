@@ -14,6 +14,8 @@ use crate::effects::{
     FunctionEffects, Moment, Place, PromiseEffects, Same, ValueEffects, escaping_in, mutated_by,
     names_of,
 };
+use crate::environment::{Origin, module_around, origin_of};
+
 use crate::syntax::{
     arguments_of, callee_of, is_indirect, is_property_or_element, is_string_literal_like,
     member_name, unwrap,
@@ -131,7 +133,12 @@ type Entries = FxHashMap<String, Builtin>;
 /// What is known about functions that have no code.
 pub struct BuiltinMemory<'a> {
     standard: Entries,
-    platform: Entries,
+    /// What browsers, Node.js and Cloudflare Workers all have.
+    shared: Entries,
+    browser: Entries,
+    /// Functions in a module start with its name, as in `fs.readFileSync`.
+    node: Entries,
+    cloudflare: Entries,
     known: Memory<Node<'a>, Option<Rc<Builtin>>>,
     /// The functions that stand for those in effect files, by the file that uses them.
     made: Memory<(Same<FunctionEffects>, Node<'a>), Node<'a>>,
@@ -147,7 +154,6 @@ impl Default for BuiltinMemory<'_> {
             functions: Entries,
         }
         let catalog = include_str!("../../../packages/builtins/catalog.json");
-        let platform = include_str!("../../../packages/builtins/platform.json");
         let catalog: Catalog = serde_json::from_str(catalog).expect("the catalog is valid");
         let mut standard = catalog.without_type_script_name;
         standard.extend(catalog.functions);
@@ -155,28 +161,34 @@ impl Default for BuiltinMemory<'_> {
             entry.name = name.clone();
             give_name(entry);
         }
-        let mut platform: Entries =
-            serde_json::from_str(platform).expect("the list of the platform is valid");
-        for (name, entry) in &mut platform {
-            entry.name = name.clone();
-            // They can turn what they get into text, and read its properties.
-            let first = || vec![Place::At(0)];
-            entry.implicit.get_or_insert_with(|| Implicit {
-                convert: first(),
-                getters: first(),
-                iterate: first(),
-                ..Implicit::default()
-            });
-            entry.rest = entry.rest.or(Some(0));
-        }
         Self {
             standard,
-            platform,
+            shared: read_list(include_str!("../../../packages/builtins/platform.json")),
+            browser: read_list(include_str!("../../../packages/builtins/browser.json")),
+            node: read_list(include_str!("../../../packages/builtins/node.json")),
+            cloudflare: read_list(include_str!("../../../packages/builtins/cloudflare.json")),
             known: Memory::default(),
             made: Memory::default(),
             count: Cell::new(0),
         }
     }
+}
+
+fn read_list(text: &str) -> Entries {
+    let mut entries: Entries = serde_json::from_str(text).expect("the list is valid");
+    for (name, entry) in &mut entries {
+        entry.name = name.clone();
+        // They can turn what they get into text, and read its properties.
+        let first = || vec![Place::At(0)];
+        entry.implicit.get_or_insert_with(|| Implicit {
+            convert: first(),
+            getters: first(),
+            iterate: first(),
+            ..Implicit::default()
+        });
+        entry.rest = entry.rest.or(Some(0));
+    }
+    entries
 }
 
 /// Gives the side effect a name, if that says all of it.
@@ -219,17 +231,72 @@ fn impure(name: &str) -> Option<(&'static str, Option<&str>)> {
     .then_some(("dom", Some(last)))
 }
 
-/// What `globals` calls something of the platform: `console.log`, and `addEventListener` for every object that has it.
+/// The name in the lists of Node.js and Cloudflare Workers: `fs.readFileSync` for a function in
+/// `declare module "node:fs"`. The types of a package can also be in modules without a name.
+fn with_module(declaration: Node<'_>, name: &str) -> String {
+    let (start, own) = match name.strip_prefix("new ") {
+        Some(class) => ("new ", class),
+        None => ("", name),
+    };
+    let module = module_around(declaration);
+    let own = match own.strip_prefix('"') {
+        // `"node:fs".readFileSync`, or only `"node:assert"` for what the module itself is.
+        Some(rest) => rest
+            .split_once("\".")
+            .map_or(module.unwrap_or(own), |(_, own)| own),
+        None => own,
+    };
+    match module {
+        // `declare module "path" { namespace path { ... } export = path }`
+        Some(module)
+            if own
+                .strip_prefix(module)
+                .is_none_or(|rest| !rest.is_empty() && !rest.starts_with('.')) =>
+        {
+            format!("{start}{module}.{own}")
+        }
+        _ => format!("{start}{own}"),
+    }
+}
+
+/// `new URL` for `new url.URL`. Node.js has its globals in modules too, and its types declare some only there.
+fn without_module(declaration: Node<'_>, name: &str) -> String {
+    let (start, own) = match name.strip_prefix("new ") {
+        Some(class) => ("new ", class),
+        None => ("", name),
+    };
+    let own = module_around(declaration)
+        .and_then(|module| own.strip_prefix(module)?.strip_prefix('.'))
+        .unwrap_or(own);
+    format!("{start}{}", own.strip_prefix("webcrypto.").unwrap_or(own))
+}
+
+/// What code calls an object, by what the start of the name is in the types.
+const OBJECTS: [(&str, &str); 7] = [
+    ("Console.", "console."),
+    ("Performance.", "performance."),
+    ("BufferConstructor.", "Buffer."),
+    ("NodeJS.EventEmitter.", "events.EventEmitter."),
+    ("NodeJS.Process.", "process."),
+    (
+        "events.EventEmitter.InternalEventEmitter.",
+        "events.EventEmitter.",
+    ),
+    ("path.PlatformPath.", "path."),
+];
+
+/// What `globals` calls something of an environment: `console.log`, and `addEventListener` for every object that has it.
 fn global_name_of(name: &str) -> String {
     if let Some((_, Some(name))) = impure(name) {
         return name.to_owned();
     }
-    for (class, object) in [("Console.", "console."), ("Performance.", "performance.")] {
-        if let Some(rest) = name.strip_prefix(class) {
-            return format!("{object}{rest}");
-        }
-    }
-    name.to_owned()
+    let object = OBJECTS
+        .iter()
+        .find_map(|(class, object)| Some((object, name.strip_prefix(class)?)));
+    object.map_or_else(
+        || name.to_owned(),
+        |(object, rest)| format!("{object}{rest}"),
+    )
 }
 
 impl Builtin {
@@ -369,21 +436,35 @@ impl<'a> Context<'a> {
         let name = name.as_ref();
         let is_standard = self.is_standard_library(declaration);
         // Another library can have, say, its own `Array.map`.
-        let is_platform = is_standard
-            || declaration
-                .file
-                .file_name
-                .contains("/node_modules/@types/node/");
+        let origin = if is_standard {
+            Some(Origin::TypeScript)
+        } else {
+            origin_of(declaration.file)
+        };
         // `window.atob` is the same as `atob`.
         let short = ["Window.", "WindowOrWorkerGlobalScope."]
             .iter()
             .find_map(|start| name.strip_prefix(start))
             .unwrap_or(name);
-        let entry = memory
-            .standard
-            .get(name)
-            .filter(|_| is_standard)
-            .or_else(|| memory.platform.get(short).filter(|_| is_platform))
+        let short = match origin {
+            Some(Origin::Node | Origin::Cloudflare) => &with_module(declaration, short),
+            _ => short,
+        };
+        let entry = origin
+            .and_then(|origin| {
+                let is_known = self.settings().environments().has(origin.environment());
+                let own = match origin {
+                    Origin::TypeScript => &memory.browser,
+                    Origin::Node => &memory.node,
+                    Origin::Cloudflare => &memory.cloudflare,
+                };
+                let standard = is_standard.then(|| memory.standard.get(name));
+                standard
+                    .flatten()
+                    .or_else(|| own.get(short).filter(|_| is_known))
+                    .or_else(|| memory.shared.get(short))
+                    .or_else(|| memory.shared.get(&without_module(declaration, short)))
+            })
             .cloned()
             .or_else(|| {
                 let (effect, _) = impure(name)?;
@@ -397,7 +478,7 @@ impl<'a> Context<'a> {
             ..entry
         };
         // A function of the project with the same name is not the one that `globals` is about.
-        let global = is_platform.then(|| entry.js.clone().unwrap_or_else(|| global_name_of(short)));
+        let global = origin.map(|_| entry.js.clone().unwrap_or_else(|| global_name_of(short)));
         match global.and_then(|global| self.settings().globals.get(&global)) {
             Some(written) => Some(entry.with_effects(&written.effects)),
             None => Some(entry),
@@ -596,7 +677,7 @@ mod tests {
             memory.standard["Math.random"].effects,
             [Effect::Named("random".to_owned())]
         );
-        assert_eq!(memory.platform["fetch"].rest, Some(0));
+        assert_eq!(memory.shared["fetch"].rest, Some(0));
         assert_eq!(global_name_of("Console.log"), "console.log");
         assert_eq!(
             global_name_of("Element.addEventListener"),

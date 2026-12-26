@@ -1,10 +1,11 @@
-/** Looks up what the functions of standard JavaScript and of browsers do. */
+/** Looks up what the functions of standard JavaScript, browsers, Node.js and Cloudflare Workers do. */
 import type { Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { initialValue, nameOf } from "./callees.js";
-import { DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, platform, standard, type Builtin, type Place } from "./catalog.js";
+import { additions, DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, shared, standard, type Builtin, type Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { ENVIRONMENT_FOLDER, type EnvironmentName } from "./environments.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
@@ -79,20 +80,66 @@ export const builtinOf = ({ program, checker, settings }: Context, declaration: 
   let found = known.get(declaration);
   if (!found) {
     const name = nameOf(checker, declaration);
-    const isStandard = isStandardLibrary(program, declaration);
     // Another library can have, say, its own `Array.map`.
-    const isPlatform = isStandard || declaration.getSourceFile().fileName.includes("/node_modules/@types/node/");
+    const origin = originOf(program, declaration);
     // `window.atob` is the same as `atob`.
-    const short = name.replace(/^Window(?:OrWorkerGlobalScope)?\./, "");
+    const own = name.replace(/^Window(?:OrWorkerGlobalScope)?\./, "");
+    const short = origin === undefined || origin === "browser" ? own : withModule(declaration, own);
+    const added = origin && additions[origin]().get(short);
     const entry =
-      (isStandard ? standard().get(name) : undefined) ??
-      (isPlatform && Object.hasOwn(platform(), short) ? platform()[short] : undefined) ??
+      (origin === "browser" ? standard().get(name) : undefined) ??
+      (added && { ...added, onlyIn: origin }) ??
+      (origin && (shared().get(short) ?? shared().get(withoutModule(declaration, short)))) ??
       (IMPURE.test(name) ? { effects: [name.startsWith("Console.") ? DEFAULT_NAMES.log : DEFAULT_NAMES.dom] } : undefined);
     // A function of the project with the same name is not the one that `globals` is about.
-    found = entry ? { ...entry, name, ...(isPlatform && { global: entry.js ?? globalNameOf(short) }) } : "none";
+    found = entry ? { ...entry, name, ...(origin && { global: entry.js ?? globalNameOf(short) }) } : "none";
     known.set(declaration, found);
   }
-  return found === "none" ? undefined : withGlobals(found, settings.globals);
+  if (found === "none" || (found.onlyIn && settings.environment && !settings.environment.includes(found.onlyIn))) return undefined;
+  return withGlobals(found, settings.globals);
+};
+
+/** Who declares something that is not part of a library. The types of JavaScript come with those of browsers. */
+export const originOf = (program: ts.Program, declaration: ts.Declaration): EnvironmentName | undefined => {
+  if (isStandardLibrary(program, declaration)) return "browser";
+  const file = declaration.getSourceFile();
+  const [, name] = file.fileName.split(ENVIRONMENT_FOLDER);
+  if (name !== undefined) return name === "cloudflare.d.ts" ? "cloudflare" : "node";
+  const [, own, folder] = /^.*\/node_modules\/(@types\/node|undici-types|@cloudflare\/workers-types)\/|(\/node_modules\/)/s.exec(file.fileName) ?? [];
+  // `@types/node` takes `fetch` and what belongs to it from `undici-types`.
+  if (own !== undefined) return own.startsWith("@cloudflare") ? "cloudflare" : "node";
+  return folder === undefined && file.isDeclarationFile && isFromWrangler(file.text) ? "cloudflare" : undefined;
+};
+
+/** Whether `wrangler types` wrote this file. It tells so in the comments at the start. */
+const isFromWrangler = (text: string): boolean => {
+  const lines = text.slice(0, 10_000).split("\n").map((line) => line.trim());
+  const end = lines.findIndex((line) => line !== "" && !/^\/[/*]/.test(line));
+  return lines.slice(0, end === -1 ? undefined : end).some((line) => line.startsWith("// Runtime types generated with workerd@"));
+};
+
+/** The module that a declaration is in: `fs` for `declare module "node:fs"`. What is in `declare global` in there is in none. */
+const moduleAround = (declaration: ts.Declaration): string | undefined => {
+  const around = ts.findAncestor(declaration, (node): node is ts.ModuleDeclaration => ts.isModuleDeclaration(node) && (ts.isStringLiteral(node.name) || node.name.text === "global"));
+  return around && ts.isStringLiteral(around.name) ? around.name.text.replace(/^node:/, "") : undefined;
+};
+
+/** `new URL` for `new url.URL`. Node.js has its globals in modules too, and its types declare some only there. */
+const withoutModule = (declaration: ts.Declaration, name: string): string => {
+  const [, start = "", own = ""] = /^(new )?(.*)$/s.exec(name) ?? [];
+  const module = moduleAround(declaration);
+  return start + (module !== undefined && own.startsWith(`${module}.`) ? own.slice(module.length + 1) : own).replace(/^webcrypto\./, "");
+};
+
+/** The name in the lists of Node.js and Cloudflare Workers. The types of a package can also be in modules without a name. */
+const withModule = (declaration: ts.Declaration, name: string): string => {
+  const module = moduleAround(declaration);
+  const [, start = "", quoted, rest = ""] = /^(new )?("[^"]*"\.?)?(.*)$/s.exec(name) ?? [];
+  // `"node:fs".readFileSync`, or only `"node:assert"` for what the module itself is.
+  const own = quoted !== undefined && rest === "" ? (module ?? quoted) : rest;
+  // `declare module "path" { namespace path { ... } export = path }`
+  const isWithModule = module === undefined || own === module || own.startsWith(`${module}.`);
+  return start + (isWithModule ? own : `${module}.${own}`);
 };
 
 /** When a purer answer holds. Regular expressions and texts are handled where it is checked what may be changed. */

@@ -13,6 +13,7 @@ mod effect_files;
 mod effect_list;
 mod effect_mistakes;
 mod effects;
+mod environment;
 mod errors;
 mod escapes;
 mod explain;
@@ -52,9 +53,9 @@ pub use effect_files::{
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;
 pub use effects::{
-    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, Platform, effect_name, effect_named,
-    is_action,
+    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, effect_name, effect_named, is_action,
 };
+pub use environment::{Environment, Environments};
 pub use explain::{
     AcceptedImport, Analysis, Exceeded, Explanation, Location, PromiseFrom, code_of, meaning_of,
 };
