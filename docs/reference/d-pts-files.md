@@ -35,7 +35,6 @@ The file is for reading only. It omits internal data, such as digests, and canno
 | `f(user: Promise ⊨ { effects: [] })` | `params: { 0: { promise: { effects: [] } } }` |
 | `() & { cancel: () ⊨ { ... } } ⊨ { ... }` | A function with others `inside` |
 | `generated f() ⊨ { ... }` | `generated`, next to a handwritten entry for `f` |
-| `globals { Math.random() ⊨ { ... } }` | [`globals`](../guide/effects.md#custom-effects) |
 | `module "x" ⊨ false` | `false` for a library |
 
 If an entry has several versions, each has its own block: `module "x" ⊨ { version: "1.0.0" } { ... }`.

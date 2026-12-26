@@ -5,9 +5,9 @@ import { dirname, resolve } from "node:path";
 import { compileFunction } from "node:vm";
 import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
-import { environmentsIn } from "./environments.js";
+import { platformsIn } from "./platforms.js";
 import { targetOf, type Target } from "./resolve.js";
-import { combine, effectFilesIn, parseSettings, type ParsedSettings, type PuritySettings } from "./trust.js";
+import { combine, effectFilesIn, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
 
 /** Settings, and what goes for the whole run. */
 export interface SharedConfig extends PuritySettings {
@@ -136,24 +136,25 @@ const parseConfig = (value: unknown, fileName: string): ParsedSettings => {
 };
 
 /** Nothing is assumed about what code runs on. */
-export const withoutEnvironment = (folder: string): string => {
+export const withoutPlatform = (folder: string): string => {
   const fileName = findConfig(folder);
-  const example = 'import { browser, defineConfig } from "pure-program";\n\nexport default defineConfig({ environment: browser });';
-  return `${fileName === undefined ? "There is no pure-program.config.ts, which has to say" : `${fileName} does not say`} what your code runs on: \`browser\`, \`node\`, \`cloudflare\`, or a list of those. For example:\n\n${example}`;
+  const example = 'import { browser, defineConfig } from "pure-program";\n\nexport default defineConfig({ effects: { platform: browser } });';
+  return `${fileName === undefined ? "There is no pure-program.config.ts, which has to say" : `${fileName} does not say under \`effects.platform\``} what your code runs on: \`browser\`, \`node\`, \`cloudflare\`, or a list of those. For example:\n\n${example}`;
 };
 
 /** What the command has to know, also if the config imports something that is not there yet or has a mistake. */
 export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; target: Target } => {
   const fileName = findConfig(folder);
-  if (!fileName) throw new Error(withoutEnvironment(folder));
+  if (!fileName) throw new Error(withoutPlatform(folder));
   const { value, files } = loadConfig(fileName, true);
   const parts = partsOf(value).filter(isRecord) as PuritySettings[];
-  const { productionOnly, environment } = Object.assign({}, ...parts) as PuritySettings;
+  const { productionOnly } = Object.assign({}, ...parts) as PuritySettings;
+  const platform = parts.map(({ effects }) => (isRecord(effects) ? (effects as Effects).platform : undefined)).findLast((each) => each !== undefined);
   // One file cannot be about several builds of a library, so those of the first project count.
-  const names = environmentsIn(environment) ?? environmentsIn(Object.values(environment ?? {})[0]);
-  if (!names) throw new Error(withoutEnvironment(folder));
+  const names = platformsIn(platform) ?? platformsIn(Object.values(platform ?? {})[0]);
+  if (!names) throw new Error(withoutPlatform(folder));
   const named = partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)));
-  return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), environment: names }) };
+  return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };
 };
 
 /**

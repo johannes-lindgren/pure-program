@@ -12,9 +12,9 @@ use pure_typescript::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
-use crate::environment::types_for;
 use crate::library_source::is_script_name;
 use crate::paths::{folder_of, installed_at};
+use crate::platform::types_for;
 use crate::production::without_dead_code;
 use crate::resolve::{ScriptResolver, is_empty_module, package_id_of};
 
@@ -285,7 +285,7 @@ impl<'s, 'a> Loader<'s, 'a> {
             (browser.clone(), MORE_OF_BROWSER.to_owned()),
         ]);
         let mut roots = vec![entry_name.clone(), browser];
-        for (name, text) in types_for(self.scripts.environments, first) {
+        for (name, text) in types_for(self.scripts.platforms, first) {
             roots.push(name.clone());
             own.insert(name, text);
         }

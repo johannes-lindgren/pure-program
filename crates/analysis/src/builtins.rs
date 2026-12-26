@@ -14,7 +14,7 @@ use crate::effects::{
     FunctionEffects, Moment, Place, PromiseEffects, Same, ValueEffects, escaping_in, mutated_by,
     names_of,
 };
-use crate::environment::{Origin, module_around, origin_of};
+use crate::platform::{Origin, module_around, origin_of};
 
 use crate::syntax::{
     arguments_of, callee_of, is_indirect, is_property_or_element, is_string_literal_like,
@@ -163,7 +163,7 @@ impl Default for BuiltinMemory<'_> {
         }
         Self {
             standard,
-            shared: read_list(include_str!("../../../packages/builtins/platform.json")),
+            shared: read_list(include_str!("../../../packages/builtins/shared.json")),
             browser: read_list(include_str!("../../../packages/builtins/browser.json")),
             node: read_list(include_str!("../../../packages/builtins/node.json")),
             cloudflare: read_list(include_str!("../../../packages/builtins/cloudflare.json")),
@@ -285,7 +285,7 @@ const OBJECTS: [(&str, &str); 7] = [
     ("path.PlatformPath.", "path."),
 ];
 
-/// What `globals` calls something of an environment: `console.log`, and `addEventListener` for every object that has it.
+/// What `globals` calls something of a platform: `console.log`, and `addEventListener` for every object that has it.
 fn global_name_of(name: &str) -> String {
     if let Some((_, Some(name))) = impure(name) {
         return name.to_owned();
@@ -452,7 +452,7 @@ impl<'a> Context<'a> {
         };
         let entry = origin
             .and_then(|origin| {
-                let is_known = self.settings().environments().has(origin.environment());
+                let is_known = self.settings().platforms().has(origin.platform());
                 let own = match origin {
                     Origin::TypeScript => &memory.browser,
                     Origin::Node => &memory.node,

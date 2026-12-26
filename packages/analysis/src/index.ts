@@ -19,7 +19,7 @@ export {
   writeLines,
   type Argument,
   type DeclaredEffect,
-  type Effects,
+  type PackageEffects,
   type Escapes,
   type Mutates,
   type EffectOutside,
@@ -42,10 +42,10 @@ export { createNames } from "./names.js";
 export { distance } from "./spelling.js";
 export { labelOf, mistakeIn, TAGS, type EffectList, type Requirement, type Tag } from "./effect-list.js";
 export { taggedIn, tagNamesIn, type RequiredTag, type Tagged } from "./tags.js";
-export type { Environment, EnvironmentName, EnvironmentNames, Environments } from "./environments.js";
+export type { Platform, PlatformName, PlatformNames, Platforms } from "./platforms.js";
 export { targetOf, type Target } from "./resolve.js";
 export { findLibrary, libraryOptions } from "./library-source.js";
 export type { Call } from "./syntax.js";
-export { checkEffects, hasLimit, hasLimitInside, mayRunExternalCode, namesIn, readSettings, type ContentMapper, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
+export { checkEffects, hasLimit, hasLimitInside, mayRunExternalCode, namesIn, readSettings, type ContentMapper, type Effects, type FunctionList, type PuritySettings, type Settings } from "./trust.js";
 export { analyze, isFunctionDefinition, type Explanation, type FunctionNode, type RestrictingCall } from "./typescript-host.js";
 export { isInSetup, isVueFile, readVueFile } from "./vue.js";

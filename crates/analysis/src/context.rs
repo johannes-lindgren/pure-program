@@ -7,7 +7,7 @@ use std::rc::Rc;
 use pure_core::Effect;
 use pure_typescript::{
     File, IMPORT, Memory, Node, Program, Resolver, Session, Store, Symbol, SyntaxKind as K,
-    import_mode,
+    import_mode, node_flags,
 };
 use rustc_hash::FxHashSet;
 use serde_json::Value;
@@ -19,7 +19,6 @@ use crate::checker::CheckerMemory;
 use crate::describe::Describer;
 use crate::effect_files::{EffectFiles, Problem, Written};
 use crate::effects::{Completed, FunctionEffects, ImportEffects, Reason, is_action};
-use crate::environment::origin_of;
 use crate::errors::ErrorMemory;
 use crate::escapes::EscapeMemory;
 use crate::facts::is_imported;
@@ -29,6 +28,7 @@ use crate::mapped::MappedMemory;
 use crate::narrowed::NarrowedMemory;
 use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
+use crate::platform::origin_of;
 use crate::reads::{OtherFiles, ReadMemory};
 use crate::resolve::library_options;
 use crate::scopes::ScopeMemory;
@@ -36,7 +36,7 @@ use crate::syntax::{SyntaxMemory, is_class_like, unwrap, without_alias};
 use crate::tags::{ProgramTags, TagMemory};
 use crate::time_limit::TimeLimit;
 use crate::together::Worker;
-use crate::trust::{FunctionList, PackageNames, Settings};
+use crate::trust::{FunctionList, GLOBALS, PackageNames, Settings};
 use crate::widened::WidenedMemory;
 
 /// What is needed to find out which function is called. It is cheap to copy.
@@ -544,6 +544,18 @@ impl<'a> Context<'a> {
                 return (found, Some(specifier.clone()));
             }
         }
+        if reference.is_none() && self.settings().has_other_globals() {
+            let path = self.global_name_in(node).unwrap_or_default();
+            let name = path.join(".");
+            let found = if path.is_empty() {
+                vec![]
+            } else {
+                files.written_at(GLOBALS, None, &[&name], from_file, |_| false)
+            };
+            if !found.is_empty() {
+                return (found, None);
+            }
+        }
         let place = self
             .symbol_of(node)
             .and_then(|symbol| self.place_of(symbol));
@@ -562,6 +574,16 @@ impl<'a> Context<'a> {
         } else {
             place.names.to_vec()
         };
+        if is_method
+            && reference.is_none()
+            && self.settings().has_other_globals()
+            && self.is_member_of_global(node)
+        {
+            let found = files.written_at(GLOBALS, None, &[name], from_file, |_| false);
+            if !found.is_empty() {
+                return (found, None);
+            }
+        }
         let class = name.split('.').next().unwrap_or(name);
         let all = files.written_at(
             place.file_name,
@@ -575,6 +597,43 @@ impl<'a> Context<'a> {
             },
         );
         (all, place.package_name)
+    }
+
+    /// Whether it is a member of a class or interface that is declared as a global.
+    fn is_member_of_global(self, node: Node<'a>) -> bool {
+        self.symbol_of(node).is_some_and(|symbol| {
+            let declarations = symbol.declarations();
+            !declarations.is_empty()
+                && declarations.iter().all(|each| {
+                    each.parent().is_some_and(|parent| {
+                        (is_class_like(parent) || parent.is(K::InterfaceDeclaration))
+                            && is_global_declaration(parent)
+                    })
+                })
+        })
+    }
+
+    /// `["analytics", "track"]` for `analytics.track` and `window.analytics.track`, if that is declared as a global variable.
+    fn global_name_in(self, node: Node<'a>) -> Option<Vec<&'a str>> {
+        if node.is(K::PropertyAccessExpression) {
+            let mut object = self.global_name_in(unwrap(node.expression()))?;
+            object.push(node.name()?.text());
+            return Some(object);
+        }
+        if !node.is(K::Identifier) {
+            return None;
+        }
+        let symbol = self.symbol_of(node)?;
+        let declarations = symbol.declarations();
+        if !declarations.iter().all(|&each| is_global_declaration(each)) {
+            return None;
+        }
+        // No declaration has `globalThis`.
+        match node.text() {
+            "globalThis" | "self" | "window" => Some(vec![]),
+            _ if declarations.is_empty() => None,
+            name => Some(vec![name]),
+        }
     }
 
     /// What a person wrote in the settings about a function, or the constructor of a
@@ -740,7 +799,7 @@ impl<'a> Context<'a> {
         let (class, package_name) = self.library_class_of(expression)?;
         let file = class.declarations().first()?.file;
         installed_at(&file.file_name)?;
-        // No package has the functions of an environment, only types for them.
+        // No package has the functions of a platform, only types for them.
         if origin_of(file).is_some() {
             return None;
         }
@@ -750,6 +809,25 @@ impl<'a> Context<'a> {
         ];
         files.problem_of(&package_name, from_file, Some(&path))
     }
+}
+
+/// Whether it only says that a global variable exists, as in `declare const analytics: Analytics`.
+fn is_global_declaration(declaration: Node) -> bool {
+    let is_module = |node: &Node| node.is(K::ModuleDeclaration);
+    let is_in_global = declaration
+        .ancestors()
+        .filter(is_module)
+        .any(|node| node.name().is_some_and(|name| name.code() == "global"));
+    if is_in_global {
+        return true;
+    }
+    let is_inside = declaration.ancestors().any(|node| {
+        (node != declaration && node.kind().is_function_like())
+            || (is_module(&node) && node.name().is_some_and(|name| name.is(K::StringLiteral)))
+    });
+    declaration.has_flags(node_flags::AMBIENT)
+        && !is_inside
+        && !declaration.file.is_external_module()
 }
 
 /// What is wrong with an entry of a person, in words that go after "which".

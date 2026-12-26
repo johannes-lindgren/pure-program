@@ -14,7 +14,6 @@ mod effect_files;
 mod effect_list;
 mod effect_mistakes;
 mod effects;
-mod environment;
 mod errors;
 mod escapes;
 mod explain;
@@ -31,6 +30,7 @@ mod modules;
 mod narrowed;
 mod ownership;
 mod paths;
+mod platform;
 mod portable;
 mod production;
 mod react;
@@ -59,7 +59,6 @@ pub use effects::{
     DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, declared_name, effect_name,
     effect_named, is_action, is_allowed,
 };
-pub use environment::{Environment, Environments};
 pub use explain::{
     AcceptedImport, Analysis, Exceeded, Explanation, Location, PromiseFrom, code_of, meaning_of,
 };
@@ -71,6 +70,7 @@ pub use mapped::{ContentMapper, ContentMappers, has_other_extension};
 pub use modules::imports_in;
 pub use narrowed::{Checked, Narrowed, NarrowedFile};
 pub use paths::{folder_of, installed_at, join, relative};
+pub use platform::{Platform, Platforms};
 pub use resolve::{ScriptResolver, Target, package_id_of};
 pub use spelling::distance;
 pub use tags::{RequiredTag, Tagged, tag_names_in};

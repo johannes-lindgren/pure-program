@@ -1,5 +1,5 @@
 /**
- * Writes `.d.pts` files, which say what `Effects` say, but with signatures as in
+ * Writes `.d.pts` files, which say what `PackageEffects` say, but with signatures as in
  * TypeScript. They are only for people to read:
  *
  *     module "my-lib" ⊨ { import: { effects: [] } } {
@@ -11,7 +11,7 @@
  * and what is between `{}` in `inside`. This does not know what the facts mean, so
  * a new kind of fact needs no change here.
  */
-import { isRecord, spaced, versionsOf, type Effects, type LibraryEffects, type VersionedEffects } from "./effects.js";
+import { hasVersions, isRecord, spaced, versionsOf, type PackageEffects, type LibraryEffects, type VersionedEffects } from "./effects.js";
 import { SATISFIES } from "./facts.js";
 
 type Fields = Record<string, unknown>;
@@ -45,15 +45,13 @@ const nameOf = (name: string): string => (name === "*" || (/^[a-z_$][\w$]*(?:\.[
 const MAX_PARAMETERS = 255;
 
 /** Writes a file, with each function on a line of its own. Only what `pure-program generate` needs for itself is left out. */
-export const writeDpts = (effects: Effects, namesOf: (path: string, name: string) => Names | undefined = () => undefined): string => {
-  const isList = (path: string, library: Effects[string]): library is VersionedEffects => path !== "globals" && Array.isArray(library);
-  const all = Object.entries(effects).flatMap(([path, library]): [string, Effects[string]][] => (isList(path, library) ? versionsOf(library).map((version) => [path, version]) : [[path, library]]));
+export const writeDpts = (effects: PackageEffects, namesOf: (path: string, name: string) => Names | undefined = () => undefined): string => {
+  const all = Object.entries(effects).flatMap(([path, library]): [string, PackageEffects[string]][] => (library && hasVersions(library) ? versionsOf(library).map((version) => [path, version]) : [[path, library]]));
   const blocks = all.flatMap(([path, library]) => {
     if (library === undefined) return [];
     if (library === false) return [`module ${JSON.stringify(path)} ${SATISFIES} false`];
-    const isGlobals = path === "globals";
-    const { functions, ...facts } = (isGlobals ? { functions: library } : withoutOrigin(library as LibraryEffects, effects[path] as VersionedEffects)) as { functions?: Record<string, Fields> };
-    const head = [...(isGlobals ? ["globals"] : ["module", JSON.stringify(path)]), ...factsOf(facts)].join(" ");
+    const { functions, ...facts } = withoutOrigin(library as LibraryEffects, effects[path] as VersionedEffects) as { functions?: Record<string, Fields> };
+    const head = ["module", JSON.stringify(path), ...factsOf(facts)].join(" ");
     if (!functions) return [head];
     const lines = Object.entries(functions).flatMap(([name, { generated, ...entry }]) => {
       const names = namesOf(path, name);
@@ -67,7 +65,7 @@ export const writeDpts = (effects: Effects, namesOf: (path: string, name: string
 
 /** What a library does, and its version, without how that was found out. */
 const withoutOrigin = (library: LibraryEffects, all: VersionedEffects): LibraryEffects => {
-  const { package: _, checker: __, format: ___, productionOnly: ____, environment: _____, files: ______, dependencies, ...others } = library;
+  const { package: _, checker: __, format: ___, productionOnly: ____, platform: _____, files: ______, dependencies, ...others } = library;
   // One version can be there twice, with other versions of what it uses. Only those tell them apart.
   const isTwice = versionsOf(all).filter(({ version }) => version === library.version).length > 1;
   return { ...others, ...(isTwice && dependencies && { dependencies }) };

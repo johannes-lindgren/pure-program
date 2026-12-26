@@ -6,8 +6,8 @@ use pure_typescript::{Node, SyntaxKind as K};
 use super::search::Search;
 use super::{Circumstances, Facts, Functions, HiddenEffects};
 use crate::context::Context;
-use crate::environment::is_cloudflare_module;
 use crate::modules::{ImportEffect, asset_effect, import_of, is_inert, is_node_module};
+use crate::platform::is_cloudflare_module;
 use crate::syntax::is_javascript;
 
 /// The module in `require("module")`, in JavaScript.
@@ -93,7 +93,7 @@ impl<'a> Search<'a, '_> {
             }
             return;
         }
-        // Modules that come with an environment only do something when they are used.
+        // Modules that come with a platform only do something when they are used.
         if is_node_module(specifier.text()) || is_cloudflare_module(specifier.text()) {
             return;
         }

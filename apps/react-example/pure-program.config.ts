@@ -3,8 +3,7 @@ import { browser, componentsAndHooks, defineConfig, react, reactImports } from "
 
 /** For `pnpm check`. */
 export default defineConfig({
-  environment: browser,
-  effects,
+  effects: { platform: browser, packages: effects },
   extends: [react],
   check: [
     // Optional: with `pure-modules`, importing a file must not do anything yet.

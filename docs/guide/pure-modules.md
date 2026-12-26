@@ -79,7 +79,7 @@ The rule is off by default. Enable it in [`pure-program.config.ts`](../reference
 
 ```ts
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [{ rules: { "pure-modules": { scripts: [{ path: "src/main.ts" }] } } }],
 });
 ```
@@ -92,7 +92,7 @@ In a library, a side effect on import runs in every application that uses the li
 
 ```ts
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [{ rules: { "pure-modules": true } }],
 });
 ```
@@ -132,7 +132,7 @@ Entry points need side effects, and some libraries have side effects on import. 
 import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   extends: [vue],
   check: [
     {

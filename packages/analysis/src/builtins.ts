@@ -4,15 +4,15 @@ import ts from "@pure-program/typescript";
 import { initialValue, nameOf } from "./callees.js";
 import { additions, DEFAULT_NAMES, globalNameOf, IMPURE, mayThrow, shared, standard, type Builtin, type Place } from "./catalog.js";
 import type { Context } from "./context.js";
-import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type GlobalEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
-import { ENVIRONMENT_FOLDER, type EnvironmentName } from "./environments.js";
+import { effectsOfEntry, escapingIn, mutatedBy, promiseOf, type FunctionEffects, type PlatformEffects, type ParameterEffects, type ValueEffects } from "./effects.js";
+import { PLATFORM_FOLDER, type PlatformName } from "./platforms.js";
 import { isPrimitive } from "./ownership.js";
 import { argumentsOf, isIndirect, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, type Call } from "./syntax.js";
 
-const replaced = new WeakMap<GlobalEffects, Map<Builtin, Builtin>>();
+const replaced = new WeakMap<PlatformEffects, Map<Builtin, Builtin>>();
 
 /** The list of an entry says everything that the function does. */
-const withGlobals = (builtin: Builtin, globals: GlobalEffects = {}): Builtin => {
+const withGlobals = (builtin: Builtin, globals: PlatformEffects = {}): Builtin => {
   if (builtin.global === undefined || !Object.hasOwn(globals, builtin.global)) return builtin;
   const all = replaced.get(globals) ?? new Map<Builtin, Builtin>();
   replaced.set(globals, all);
@@ -95,15 +95,15 @@ export const builtinOf = ({ program, checker, settings }: Context, declaration: 
     found = entry ? { ...entry, name, ...(origin && { global: entry.js ?? globalNameOf(short) }) } : "none";
     known.set(declaration, found);
   }
-  if (found === "none" || (found.onlyIn && settings.environment && !settings.environment.includes(found.onlyIn))) return undefined;
+  if (found === "none" || (found.onlyIn && settings.platform && !settings.platform.includes(found.onlyIn))) return undefined;
   return withGlobals(found, settings.globals);
 };
 
 /** Who declares something that is not part of a library. The types of JavaScript come with those of browsers. */
-export const originOf = (program: ts.Program, declaration: ts.Declaration): EnvironmentName | undefined => {
+export const originOf = (program: ts.Program, declaration: ts.Declaration): PlatformName | undefined => {
   if (isStandardLibrary(program, declaration)) return "browser";
   const file = declaration.getSourceFile();
-  const [, name] = file.fileName.split(ENVIRONMENT_FOLDER);
+  const [, name] = file.fileName.split(PLATFORM_FOLDER);
   if (name !== undefined) return name === "cloudflare.d.ts" ? "cloudflare" : "node";
   const [, own, folder] = /^.*\/node_modules\/(@types\/node|undici-types|@cloudflare\/workers-types)\/|(\/node_modules\/)/s.exec(file.fileName) ?? [];
   // `@types/node` takes `fetch` and what belongs to it from `undici-types`.

@@ -36,7 +36,7 @@ test("the config can say the same for many functions at once", async () => {
 
 test("without what the config says about the outbox, its code counts", async () => {
   // What it really does is more than a name: it changes a list of its own.
-  const problems = await lint({ settings: { "pure-program": { effects: { "src/outbox.ts": false } } } }, "src/checkout.ts");
+  const problems = await lint({ settings: { "pure-program": { effects: { packages: { "src/outbox.ts": false } } } } }, "src/checkout.ts");
   assert.deepEqual(problems, [
     "checkout.ts:21: This function must be `@effects network, storage, random, throws`, but it calls `enqueue`, which assigns to `waiting.length` (src/outbox.ts:7).",
     "checkout.ts:37: This function must be `@effects network, escapes(note)`, but it calls `enqueue`, which assigns to `waiting.length` (src/outbox.ts:7).",

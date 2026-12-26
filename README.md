@@ -10,12 +10,12 @@ A command that checks TypeScript projects for type errors, unsafe code, and side
 pnpm add -D pure-program
 ```
 
-Name what your code runs on in `pure-program.config.ts`: `browser`, `node`, `cloudflare`, or [several of these](https://johannes-lindgren.github.io/pure-program/guide/environments).
+Name what your code runs on in `pure-program.config.ts`: `browser`, `node`, `cloudflare`, or [several of these](https://johannes-lindgren.github.io/pure-program/guide/platforms).
 
 ```ts
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ environment: browser });
+export default defineConfig({ effects: { platform: browser } });
 ```
 
 Then run the check:

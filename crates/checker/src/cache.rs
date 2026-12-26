@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 use pure_analysis::{
-    Compared, EffectFiles, Environment, Environments, Generator, Import, LibraryEffects, Mismatch,
-    NotGenerated, Settings, Target, digest_of, folder_of, installed_at, join, options_for,
+    Compared, EffectFiles, Generator, Import, LibraryEffects, Mismatch, NotGenerated, Platform,
+    Platforms, Settings, Target, digest_of, folder_of, installed_at, join, options_for,
     package_id_of, parse_library_effects, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
@@ -83,11 +83,11 @@ fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
 }
 
 /// Such as `react-dom+client.json`, or `cloudflare/react-dom+client.json`. No name can lead out of the folder.
-fn file_name_of(specifier: &str, environments: Environments) -> String {
-    let mut name = if environments == Environments::from(Environment::Browser) {
+fn file_name_of(specifier: &str, platforms: Platforms) -> String {
+    let mut name = if platforms == Platforms::from(Platform::Browser) {
         String::new()
     } else {
-        environments.names().collect::<Vec<_>>().join("+") + "/"
+        platforms.names().collect::<Vec<_>>().join("+") + "/"
     };
     for byte in specifier.bytes() {
         match byte {
@@ -126,7 +126,7 @@ impl Cache {
                 "version": options.version,
                 "target": {
                     "productionOnly": target.production_only,
-                    "environment": target.environments,
+                    "platform": target.platforms,
                 },
             },
         });
@@ -201,7 +201,7 @@ impl Cache {
             || self
                 .read(
                     files,
-                    &file_name_of(specifier, self.target.environments),
+                    &file_name_of(specifier, self.target.platforms),
                     library,
                 )
                 .is_some();
@@ -259,7 +259,7 @@ impl Cache {
         specifier: &str,
         library: &ResolvedModule,
     ) -> Result<Value, Option<String>> {
-        let name = &file_name_of(specifier, self.target.environments);
+        let name = &file_name_of(specifier, self.target.platforms);
         if let Some(content) = self.read(files, name, library) {
             return Ok(content);
         }
@@ -324,13 +324,13 @@ impl Cache {
             declared,
         } = import;
         let folder = &join(&self.options.folder, DECLARATIONS);
-        let name = &file_name_of(specifier, self.target.environments);
+        let name = &file_name_of(specifier, self.target.platforms);
         // Paths are from the package, so that they are the same on another computer.
         let base = installed_at(script).unwrap_or(folder_of(script));
         let about = json!({
             "checker": self.options.version,
             "productionOnly": self.target.production_only,
-            "environment": self.target.environments,
+            "platform": self.target.platforms,
             "declarations": relative(base, declared),
         });
         if let Some(known) = self.read_compared(folder, name, script, &about) {
@@ -445,17 +445,17 @@ impl Generator for Cache {
 
 #[cfg(test)]
 mod tests {
-    use pure_analysis::Environment;
+    use pure_analysis::Platform;
 
     use super::file_name_of;
 
     #[test]
     fn stays_in_the_folder() {
         assert_eq!(
-            file_name_of("@mui/material/Button", Environment::Browser.into()),
+            file_name_of("@mui/material/Button", Platform::Browser.into()),
             "@mui+material+Button.json"
         );
-        let name = |specifier| file_name_of(specifier, Environment::Cloudflare.into());
+        let name = |specifier| file_name_of(specifier, Platform::Cloudflare.into());
         assert_eq!(name("a/../../b"), "cloudflare/a+..+..+b.json");
         assert_eq!(name("a\\..:b"), "cloudflare/a%5C..%3Ab.json");
     }

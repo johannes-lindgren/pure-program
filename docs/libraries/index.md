@@ -13,7 +13,7 @@ The files are cached in the `node_modules` directory of the package that is chec
 To commit the files instead, set a directory in [`pure-program.config.ts`](../reference/config.md):
 
 ```ts
-export default defineConfig({ environment: browser, effectsFolder: "./effects" });
+export default defineConfig({ effects: { platform: browser }, effectsFolder: "./effects" });
 ```
 
 In CI, use `pure-program check --frozen`. Missing or outdated files are then errors, and nothing is written.
@@ -40,13 +40,13 @@ Import the package in [`pure-program.config.ts`](../reference/config.md):
 import effects from "@repo/effects";
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ environment: browser, effects });
+export default defineConfig({ effects: { platform: browser, packages: effects } });
 ```
 
 If the repository has only one package, use `--out effects`, and refer to the file by its path:
 
 ```ts
-export default defineConfig({ environment: browser, effects: "./effects/index.json" });
+export default defineConfig({ effects: { platform: browser, packages: "./effects/index.json" } });
 ```
 
 Afterwards, `--out` is not needed, because the command finds the files through the config:
@@ -58,7 +58,7 @@ pnpm pure-program generate --all   # Every imported library in `dependencies` th
 
 `--all` covers the root package and all workspace packages, as listed in `pnpm-workspace.yaml` or under `workspaces` in `package.json`.
 
-Commit the files. They refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `Effects` and `LibraryEffects` from `pure-program`.
+Commit the files. They refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `PackageEffects` and `LibraryEffects` from `pure-program`.
 
 To import the package in the ESLint config, use `import effects from "@repo/effects" with { type: "json" }`.
 
@@ -88,17 +88,17 @@ Polyfills for features that all browsers have supported since 2020 are also skip
 
 In your own code, all branches count.
 
-## Builds for each environment
+## Builds for each platform
 
-A package can contain a different build for each environment. The first [environment](../guide/environments.md) in the config determines which one is analysed:
+A package can contain a different build for each platform. The first [platform](../guide/platforms.md) in the config determines which one is analysed:
 
-| Environment | Conditions in `exports` | Other fields |
+| Platform | Conditions in `exports` | Other fields |
 | --- | --- | --- |
 | `browser` | `browser`, `module`, `import` | `browser`, `module`, `main` |
 | `node` | `node`, `import` | `main` |
 | `cloudflare` | `workerd`, `worker`, `module`, `browser`, `import` | `browser`, `module`, `main` |
 
-For `browser`, this is the file that Vite would include in a bundle. The builds can differ: the browser build of tslib is pure, but its Node.js build sets global variables. After a change of environment, run `generate` again.
+For `browser`, this is the file that Vite would include in a bundle. The builds can differ: the browser build of tslib is pure, but its Node.js build sets global variables. After a change of platform, run `generate` again.
 
 ## Reasons
 

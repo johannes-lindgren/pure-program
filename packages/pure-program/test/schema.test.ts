@@ -1,7 +1,7 @@
 /** The JSON Schema says the same about a file as the checks of the command do. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkEffects, type Effects } from "@pure-program/analysis";
+import { checkEffects, type PackageEffects } from "@pure-program/analysis";
 import { Ajv } from "ajv";
 import { expect, test } from "vitest";
 import { escapes, global, mutates, param, thisObject, variable } from "../src/index.js";
@@ -12,7 +12,7 @@ const generated = read("../../effects/index.json");
 
 const isAccepted = (effects: unknown): boolean => {
   try {
-    checkEffects(effects as Effects, "the file", import.meta.dirname);
+    checkEffects(effects as PackageEffects, "the file", import.meta.dirname);
     return true;
   } catch {
     return false;
@@ -44,7 +44,9 @@ test.each<[boolean, object]>([
   [true, entry({ returns: { param: 0 } })],
   [true, { math: false, "*.css": { import: { effects: [], hidden: ["toString"], reviewed: "1.0.0" } } }],
   [true, { math: [{ version: "1.0.0" }, { version: "2.0.0" }] }],
-  [true, { globals: { "Math.random": { effects: [] } } }],
+  // `globals` is the name of a package on npm.
+  [true, { globals: { functions: {} } }],
+  [false, { globals: { "Math.random": { effects: [] } } }],
   [false, entry({ effect: [] })],
   [false, entry({ effects: "log" })],
   [false, entry({ effects: ["mutates"] })],
@@ -68,9 +70,8 @@ test.each<[boolean, object]>([
   [false, { math: { import: { effects: ["timer"], reasons: [{ effect: "timer", text: "calls `setInterval`", file: "math/index.js" }] } } }],
   [false, { math: { import: { effects: ["timer"], reasons: [{ effect: "timer", text: "calls `setInterval`", file: "math/index.js", line: 1, column: 2 }] } } }],
   [false, { math: { import: { effects: ["timer"], reasons: ["calls `setInterval`"] } } }],
-  [false, { math: { environment: ["deno"] } }],
+  [false, { math: { platform: ["deno"] } }],
   [false, { clsx: withoutPackage }],
-  [false, { globals: { "Math.random": { effects: [], returns: "new" } } }],
 ])("%j: %j", (isRight, effects) => {
   expect(isAccepted(effects)).toBe(isRight);
   expect(isValid(effects), JSON.stringify(isValid.errors)).toBe(isRight);

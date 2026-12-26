@@ -79,7 +79,7 @@ test("functions of other packages are unknown by default", async () => {
 
 test("accepts the listed functions, but no others", async () => {
   const effects = { library: { functions: { add: { effects: [] }, default: { effects: [] }, "Money.of": { effects: [] } } } };
-  expect(await lint(`${imports} add(1); main(); Money.of(1); subtract(1); new Money(1);`, { effects })).toEqual([
+  expect(await lint(`${imports} add(1); main(); Money.of(1); subtract(1); new Money(1);`, { effects: { packages: effects } })).toEqual([
     "pure",
     "pure",
     "pure",
@@ -91,31 +91,31 @@ test("accepts the listed functions, but no others", async () => {
 test("accepts constants, constructors and methods", async () => {
   const effects = { library: { functions: { subtract: { effects: [] }, Money: { effects: [] }, "Money.plus": { effects: [] } } } };
   // From the outside in: the call of `plus`, then `new Money`.
-  expect(await lint(`${imports} subtract(1); new Money(1).plus(2);`, { effects })).toEqual(["pure", "pure", "pure"]);
+  expect(await lint(`${imports} subtract(1); new Money(1).plus(2);`, { effects: { packages: effects } })).toEqual(["pure", "pure", "pure"]);
 });
 
 test("does not accept a function with the same name in another package", async () => {
-  expect(await lint(`import { add } from "other-library"; add(1);`, { effects: { library: { functions: { add: { effects: [] } } } } })).toEqual(["unknown"]);
+  expect(await lint(`import { add } from "other-library"; add(1);`, { effects: { packages: { library: { functions: { add: { effects: [] } } } } } })).toEqual(["unknown"]);
 });
 
 test("accepts a whole package", async () => {
-  expect(await lint(`${imports} add(1); new Money(1);`, { effects: { library: { import: { effects: [] }, functions: { "*": { effects: [] } } } } })).toEqual(["pure", "pure"]);
+  expect(await lint(`${imports} add(1); new Money(1);`, { effects: { packages: { library: { import: { effects: [] }, functions: { "*": { effects: [] } } } } } })).toEqual(["pure", "pure"]);
 });
 
 test("finds packages with separate types, and ambient modules", async () => {
   const code = `import typed from "typed"; import { f } from "@scope/typed"; import { f as g } from "ambient"; typed.groupBy(); typed.sortBy(); f(); g();`;
   const effects = { typed: { functions: { groupBy: { effects: [] }, "Static.sortBy": { effects: [] } } }, "@scope/typed": { functions: { f: { effects: [] } } }, ambient: { functions: { f: { effects: [] } } } };
-  expect(await lint(code, { effects })).toEqual(["pure", "pure", "pure", "pure"]);
+  expect(await lint(code, { effects: { packages: effects } })).toEqual(["pure", "pure", "pure", "pure"]);
 });
 
 test("counts a listed function as pure where it is used", async () => {
   const code = `${imports} const f = () => add(1); f(); const g = () => subtract(1); g();`;
-  expect(await lint(code, { effects: { library: { functions: { add: { effects: [] } } } } })).toEqual(["pure", "pure", "unknown", "unknown"]);
+  expect(await lint(code, { effects: { packages: { library: { functions: { add: { effects: [] } } } } } })).toEqual(["pure", "pure", "unknown", "unknown"]);
 });
 
 test("rejects settings that would have no effect", async () => {
-  await expect(lint("", { effects: { library: "add" } })).rejects.toThrow('effects["library"]: it is missing or not valid');
-  await expect(lint("", { effects: { library: { functions: { add: "impure" } } } })).rejects.toThrow("in the entry for add");
+  await expect(lint("", { effects: { packages: { library: "add" } } })).rejects.toThrow('effects.packages["library"]: it is missing or not valid');
+  await expect(lint("", { effects: { packages: { library: { functions: { add: "impure" } } } } })).rejects.toThrow("in the entry for add");
   await expect(lint("", { pures: {} })).rejects.toThrow('no option "pures"');
   await expect(lint("", { react: "yes" })).rejects.toThrow("true or false");
   await expect(lint("", { reactive: { type: {} } })).rejects.toThrow('no option "type"');
@@ -196,7 +196,7 @@ write("reexport.ts", `export { add as plus } from "esm";`);
 test("works out purity from the JavaScript of a library", async () => {
   const code = `import main, { add, viaHelper, log, dynamic, Point } from "esm";
     add(1); viaHelper(1); main(1); log(1); dynamic(1); const f = () => new Point(1); f();`;
-  expect(await lint(code, { effects: describedIn(directory, ["cjs", "esm"]) })).toEqual(["pure", "pure", "pure", "impure", "pure", "pure", "pure"]);
+  expect(await lint(code, { effects: { packages: describedIn(directory, ["cjs", "esm"]) } })).toEqual(["pure", "pure", "pure", "impure", "pure", "pure", "pure"]);
   // Without an effect file, a library is unknown.
   expect(await lint(code)).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown"]);
 });
@@ -204,10 +204,10 @@ test("works out purity from the JavaScript of a library", async () => {
 test("reads CommonJS, namespaces and names that pass through another file", async () => {
   const code = `import { add, log } from "cjs"; import * as esm from "esm"; import { plus } from "./reexport";
     add(1); log(1); esm.add(1); esm.log(1); plus(1);`;
-  expect(await lint(code, { effects: describedIn(directory, ["cjs", "esm"]) })).toEqual(["pure", "impure", "pure", "impure", "pure"]);
+  expect(await lint(code, { effects: { packages: describedIn(directory, ["cjs", "esm"]) } })).toEqual(["pure", "impure", "pure", "impure", "pure"]);
 });
 
 test("the settings win over the JavaScript of a library", async () => {
   const code = `import { log, dynamic } from "esm"; log(1); dynamic(1);`;
-  expect(await lint(code, { effects: { esm: { import: { effects: [] }, functions: { "*": { effects: [] } } } } })).toEqual(["pure", "pure"]);
+  expect(await lint(code, { effects: { packages: { esm: { import: { effects: [] }, functions: { "*": { effects: [] } } } } } })).toEqual(["pure", "pure"]);
 });

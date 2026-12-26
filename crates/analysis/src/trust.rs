@@ -13,9 +13,9 @@ use crate::context::Context;
 use crate::effects::{
     DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Same, ValueEffects,
 };
-use crate::environment::{Environments, Setting};
 use crate::mapped::ContentMappers;
 use crate::paths::{find_package_file, folder_of, installed_at, package_part, relative};
+use crate::platform::{Platforms, Setting};
 use crate::resolve::Target;
 use crate::syntax::{is_javascript, is_string_literal_like};
 
@@ -110,6 +110,7 @@ pub struct Settings {
     pub folder: String,
     /// Those of each source, with the ones that count most last.
     pub effects: Vec<Libraries>,
+    /// Those of the platform. Others are in `effects`, under [`GLOBALS`].
     pub globals: IndexMap<String, GlobalEffects>,
     pub reactive: Option<Reactive>,
     /// Types of objects that can change at any time, such as refs in React.
@@ -122,38 +123,48 @@ pub struct Settings {
     pub time_limit: Option<f64>,
     pub production_only: Option<bool>,
     /// Without it, all of them count. The command does not accept a config that leaves it out.
-    pub environment: Option<Setting>,
+    pub platform: Option<Setting>,
     /// What the packages that make TypeScript from other files do not tell.
     pub content_mappers: ContentMappers,
 }
 
+/// What `effects` has functions under that are not from a module, such as `analytics.track`. No import path can be like this.
+pub const GLOBALS: &str = "declare global";
+
 impl Settings {
+    /// Whether a person wrote about global functions that the platform does not have.
+    pub fn has_other_globals(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|layer| layer.0.contains_key(GLOBALS))
+    }
+
     /// Those for the code of a library, which no config is about.
     pub fn for_libraries(target: Target) -> Self {
         Self {
             production_only: Some(target.production_only),
-            environment: Some(Setting::All(target.environments)),
+            platform: Some(Setting::All(target.platforms)),
             ..Self::default()
         }
     }
 
-    /// The settings for the project of a `tsconfig.json`, which can have environments of its own.
+    /// The settings for the project of a `tsconfig.json`, which can have platforms of its own.
     pub fn for_project(mut self, config_file: &str) -> Result<Self, String> {
-        if let Some(Setting::Each(each)) = &self.environment {
+        if let Some(Setting::Each(each)) = &self.platform {
             let own = each.get(config_file).copied().ok_or_else(|| {
                 let name = relative(&self.root, config_file);
-                format!("`environment` in the config says nothing about {name}")
+                format!("`effects.platform` in the config says nothing about {name}")
             })?;
-            self.environment = Some(Setting::All(own));
+            self.platform = Some(Setting::All(own));
         }
         Ok(self)
     }
 
     /// What the code runs on. If each project has its own, that is only known for one of them.
-    pub fn environments(&self) -> Environments {
-        match self.environment {
-            Some(Setting::All(environments)) => environments,
-            _ => Environments::default(),
+    pub fn platforms(&self) -> Platforms {
+        match self.platform {
+            Some(Setting::All(platforms)) => platforms,
+            _ => Platforms::default(),
         }
     }
 
@@ -161,7 +172,7 @@ impl Settings {
     pub fn target(&self) -> Target {
         Target {
             production_only: self.production_only.unwrap_or(true),
-            environments: self.environments(),
+            platforms: self.platforms(),
         }
     }
 

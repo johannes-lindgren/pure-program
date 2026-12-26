@@ -2,7 +2,7 @@
 //!
 //! In the code of a project, the types that declare a function tell which list it is in. The
 //! code of a library comes without types, so the program that reads it gets those of the
-//! environments. In both, only the functions of the environments in the settings are known.
+//! platforms. In both, only the functions of the platforms in the settings are known.
 
 use std::fmt;
 
@@ -17,51 +17,47 @@ const NODE: &str = include_str!("../../../packages/builtins/node.d.ts");
 const CLOUDFLARE: &str = include_str!("../../../packages/builtins/cloudflare.d.ts");
 
 /// A folder that cannot exist, because it is in the place of a file.
-const FOLDER: &str = "/__environment__/";
+const FOLDER: &str = "/__platform__/";
 
 /// Something that code runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Environment {
+pub enum Platform {
     Browser,
     Node,
     /// Cloudflare Workers.
     Cloudflare,
 }
 
-const ALL: [Environment; 3] = [
-    Environment::Browser,
-    Environment::Node,
-    Environment::Cloudflare,
-];
+const ALL: [Platform; 3] = [Platform::Browser, Platform::Node, Platform::Cloudflare];
 
 /// All that some code runs on, such as Node.js with the DOM for tests. The first one decides
 /// which build of a library counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Environments {
-    first: Environment,
+pub struct Platforms {
+    first: Platform,
     /// In the order of [`ALL`].
     is_known: [bool; ALL.len()],
 }
 
-impl Environments {
-    fn new(all: &[Environment]) -> Option<Self> {
+impl Platforms {
+    fn new(all: &[Platform]) -> Option<Self> {
         Some(Self {
             first: *all.first()?,
             is_known: ALL.map(|each| all.contains(&each)),
         })
     }
 
-    pub fn first(self) -> Environment {
+    pub fn first(self) -> Platform {
         self.first
     }
 
-    pub fn has(self, environment: Environment) -> bool {
-        self.iter().any(|each| each == environment)
+    pub fn has(self, platform: Platform) -> bool {
+        self.iter().any(|each| each == platform)
     }
 
     /// The first one, and then the others in a fixed order.
-    fn iter(self) -> impl Iterator<Item = Environment> {
+    fn iter(self) -> impl Iterator<Item = Platform> {
         let others = ALL.into_iter().zip(self.is_known);
         let others = others.filter(move |&(each, is_known)| is_known && each != self.first);
         std::iter::once(self.first).chain(others.map(|(each, _)| each))
@@ -69,25 +65,25 @@ impl Environments {
 
     pub fn names(self) -> impl Iterator<Item = &'static str> {
         self.iter().map(|each| match each {
-            Environment::Browser => "browser",
-            Environment::Node => "node",
-            Environment::Cloudflare => "cloudflare",
+            Platform::Browser => "browser",
+            Platform::Node => "node",
+            Platform::Cloudflare => "cloudflare",
         })
     }
 }
 
 /// All of them, with the libraries for browsers.
-impl Default for Environments {
+impl Default for Platforms {
     fn default() -> Self {
         Self {
-            first: Environment::Browser,
+            first: Platform::Browser,
             is_known: [true; ALL.len()],
         }
     }
 }
 
-impl From<Environment> for Environments {
-    fn from(only: Environment) -> Self {
+impl From<Platform> for Platforms {
+    fn from(only: Platform) -> Self {
         Self {
             first: only,
             is_known: ALL.map(|each| each == only),
@@ -95,33 +91,33 @@ impl From<Environment> for Environments {
     }
 }
 
-impl fmt::Display for Environments {
+impl fmt::Display for Platforms {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let names: Vec<_> = self.names().collect();
         formatter.write_str(&names.join(" and "))
     }
 }
 
-impl Serialize for Environments {
+impl Serialize for Platforms {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.iter())
     }
 }
 
-impl<'de> Deserialize<'de> for Environments {
+impl<'de> Deserialize<'de> for Platforms {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let all = Vec::deserialize(deserializer)?;
         Self::new(&all).ok_or_else(|| serde::de::Error::custom("the list is empty"))
     }
 }
 
-/// The setting `environment`.
+/// The setting `platform`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 pub enum Setting {
-    All(Environments),
+    All(Platforms),
     /// By the full path of the `tsconfig.json`.
-    Each(IndexMap<String, Environments>),
+    Each(IndexMap<String, Platforms>),
 }
 
 /// Who declares something that is not part of a library.
@@ -135,31 +131,31 @@ pub enum Origin {
 
 impl Origin {
     /// Where the functions are that only this one has.
-    pub fn environment(self) -> Environment {
+    pub fn platform(self) -> Platform {
         match self {
-            Self::TypeScript => Environment::Browser,
-            Self::Node => Environment::Node,
-            Self::Cloudflare => Environment::Cloudflare,
+            Self::TypeScript => Platform::Browser,
+            Self::Node => Platform::Node,
+            Self::Cloudflare => Platform::Cloudflare,
         }
     }
 }
 
 /// The types for the code of libraries, as file names with their texts. `first` is one of the files that are read.
-pub fn types_for(environments: Environments, first: &str) -> Vec<(String, String)> {
+pub fn types_for(platforms: Platforms, first: &str) -> Vec<(String, String)> {
     let files = [
-        (Environment::Node, "node", NODE),
-        (Environment::Cloudflare, "cloudflare", CLOUDFLARE),
+        (Platform::Node, "node", NODE),
+        (Platform::Cloudflare, "cloudflare", CLOUDFLARE),
     ];
-    let wanted = files.into_iter().filter(|(own, ..)| environments.has(*own));
+    let wanted = files.into_iter().filter(|(own, ..)| platforms.has(*own));
     wanted
         .map(|(_, name, text)| (format!("{first}{FOLDER}{name}.d.ts"), text.to_owned()))
         .collect()
 }
 
-/// Whether an environment itself has this module, so that no package is looked for.
-pub fn is_built_in(environments: Environments, specifier: &str) -> bool {
-    (environments.has(Environment::Node) && is_node_module(specifier))
-        || (environments.has(Environment::Cloudflare) && is_cloudflare_module(specifier))
+/// Whether a platform itself has this module, so that no package is looked for.
+pub fn is_built_in(platforms: Platforms, specifier: &str) -> bool {
+    (platforms.has(Platform::Node) && is_node_module(specifier))
+        || (platforms.has(Platform::Cloudflare) && is_cloudflare_module(specifier))
 }
 
 /// Whether an import path leads to a module that comes with Cloudflare Workers.

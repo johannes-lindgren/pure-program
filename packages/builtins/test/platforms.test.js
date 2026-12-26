@@ -8,7 +8,7 @@ import ts from "typescript";
 const pathOf = (name) => fileURLToPath(new URL(name, import.meta.url));
 const listOf = (name) => JSON.parse(readFileSync(pathOf(`../${name}.json`), "utf8"));
 
-/** The module around a declaration, as in `crates/analysis/src/environment.rs`. */
+/** The module around a declaration, as in `crates/analysis/src/platform.rs`. */
 const moduleAround = (node) => {
   const around = ts.findAncestor(node, (each) => ts.isModuleDeclaration(each) && (ts.isStringLiteral(each.name) || each.name.text === "global"));
   return around && ts.isStringLiteral(around.name) ? around.name.text.replace(/^node:/, "") : undefined;
@@ -60,10 +60,10 @@ test("every name in the list of Cloudflare Workers is declared", () => {
 });
 
 test("every name in the lists for browsers is declared", () => {
-  assert.deepEqual([...Object.keys(listOf("browser")), ...Object.keys(listOf("platform"))].filter((name) => !browser.has(name)), []);
+  assert.deepEqual([...Object.keys(listOf("browser")), ...Object.keys(listOf("shared"))].filter((name) => !browser.has(name)), []);
 });
 
 test("no name is in two lists that could both be used", () => {
-  const all = ["node", "cloudflare", "platform"].flatMap((name) => Object.keys(listOf(name)));
+  const all = ["node", "cloudflare", "shared"].flatMap((name) => Object.keys(listOf(name)));
   assert.deepEqual(all.filter((name, index) => all.indexOf(name) !== index), []);
 });

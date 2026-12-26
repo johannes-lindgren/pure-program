@@ -73,7 +73,7 @@ const writeCheckConfig = (text) => () => writeFileSync(join(root, "pure-program.
 const withoutPurity = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [{ rules: { "require-pure": false, "allowed-effects": false, "forbidden-effects": false } }],
 });
 `);
@@ -81,7 +81,7 @@ const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some
 const sameRules = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [{ rules: ${JSON.stringify(Object.fromEntries(["require-pure", "allowed-effects", ...onlyInOurs].map((rule) => [rule, false])))} }],
 });
 `);

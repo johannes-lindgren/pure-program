@@ -11,7 +11,7 @@ const tester = new RuleTester({
   languageOptions: {
     parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
-  settings: { "pure-program": { environment: browser } },
+  settings: { "pure-program": { effects: { platform: browser } } },
 });
 
 tester.run("pure-array-callbacks", plugin.rules["pure-array-callbacks"], {

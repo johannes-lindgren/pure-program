@@ -413,7 +413,7 @@ export const keeps = () => ({ p: fail() });
 export const rejects = () => fail();
 export function* generate() { yield 1; throw 1; }`);
   const effects = describedIn(import.meta.dirname, [library]);
-  const reasons = (code: string) => reasonsFor(`import { throws, loses, keeps, rejects, generate } from "${library}"; need(${code});`, { effects });
+  const reasons = (code: string) => reasonsFor(`import { throws, loses, keeps, rejects, generate } from "${library}"; need(${code});`, { effects: { packages: effects } });
   for (const code of ["() => { try { throws(); } catch {} }", "() => rejects().catch(() => 1)", "async () => { try { return await rejects(); } catch { return 1; } }"]) expect(reasons(code), code).toEqual([]);
   for (const name of ["loses", "keeps", "rejects", "generate"]) expect(reasons(`() => { try { return ${name}(); } catch { return 1; } }`), name).not.toEqual([]);
 });

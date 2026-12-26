@@ -1,7 +1,7 @@
 /** What a person writes in `effects` counts for what it says, and no more. */
 import { join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
-import { mutates, param, withChanges, type Effects } from "../src/index.js";
+import { mutates, param, withChanges, type PackageEffects } from "../src/index.js";
 import { createRepo, library } from "./repo.js";
 
 const repo = createRepo({
@@ -26,12 +26,12 @@ const repo = createRepo({
 });
 
 const setup = `import { box, Box, callAll, keep, other, parts, set } from "box"; import * as sub from "box/sub"; import old from "old"; import { memo } from "./other"; const log = () => { console.log(1); }; const one = () => {}; const data = { n: 1 }; export { data, box, Box, callAll, keep, log, memo, old, one, other, parts, set, sub };\n`;
-const imports: Effects = { box: { import: { effects: [] } }, "box/sub": { import: { effects: [] } }, old: { import: { effects: [] } } };
+const imports: PackageEffects = { box: { import: { effects: [] } }, "box/sub": { import: { effects: [] } }, old: { import: { effects: [] } } };
 
 /** Whether the code passes with these functions of `box`. */
 const isAccepted = async (code: string, functions: object, key = "box"): Promise<boolean> => {
   repo.write({ "src/main.ts": setup + code });
-  const problems = await repo.lint("src/main.ts", { effects: { ...imports, [key]: { import: { effects: [] }, functions } } });
+  const problems = await repo.lint("src/main.ts", { effects: { packages: { ...imports, [key]: { import: { effects: [] }, functions } } } });
   return problems.length === 0;
 };
 
@@ -85,7 +85,7 @@ test("a CommonJS module has the same functions with and without `default`", asyn
 
 test("the version of the whole declaration has to fit too", async () => {
   repo.write({ "src/main.ts": `import { other } from "box"; other();` });
-  const lint = (version: string) => repo.lint("src/main.ts", { effects: { box: { version, import: { effects: [] }, functions: { other: { effects: [] } } } } });
+  const lint = (version: string) => repo.lint("src/main.ts", { effects: { packages: { box: { version, import: { effects: [] }, functions: { other: { effects: [] } } } } } });
   expect(await lint("1.0.0")).toEqual([]);
   expect(await lint("2.0.0")).toEqual([expect.stringContaining("imports `box`, which was reviewed for another version than 1.0.0"), expect.stringContaining("`other` was reviewed for another version")]);
 }, 60_000);
@@ -93,7 +93,7 @@ test("the version of the whole declaration has to fit too", async () => {
 test("a file of the project can be trusted, but not what is passed to it", async () => {
   const effects = { ...imports, "src/other.ts": { functions: { memo: { effects: [] } } } };
   repo.write({ "src/main.ts": `${setup}memo(one)();\nmemo(log)();` });
-  expect((await repo.lint("src/main.ts", { effects })).map((problem) => problem[0])).toEqual(["3"]);
+  expect((await repo.lint("src/main.ts", { effects: { packages: effects } })).map((problem) => problem[0])).toEqual(["3"]);
 }, 60_000);
 
 describe("withChanges", () => {
@@ -121,7 +121,7 @@ describe("withChanges", () => {
       "src/main.ts": `import { other } from "box"; other();`,
     });
     expect(await repo.lint("src/main.ts")).toHaveLength(1);
-    repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; import { withChanges } from "pure-program"; export default { environment: { name: "browser" }, effects: { ...effects, box: withChanges(effects.box, { functions: { other: { effects: [] } } }) } };` });
+    repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; import { withChanges } from "pure-program"; export default { effects: { platform: { name: "browser" }, packages: { ...effects, box: withChanges(effects.box, { functions: { other: { effects: [] } } }) } } };` });
     expect(await repo.lint("src/main.ts")).toEqual([]);
   }, 60_000);
 });

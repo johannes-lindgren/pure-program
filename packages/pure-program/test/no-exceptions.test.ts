@@ -67,5 +67,5 @@ test.each(LIBRARIES)("without settings, %s is checked like any other library", a
   const lines = (problems: string[]): string[] => problems.map((problem) => problem.split(":")[0]!);
   const all = ["1", ...names.map((_, index) => String(index + 2))];
   expect(await lint("src/main.ts")).toEqual([expect.stringContaining(`No effects are known for \`${name}\` 1.0.0.`)]);
-  expect(lines(await lint("src/main.ts", { effects: describedIn(root, [name]) }))).toEqual(all);
+  expect(lines(await lint("src/main.ts", { effects: { packages: describedIn(root, [name]) } }))).toEqual(all);
 }, 60_000);

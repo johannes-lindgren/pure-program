@@ -34,8 +34,8 @@ const programOf = (path: string): ts.Program => {
 };
 
 const CONFIG = "pure-program.config.ts";
-/** Nothing works without an environment. */
-export const DEFAULT_CONFIG = `export default { environment: { name: "browser" } };`;
+/** Nothing works without a platform. */
+export const DEFAULT_CONFIG = `export default { effects: { platform: { name: "browser" } } };`;
 
 export type Files = Record<string, string | object>;
 
@@ -76,7 +76,7 @@ export const createRepo = (files: Files) => {
     generate: (...names: string[]): string => {
       const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.json")) ? [] : ["--out", "effects"])]);
       expect(result, result.output).toMatchObject({ code: 0 });
-      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import effects from "./effects/index.json"; export default { environment: { name: "browser" }, effects };` });
+      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: effects } };` });
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */

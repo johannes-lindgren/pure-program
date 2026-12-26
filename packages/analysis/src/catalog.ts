@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type catalog from "@pure-program/builtins/catalog.json";
 import type { Effect } from "@pure-program/core/effects";
 import type { FunctionEffects } from "./effects.js";
-import type { EnvironmentName } from "./environments.js";
+import type { PlatformName } from "./platforms.js";
 
 type Entry = Omit<Builtin, "name">;
 
@@ -27,8 +27,8 @@ export interface Builtin {
   js?: string;
   /** For something from the platform, the name that it has in `globals` of the settings. */
   global?: string;
-  /** The only environment that has it. */
-  onlyIn?: EnvironmentName;
+  /** The only platform that has it. */
+  onlyIn?: PlatformName;
   /** What it reads or changes outside of the program, such as `clock`. */
   touches?: readonly string[];
   mutates?: readonly Place[];
@@ -87,10 +87,10 @@ const readList = (name: string) =>
   });
 
 /** What browsers, Node.js and Cloudflare Workers all add to JavaScript. */
-export const shared = readList("platform");
+export const shared = readList("shared");
 
 /** What only one of them adds. Functions in a module start with its name, as in `fs.readFileSync`. */
-export const additions: Readonly<Record<EnvironmentName, () => ReadonlyMap<string, Entry>>> = {
+export const additions: Readonly<Record<PlatformName, () => ReadonlyMap<string, Entry>>> = {
   browser: readList("browser"),
   node: readList("node"),
   cloudflare: readList("cloudflare"),
@@ -110,7 +110,7 @@ const OBJECTS = [
   ["path.PlatformPath.", "path."],
 ] as const;
 
-/** What `globals` calls something of an environment: `console.log`, and `addEventListener` for every object that has it. */
+/** What `globals` calls something of a platform: `console.log`, and `addEventListener` for every object that has it. */
 export const globalNameOf = (name: string): string => {
   const [type, object] = OBJECTS.find(([type]) => name.startsWith(type)) ?? ["", ""];
   return IMPURE.exec(name)?.[2] ?? object + name.slice(type.length);
@@ -122,6 +122,13 @@ const globalNames = once(() => new Set([...[...standard().values()].map(({ js })
 /** Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that. */
 export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>
   throws !== undefined && !/^(the types are right|nothing is (frozen|detached))$/.test(throwsUnless);
+
+const rootOf = (name: string): string => name.replace(/^new /, "").split(".")[0]!;
+
+const roots = once(() => new Set([...globalNames()].filter((name) => name !== undefined).map(rootOf)));
+
+/** Whether an entry has to be about something that is known, such as `Math.random`. Any other name can be a function that a script on the page brings. */
+export const isOfPlatform = (name: string): boolean => roots().has(rootOf(name)) || mistakeInGlobal(name) === undefined;
 
 /** What is wrong with the name of an entry. */
 export const mistakeInGlobal = (name: string): string | undefined =>

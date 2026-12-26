@@ -2,19 +2,21 @@
 
 The analysis works well for small functions in plain JavaScript. It often fails for code that relies on `any`, creates functions dynamically, or is wrapped for old module systems. Such functions are unknown. Occasionally, a function is reported as impure for mutating an object that it created itself.
 
-Declare the actual effects of these functions under `effects` in [`pure-program.config.ts`](../reference/config.md). Your declarations take precedence over generated ones and apply to all effect rules:
+Declare the actual effects of these functions under `effects.packages` in [`pure-program.config.ts`](../reference/config.md). Your declarations take precedence over generated ones and apply to all effect rules:
 
 ```ts
 const PURE = { effects: [] };
 
 effects: {
-  ...effects,
-  // The import only
-  "some-library": { import: { effects: [] } },
-  // The import and all functions
-  "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
-  // Individual functions. A method is prefixed with its class. A class name stands for the constructor
-  dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
+  packages: {
+    ...effects,
+    // The import only
+    "some-library": { import: { effects: [] } },
+    // The import and all functions
+    "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
+    // Individual functions. A method is prefixed with its class. A class name stands for the constructor
+    dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
+  },
 },
 ```
 
@@ -42,11 +44,10 @@ Some keys and values have a special meaning:
 | `"*.css"`, `"react-dom/*"` | All matching imports |
 | `false` for a library | Removes an earlier declaration, such as one from `extends` |
 | An array for a library | One declaration for each `version` |
-| `globals` | [Functions of JavaScript and the environment](../guide/effects.md#custom-effects) |
 
 Unknown fields are errors, and so are entries that do not [match the types](./callbacks.md#validation) of the library.
 
-An entry applies to one import path: `react` does not include `react/jsx-runtime`.
+An entry applies to one import path: `react` does not include `react/jsx-runtime`. Functions that are not imported are described under [`globals`](../guide/effects.md#custom-effects).
 
 ## Change part of a library
 
@@ -55,7 +56,9 @@ An entry replaces the generated one completely. To change only some functions, u
 ```ts
 import { defineConfig, withChanges } from "pure-program";
 
-effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
+effects: {
+  packages: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
+},
 ```
 
 ## Mutated arguments
@@ -70,7 +73,7 @@ If a function only mutates an argument, name its position, or use `thisObject`:
 
 ## Your own functions
 
-Use the path of a file, relative to the config. For example, a function that caches results is impure to the checker, because it writes to the cache:
+Use the path of a file as the key, relative to the config. For example, a function that caches results is impure to the checker, because it writes to the cache:
 
 ```ts
 "src/memo.ts": { functions: { memo: { effects: [], returns: { effects: [] } } } },

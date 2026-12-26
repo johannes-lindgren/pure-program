@@ -35,5 +35,5 @@ The rule reports only what it can prove, so an absence of errors does not mean t
 
 - Parameters are not compared.
 - A value that depends on a parameter, on `JSON.parse`, or on another package has no known type, and is not compared. In a survey of 1,680 imports from npm, about half of the exports had a known type.
-- The rule compares the production build for the [configured environment](../guide/environments.md). Other builds can differ: `act` from React exists only in the development build, so its use in tests is an error too.
+- The rule compares the production build for the [configured platform](../guide/platforms.md). Other builds can differ: `act` from React exists only in the development build, so its use in tests is an error too.
 - The ESLint plugin does not have this rule, because it does not read the code of libraries.

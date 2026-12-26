@@ -20,14 +20,16 @@ void [attach, save, saveAll, items, unseen, flag, shared, cache, log, fail, rena
 
 const settings = {
   effects: {
-    keeper: {
-      import: { effects: [] },
-      functions: {
-        save: { effects: ["disk", escapes(param(0))] },
-        saveAll: { effects: ["disk", escapes(param(0))], rest: 0 },
-        attach: { effects: [mutates(param(0)), escapes(param(1))] },
-        Store: { effects: [], returns: "new" },
-        "Store.add": { effects: [mutates(thisObject), escapes(param(0))] },
+    packages: {
+      keeper: {
+        import: { effects: [] },
+        functions: {
+          save: { effects: ["disk", escapes(param(0))] },
+          saveAll: { effects: ["disk", escapes(param(0))], rest: 0 },
+          attach: { effects: [mutates(param(0)), escapes(param(1))] },
+          Store: { effects: [], returns: "new" },
+          "Store.add": { effects: [mutates(thisObject), escapes(param(0))] },
+        },
       },
     },
   },

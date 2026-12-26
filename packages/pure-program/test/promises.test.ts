@@ -41,7 +41,7 @@ describe("generate", () => {
   test("the linter reads the same", async () => {
     const isPure = async (code: string): Promise<boolean> => {
       repo.write({ "src/main.ts": `import * as later from "later"; const need = (/** @pure */ f: () => unknown) => 1; need(${code});` });
-      return (await repo.lint("src/main.ts", { effects: { later } }, ".", { "pure-program/require-pure": "error" })).length === 0;
+      return (await repo.lint("src/main.ts", { effects: { packages: { later } } }, ".", { "pure-program/require-pure": "error" })).length === 0;
     };
     const tried = (name: string): string => `() => { try { return later.${name}(); } catch { return 1; } }`;
     const caught = (name: string): string => `() => later.${name}().catch(() => 1)`;

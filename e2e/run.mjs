@@ -155,7 +155,7 @@ const test = (manager, folder, files) => {
 
   // The app can have files of its own.
   generate("apps/old", "--all", "--out", "effects");
-  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("browser, effects }", 'browser, effects: "./effects/index.json" }'), root, "apps/old/pure-program.config.ts");
+  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("packages: effects", 'packages: "./effects/index.json"'), root, "apps/old/pure-program.config.ts");
   check("lints an app with other versions", lint("apps/old"), expected.old);
   step("type checks them", () => run(join(root, "apps/old"), ...exec("tsc", "--noEmit")));
 
@@ -169,7 +169,7 @@ const test = (manager, folder, files) => {
   // The settings of ESLint can have the same map.
   rmSync(join(root, "pure-program.config.ts"));
   const file = join(root, "apps/web/eslint.config.js");
-  const settings = '{ ...react, environment: browser, effects: { ...effects, ...react.effects, "*.css": pure, mitt: pure, "fp-ts/function": pure } }';
+  const settings = '{ ...react, effects: { platform: browser, packages: { ...effects, ...react.effects.packages, "*.css": pure, mitt: pure, "fp-ts/function": pure } } }';
   write(`import effects from "@repo/effects" with { type: "json" };\nimport { browser, react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
   check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
 };

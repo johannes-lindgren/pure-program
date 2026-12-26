@@ -1,3 +1,3 @@
-import { browser } from "@pure-program/analysis/environments";
+import { browser } from "@pure-program/analysis/platforms";
 
-export default { environment: browser };
+export default { effects: { platform: browser } };

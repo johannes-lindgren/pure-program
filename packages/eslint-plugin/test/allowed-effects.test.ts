@@ -34,7 +34,7 @@ const allowed = (...options: object[]): Rules => ({ "pure-program/allowed-effect
 const every = (...allow: string[]): Rules => allowed({ selector: ":function", allow });
 
 /** What is wrong with a module, without the place. */
-const lint = async (code: string, rules: Rules, settings: object = {}): Promise<string[]> => {
+const lint = async (code: string, rules: Rules, settings: { effects?: object } = {}): Promise<string[]> => {
   write({ "main.ts": code });
   const eslint = new ESLint({
     cwd: directory,
@@ -44,7 +44,7 @@ const lint = async (code: string, rules: Rules, settings: object = {}): Promise<
       languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
       plugins: { "pure-program": plugin },
       rules,
-      settings: { "pure-program": { environment: browser, effects, ...settings } },
+      settings: { "pure-program": { ...settings, effects: { platform: browser, packages: effects, ...settings.effects } } },
     } as unknown as Linter.Config,
   });
   const [result] = await eslint.lintFiles("main.ts");
@@ -142,7 +142,7 @@ describe("globals", () => {
   });
 
   test("an entry changes one function", async () => {
-    const settings = { effects: { ...effects, globals: { "Math.random": { effects: ["math:random"] }, "console.log": { effects: [] } } } };
+    const settings = { effects: { packages: effects, globals: { "Math.random": { effects: ["math:random"] }, "console.log": { effects: [] } } } };
     const code = `export const f = () => Math.random(); export const g = () => { console.log(1); }; export const h = () => { console.warn(1); };`;
     expect(await lint(code, every("math:random"), settings)).toEqual(["`h` calls `console.warn`. The effect `log` is not allowed here, only `math:random`."]);
     expect(await lint(code, every("random"), settings)).toHaveLength(2);
@@ -151,7 +151,7 @@ describe("globals", () => {
   });
 
   test("what it changes and that it throws can only be taken away on purpose", async () => {
-    const withGlobals = (globals: object) => ({ effects: { ...effects, globals } });
+    const withGlobals = (globals: object) => ({ effects: { packages: effects, globals } });
     const code = `export const f = (list: number[]) => { list.push(1); }; export const g = (text: string): unknown => JSON.parse(text); export const h = (): unknown => JSON.parse("1");`;
     expect(await lint(code, every())).toHaveLength(2);
     expect(await lint(code, every(), withGlobals({ "Array.prototype.pop": { effects: [] }, "JSON.stringify": { effects: [] } }))).toHaveLength(2);
@@ -182,7 +182,7 @@ describe("globals", () => {
 test("a library can have effects with a name, and calls what it gets", async () => {
   expect(await lint(`import { track } from "hooks"; track();`, pureModules)).toEqual(["`track` runs as soon as this file is imported, and it has the effect `app:track`. Importing a file should only define things. Move this into a function, and call it where it is needed."]);
   expect(await lint(`import { useState } from "hooks"; export const f = () => useState(() => Math.random());`, allowed({ selector: "VariableDeclarator > :function", allow: ["react:hook"] }))).toEqual([expect.stringContaining("`random`")]);
-  const loud = { effects: { hooks: { import: { effects: ["app:start"] }, functions: {} } } };
+  const loud = { effects: { packages: { hooks: { import: { effects: ["app:start"] }, functions: {} } } } };
   expect(await lint(`import "hooks";`, pureModules, loud)).toEqual(["Importing this file also imports `hooks`, which has side effects, according to `effects` in the config. Import it in the file that starts the program instead, or accept it in the config: add `{ path: \"hooks\", effects: [\"app:start\"] }` to `allow` of `pure-modules`."]);
 });
 

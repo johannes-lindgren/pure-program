@@ -68,7 +68,7 @@ Set rules under `check` in [`pure-program.config.ts`](../reference/config.md). P
 import { browser, componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   extends: [react],
   check: [
     { rules: { "pure-modules": { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }, "allowed-effects": [componentsAndHooks] } },

@@ -32,7 +32,7 @@ write({
 const react = plugin.configs.react.settings["pure-program"];
 
 /** What is wrong with a module, without the place. */
-const lint = async (code: string, settings: object = react, rules: object = { "pure-program/allowed-effects": "error" }): Promise<string[]> => {
+const lint = async (code: string, settings: { effects?: object } = react, rules: object = { "pure-program/allowed-effects": "error" }): Promise<string[]> => {
   write({ "main.tsx": code });
   const eslint = new ESLint({
     cwd: directory,
@@ -42,7 +42,7 @@ const lint = async (code: string, settings: object = react, rules: object = { "p
       languageOptions: { parser, parserOptions: { project: "./tsconfig.json", tsconfigRootDir: directory } },
       plugins: { "pure-program": plugin },
       rules,
-      settings: { "pure-program": { environment: browser, ...settings } },
+      settings: { "pure-program": { ...settings, effects: { platform: browser, ...settings.effects } } },
     } as unknown as Linter.Config,
   });
   const [result] = await eslint.lintFiles("main.tsx");
@@ -106,7 +106,7 @@ describe("with the config for React", () => {
   test("a component of a package needs an entry in the settings", async () => {
     const code = `${imports}export const a = [<Button />, <Menu.Item />];`;
     expect(await lint(code)).toEqual(["No effects are known for `kit`. Run `pure-program generate kit`. The code here calls `Button`."]);
-    const withKit = (functions: object) => ({ ...react, effects: { ...react.effects, kit: { functions } } });
+    const withKit = (functions: object) => ({ ...react, effects: { packages: { ...react.effects.packages, kit: { functions } } } });
     expect(await lint(code, withKit({ "*": { effects: [] } }))).toEqual([]);
     expect(await lint(code, withKit({ Button: { effects: ["react:hook"] }, "Menu.Item": { effects: ["log"] } }))).toEqual([expect.stringContaining("`Menu.Item` is used in JSX")]);
   });
@@ -126,7 +126,7 @@ describe("with the config for React", () => {
   });
 
   test("the settings can allow more", async () => {
-    const settings = { ...react, effects: { ...react.effects, "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } } } };
+    const settings = { ...react, effects: { packages: { ...react.effects.packages, "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } } } } };
     expect(await lint(`${imports}export const a = <Log />;`, settings)).toEqual([]);
     expect(await lint(`${imports}const Random = () => Math.random(); export const a = <Random />;`, settings)).toHaveLength(1);
   });
@@ -187,7 +187,7 @@ describe("classes with the config for React", () => {
 describe("the settings", () => {
   const code = `/** @jsxImportSource eager */ const Log = () => { console.log(1); return {}; }; const Run = () => ({}); export const f = () => <Run />; export const g = () => <Log />; export const h = () => <p title={() => { console.log(1); }} />;`;
   const every = (...allow: string[]) => ({ "pure-program/allowed-effects": ["error", { selector: "ExportNamedDeclaration > VariableDeclaration > VariableDeclarator > ArrowFunctionExpression", allow }] });
-  const eager = (jsx: object) => ({ jsx: "eager/jsx-runtime", effects: { "eager/jsx-runtime": { functions: { jsx } } } });
+  const eager = (jsx: object) => ({ jsx: "eager/jsx-runtime", effects: { packages: { "eager/jsx-runtime": { functions: { jsx } } } } });
 
   test("without `jsx`, nothing is known about JSX", async () => {
     expect(await lint(code, {}, every())).toEqual([]);

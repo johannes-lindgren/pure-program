@@ -22,9 +22,9 @@ test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.js
     "src/a.ts": code,
     "names.ts": `export enum Name { Assertion = "no-assertion" }`,
     "shared.ts": `import { Name } from "./names.js";\nimport { more } from "./more";\ninterface Shared { check: readonly object[] }\nexport const shared = { check: [{ rules: { [Name.Assertion]: false } }], ...more } satisfies Shared;`,
-    "more/index.ts": `export const more: object = { effects: ["dice.json"] };`,
+    "more/index.ts": `export const more: object = { effects: { packages: ["dice.json"] } };`,
     "dice.json": { dice: { import: { effects: [] }, functions: { roll: { effects: ["random"] } } } },
-    "pure-program.config.ts": `import { shared } from "./shared";\nexport default { environment: { name: "browser" }, extends: [shared] };`,
+    "pure-program.config.ts": `import { shared } from "./shared";\nexport default { effects: { platform: { name: "browser" } }, extends: [shared] };`,
   };
   const { lines, errors, status } = run(files);
   expect(lines.slice(0, -1)).toEqual(["src/a.ts:3:18 This function must be `@pure`, but it calls `roll` (src/a.ts:3). [require-pure]", ""]);

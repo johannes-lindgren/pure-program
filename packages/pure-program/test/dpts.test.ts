@@ -1,4 +1,4 @@
-/** `effects` can name a `.json` file, which counts as much as the same declarations in the config, and `convert` writes that as a `.d.pts` file for people to read. */
+/** `effects.packages` can name a `.json` file, which counts as much as the same declarations in the config, and `convert` writes that as a `.d.pts` file for people to read. */
 import { describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
 import { mutates, param } from "../src/index.js";
@@ -18,7 +18,7 @@ const repo = createBox();
 /** What is reported for code that uses `box` with these effects. */
 const problems = (code: string, effects: unknown): Promise<string[]> => {
   repo.write({ "src/main.ts": setup + code });
-  return repo.lint("src/main.ts", { effects });
+  return repo.lint("src/main.ts", { effects: { packages: effects } });
 };
 const box = (functions: object): object => ({ box: { import: { effects: [] }, functions } });
 
@@ -72,13 +72,6 @@ test("of a list, the last one counts", async () => {
   expect(await problems(`load({});`, ["good.json", { box: { functions: { load: { effects: ["network"] } } } }])).not.toEqual([]);
 }, 60_000);
 
-test("the functions of JavaScript can be in several files", async () => {
-  repo.write({ "a.json": { globals: { "Date.now": { effects: [] } } }, "b.json": { globals: { "Math.random": { effects: [] } } } });
-  const effects = [{ box: { import: { effects: [] } } }, "a.json", "b.json"];
-  expect(await problems(`Date.now(); Math.random();`, effects)).toEqual([]);
-  expect(await problems(`Date.now(); log();`, effects)).not.toEqual([]);
-}, 60_000);
-
 test("a library cannot vouch for itself with a file that nobody named", async () => {
   repo.write({ "node_modules/box/index.json": box({ "*": { effects: [] } }), "index.json": box({ "*": { effects: [] } }) });
   expect(await problems(`load({});`, {})).not.toEqual([]);
@@ -86,7 +79,7 @@ test("a library cannot vouch for itself with a file that nobody named", async ()
 
 test("the config names a file from its own folder, and a change to it is noticed", async () => {
   const repo = createBox();
-  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { environment: { name: "browser" }, effects: "./declared/box.json" };`, "declared/box.json": box({ load: { effects: ["network"] } }) });
+  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { effects: { platform: { name: "browser" }, packages: "./declared/box.json" } };`, "declared/box.json": box({ load: { effects: ["network"] } }) });
   expect(await repo.lint("src/main.ts")).not.toEqual([]);
   repo.write({ "declared/box.json": box({ load: { effects: [] } }) });
   expect(await repo.lint("src/main.ts")).toEqual([]);

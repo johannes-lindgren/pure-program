@@ -1,3 +1,3 @@
 import { browser } from "@pure-program/presets";
 
-export default { environment: browser };
+export default { effects: { platform: browser } };

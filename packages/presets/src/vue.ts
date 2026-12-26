@@ -47,19 +47,21 @@ export const vueImports = [{ path: "vue", effects: ["sideEffect", "unknown"] }] 
 /** What the checker has to know about Vue, and what to take on trust. */
 export const vue: PuritySettings = {
   effects: {
-    vue: {
-      // For `pure-modules`: a module can create these when it is imported.
-      functions: {
-        computed: LATER,
-        defineAsyncComponent: LATER,
-        defineComponent: LATER,
-        markRaw: LATER,
-        reactive: LATER,
-        readonly: LATER,
-        ref: LATER,
-        shallowReactive: LATER,
-        shallowReadonly: LATER,
-        shallowRef: LATER,
+    packages: {
+      vue: {
+        // For `pure-modules`: a module can create these when it is imported.
+        functions: {
+          computed: LATER,
+          defineAsyncComponent: LATER,
+          defineComponent: LATER,
+          markRaw: LATER,
+          reactive: LATER,
+          readonly: LATER,
+          ref: LATER,
+          shallowReactive: LATER,
+          shallowReadonly: LATER,
+          shallowRef: LATER,
+        },
       },
     },
   },
