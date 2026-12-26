@@ -83,7 +83,7 @@ pub struct Program<'a> {
     pub(crate) is_assignable: Memory<(Type<'a>, Type<'a>), bool>,
     pub(crate) properties: Memory<(Type<'a>, String), Option<Symbol<'a>>>,
     pub(crate) modules: Memory<String, Option<Symbol<'a>>>,
-    metadata: Memory<String, FileMetadata>,
+    metadata: Memory<*const File, FileMetadata>,
     constants: Memory<&'static str, Type<'a>>,
     pub(crate) counts: Counts,
 }
@@ -636,8 +636,8 @@ impl<'a> Program<'a> {
             .unwrap_or_default()
     }
 
-    pub fn metadata(&self, file: &File) -> FileMetadata {
-        self.metadata.get(file.file_name.clone(), || {
+    pub fn metadata(&self, file: &'a File) -> FileMetadata {
+        self.metadata.get(std::ptr::from_ref(file), || {
             if let Source::Direct(direct) = &self.source {
                 let Some(source) = direct.source(&file.file_name) else {
                     return FileMetadata::default();
@@ -837,6 +837,7 @@ impl<'a> Program<'a> {
             }
             self.direct_type(|checker| match method {
                 "getAnyType" => checker.get_any_type(),
+                "getBooleanType" => checker.get_boolean_type(),
                 "getNeverType" => checker.get_never_type(),
                 "getNumberType" => checker.get_number_type(),
                 "getStringType" => checker.get_string_type(),
@@ -848,6 +849,10 @@ impl<'a> Program<'a> {
 
     pub fn any_type(&'a self) -> Type<'a> {
         self.constant("getAnyType")
+    }
+
+    pub fn boolean_type(&'a self) -> Type<'a> {
+        self.constant("getBooleanType")
     }
 
     pub fn never_type(&'a self) -> Type<'a> {

@@ -1043,10 +1043,11 @@ const NOWHERE: u32 = u32::MAX;
 
 impl Order {
     fn of(file: &File) -> Self {
+        let count = file.nodes.len();
         let mut order = Self {
-            nodes: vec![],
-            ends: vec![],
-            places: vec![NOWHERE; file.nodes.len()],
+            nodes: Vec::with_capacity(count),
+            ends: Vec::with_capacity(count),
+            places: vec![NOWHERE; count],
         };
         order.add(file.root());
         order

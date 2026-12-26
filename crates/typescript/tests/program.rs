@@ -276,3 +276,63 @@ fn has_the_statements_of_a_file() {
         assert_eq!((count("a.ts"), count("empty.ts")), (2, 0));
     });
 }
+
+/// Some of these types are known without a question.
+#[test]
+fn knows_the_types_of_operations() {
+    let operators = [
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "**",
+        "&",
+        "<<",
+        "===",
+        "!==",
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">=",
+        "&&",
+        "||",
+        "??",
+        "in",
+        "instanceof",
+    ];
+    let values = [
+        "count", "2", "large", "text", "anything", "unknown", "color", "either", "maybe", "Date",
+        "never",
+    ];
+    let mut code = "enum Color { Red, Blue }
+        declare const count: number, large: bigint, text: string, anything: any, unknown: unknown;
+        declare const color: Color, either: number | bigint, maybe: 1 | 2 | undefined, never: never;\n"
+        .to_owned();
+    for left in values {
+        for right in values {
+            for operator in operators {
+                code += &format!("({left} {operator} {right});\n");
+            }
+        }
+    }
+    let files = [("a.ts", code.as_str())];
+    let types_in = |engine: &Engine| {
+        let mut found = vec![];
+        let found_in = std::cell::RefCell::new(&mut found);
+        with_engine(engine, &files, |program| {
+            for operation in nodes(file(program, "a.ts"), SyntaxKind::BinaryExpression) {
+                let r#type = program.type_at(operation).text().to_owned();
+                found_in
+                    .borrow_mut()
+                    .push(format!("{}: {type}", operation.code()));
+            }
+        });
+        found
+    };
+    let known = types_in(&Engine::Tsrs);
+    assert_eq!(known.len(), values.len() * values.len() * operators.len());
+    assert_eq!(known, types_in(&official()));
+}
