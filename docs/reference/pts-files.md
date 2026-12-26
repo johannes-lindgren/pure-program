@@ -1,6 +1,6 @@
 # `.pts` files
 
-Instead of a tag, you can write the same after the parameters of a function, in a file that ends in `.pts`:
+A `.pts` file is a TypeScript file in which effects are written as part of the function signature instead of in [tags](../guide/tags.md):
 
 ```
 export function load(id: string) ⊨ { effects: ["network", "throws"] }: Promise<User> { ... }
@@ -8,7 +8,7 @@ export function load(id: string) ⊨ { effects: ["network", "throws"] }: Promise
 export const computed = <T>(getter: () ⊨ { effects: [] } => T) => { ... };
 ```
 
-`pure-program strip src` writes ordinary TypeScript next to each of these files. `load.pts` becomes `load.ts`, with tags in place of the facts:
+`pure-program strip src` writes a TypeScript file next to each `.pts` file. It converts the annotations to tags, so `load.pts` becomes `load.ts`:
 
 ```ts
 /** @effects network, throws */ export function load(id: string): Promise<User> { ... }
@@ -16,12 +16,21 @@ export const computed = <T>(getter: () ⊨ { effects: [] } => T) => { ... };
 export const computed = <T>(/** @pure */ getter: () => T) => { ... };
 ```
 
-TypeScript, ESLint and your bundler only see that file, so nothing else has to know about `.pts`. Run the command before those, and do not commit what it writes. Every line stays where it is, so an error is on the same line in both files.
+Run the command before other tools, which see only the generated file. Do not commit that file. Line numbers are the same in both.
 
-| Notation | Tag |
+| Annotation | Tag |
 | --- | --- |
-| `⊨ { effects: [] }`, for a function | `@pure` |
+| `⊨ { effects: [] }` after the parameters of a function | `@pure` |
 | `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
-| The same, for the type of a parameter that takes a function | The same tag in front of the parameter |
+| The same in the type of a parameter that takes a function | The same tag before the parameter |
 
-As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org). A mistake in it is an error with the line that it is on. [`.d.pts` files](./d-pts-files.md) have the same notation. For a parameter that takes a promise, use a tag here too. Editors do not know these files, and there is no `.pts` file with JSX.
+`⊨` means "satisfies", and is followed by an object in [JSON5](https://json5.org) format.
+
+## Limitations
+
+The format has these limitations:
+
+- Annotations that cannot be checked are errors: those in an `interface`, in the type of a variable, and on a callback of a callback.
+- For a parameter that takes a promise, use a tag.
+- JSX is not supported.
+- Editors do not support the format.

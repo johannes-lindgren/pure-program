@@ -1,0 +1,7 @@
+extends: existence
+message: "Add a comma before the last item: '%s'."
+level: error
+scope: sentence
+nonword: true
+tokens:
+  - '(?:[\w-]+(?: [\w-]+)?, ){1,}[\w-]+ (?:and|or) [\w-]+[.;:]'

@@ -97,14 +97,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Takes as long as all others together.
-          - { name: the ESLint plugin 1, job: eslint-plugin-1, run: "--filter @pure-program/eslint-plugin -- --shard=1/2" }
-          - { name: the ESLint plugin 2, job: eslint-plugin-2, run: "--filter @pure-program/eslint-plugin -- --shard=2/2" }
-          - { name: the command, job: command, run: "--filter pure-program" }
+          # Takes longer than all others together.
+          - { name: the ESLint plugin 1, job: eslint-plugin-1, run: "test:1-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the ESLint plugin 2, job: eslint-plugin-2, run: "test:2-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the ESLint plugin 3, job: eslint-plugin-3, run: "test:3-of-3 --filter @pure-program/eslint-plugin" }
+          - { name: the command, job: command, run: "test --filter pure-program" }
           # Whatever is not above, so that a new package can't be forgotten.
           - name: the rest
             job: rest
-            run: "test:scripts --filter // --filter * --filter !@pure-program/eslint-plugin --filter !pure-program --filter !libraries --filter !stress-test"
+            run: "test test:scripts --filter // --filter * --filter !@pure-program/eslint-plugin --filter !pure-program --filter !libraries --filter !stress-test"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -119,9 +120,9 @@ jobs:
       # Vitest leaves one processor free, which is a lot of a small runner.
       - run: |
           set -f # The filters are not names of files.
-          VITEST_MAX_WORKERS="$(nproc)" pnpm turbo run test $OPTIONS
+          VITEST_MAX_WORKERS="$(nproc)" pnpm turbo run $TASKS
         env:
-          OPTIONS: ${{ matrix.run }}
+          TASKS: ${{ matrix.run }}
       # The job "build" keeps the programs, which are large.
       - if: ${{ always() }}
         run: find .turbo/cache -size +1M -delete

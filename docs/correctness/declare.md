@@ -1,16 +1,16 @@
 # `declare`
 
-`declare` tells TypeScript that something exists, and nothing checks that. `no-declare` only allows it in `.d.ts` files, so that all such claims are in one place:
+`declare` states that something exists, and TypeScript does not verify it. `no-declare` allows it only in `.d.ts` files, which keeps these unverified statements in one place:
 
 ```ts
-declare const VERSION: string; // Error: if the build does not set it, this crashes
+declare const VERSION: string; // Error: if the build does not define it, this crashes
 console.log(VERSION.length);
 ```
 
-Import the real thing, or move the line to a `.d.ts` file. That also goes for functions, classes, enums, `declare global` and `declare module "..."`. There are no exceptions, so these are errors too:
+Import the value, or move the declaration to a `.d.ts` file. The rule also covers functions, classes, enums, `declare global`, and `declare module "..."`, without exceptions:
 
-- **Fields.** Nothing sets `declare name: string` in a class. Give the field a value instead.
-- **Types.** In `declare namespace Options { ... }` with only types, and in `declare type`, the word does nothing. Remove it.
-- **Keys of branded types**, as in `declare const brand: unique symbol`. A type can do without: `type UserId = string & { readonly __brand: "UserId" }`.
+- **Fields.** Nothing initializes `declare name: string` in a class. Assign a value instead.
+- **Types.** `declare` has no effect on `declare type`, or on a namespace that contains only types. Remove it.
+- **Branded types.** Replace `declare const brand: unique symbol` with a property: `type UserId = string & { readonly __brand: "UserId" }`.
 
-What a `.d.ts` file says is still not checked.
+The contents of `.d.ts` files are not verified.

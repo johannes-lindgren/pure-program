@@ -1,0 +1,35 @@
+extends: existence
+message: "'%s' is a common figure of speech in generated text. State what happens."
+level: error
+ignorecase: true
+tokens:
+  - at its core
+  - baked in(to)?
+  - battle.tested
+  - blast radius
+  - deep dive
+  - dies|died
+  - elegant(ly)?
+  - first.class
+  - footgun
+  - full stop
+  - genuine(ly)?
+  - guard ?rails?
+  - happy path
+  - heavy lifting
+  - honest(ly)?
+  - it turns out
+  - just works
+  - key insight
+  - kill(s|ed)?
+  - lands
+  - landscape
+  - load.bearing
+  - mechanical(ly)?
+  - out of the box
+  - own(s|ed) (it|the|this)
+  - seams?
+  - sharp edges?
+  - source of truth
+  - surfaces
+  - tapestry

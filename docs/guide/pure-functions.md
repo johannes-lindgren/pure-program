@@ -1,51 +1,60 @@
-# What counts as pure
+# Purity
 
-A function is **impure** if it, or anything it calls:
+A function is **impure** if it, or any function that it calls:
 
-- calls a function that is listed as impure, such as `console.log`, `Math.random` or `fetch`,
+- calls a function with a known effect, such as `console.log`, `Math.random`, or `fetch`,
 - assigns to a variable outside the function,
-- changes an object, array, `Map` or the like that it did not create itself,
-- [throws an error](./errors.md), or returns a promise that is rejected,
-- [reads something from outside that can change](#values-that-change).
+- mutates an object that it did not create,
+- [throws an error](./errors.md), or returns a promise that can reject,
+- [reads mutable state](#mutable-state) from outside the function.
 
-The error shows the calls that lead to the side effect:
+The error message shows the path to the effect:
 
 ```
 This function must be `@pure`, but it calls `discountedTotal` → `discountFactor` → `console.log` (src/pricing.ts:17)
 ```
 
-It is **unknown** if it calls something that cannot be traced, or a library function of which nothing is known. You can [say what it does](../libraries/trust.md). This is an error too where purity is required. Otherwise it is **pure**. What the functions of JavaScript itself do is in [a catalog](https://github.com/johannes-lindgren/pure-program/blob/main/packages/builtins/README.md) of all of them: their effects, and what they change, keep, return and call.
+A function is **unknown** if it calls code that cannot be followed, or a library function whose effects are not known. Where purity is required, this is also an error. You can [declare the effects](../libraries/trust.md) of such a function.
 
-## Changing objects
+All other functions are **pure**. A [catalogue](https://github.com/johannes-lindgren/pure-program/blob/main/packages/builtins/README.md) describes every built-in function of JavaScript: its effects, and what it mutates, retains, returns, and calls.
 
-There is one rule for functions, blocks and the top level of modules: **code may change what was created during the same run, and nothing else.** A run is one call of the function, with everything it calls, or one import of the module.
+## Mutation
+
+Code may mutate only what was created during the same run. A run is one call of a function, including everything that it calls, or one import of a module.
 
 ```ts
 const total = (items: Item[]) => {
   const names: string[] = [];
-  for (const item of items) names.push(item.name); // Fine: `names` was created in this call
+  for (const item of items) names.push(item.name); // OK: `names` was created in this call
   items.sort(); // Error: `items` was not
 };
 ```
 
-If it cannot be shown where an object comes from, changing it is an error. For example, `groups[key].push(item)` is one for a plain object, because `groups["__proto__"]` is an object that everything shares. With `new Map()` or `Object.create(null)`, it is fine.
+Mutating an object of unknown origin is an error. For example, `groups[key].push(item)` is an error if `groups` is a plain object, because `groups["__proto__"]` is shared by all objects. Use a `Map` or `Object.create(null)` instead.
 
-For each function, the checker also works out which of its arguments it changes, and whether it changes `this`. That is passed on through calls: with `const add = (list: Item[]) => { list.push(item); }`, `add([])` is fine, and `add(items)` is an error for whoever does not own `items`.
+The checker determines which arguments each function mutates, and whether it mutates `this`. Given `const add = (list: Item[]) => { list.push(item); }`, the call `add([])` is pure, and `add(items)` is an error unless the caller created `items`.
 
-Methods of a regular expression with the flag `g` or `y`, such as `test`, change the position where it goes on. So a function may use them on a regular expression that it created, but not on one it shares.
+A regular expression with the flag `g` or `y` stores its position. Methods such as `test` therefore mutate it.
 
-## Values that change
+## Mutable state
 
-What a function reads from outside is not in its type either. That is fine for something that stays the same. It is an error for a variable that some code assigns to later, for an object, list or class that some code changes, in any file of the project, and for values of the browser such as `window.innerWidth`. Pass the value as an argument instead.
+Reading a value from outside the function is allowed if the value never changes. It is an error to read:
 
-Reactive values, such as refs in Vue, are errors for `@pure` too. Only rules made for it, such as [`pure-computed`](../reference/eslint-rules.md#rules-about-effects), allow reading them.
+- a variable that is reassigned anywhere,
+- an object, array, or class that any file in the project mutates,
+- a browser value that can change, such as `window.innerWidth`,
+- a [reactive value](../frameworks/vue.md#reactive-values), such as a Vue ref.
 
-These are missed:
+Pass such values as arguments instead.
 
-- an object that is only changed through another variable,
-- a variable that is only changed in the template of a Vue component,
-- `process.env`, which counts as something that does not change.
+The checker does not detect:
 
-## Functions that return functions
+- an object that is mutated only through another variable,
+- a variable that is mutated only in a Vue template,
+- changes to `process.env`, which it treats as constant.
 
-In `const isTexts = arrayOf(isText)`, the function in `isTexts` is the one that was written in `arrayOf`, and it keeps `isText`. So calling `isTexts` is pure if both are. A callback only counts where it can be called: `memo(isText)` does not call `isText`, but calling its result can.
+## Higher-order functions
+
+A callback counts only where it can be called. `memo(isString)` does not call `isString`, but calling the function that it returns can.
+
+A function that returns a function keeps track of the arguments that the returned function uses. After `const isStrings = arrayOf(isString)`, calling `isStrings` is pure if both the function returned by `arrayOf` and `isString` are pure.

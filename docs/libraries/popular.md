@@ -1,66 +1,77 @@
-# Popular packages
+# Package survey
 
-`apps/libraries` has 120 popular packages with fixed versions, and `results.json` there says what importing each of them does, with nothing trusted. A test compares that with what the checker finds, so a package that stops passing is noticed, and so is one that starts to. `pnpm --filter libraries check-more` does the same for 163 more, which it installs in a folder of their own first.
+The repository contains a test that analyses the import of 120 popular packages at fixed versions, without any overrides.
 
-If you accept what importing a package does, add it to [`allow`](../guide/pure-modules.md#accept-effects) of the rule.
+To permit the import of a package with side effects, use [`allow`](../guide/pure-modules.md#permit-effects).
 
 ## Pure (79)
 
 `@babel/runtime/helpers/extends`, `@floating-ui/core`, `@floating-ui/dom`, `@mobily/ts-belt`, `@preact/signals-core`, `@standard-schema/spec`, `@tanstack/query-core`, `@tanstack/react-query`, `ansi-regex`, `big.js`, `clone`, `clsx`, `color-name`, `colord`, `cookie`, `css-what`, `d3-array`, `d3-color`, `date-fns`, `dayjs`, `deepmerge`, `dequal`, `entities`, `es-toolkit`, `escape-string-regexp`, `eventemitter3`, `fast-deep-equal`, `fast-json-stable-stringify`, `hash-wasm`, `hoist-non-react-statics`, `hono`, `immer`, `inherits`, `internmap`, `invariant`, `is-plain-object`, `jotai`, `json-stringify-safe`, `kleur`, `lodash.debounce`, `lru-cache`, `mitt`, `ms`, `nanoid`, `neverthrow`, `object-assign`, `optics-ts`, `p-limit`, `path-to-regexp`, `picocolors`, `picomatch`, `preact`, `prop-types`, `proxy-compare`, `pure-parse`, `purify-ts`, `radash`, `rambda`, `react`, `react-is`, `remeda`, `reselect`, `robust-predicates`, `rxjs`, `safe-buffer`, `strip-ansi`, `superstruct`, `supports-color`, `tiny-invariant`, `tiny-warning`, `true-myth`, `ts-pattern`, `tslib`, `use-sync-external-store/shim`, `uuid`, `valibot`, `xstate`, `yallist`, `zustand`
 
-Each package that passes was also imported in Node.js, while watching the clock, `Math.random`, the console, timers, `globalThis` and the built-in objects. Only tslib did something, because Node.js loads another file than the one that is checked. See [Which file is checked](./index.md#which-file-is-checked).
+To verify the result, each of these packages was imported in Node.js while monitoring the clock, `Math.random`, the console, timers, `globalThis`, and the built-in objects. Only tslib had an effect, because [Node.js loads a different build](./index.md#browser-and-node-js-builds).
 
-## With a real effect (28)
+## Side effect (28)
 
-| Package | Why |
+Importing these packages has a side effect:
+
+| Package | Reason |
 | --- | --- |
-| `@reduxjs/toolkit` | redux calls Math.random |
-| `redux` | calls Math.random to name its first action |
-| `minimatch` | calls Math.random |
-| `axios` | calls Math.random |
-| `three` | calls Math.random |
-| `lodash` | reads the clock |
-| `lodash.merge` | reads the clock |
-| `lodash-es` | reads the clock |
+| `@reduxjs/toolkit` | redux calls `Math.random` |
+| `redux` | Calls `Math.random` to name its first action |
+| `minimatch` | Calls `Math.random` |
+| `axios` | Calls `Math.random` |
+| `three` | Calls `Math.random` |
+| `lodash` | Reads the clock |
+| `lodash.merge` | Reads the clock |
+| `lodash-es` | Reads the clock |
 | `d3-scale` | d3-time reads the clock with `new Date` |
-| `luxon` | formats the current time to find out whether a time zone exists |
-| `scheduler` | reads the clock, and opens a message channel |
-| `express` | depd changes Error.prepareStackTrace |
-| `vue` | sets global variables |
-| `pinia` | imports vue, which sets global variables |
-| `vue-router` | imports vue, which sets global variables |
-| `zod` | keeps its registry in a global variable |
-| `arktype` | keeps its registry in a global variable |
-| `nanostores` | sets a global variable |
-| `lit` | sets global variables |
-| `regenerator-runtime` | sets a global variable |
-| `react-router` | sets window.__reactRouterVersion |
-| `react-dom` | calls the React DevTools if they are there |
-| `semver` | calls console.error, depending on the environment variable NODE_DEBUG |
-| `color-convert` | sets a property on functions of another module |
-| `culori` | fills a list in another module |
-| `solid-js` | sets variables of other modules |
-| `debug` | reads which names to log from the browser's storage or the environment |
-| `lodash.isequal` | calls process.binding |
+| `luxon` | Formats the current time to test whether a time zone exists |
+| `scheduler` | Reads the clock, and opens a message channel |
+| `express` | depd changes `Error.prepareStackTrace` |
+| `vue` | Sets global variables |
+| `pinia` | Imports vue, which sets global variables |
+| `vue-router` | Imports vue, which sets global variables |
+| `zod` | Keeps its registry in a global variable |
+| `arktype` | Keeps its registry in a global variable |
+| `nanostores` | Sets a global variable |
+| `lit` | Sets global variables |
+| `regenerator-runtime` | Sets a global variable |
+| `react-router` | Sets `window.__reactRouterVersion` |
+| `react-dom` | Calls React DevTools if installed |
+| `semver` | Calls `console.error`, depending on the environment variable `NODE_DEBUG` |
+| `color-convert` | Sets a property on functions of another module |
+| `culori` | Fills an array in another module |
+| `solid-js` | Sets variables of other modules |
+| `debug` | Reads its configuration from browser storage or the environment |
+| `lodash.isequal` | Calls `process.binding` |
 
 ## Not proven (13)
 
-| Package | Why |
+The checker could not determine the effects of importing these packages, so it reports them:
+
+| Package | Reason |
 | --- | --- |
-| `yup` | property-expr has a class in the old style of JavaScript, for which TypeScript 7 has no types |
-| `fp-ts` | functions that behave differently for each number of arguments, with functions inside of what they get |
-| `ramda` | calls methods that it looks up by name, on arguments without a type |
-| `effect` | runs its own schemas and layers on import, through functions that are looked up by name |
-| `io-ts` | what TypeScript writes for `export *` could read a getter |
-| `d3-interpolate` | turns an argument into a number, which could be a color with a `toString` |
-| `decimal.js` | creates numbers through a constructor that it makes with a function |
-| `@noble/hashes/sha2.js` | writes to lists that it shares between calls |
-| `marked` | builds regular expressions with an object that returns itself |
-| `mutative` | its iterators call functions that it looks up by name |
-| `qs` | get-intrinsic looks up functions of JavaScript by name, and can create one from text |
-| `ky` | creates a request to see what the browser supports |
-| `graphql` | runs functions that it looks up by name in a list |
+| `yup` | property-expr uses a constructor function, for which TypeScript 7 has no types |
+| `fp-ts` | Functions behave differently for each number of arguments |
+| `ramda` | Looks up methods by name on untyped arguments |
+| `effect` | Runs its own schemas and layers on import, through functions that it looks up by name |
+| `io-ts` | The compiled form of `export *` could read a getter |
+| `d3-interpolate` | Converts an argument to a number, which could call a custom `toString` |
+| `decimal.js` | Creates its constructor dynamically |
+| `@noble/hashes/sha2.js` | Writes to arrays shared between calls |
+| `marked` | Builds regular expressions with an object that returns itself |
+| `mutative` | Its iterators call functions that it looks up by name |
+| `qs` | get-intrinsic looks up built-in functions by name, and can create one from a string |
+| `ky` | Creates a request to detect browser features |
+| `graphql` | Calls functions that it looks up by name |
 
-## Run it again
+## Repeat the survey
 
-`pnpm --filter libraries check` does this for all of them. You can add the names of some packages.
+To run the analysis again, use these commands:
+
+```sh
+pnpm --filter libraries check          # All packages, or only those that you name
+pnpm --filter libraries check-more     # 163 further packages, which are installed first
+```
+
+The results are in `apps/libraries/results.json`. A test fails if they change.

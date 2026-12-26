@@ -1,6 +1,6 @@
-# Packages in your repository
+# Packages in a monorepo
 
-A package that exports its source needs nothing: ESLint reads that. A package with a build step names its effect files in `exports`, before `default`:
+A package that exports its source needs no configuration. A package with a build step names its effect files in `exports`, before `default`:
 
 ```json
 "exports": {
@@ -13,12 +13,16 @@ A package that exports its source needs nothing: ESLint reads that. A package wi
 "scripts": { "build": "tsc && pure-program generate ." }
 ```
 
-A path instead of the name of a library stands for a package of your own. The command writes the files that its `exports` name, from `src/index.ts` in this example. If the source is somewhere else, add `"source": "./lib/main.ts"`. They are output of the build, so do not commit them.
+`pure-program generate .` writes the files named in `exports`. It assumes that the source of `./dist/index.js` is `src/index.ts`. For another location, add `"source": "./lib/main.ts"`. The files are build output, so do not commit them.
 
-Each file has a digest of the source files that it depends on, and of the libraries that those use. If any of them changed since the build, the check says to build the package again. Only packages whose code is in your repository can do this. Where the files are decides that, not the name of the package.
+Each file contains a digest of the source files and libraries that it depends on. If any of them has changed since the build, the check reports that the package must be built again.
+
+Only packages in the same repository can provide their own effects. This depends on the location of the files, not on the package name.
 
 ## Turborepo
 
-- Add `pure-program.config.ts` to `globalDependencies` in `turbo.json`, or a change to it does not run lint again.
-- Let packages that import the effects package list it in `devDependencies`, so that a change to it runs lint again.
-- Let `lint` depend on `^build`, so that the effect files of internal packages are there. For packages without a build step, use a `transit` task, which the documentation of Turborepo describes for type checks.
+To cache checks correctly with Turborepo:
+
+- Add `pure-program.config.ts` to `globalDependencies` in `turbo.json`, so that a change invalidates the lint cache.
+- List the effects package in `devDependencies` of the packages that import it.
+- Make `lint` depend on `^build`, so that the effect files of internal packages exist. For packages without a build step, use a [transit task](https://turborepo.com/docs).

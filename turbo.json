@@ -60,7 +60,8 @@
     },
     // Builds the site itself.
     "docs#test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/README.md", "$TURBO_ROOT$/CONTRIBUTING.md"]
     },
     "@pure-program/eslint-utils#test": {
       "dependsOn": ["build", "@pure-program/checker#build"],
@@ -68,6 +69,22 @@
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
     },
     "@pure-program/eslint-plugin#test": {
+      "dependsOn": ["build"],
+      "env": ["CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
+    },
+    // Options such as `--shard` can't be given to Turborepo: it would then build all packages again.
+    "@pure-program/eslint-plugin#test:1-of-3": {
+      "dependsOn": ["build"],
+      "env": ["CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
+    },
+    "@pure-program/eslint-plugin#test:2-of-3": {
+      "dependsOn": ["build"],
+      "env": ["CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
+    },
+    "@pure-program/eslint-plugin#test:3-of-3": {
       "dependsOn": ["build"],
       "env": ["CI"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
