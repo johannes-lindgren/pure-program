@@ -47,6 +47,8 @@ struct Open {
     /// The questions that are open around it, or are the same, for which the best answer was
     /// assumed, in order.
     relies_on: Vec<u64>,
+    /// The circles that were needed to find the answer.
+    circles: Vec<Group>,
 }
 
 /// Work that starts without the answers that depend on where a search started.
@@ -56,10 +58,15 @@ struct Part {
     open: Vec<Open>,
     /// The questions for which an assumption turned out to be wrong.
     refuted: FxHashSet<u64>,
+    /// What the answers rely on that were the same as what was assumed.
+    confirmed: FxHashMap<u64, Rc<[u64]>>,
     /// For questions that led to one before it, which one that was.
     led_to: FxHashMap<u64, u64>,
     /// The questions where a large circle was entered.
     large: FxHashSet<u64>,
+    large_groups: FxHashSet<Group>,
+    /// How many groups were joined when those were last looked up.
+    joins: usize,
 }
 
 impl Part {
@@ -81,42 +88,56 @@ impl Part {
     }
 
     /// Adds what the last question relies on, as far as that is not certain by now.
-    fn rely_on(&mut self, questions: &[u64]) {
-        for &question in questions {
-            if self.place_of(question).is_none() {
+    /// `false` if it was wrong.
+    fn rely_on(&mut self, questions: &[u64]) -> bool {
+        let mut open = vec![];
+        let mut seen = FxHashSet::default();
+        let mut next = questions.to_vec();
+        while let Some(question) = next.pop() {
+            if !seen.insert(question) {
                 continue;
             }
-            let last = self.open.last_mut().expect("that one is open");
-            if let Err(place) = last.relies_on.binary_search(&question) {
-                last.relies_on.insert(place, question);
+            if self.refuted.contains(&question) {
+                return false;
+            }
+            if self.place_of(question).is_some() {
+                open.push(question);
+            } else if let Some(others) = self.confirmed.get(&question) {
+                next.extend(others.iter());
             }
         }
+        if let Some(last) = self.open.last_mut() {
+            for question in open {
+                if let Err(place) = last.relies_on.binary_search(&question) {
+                    last.relies_on.insert(place, question);
+                }
+            }
+        }
+        true
     }
 
     /// Whether an answer still counts. If so, the last question depends on the same.
     fn uses(&mut self, relies_on: &[u64], until: Until) -> bool {
-        if relies_on
-            .iter()
-            .any(|question| self.refuted.contains(question))
-        {
-            return false;
-        }
         if let Until::Closed(mut question) = until {
             while let Some(&next) = self.led_to.get(&question) {
                 question = next;
             }
             if let Some(place) = self.place_of(question) {
-                self.lead_to(place);
-                self.rely_on(relies_on);
-                return true;
+                let does_count = self.rely_on(relies_on);
+                if does_count {
+                    self.lead_to(place);
+                }
+                return does_count;
             }
             if !self.large.contains(&question) {
                 return false;
             }
         }
-        self.mark();
-        self.rely_on(relies_on);
-        true
+        let does_count = self.rely_on(relies_on);
+        if does_count {
+            self.mark();
+        }
+        does_count
     }
 }
 
@@ -127,6 +148,8 @@ struct Groups {
     joined: Vec<Group>,
     /// For each group, how many of its questions are open.
     open: Vec<usize>,
+    /// How often groups were joined.
+    joins: usize,
 }
 
 impl Groups {
@@ -146,11 +169,18 @@ impl Groups {
         group as usize
     }
 
+    /// The same for all groups that were joined.
+    fn name_of(&mut self, group: Group) -> Group {
+        let root = self.root_of(group);
+        self.joined[root]
+    }
+
     fn join(&mut self, one: Group, other: Group) {
         let (one, other) = (self.root_of(one), self.root_of(other));
         if one != other {
             self.joined[one] = self.joined[other];
             self.open[other] += self.open[one];
+            self.joins += 1;
         }
     }
 }
@@ -176,9 +206,32 @@ impl Work {
         self.part.id == id || self.outer.iter().any(|part| part.id == id)
     }
 
-    fn is_open(&mut self, group: Group) -> bool {
-        let root = self.groups.root_of(group);
-        self.groups.open[root] > 0
+    /// Whether an answer that needed these circles can be different now, because one of their
+    /// questions is open, or has another answer in this part.
+    fn is_any_different(&mut self, circles: &[Group]) -> bool {
+        let Self { groups, part, .. } = self;
+        if part.joins != groups.joins && !part.large_groups.is_empty() {
+            let before = std::mem::take(&mut part.large_groups).into_iter();
+            part.large_groups = before.map(|each| groups.name_of(each)).collect();
+        }
+        part.joins = groups.joins;
+        circles.iter().any(|&circle| {
+            let name = groups.name_of(circle);
+            groups.open[name as usize] > 0 || part.large_groups.contains(&name)
+        })
+    }
+
+    /// Adds circles to those of the last question.
+    fn need(&mut self, circles: &[Group]) {
+        let Some(last) = self.part.open.last_mut() else {
+            return;
+        };
+        for &circle in circles {
+            let circle = self.groups.name_of(circle);
+            if let Err(place) = last.circles.binary_search(&circle) {
+                last.circles.insert(place, circle);
+            }
+        }
     }
 
     fn start(&mut self, group: Option<Group>, number: Option<Number>) {
@@ -195,6 +248,7 @@ impl Work {
             number,
             in_circle: vec![],
             relies_on: vec![],
+            circles: vec![],
         });
     }
 
@@ -221,6 +275,9 @@ impl Work {
             let root = self.groups.root_of(group);
             self.groups.open[root] -= 1;
         }
+        let circles: Vec<_> = ended.circles.iter().copied().chain(ended.group).collect();
+        self.need(&circles);
+        let circles: Rc<[Group]> = circles.into();
         let relies_on = || ended.relies_on.as_slice().into();
         if is_in_circle {
             let first = self.part.open[ended.leads_to].id;
@@ -237,23 +294,29 @@ impl Work {
             return Ended {
                 kept: Some((relies_on(), Until::Closed(first))),
                 group: ended.group,
+                circles,
             };
         }
         let is_entry = ended.leads_to == place;
         if ended.is_for_part || (is_entry && ended.in_circle.len() > MAX_SMALL) {
             if is_entry {
                 self.part.large.insert(ended.id);
+                self.part.large_groups.extend(ended.group);
+                // So that they are looked up again.
+                self.part.joins = usize::MAX;
             }
             self.part.mark();
             self.part.rely_on(&ended.relies_on);
             return Ended {
                 kept: Some((relies_on(), Until::EndOfPart)),
                 group: ended.group,
+                circles,
             };
         }
         Ended {
             kept: None,
             group: ended.group,
+            circles,
         }
     }
 }
@@ -272,6 +335,7 @@ struct Ended {
     /// `None` if the answer is kept for good.
     kept: Option<ForPart>,
     group: Option<Group>,
+    circles: Rc<[Group]>,
 }
 
 thread_local! {
@@ -351,6 +415,7 @@ struct Passing<Answer> {
     answer: Answer,
     relies_on: Rc<[u64]>,
     until: Until,
+    circles: Rc<[Group]>,
 }
 
 /// What a memory only keeps for one part of the work.
@@ -369,6 +434,9 @@ pub struct Memory<Key, Answer> {
     /// For the questions that were in a circle.
     groups: RefCell<FxHashMap<Key, Group>>,
     numbers: RefCell<FxHashMap<Key, Number>>,
+    /// For the answers that are kept for good, the circles that were needed to find them. A
+    /// question of those could lead to this one, and has to find that itself.
+    circles: RefCell<FxHashMap<Key, Rc<[Group]>>>,
 }
 
 impl<Key, Answer> Default for Memory<Key, Answer> {
@@ -378,6 +446,7 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
             in_parts: RefCell::default(),
             groups: RefCell::default(),
             numbers: RefCell::default(),
+            circles: RefCell::default(),
         }
     }
 }
@@ -386,9 +455,16 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     pub fn known(&self, key: &Key) -> Option<Answer> {
         check_depth();
         if let Some(answer) = self.answers.borrow().get(key) {
-            let group = self.group_of(key);
-            let does_count =
-                group.is_none_or(|group| !WORK.with_borrow_mut(|work| work.is_open(group)));
+            let Some(circles) = self.circles_of(key) else {
+                return Some(answer.clone());
+            };
+            let does_count = WORK.with_borrow_mut(|work| {
+                let does_count = !work.is_any_different(&circles);
+                if does_count {
+                    work.need(&circles);
+                }
+                does_count
+            });
             if does_count {
                 return Some(answer.clone());
             }
@@ -398,8 +474,19 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         WORK.with_borrow_mut(|work| {
             let known = (in_part.part == work.part.id).then(|| in_part.answers.get(key))??;
             let does_count = work.part.uses(&known.relies_on, known.until);
+            if does_count {
+                work.need(&known.circles);
+            }
             does_count.then(|| known.answer.clone())
         })
+    }
+
+    fn circles_of(&self, key: &Key) -> Option<Rc<[Group]>> {
+        let circles = self.circles.borrow();
+        if circles.is_empty() {
+            return None;
+        }
+        circles.get(key).cloned()
     }
 
     fn group_of(&self, key: &Key) -> Option<Group> {
@@ -428,9 +515,9 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
 
     /// Whether an answer is known that is kept for good, and counts now.
     pub fn is_kept(&self, key: &Key) -> bool {
-        let group = self.group_of(key);
-        self.answers.borrow().contains_key(key)
-            && group.is_none_or(|group| !WORK.with_borrow_mut(|work| work.is_open(group)))
+        let is_open =
+            |circles: Rc<[Group]>| WORK.with_borrow_mut(|work| work.is_any_different(&circles));
+        self.answers.borrow().contains_key(key) && !self.circles_of(key).is_some_and(is_open)
     }
 
     /// Keeps an answer that does not come from other questions.
@@ -459,20 +546,31 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         change(in_parts.last_mut().expect("it was just added"))
     }
 
-    fn keep(&self, for_part: Option<ForPart>, key: Key, answer: Answer) {
-        let Some((relies_on, until)) = for_part else {
+    fn keep(&self, ended: &Ended, key: Key, answer: Answer)
+    where
+        Key: Clone,
+    {
+        let circles = ended.circles.clone();
+        let Some((relies_on, until)) = ended.kept.clone() else {
+            if !circles.is_empty() {
+                self.circles.borrow_mut().insert(key.clone(), circles);
+            }
             return self.know(key, answer);
         };
         let passing = Passing {
             answer,
             relies_on,
             until,
+            circles,
         };
         self.with_part(|part| part.answers.insert(key, passing));
     }
 
     /// `ask` can ask other questions of the same kind, but not this one.
-    pub fn get(&self, key: Key, ask: impl FnOnce() -> Answer) -> Answer {
+    pub fn get(&self, key: Key, ask: impl FnOnce() -> Answer) -> Answer
+    where
+        Key: Clone,
+    {
         self.get_with_others(key, || (ask(), vec![]))
     }
 
@@ -481,17 +579,20 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         &self,
         key: Key,
         ask: impl FnOnce() -> (Answer, Vec<(Key, Answer)>),
-    ) -> Answer {
+    ) -> Answer
+    where
+        Key: Clone,
+    {
         if let Some(known) = self.known(&key) {
             return known;
         }
         let asked = Asked::new(None, None);
         let (answer, others) = ask();
-        let Ended { kept, .. } = asked.end();
+        let ended = asked.end();
         for (other, answer) in others {
-            self.keep(kept.clone(), other, answer);
+            self.keep(&ended, other, answer);
         }
-        self.keep(kept, key, answer.clone());
+        self.keep(&ended, key, answer.clone());
         answer
     }
 
@@ -587,17 +688,20 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
                 own.relies_on.pop();
                 if is_refuted(&answer) {
                     work.part.refuted.insert(own.id);
+                } else if !own.relies_on.is_empty() {
+                    let others = own.relies_on.as_slice().into();
+                    work.part.confirmed.insert(own.id, others);
                 }
             }
         });
-        let Ended { kept, group } = asked.end();
-        if let Some(group) = group {
+        let ended = asked.end();
+        if let Some(group) = ended.group {
             let before = self.groups.borrow_mut().insert(key.clone(), group);
             if let Some(before) = before {
                 WORK.with_borrow_mut(|work| work.groups.join(before, group));
             }
         }
-        self.keep(kept, key, answer.clone());
+        self.keep(&ended, key, answer.clone());
         answer
     }
 }
@@ -634,6 +738,8 @@ mod tests {
 
     /// Questions that lead to each other.
     struct Graph {
+        /// Whether a question that is bad anyway does not ask the others.
+        stops_early: bool,
         next: Vec<Vec<usize>>,
         is_bad: Vec<bool>,
         /// Whether what leads back to a question adds nothing to its answer.
@@ -647,6 +753,7 @@ mod tests {
         /// The same questions, of which none was asked.
         fn again(&self) -> Self {
             Self {
+                stops_early: self.stops_early,
                 next: self.next.clone(),
                 is_bad: self.is_bad.clone(),
                 is_best: self.is_best.clone(),
@@ -664,7 +771,15 @@ mod tests {
 
         /// Whether a question is bad, or one that it leads to.
         fn is_bad(&self, question: usize) -> bool {
-            let find = || self.is_bad[question] || self.all_after(question).contains(&true);
+            let find = || {
+                let mut next = self.next[question].iter();
+                self.is_bad[question]
+                    || if self.stops_early {
+                        next.any(|&next| self.is_bad(next))
+                    } else {
+                        self.all_after(question).contains(&true)
+                    }
+            };
             if self.is_best[question] {
                 self.answers.get_unless(question, || false, find)
             } else {
@@ -688,6 +803,7 @@ mod tests {
     fn graph(random: &mut impl FnMut(usize) -> usize, is_best: impl Fn(usize) -> bool) -> Graph {
         let size = 1 + random(4 * MAX_SMALL);
         Graph {
+            stops_early: random(2) == 0,
             next: (0..size)
                 .map(|_| (0..random(4)).map(|_| random(size)).collect())
                 .collect(),
