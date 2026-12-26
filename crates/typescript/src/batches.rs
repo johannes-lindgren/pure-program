@@ -7,8 +7,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::value::RawValue;
 
 use crate::ast::{File, Node};
+use crate::by_node::ByNode;
 use crate::generated::{SyntaxKind, type_flags};
-use crate::program::{Memory, Program, at, location, parse, raw_node};
+use crate::program::{Program, at, location, parse, raw_node};
 use crate::symbols::Symbol;
 use crate::types::{Signature, Type};
 use crate::wire::{SignatureResponse, SymbolResponse, TypeResponse};
@@ -107,7 +108,7 @@ fn unknown<Thing: Copy + Eq + std::hash::Hash>(
 
 fn unknown_in<'a, Answer: Clone>(
     file: &'a File,
-    known: &Memory<Node<'a>, Answer>,
+    known: &ByNode<'a, Answer>,
     is_common: fn(Node<'a>) -> bool,
 ) -> Vec<Node<'a>> {
     file.root()
@@ -121,7 +122,7 @@ impl<'a> Program<'a> {
         &'a self,
         node: Node<'a>,
         question: Question,
-        known: &Memory<Node<'a>, Answer>,
+        known: &ByNode<'a, Answer>,
         is_common: fn(Node<'a>) -> bool,
         prepare: impl FnOnce(&[Node<'a>]),
         ask: impl FnOnce() -> Answer,
