@@ -13,9 +13,11 @@ const check = () =>
 
 const lint = async (overrideConfig = {}) => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles("src");
-  return results.flatMap(({ filePath, messages }) =>
-    messages.map(({ line, message }) => `${basename(filePath)}:${line}: ${message}`),
-  );
+  // ESLint gives the files in another order on Windows
+  return results
+    .map(({ filePath, messages }) => ({ file: basename(filePath), messages }))
+    .toSorted((a, b) => (a.file < b.file ? -1 : 1))
+    .flatMap(({ file, messages }) => messages.map(({ line, message }) => `${file}:${line}: ${message}`));
 };
 
 const ONLY_HOOKS = "Components and hooks may use other hooks, but have no other effects while they render.";
