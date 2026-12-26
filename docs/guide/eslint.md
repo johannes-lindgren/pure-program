@@ -1,6 +1,6 @@
 # ESLint
 
-The ESLint plugin has the same rules as [`pure-program check`](./checking.md), and shows errors in the editor. To check a whole project, use the command, which is [much faster](../reference/performance.md#comparison-with-other-tools).
+The ESLint plugin has the same rules as [`pure-program check`](./checking.md), and shows errors in the editor. To check a whole project, use the command, which is [much faster](../reference/performance.md#type-aware-linting).
 
 ```sh
 pnpm add -D @pure-program/eslint-plugin @typescript-eslint/parser eslint

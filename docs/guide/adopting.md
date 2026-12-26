@@ -50,7 +50,7 @@ Rules can still be disabled in the config.
 
 ## Cost of each rule
 
-A disabled rule takes no time. These times are for an [app with 1,041 files](../reference/performance.md#comparison-with-other-tools), with only the listed rules enabled:
+A disabled rule takes no time. These times are for an [app with 1,041 files](../reference/performance.md#type-aware-linting), with only the listed rules enabled:
 
 | Rules | 1 core | 4 cores |
 | --- | ---: | ---: |
