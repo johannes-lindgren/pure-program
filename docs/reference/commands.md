@@ -1,6 +1,6 @@
 # Commands
 
-The package installs one program, `pure-program`, with four commands.
+The package installs one program, `pure-program`, with five commands.
 
 ## `pure-program check`
 
@@ -30,6 +30,18 @@ Writes [effect files](../libraries/index.md).
 | `--out <folder>` | Output directory, if the config does not refer to the file yet |
 | `--tsc` | Uses the official TypeScript 7.1 |
 | `--help` | Prints the usage |
+
+## `pure-program validate`
+
+Compares the [declarations of libraries](../libraries/validate.md) with their code.
+
+| Argument | Description |
+| --- | --- |
+| Names, such as `dayjs react-dom/client` | The libraries to compare. The default is every library that the code imports |
+| `--tsc` | Uses the official TypeScript 7.1 |
+| `--help` | Prints the usage |
+
+The exit code is 1 if there are mistakes or a library could not be found, and 2 if the command could not run.
 
 ## `pure-program convert`
 

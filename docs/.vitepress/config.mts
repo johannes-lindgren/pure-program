@@ -84,6 +84,7 @@ export default defineConfig({
         items: [
           { text: "Effect files", link: "/libraries/" },
           { text: "Override effects", link: "/libraries/trust" },
+          { text: "Validate declarations", link: "/libraries/validate" },
           { text: "Describe functions", link: "/libraries/callbacks" },
           { text: "Packages in a monorepo", link: "/libraries/your-packages" },
           { text: "Package survey", link: "/libraries/popular" },

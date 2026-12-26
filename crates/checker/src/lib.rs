@@ -20,6 +20,7 @@ mod purity;
 mod rule;
 mod rules;
 mod sarif;
+mod validate;
 
 pub use command::run;
 pub use generate::generate;

@@ -14,11 +14,12 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, FORMAT, Generator, LibraryEffects, Platform, Settings, Target,
+    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platform, Settings, Target,
     describe_import, describe_library, describe_source, folder_of, join, package_id_of,
     package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -26,6 +27,7 @@ use crate::cache::Cache;
 use crate::effect_index::{Entry, INDEX, Index, write_lines};
 use crate::installed::{Finder, Libraries, Library};
 use crate::project::{Input, read_input};
+use crate::validate::{Validate, compare, validate};
 
 /// Milliseconds for each library. This runs once, so it can take longer than a check.
 const TIME_LIMIT: f64 = 120_000.0;
@@ -42,6 +44,10 @@ enum Task {
     Describe(Vec<String>),
     /// Only what importing each of these files does.
     Imports(Vec<String>),
+    /// Whether the declarations of libraries are true.
+    Validate(Validate),
+    /// The same for one import path, which this command asks itself.
+    Compare(Import),
 }
 
 #[derive(Debug, Deserialize)]
@@ -231,8 +237,13 @@ pub fn content_of(
 
 /// Lets another process read these files of a library.
 pub fn read_apart(input: &Value, files: &[&String]) -> Result<Described, String> {
+    ask_apart(input, json!({ "describe": files }))
+}
+
+/// Lets another process do a task, which answers in JSON.
+pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result<Answer, String> {
     let mut input = input.clone();
-    input["generate"]["task"] = json!({ "describe": files });
+    input["generate"]["task"] = task;
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut process = Command::new(program)
         .arg("--generate")
@@ -679,6 +690,24 @@ fn answer(input: &str, print: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
             generate_libraries(&own, &question.version, target, task, &input, print)
         }
         Task::Own(task) => generate_own(&own, &question.version, target, task, print),
+        Task::Validate(task) => {
+            let mut input = content.clone();
+            input["config"] = json!({});
+            let failed = validate(&own, target, task, &input, print)?;
+            Ok(Outcome {
+                failed,
+                ..Outcome::default()
+            })
+        }
+        Task::Compare(import) => {
+            let answer = compare(&own, target, import);
+            print(
+                &answer
+                    .unwrap_or_else(|error| json!({ "error": error }))
+                    .to_string(),
+            );
+            Ok(Outcome::default())
+        }
         Task::Describe(files) | Task::Imports(files) => {
             let answer = if matches!(question.task, Task::Describe(_)) {
                 describe(&own, target, files)

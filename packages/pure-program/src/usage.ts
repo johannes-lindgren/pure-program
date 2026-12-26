@@ -5,6 +5,7 @@ import type { Print } from "./workspace.js";
 const HELP = `Usage: pure-program check [<folder or tsconfig.json>...]
        pure-program generate <folder or library...> [--out <folder>] [--tsc]
        pure-program generate --all [--out <folder>] [--tsc]
+       pure-program validate [<library>...] [--tsc]
        pure-program convert <file...> [--out <file>]
        pure-program strip [<folder or file>...]
 
@@ -19,6 +20,10 @@ returning a value. ESLint then reads those instead of the code.
                                  as react-dom/client. You can name several.
   pure-program generate --all      For all libraries that your code uses, and those
                                  that have a file already, if it is out of date.
+
+  pure-program validate dayjs      Compares the declarations (.d.ts) of a library with
+                                 its code, and tells what cannot be true. Without
+                                 a name, it does that for all that your code uses.
 
   --out <folder>  Where the files for libraries go, such as packages/effects.
                   Not needed once pure-program.config.ts uses the file there.
