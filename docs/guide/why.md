@@ -1,92 +1,167 @@
+<script setup>
+import { data } from "../reference/benchmark.data.mjs";
+import BenchmarkTable from "../.vitepress/components/BenchmarkTable.vue";
+
+const speed = [
+  { tool: "`pure-program check`, same rules", label: "pure-program check" },
+  { tool: "Oxlint, same rules (tsrs)", label: "Oxlint, with tsrs" },
+  { tool: "ESLint, same rules", label: "ESLint, with typescript-eslint" },
+];
+</script>
+
 # Why pure-program
 
-TypeScript checks that types fit together. It does not check whether they are correct at run time, or what code does besides returning a value. pure-program checks both, in the code that you already have.
+TypeScript checks that types fit together. It does not show whether a function throws, what else it does besides returning a value, or whether its types are true at run time. pure-program does, in the code that you already have.
 
-## Imports without side effects
+## Hidden effects
 
-Importing a module runs its top-level code. A file that only needs a formatting function can start a timer or change a global object, because of a module that it imports indirectly.
-
-Many style guides forbid side effects on import, but the rule is difficult to follow by hand. The effect can be several imports away, or in a library, and nothing in the importing file shows it. pure-program follows the imports and reports the path to the effect:
-
-```
-src/price.ts:1:1 - error pure-modules: Importing this file also imports `./analytics`, which calls `setInterval`.
-
-1 import { track } from "./analytics";
-  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-  src/analytics.ts:2:1
-    2 setInterval(() => queue.splice(0), 5000);
-      ~~~~~~~~~~~
-    This starts or stops a timer.
-
-  Importing a file should only define things. Move that code into a function, and call it where it is needed.
-```
-
-This matters most in libraries, where a side effect runs in every application that imports the library.
-
-See [Side effects on import](./pure-modules.md) for how to find and correct such code.
-
-## Correct types
-
-TypeScript accepts a type assertion without checking it. This function returns whatever the server sends, under the type `User`:
+Does this function throw?
 
 ```ts
-const loadUser = async (url: string): Promise<User> => {
-  const response = await fetch(url);
-  return (await response.json()) as User;
-};
+import { toByteArray } from "base64-js";
+
+export const sizeOf = (file: string): number => toByteArray(file).length;
 ```
 
-If the data has another structure, the error appears later, in code that relied on the type. pure-program reports the assertion instead. It has [a rule for each kind of code](../correctness/index.md) that can make a type incorrect.
+The types do not say. In fact, `toByteArray` throws if the length of the text is not a multiple of four, which you notice only when the program runs:
 
-## Visible side effects
+- The tests pass, because their data is valid.
+- A user opens a link with a truncated file, and the page fails to render.
+- The error appears far from its cause, in whichever function happens to catch it.
 
-The type `(items: Item[]) => number` does not show whether a function also sends a request, reads the clock, or changes `items`. pure-program [infers this](./how-it-works.md) by following the calls, including those into libraries. You state what a function may do in a comment, and the check compares it with the code:
+To find this earlier, state in a comment that your function must be [pure](./pure-functions.md):
 
 ```ts
 /** @pure */
-const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.price, 0);
+export const sizeOf = (file: string): number => toByteArray(file).length;
 ```
 
-You can test a [pure function](./pure-functions.md) without mocks, and call it anywhere without changing the rest of the program.
+pure-program follows the calls, including those into the JavaScript of libraries, and reports the problem:
 
-## Predictable dependencies
+```
+src/files.ts:4:23 - error require-pure: This function must be `@pure`, but it calls `toByteArray`, which can throw.
+```
 
-A tag or a rule is a contract about effects, and the check verifies it on every run. This also covers the code that your code calls. If a new version of a library starts to use the network, and a function of yours that calls it must be pure, the check reports the path to the change. The same applies when a colleague changes a function deep in the call tree.
+Either catch the error, or state that the function can throw: `@effects throws`. The checker also follows [promises that reject](./errors.md#promises).
 
-This also adds a layer of security, because a dependency cannot hide an effect by declaring itself pure. It is not a guarantee: see [Untrusted code](./limits.md#untrusted-code).
+Throwing is one of many [effects](./effects.md). Others are reading the clock, sending a request, and using `localStorage`, which fails in a unit test or on a server. A pure function has none of them. It depends only on its arguments, so you can test it without mocks, call it on any platform, and reuse its result.
 
-## No change to your stack
+The check runs again whenever the code changes. If a new version of a library starts to throw or to use the network, you see which of your functions are affected.
 
-pure-program reads your code and reports errors. It does not compile anything, so your framework, bundler, test runner, and editor stay as they are.
+## Mutations
 
-- Source files remain ordinary `.ts`, `.tsx`, and [`.vue`](../frameworks/vue.md) files.
-- [Tags](./tags.md) are comments. There is nothing to import, and nothing is added to your bundle.
-- The rules are also available as an [ESLint plugin](./eslint.md).
-- You can [adopt the rules gradually](./adopting.md), one rule or one directory at a time.
-- You can [remove it again](./how-it-works.md#removal), and your code still compiles and runs.
-
-## Use with PureParse
-
-[PureParse](https://pureparse.dev) is a validation library by the same author. The two projects share some principles: your own TypeScript types come first, and functions have no side effects. They also complement each other. pure-program reports data that is not validated, and PureParse validates it:
+The types also do not show whether a function changes its arguments:
 
 ```ts
-import { isSuccess, object, parseNumber, parseString } from "pure-parse";
-
-type User = {
-  id: number;
-  name: string;
-};
-
-const parseUser = object<User>({ id: parseNumber, name: parseString });
-
-/** @effects network, throws */
-const loadUser = async (url: string): Promise<User> => {
-  const response = await fetch(url);
-  const result = parseUser(await response.json());
-  if (!isSuccess(result)) throw new Error("Invalid user");
-  return result.value;
-};
+/** @pure */
+export const cheapest = (items: Item[]) =>
+  items.sort((a, b) => a.price - b.price)[0];
 ```
 
-This version of `loadUser` has no type assertion, and pure-program reports no errors. Neither project requires the other. You can also validate data with another library, or with a [type guard](../correctness/type-guards.md).
+`sort` changes the array itself, so a list on the page is suddenly in another order. pure-program tracks what each function changes, and reports this one:
+
+```
+src/items.ts:4:25 - error require-pure: This function must be `@pure`, but it calls `items.sort`.
+```
+
+With `toSorted`, the function is pure. `@pure` also forbids changes to shared objects, such as an assignment to `window.fetch`.
+
+## Pure modules
+
+Code can have side effects even if you call nothing. This file formats prices, but it imports another one:
+
+```ts
+import { track } from "./analytics";
+
+export const formatPrice = (price: number) => `€${price.toFixed(2)}`;
+export const buy = () => track("buy");
+```
+
+If `./analytics` starts a timer at the top level, every file that imports `formatPrice` starts it too:
+
+- A test of `formatPrice` does not exit, because the timer is still running.
+- The program can depend on the order of its imports.
+- In a library, the timer runs in every application that uses it.
+
+The rule [`pure-modules`](./pure-modules.md) reports such imports, however far away the cause is:
+
+```
+src/price.ts:1:1 - error pure-modules: Importing this file also imports `./analytics`, which calls `setInterval`.
+```
+
+This applies to your dependencies too, and has two more uses:
+
+- **Tree shaking.** A bundler can safely remove an unused module only if importing it does nothing. The rule also [verifies `"sideEffects": false`](./pure-modules.md#libraries) in `package.json`.
+- **Security.** An unexpected effect, such as a request on import, can be a sign of a compromised package. This is an additional layer, [not a guarantee](./limits.md#untrusted-code).
+
+## Declarations of libraries
+
+TypeScript trusts the declaration files (`.d.ts`) of a library, and does not compare them with its code. The package `currency-codes` declares `numbers(): number[]`:
+
+```ts
+import { numbers } from "currency-codes";
+
+export const isKnown = (code: number) => numbers().includes(code);
+```
+
+In version 2.2.0, `numbers()` returns strings such as `"978"`:
+
+- `isKnown(978)` is `false`, although 978 is the code of the euro.
+- Neither TypeScript nor the running program gives an error.
+
+pure-program compares the declaration with the JavaScript of the library:
+
+```
+src/currency.ts:3:42 - error no-wrong-declaration: The declarations of currency-codes are wrong: `numbers()[number]` is declared as `number`, but the code gives a string.
+```
+
+It reports only mistakes that it can prove, so it does not find [every wrong declaration](../correctness/wrong-declarations.md#limitations).
+
+## Correct types
+
+Types can also be wrong in your own code. TypeScript accepts both of these functions:
+
+```ts
+interface User { name: string }
+
+export const parseUser = (text: string) => JSON.parse(text) as User;
+
+export const isUser = (value: unknown): value is User =>
+  typeof value === "object" && value !== null && "name" in value;
+```
+
+The first returns whatever the text contains. The second accepts `{ name: 5 }`, because it never checks the type of `name`. In both cases, `user.name.trim()` can fail later, in other code.
+
+typescript-eslint has a rule for the type assertion, but not for the type guard. pure-program reports both:
+
+```
+src/user.ts:3:44 - error no-assertion: Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made.
+src/user.ts:5:41 - error no-unsafe-type-guard: This can return `true` without a check that `value.name` has the type `string`.
+```
+
+[Rules](../correctness/index.md) lists all kinds of code that it reports, with examples.
+
+## Speed
+
+pure-program is written in Rust, and is fast enough to check a whole project before each commit. These are the times for {{ data.files.toLocaleString("en") }} files with the same {{ data.rules.same }} type-aware rules in each tool:
+
+<BenchmarkTable :rows="speed" />
+
+Oxlint is about as fast, because it uses tsrs here too, a Rust port of TypeScript 7. Effects and the other rules take additional time: see [Performance](../reference/performance.md).
+
+## Vue
+
+pure-program reads [`.vue` files](../frameworks/vue.md), including their templates. It reports type errors and unsafe code there, such as a misspelt method in `{{ name.toUppercase() }}`.
+
+Imported components are checked too. A wrong or missing prop is an error, and `pure-modules` reports a component that has side effects when it is imported.
+
+## No syntax, no runtime
+
+pure-program is only a development dependency. It reads your code and reports errors, and does not compile anything.
+
+- **No syntax.** The only addition to your code is [`@pure` and `@effects`](./tags.md) in JSDoc comments. Your files remain ordinary TypeScript.
+- **No runtime.** There is nothing to import, and nothing is added to your bundle.
+
+Your framework, bundler, and editor stay as they are. You can [adopt the rules gradually](./adopting.md), and [remove pure-program again](./how-it-works.md#removal) without changing your code.
+
+To validate data at run time, you can combine it with [PureParse](https://pureparse.dev), a library by the same author with similar principles: your own types come first, and functions are pure.

@@ -2,8 +2,8 @@
 layout: home
 hero:
   name: pure-program
-  text: Correctness for TypeScript
-  tagline: Finds incorrect types and unwanted side effects in the TypeScript code that you already have.
+  text: Correct TypeScript. No syntax, no runtime.
+  tagline: pure-program fills gaps in TypeScript. It analyses your code to find incorrect types, and infers the side effects that types do not show. You add it to your existing stack, without new syntax or dependencies at run time. If you remove it, your program works as before.
   actions:
     - theme: brand
       text: Getting started
@@ -15,21 +15,30 @@ hero:
       text: Rules
       link: /correctness/
 features:
-  - title: Your existing stack
-    details: Works with your source files, framework, and bundler as they are. Tags are comments, and there is nothing to import.
-    link: /guide/why#no-change-to-your-stack
-  - title: Imports without side effects
-    details: Finds modules that start timers, send requests, or change global objects when they are imported, even indirectly.
-    link: /guide/pure-modules
-  - title: Correct types
-    details: Reports type assertions, incorrect type guards, and other code that TypeScript accepts without checking.
-    link: /correctness/
+  - title: No syntax, no runtime
+    details: Tags are comments, and there is nothing to import. Your source files, framework, and bundler stay as they are.
+    link: /guide/why#no-syntax-no-runtime
+  - title: Errors that functions throw
+    details: Finds out which functions can throw, or return a promise that rejects, including those of libraries.
+    link: /guide/errors
   - title: Visible side effects
     details: Follows every call to find out what a function does, and compares it with the tag of the function.
     link: /guide/pure-functions
-  - title: Libraries included
-    details: Reads the JavaScript of your dependencies to find out what they do. Nothing has to be declared by hand first.
+  - title: Correct types
+    details: Reports type assertions, incorrect type guards, and other code that TypeScript accepts without checking.
+    link: /correctness/
+  - title: Imports without side effects
+    details: Finds modules that do something when they are imported, even indirectly. Bundlers can remove unused modules that do nothing.
+    link: /guide/pure-modules
+  - title: Dependencies included
+    details: Reads the JavaScript of your dependencies. An unexpected effect, such as a request, can be a sign of a security problem.
     link: /libraries/
+  - title: Vue and React
+    details: Checks Vue components, including their templates, and has settings for the functions of Vue and React.
+    link: /frameworks/vue
+  - title: Gradual adoption
+    details: Enable one rule or one directory at a time in an existing project.
+    link: /guide/adopting
   - title: Fast checks
     details: Written in Rust. Checks a project of 1,000 files in a few seconds on four cores.
     link: /reference/performance

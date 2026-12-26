@@ -1,0 +1,7 @@
+/* Blocks without a language show the output of the command, whose lines are often longer than the page is wide. */
+.vp-doc [class~="language-"] code {
+  width: auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
