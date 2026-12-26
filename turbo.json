@@ -60,7 +60,8 @@
     },
     // Builds the site itself.
     "docs#test": {
-      "dependsOn": ["^build"]
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/README.md", "$TURBO_ROOT$/CONTRIBUTING.md"]
     },
     "@pure-program/eslint-utils#test": {
       "dependsOn": ["build", "@pure-program/checker#build"],

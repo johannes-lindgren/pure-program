@@ -1,12 +1,12 @@
-# Use it in ESLint
+# ESLint
 
-The command `pure-program check` has no support for editors yet. The ESLint plugin has the same rules, and shows problems while you type. If you only want to check a project, for instance before a commit, use [the command](./checking.md): it is [much faster](../reference/performance.md#next-to-other-tools).
+The ESLint plugin has the same rules as [`pure-program check`](./checking.md), and shows errors in the editor. To check a whole project, use the command, which is [much faster](../reference/performance.md#comparison-with-other-tools).
 
 ```sh
 pnpm add -D @pure-program/eslint-plugin @typescript-eslint/parser eslint
 ```
 
-It needs ESLint 9 or 10, and TypeScript 5.9 or 6.0, since typescript-eslint does not support a newer one.
+The plugin requires ESLint 9 or 10, and TypeScript 5.9 or 6.0.
 
 ```js
 // eslint.config.js
@@ -24,32 +24,39 @@ export default [
     rules: {
       ...purity.configs.correctness.rules,
       "pure-program/require-pure": "error",
-      // The entry point is there to do something.
       "pure-program/pure-modules": ["error", { scripts: [{ path: "src/main.ts" }] }],
     },
   },
 ];
 ```
 
-`projectService` lets the rules about effects follow calls to other files.
+The effect rules need `projectService` to follow calls into other files. The correctness rules do not.
 
-- For React, use [`configs.react`](../frameworks/react.md#in-eslint). For Vue, there is `configs.vue`.
-- [`pure-program.config.ts`](../reference/config.md) counts here too, except for `check`: which rules ESLint runs is only in the config of ESLint.
-- ESLint does not look into libraries by itself. It needs [effect files](../libraries/index.md#libraries-from-npm).
+## Differences from the command
 
-## The rules
+The plugin differs from `pure-program check` in three ways:
 
-| Rule | What it finds |
+- Rules are enabled in the ESLint config. The `check` option of [`pure-program.config.ts`](../reference/config.md) has no effect, but the other settings apply.
+- Libraries are not analysed. The plugin needs [effect files](../libraries/index.md#generate-effect-files).
+- `allowed-effects` selects functions with an ESLint selector instead of a name.
+
+## Configs
+
+The plugin contains three configs:
+
+| Config | Contents |
 | --- | --- |
-| `pure-program/require-pure` | Functions that are not what their [tag](./tags.md) says |
-| `pure-program/allowed-effects` | [Effects that some functions may not have](#allow-some-effects) |
-| `pure-program/pure-modules` | Files that [do something when they are imported](./pure-modules.md) |
-| `pure-program/typescript-options` | [Options of TypeScript](../correctness/typescript-options.md) that the project needs |
-| `pure-program/no-any` and the others about [correctness](../correctness/index.md) | Code that TypeScript accepts, but that is probably a mistake |
+| `configs.correctness` | The [correctness](../correctness/index.md) rules |
+| `configs.react` | The correctness rules, and the rules and settings for [React](../frameworks/react.md#eslint) |
+| `configs.vue` | The correctness rules, and the settings for [Vue](../frameworks/vue.md) |
 
-## Allow some effects
+Disable the typescript-eslint rules that have the same names, or each error appears twice.
 
-The rule `allowed-effects` picks functions with a selector here, and not by name as in [the command](./effects.md#allow-some-effects):
+The correctness rules run in the native checker, with its own TypeScript. They do not support Alpine Linux or Yarn Plug'n'Play, and report an error in each file there.
+
+## Restrict effects
+
+The `allowed-effects` rule limits the effects of the functions that a selector matches:
 
 ```js
 "pure-program/allowed-effects": ["error",
@@ -59,24 +66,7 @@ The rule `allowed-effects` picks functions with a selector here, and not by name
 ],
 ```
 
-- `selector` is a [selector of ESLint](https://eslint.org/docs/latest/extend/selectors), which has to pick functions. One that picks nothing is not noticed.
-- `allow` and `message` are the same as in the command.
+- `selector` is an [ESLint selector](https://eslint.org/docs/latest/extend/selectors) that matches functions. A selector that matches nothing is not reported.
+- `allow` and `message` work as [in the command](./effects.md#restrict-effects-by-name).
 
-## Rules about correctness
-
-In ESLint, `configs.react` and `configs.vue` turn them on, and so does `configs.correctness`, which has nothing else:
-
-```js
-export default [
-  {
-    files: ["src/**/*.ts"],
-    languageOptions: { parser },
-    plugins: { "pure-program": purity },
-    rules: { ...purity.configs.correctness.rules, "pure-program/no-any": "off" },
-  },
-];
-```
-
-If you have rules with these names from typescript-eslint, turn those off, or you get each error twice. In ESLint, these rules run in the checker of the command, with its own TypeScript 7.1. So typed linting does not have to be set up for them, and they are [much faster](../reference/performance.md#correctness-in-eslint). They do not run on Alpine Linux or with Yarn Plug'n'Play yet, where one error in each file says so.
-
-You can also [write your own rules](../reference/eslint-rules.md).
+To go further, [write your own rules](../reference/eslint-rules.md).
