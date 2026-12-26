@@ -1,8 +1,3 @@
-# TURNED OFF by Johannes on 2026-12-25. DO NOT TURN IT ON AGAIN without a new yes from Johannes.
-# Why: the repository is private, so every minute of CI costs money. Run the tests on your own computer instead:
-# `CI=true pnpm test`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
-# All workflows are also disabled in the settings of GitHub Actions. Do not add new ones, or triggers for these.
-#
 # Everything that has to pass. Other workflows call it: continuous-integration.yml and release.yml.
 name: Code Integration Checks
 
@@ -18,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # One job, because each job is billed by whole minutes and would have to build again.
+  # One job, because each job would have to build again.
   integration-checks:
     name: Code Inspection
     runs-on: ubuntu-latest

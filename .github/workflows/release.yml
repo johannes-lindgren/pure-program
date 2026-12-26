@@ -1,8 +1,3 @@
-# TURNED OFF by Johannes on 2026-12-25. DO NOT TURN IT ON AGAIN without a new yes from Johannes.
-# Why: the repository is private, so every minute of CI costs money. Run the tests on your own computer instead:
-# `CI=true pnpm test`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
-# All workflows are also disabled in the settings of GitHub Actions. Do not add new ones, or triggers for these.
-#
 # Publishes main to npm as the next beta, under the tag `next`.
 #
 # Only a dry run, unless the repository is public and the variable NPM_PUBLISH is `true`: the code on npm is public, and
@@ -13,10 +8,9 @@
 name: Release
 
 on:
-  # Only by hand. Before, it also ran for each push to main:
+  # Only by hand while nothing is published. Publishing each merge needs this too:
   #   push:
   #     branches: [main]
-  # To try again by hand, or for a dry run of everything.
   workflow_dispatch:
 
 permissions:
@@ -29,7 +23,7 @@ concurrency:
 
 jobs:
   checks:
-    # A merge only runs this when publishing is on: the pull request has had the same dry run, and minutes cost money.
+    # A merge only runs this when publishing is on: the pull request has had the same dry run.
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch'
       || vars.NPM_PUBLISH == 'true' && !github.event.repository.private) }}

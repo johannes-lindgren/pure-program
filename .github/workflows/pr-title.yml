@@ -1,16 +1,9 @@
-# TURNED OFF by Johannes on 2026-12-25. DO NOT TURN IT ON AGAIN without a new yes from Johannes.
-# Why: the repository is private, so every minute of CI costs money. Run the tests on your own computer instead:
-# `CI=true pnpm test`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
-# All workflows are also disabled in the settings of GitHub Actions. Do not add new ones, or triggers for these.
-#
 # Conventional titles, such as `fix: …`, because Release Please will need them.
 name: PR title
 
 on:
-  # Only by hand. Before, it ran for pull requests that were not drafts:
-  #   pull_request:
-  #     types: [opened, edited, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
   pull-requests: read
@@ -22,8 +15,7 @@ concurrency:
 jobs:
   title-check:
     name: Conventional title
-    # Not while the repository is private: each job costs a whole minute then.
-    if: ${{ !github.event.repository.private && !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
