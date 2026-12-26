@@ -31,14 +31,12 @@ export const EXAMPLES = [
     files: {
       "files.ts": `import { toByteArray } from "base64-js";
 
-// \`toByteArray\` throws if the length of the text is not a multiple of four.
 /** @pure */
 export const sizeOf = (file: string): number => toByteArray(file).length;
 
 // This is allowed, because the tag says so.
 /** @effects throws */
-export const firstByte = (file: string) => toByteArray(file)[0];
-`,
+export const firstByte = (file: string) => toByteArray(file)[0];`,
     },
     reports: ["require-pure"],
   },
@@ -51,12 +49,10 @@ interface Item { price: number }
 
 /** @pure */
 export const total = (items: Item[]): number =>
-  items.reduce((sum, item) => sum + item.price, 0) * discount();
-`,
+  items.reduce((sum, item) => sum + item.price, 0) * discount();`,
       "discount.ts": `const isWeekend = () => new Date().getDay() % 6 === 0;
 
-export const discount = () => (isWeekend() ? 0.9 : 1);
-`,
+export const discount = () => (isWeekend() ? 0.9 : 1);`,
     },
     reports: ["require-pure"],
   },
@@ -65,11 +61,9 @@ export const discount = () => (isWeekend() ? 0.9 : 1);
     files: {
       "items.ts": `interface Item { price: number }
 
-// \`sort\` changes the array of the caller. \`toSorted\` does not.
 /** @pure */
 export const cheapest = (items: Item[]) =>
-  items.sort((a, b) => a.price - b.price)[0];
-`,
+  items.sort((a, b) => a.price - b.price)[0];`,
     },
     reports: ["require-pure"],
   },
@@ -79,13 +73,11 @@ export const cheapest = (items: Item[]) =>
       "price.ts": `import { track } from "./analytics";
 
 export const formatPrice = (price: number) => \`€\${price.toFixed(2)}\`;
-export const buy = () => { track("buy"); };
-`,
+export const buy = () => { track("buy"); };`,
       "analytics.ts": `const queue: string[] = [];
 setInterval(() => queue.splice(0), 5000);
 
-export const track = (event: string) => { queue.push(event); };
-`,
+export const track = (event: string) => { queue.push(event); };`,
     },
     reports: ["pure-modules", "pure-modules"],
   },
@@ -98,8 +90,7 @@ export const parseUser = (text: string) => JSON.parse(text) as User;
 
 // This accepts \`{ name: 5 }\`.
 export const isUser = (value: unknown): value is User =>
-  typeof value === "object" && value !== null && "name" in value;
-`,
+  typeof value === "object" && value !== null && "name" in value;`,
     },
     reports: ["no-assertion", "no-unsafe-type-guard"],
   },
@@ -108,14 +99,12 @@ export const isUser = (value: unknown): value is User =>
     files: {
       "currency.ts": `import { numbers } from "currency-codes";
 
-// The library declares \`numbers(): number[]\`, but returns strings such as "978".
-export const isKnown = (code: number) => numbers().includes(code);
-`,
+export const isKnown = (code: number) => numbers().includes(code);`,
     },
     reports: ["no-wrong-declaration"],
   },
   {
-    name: "Validated data, without errors",
+    name: "Validated data",
     files: {
       "user.ts": `import { isSuccess, object, parseNumber, parseString } from "pure-parse";
 
@@ -132,8 +121,7 @@ export const loadUser = async (url: string): Promise<User> => {
   const result = parseUser(await response.json());
   if (!isSuccess(result)) throw new Error("Invalid user");
   return result.value;
-};
-`,
+};`,
     },
     reports: [],
   },
