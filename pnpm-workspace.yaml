@@ -3,6 +3,9 @@ packages:
   - apps/*
   - docs
 
+# Otherwise each script can find all packages, and the checker takes the one with WebAssembly if it finds it.
+hoistWorkspacePackages: false
+
 catalog:
   '@types/node': ^22.0.0
   '@typescript-eslint/parser': ^8.77.0
