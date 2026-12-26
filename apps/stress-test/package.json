@@ -15,6 +15,7 @@
     "react": "^19.3.1"
   },
   "devDependencies": {
+    "@pure-program/checker": "workspace:*",
     "@pure-program/eslint-plugin": "workspace:*",
     "@repo/effects": "workspace:*",
     "@types/react": "^19.3.4",
