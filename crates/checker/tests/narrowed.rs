@@ -1857,7 +1857,7 @@ const f = (user: User) => {
     ),
 ];
 
-/// What the README says that the rule does not find. If one of these is found, that is fine, but the README has to change.
+/// What docs/correctness/undone-checks.md says that the rule does not find. If one of these is found, that is fine, but the page has to change.
 const MISSED: &[Case] = &[
     (
         "another name",
