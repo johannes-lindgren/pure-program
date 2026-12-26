@@ -32,9 +32,9 @@ try {
     console.log(`✓ ${name}`);
   };
   const problems = [
-    "src/App.vue:8:15 This function must be `@pure`, but it calls `idOf` → `nanoid`, which can throw (src/parts/names.ts:7). [require-pure]",
+    "src/App.vue:8:15 This function must be `@pure`, but it calls `idOf` → `nanoid` (src/parts/names.ts:7). [require-pure]",
     "src/App.vue:12:26 Property 'nam' does not exist on type '…'. Did you mean 'name'? (TS2551) [types]",
-    "src/parts/names.ts:7:21 This function must be `@pure`, but it calls `nanoid`, which can throw (src/parts/names.ts:7). [require-pure]",
+    "src/parts/names.ts:7:21 This function must be `@pure`, but it calls `nanoid` (src/parts/names.ts:7). [require-pure]",
     "src/parts/names.ts:8:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
     "src/parts/names.ts:9:1 Importing this module must not have side effects, but this calls `console.log` (src/parts/names.ts:9). [pure-modules]",
     "",

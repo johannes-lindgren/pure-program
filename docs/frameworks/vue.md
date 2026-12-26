@@ -21,9 +21,10 @@ Extend the `vue` settings, which describe the Vue API:
 
 ```ts
 // pure-program.config.ts
-import { defineConfig, vue, vueImports } from "pure-program";
+import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   extends: [vue],
   runExternalCode: true,
   check: [

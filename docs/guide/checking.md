@@ -46,9 +46,10 @@ All rules except `pure-modules` are enabled by default:
 Set rules under `check` in [`pure-program.config.ts`](../reference/config.md). Paths are relative to the config file. If several entries match a file, the last one that sets a rule applies:
 
 ```ts
-import { componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
+import { browser, componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   extends: [react],
   check: [
     { rules: { "pure-modules": { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }, "allowed-effects": [componentsAndHooks] } },

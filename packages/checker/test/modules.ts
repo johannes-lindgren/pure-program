@@ -796,6 +796,9 @@ export const pure: Record<string, Module> = {
   "files for import and require: only import": {"index.js": "export { default } from \"q\";", "node_modules/q/package.json": "{\"name\":\"q\",\"version\":\"1.0.0\",\"exports\":{\".\":{\"require\":\"./r.js\",\"import\":\"./i.mjs\"}}}", "node_modules/q/r.js": "document.title = \"x\"; module.exports = 1;", "node_modules/q/i.mjs": "export default 1;"},
   "files for import and require: function of require": {"index.js": "const run = require(\"q\"); exports.a = run();", "node_modules/q/package.json": "{\"name\":\"q\",\"version\":\"1.0.0\",\"exports\":{\".\":{\"require\":\"./r.js\",\"import\":\"./i.mjs\"}}}", "node_modules/q/r.js": "module.exports = () => 1;", "node_modules/q/i.mjs": "export default () => { document.title = \"x\"; };"},
   "files for import and require: function of import": {"index.js": "import run from \"q\"; export const a = run();", "node_modules/q/package.json": "{\"name\":\"q\",\"version\":\"1.0.0\",\"exports\":{\".\":{\"require\":\"./r.js\",\"import\":\"./i.mjs\"}}}", "node_modules/q/r.js": "module.exports = () => { document.title = \"x\"; };", "node_modules/q/i.mjs": "export default () => 1;"},
+  "survey: G3 os.type chokidar": {"index.js":"import {type} from 'node:os'; export const x=type()==='OS400';"},
+  "survey: G8 process.version.split mkdirp": {"index.js":"const v=process.env.X||process.version; export const a=v.replace(/^v/,'').split('.');"},
+  "survey: G13 extends EventEmitter commander": {"index.js":"import {EventEmitter} from 'node:events'; class C extends EventEmitter{ constructor(){ super(); this.a=[] } } export const x=new C();"},
 };
 
 /** Each of these does something on import that is not pure. */
@@ -5170,9 +5173,6 @@ export const notProven: Record<string, Module> = {
   "survey: F23 sort on list made in place moo": {"index.js":"function opt(type,obj){ if(typeof obj==='string') obj={match:obj}; var o={match:null}; for(var k in obj){ if(Object.prototype.hasOwnProperty.call(obj,k)) o[k]=obj[k] } var m=o.match; o.match=Array.isArray(m)?m:m?[m]:[]; o.match.sort(function(a,b){ return b.length-a.length }); return o } export const x=opt('a','b');"},
   "survey: F24 field undefined in constructor of callable class unified, 4": {"index.js":"class C{ constructor(){ this.x=1 } } class P extends C{ constructor(){ super('copy'); this.Compiler=undefined; this.att=[]; this.i=-1 } freeze(){ while(++this.i<this.att.length){ const [a,...o]=this.att[this.i]; a.call(this,...o) } return this } } export const x=new P().freeze();"},
   "survey: G1 Proxy only created svelte 5, pathe": {"index.js":"const t={a:1}; export const p=new Proxy(t,{ get(_,k){ return t[k] } });"},
-  "survey: G3 os.type chokidar": {"index.js":"import {type} from 'node:os'; export const x=type()==='OS400';"},
-  "survey: G8 process.version.split mkdirp": {"index.js":"const v=process.env.X||process.version; export const a=v.replace(/^v/,'').split('.');"},
   "survey: G10 getBuiltinModule p-queue": {"index.js":"export const x=globalThis.process?.getBuiltinModule?.('node:async_hooks');"},
-  "survey: G13 extends EventEmitter commander": {"index.js":"import {EventEmitter} from 'node:events'; class C extends EventEmitter{ constructor(){ super(); this.a=[] } } export const x=new C();"},
   "inherited by what is passed: list": {"index.js":"const f=(a)=>{ a.forEach((o)=>{ o.c=1 }); for(const o of a) o.d=1; for(let i=0;i<a.length;i++) a[i].e=1; return a }; export const x=f([{q:1}]);"},
 };

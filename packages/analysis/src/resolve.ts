@@ -6,26 +6,32 @@
 import { dirname } from "node:path";
 import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
+import type { EnvironmentName, EnvironmentNames } from "./environments.js";
 
 /** What the code runs on, and in which mode. */
 export interface Target {
   /** The setting with this name. */
   productionOnly: boolean;
-  /** The same. */
-  platform: Platform;
+  /** From the setting `environment`. The first one decides which build of a library counts. */
+  environment: EnvironmentNames;
 }
 
-export type Platform = "browser" | "node";
+export const DEFAULT_TARGET: Target = { productionOnly: true, environment: ["browser"] };
 
-export const DEFAULT_TARGET: Target = { productionOnly: true, platform: "browser" };
-
-export const targetOf = ({ productionOnly, platform }: Partial<Target>): Target => ({
+export const targetOf = ({ productionOnly, environment }: Partial<Target>): Target => ({
   productionOnly: productionOnly ?? DEFAULT_TARGET.productionOnly,
-  platform: platform ?? DEFAULT_TARGET.platform,
+  environment: environment ?? DEFAULT_TARGET.environment,
 });
 
+/** The conditions of each environment. Those of Cloudflare Workers are the same as in its plugin for Vite. */
+const CONDITIONS: Record<EnvironmentName, readonly string[]> = {
+  browser: ["module", "browser"],
+  node: ["node"],
+  cloudflare: ["workerd", "worker", "module", "browser"],
+};
+
 /** The conditions in `exports` that count, next to `import` or `require`, and `default`. */
-export const conditionsOf = ({ productionOnly, platform }: Target): string[] => [productionOnly ? "production" : "development", ...(platform === "browser" ? ["module", "browser"] : ["node"])];
+export const conditionsOf = ({ productionOnly, environment: [first = "browser"] }: Target): string[] => [productionOnly ? "production" : "development", ...CONDITIONS[first]];
 
 /** The name of a file that stands for a module that is left out for browsers. */
 const EMPTY = "/__empty__.js";
