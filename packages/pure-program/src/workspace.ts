@@ -10,8 +10,6 @@ export const isRecord = (value: unknown): value is Record<string, unknown> => ty
 
 const readJson = (fileName: string): unknown => JSON.parse(readFileSync(fileName, "utf8"));
 
-export const VERSION = (readJson(join(import.meta.dirname, "../package.json")) as { version: string }).version;
-
 export const readPackage = (folder: string): Record<string, unknown> | undefined => {
   const fileName = join(folder, "package.json");
   const content = existsSync(fileName) ? readJson(fileName) : undefined;

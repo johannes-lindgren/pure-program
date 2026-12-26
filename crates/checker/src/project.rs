@@ -4,12 +4,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::thread;
 
 use pure_analysis::{
-    Analysis, Context, Room, Settings, Worker, folder_of, has_other_extension, join,
+    Analysis, Context, Generator, Room, Settings, Worker, folder_of, has_other_extension, join,
 };
 use pure_correctness::Correctness;
 use pure_typescript::{
@@ -20,6 +20,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::cache::{Cache, CacheOptions};
 use crate::check::check_file;
 use crate::config::Selector;
 use crate::ignores::{IGNORES, NO_TS_COMMENT};
@@ -63,6 +64,10 @@ pub struct Input {
     pub runs_external_code: bool,
     /// Whether the official TypeScript answers in the place of tsrs, a port to Rust that is part of this program.
     pub uses_official: bool,
+    /// Where the effects of libraries go that this works out itself. Without it, those are errors.
+    pub cache: Option<CacheOptions>,
+    /// Whether it may not work out any.
+    pub is_frozen: bool,
     /// What each rule is about, by name.
     pub descriptions: BTreeMap<String, String>,
 }
@@ -429,9 +434,11 @@ pub fn check_project(
     config_file: &str,
     workers: Option<usize>,
     can_ignore: bool,
+    cache: Option<&Arc<Cache>>,
 ) -> Result<ProjectResult, String> {
     let worker = Worker {
         count: 1,
+        generator: cache.map(|cache| cache.clone() as Arc<dyn Generator>),
         ..Worker::default()
     };
     without_panic(|| {

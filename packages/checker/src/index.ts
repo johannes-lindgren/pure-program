@@ -9,7 +9,7 @@ export { mayRunExternalCode } from "@pure-program/analysis/settings";
 export { CORRECTNESS_ERRORS, DESCRIPTIONS, type CorrectnessError } from "./correctness.js";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { describeFiles, describeImports, runGenerator, type GeneratorOptions, type LibraryTask, type Outcome, type OwnTask } from "./generator.js";
-export { runChecker, type Config, type Input } from "./run.js";
+export { cacheFolderFor, runChecker, type Config, type Input } from "./run.js";
 export type { Allowed, CheckEntry, Rules } from "./rules.js";
 
 /** The mistakes in a config are told after those in the arguments, so this does not throw. */

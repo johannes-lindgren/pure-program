@@ -7,10 +7,10 @@ import { createRepo, library, type Files } from "./repo.js";
 const isChecker = process.env["CHECKER"] !== undefined;
 const program = join(import.meta.dirname, "../bin/pure-program.js");
 
-const run = (files: Files): { lines: string[]; status: number | null } => {
+const run = (files: Files): { lines: string[]; errors: string; status: number | null } => {
   const { root } = createRepo(files);
   const { stdout, stderr, status } = spawnSync(process.execPath, [program, "check"], { cwd: root, encoding: "utf8" });
-  return { lines: (stdout + stderr).replaceAll(root, "").trim().split("\n"), status };
+  return { lines: (stdout || stderr).replaceAll(root, "").trim().split("\n"), errors: stderr, status };
 };
 
 const code = `import { roll } from "dice";\n/** @pure */\nexport const f = () => roll();\nexport const a = 1 as unknown as string;\n`;
@@ -26,8 +26,10 @@ test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.js
     "dice.json": { dice: { import: { effects: [] }, functions: { roll: { effects: ["random"] } } } },
     "pure-program.config.ts": `import { shared } from "./shared";\nexport default { extends: [shared] };`,
   };
-  const { lines, status } = run(files);
+  const { lines, errors, status } = run(files);
   expect(lines.slice(0, -1)).toEqual(["src/a.ts:3:18 This function must be `@pure`, but it calls `roll` (src/a.ts:3). [require-pure]", ""]);
+  // What it does with libraries is not in the list of problems.
+  expect(errors).toMatch(/^Read the code of dice 1\.0\.0 \([\d.]+ s\)\n$/);
   expect(status).toBe(1);
 }, 60_000);
 

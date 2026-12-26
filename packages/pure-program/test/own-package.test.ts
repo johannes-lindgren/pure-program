@@ -1,6 +1,6 @@
 /** Effect files for packages of the repository, made by their build. */
 import { expect, test } from "vitest";
-import { createRepo, type Files } from "./repo.js";
+import { createRepo, library, type Files } from "./repo.js";
 
 const dates: Files = {
   "packages/dates/package.json": {
@@ -75,3 +75,32 @@ test("says which source it looked for", () => {
   repo.write({ "packages/dates/package.json": { name: "dates", exports: { ".": { source: "./src/index.ts", effects: "./dist/other.effects.json", default: "./dist/index.js" } } } });
   expect(repo.run(["generate", "."], "packages/dates")).toEqual({ code: 0, output: "Wrote ./dist/other.effects.json, from src/index.ts" });
 });
+
+test("has to be built again if something changed that the effects depend on", async () => {
+  const repo = createMonorepo();
+  repo.write({
+    "packages/dates/src/index.ts": `import { floor } from "./floor.js"; import { half } from "math"; export const day = (time: number) => half(floor(time / 864e5)); export const each = <T>(list: T[], f: (item: T) => void) => list.forEach(f);`,
+    "packages/dates/src/floor.ts": `export const floor = (n: number) => Math.floor(n);`,
+    "packages/dates/src/index.test.ts": `import { day } from "./index.js"; day(1);`,
+    ...library("math", "1.0.0", { "index.js": `export const half = (n) => n / 2;`, "index.d.ts": `export declare const half: (n: number) => number;` }),
+  });
+  repo.generate("math");
+  const build = (): void => expect(repo.run(["generate", "."], "packages/dates")).toMatchObject({ code: 0 });
+  const isOutdated = async (): Promise<boolean> => (await repo.lint("src/main.ts")).some((problem) => problem.includes("The effect file of `dates` is out of date") && problem.includes("Build `dates` again."));
+  build();
+  expect(Object.keys(repo.json("packages/dates/dist/index.effects.json").files)).toEqual([".", "math"]);
+  expect(repo.json("packages/dates/dist/index.effects.json").files["."].names).toEqual(["src/clock.ts", "src/floor.ts", "src/index.ts"]);
+  expect(await isOutdated()).toBe(false);
+
+  // Tests are no part of it.
+  repo.write({ "packages/dates/src/index.test.ts": "" });
+  expect(await isOutdated()).toBe(false);
+
+  repo.write({ "packages/dates/src/floor.ts": `export const floor = (n: number) => n - Date.now();` });
+  expect(await isOutdated()).toBe(true);
+  build();
+  expect(await isOutdated()).toBe(false);
+
+  repo.write({ "node_modules/math/index.js": `export const half = () => Math.random();` });
+  expect(await isOutdated()).toBe(true);
+}, 60_000);
