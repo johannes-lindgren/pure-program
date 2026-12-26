@@ -4,7 +4,7 @@ use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::search::Search;
-use super::{Circumstances, Facts, Functions};
+use super::{Circumstances, Facts, Functions, HiddenEffects};
 use crate::context::Context;
 use crate::modules::{ImportEffect, asset_effect, import_of, is_inert, is_node_module};
 use crate::syntax::is_javascript;
@@ -65,10 +65,18 @@ impl<'a> Search<'a, '_> {
     pub fn add_import(&mut self, specifier: Node<'a>, has_names: bool) {
         let context = self.context;
         let module = context.find_module(specifier);
-        let described = context
+        let written = context
             .find_written_import(specifier, module)
-            .map(|written| written.effects)
-            .or_else(|| context.find_import_effects(specifier));
+            .map(|written| written.effects);
+        if written.is_none() && self.is_hidden_apart() {
+            let left = context.hidden_in_import(specifier).into_iter();
+            self.facts.hidden.extend(left.map(|name| HiddenEffects {
+                name: name.into(),
+                callees: vec![],
+                effects: vec![Effect::Unknown],
+            }));
+        }
+        let described = written.or_else(|| context.find_import_effects(specifier));
         if let Some(described) = described {
             for effect in described {
                 self.add_effect(effect, specifier);

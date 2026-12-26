@@ -17,16 +17,7 @@ use crate::syntax::{
 impl<'a> Context<'a> {
     /// Whether this is `new Map` or `new Set`, with the class of the language.
     fn is_new_collection(self, node: Node<'a>) -> bool {
-        let class = node.expression();
-        class.is(K::Identifier)
-            && matches!(class.text(), "Map" | "Set")
-            && self.symbol_at(class).is_some_and(|symbol| {
-                let declarations = symbol.declarations();
-                !declarations.is_empty()
-                    && declarations
-                        .iter()
-                        .all(|&declaration| self.is_standard_library(declaration))
-            })
+        self.is_new_of(node, |name| matches!(name, "Map" | "Set"))
     }
 }
 
@@ -240,6 +231,18 @@ impl<'a> Search<'a, '_> {
         let builtin = function
             .filter(|target| !target.is_bound)
             .and_then(|target| context.builtin_in(node, target.declaration));
+        if self.is_hidden_apart()
+            && function
+                .is_some_and(|target| !target.is_bound && target.declaration.body().is_none())
+        {
+            let triggers = &mut self.facts.triggers;
+            match builtin.as_deref() {
+                Some(builtin) if builtin.described.is_none() => {
+                    context.add_triggers_of_builtin(builtin, node, triggers);
+                }
+                builtin => triggers.add_any_call(builtin),
+            }
+        }
         let changed = builtin
             .as_ref()
             .map(|builtin| objects_at(node, &builtin.mutates, builtin.rest))

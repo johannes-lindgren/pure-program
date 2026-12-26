@@ -21,6 +21,7 @@ use crate::callees::Environment;
 use crate::context::Context;
 use crate::effects::is_action;
 use crate::errors::{Handled, is_plain_async};
+use crate::implicit::{HiddenName, Triggers};
 use crate::syntax::is_class_like;
 use crate::time_limit::OnDrop;
 use search::Search;
@@ -69,6 +70,16 @@ pub struct Circumstances<'a> {
 }
 
 impl Circumstances<'_> {
+    /// Its caller answers for what it passes and what it created itself.
+    pub fn of_caller() -> Self {
+        Self {
+            is_created: true,
+            is_called: true,
+            may_change: true,
+            ..Self::default()
+        }
+    }
+
     fn handled(&self) -> Handled {
         Handled {
             throws: self.is_throw_caught,
@@ -96,6 +107,18 @@ pub struct Facts<'a> {
     pub effects: IndexMap<Effect, Option<Node<'a>>, FxBuildHasher>,
     /// Whether it was left out because of the time limit.
     pub is_out_of_time: bool,
+    /// If those are kept apart, the hidden functions of what it creates.
+    pub hidden: Vec<HiddenEffects>,
+    /// The names of the hidden functions that it can run, also only if those are kept apart.
+    pub triggers: Triggers,
+}
+
+/// What a hidden function does, such as `toString`, if something runs it.
+#[derive(Clone, Debug)]
+pub struct HiddenEffects {
+    pub name: HiddenName,
+    pub callees: Vec<FunctionId>,
+    pub effects: Vec<Effect>,
 }
 
 impl<'a> Facts<'a> {
@@ -124,6 +147,7 @@ fn has_body(unit: Node) -> bool {
 /// Everything that can run, with a number for each. Finds the facts when they are asked for.
 pub struct Functions<'a> {
     pub context: Context<'a>,
+    is_hidden_apart: bool,
     ids: RefCell<FxHashMap<Rc<Variant<'a>>, FunctionId>>,
     all: RefCell<Vec<Rc<Variant<'a>>>>,
     facts: Memory<FunctionId, Rc<Facts<'a>>>,
@@ -136,11 +160,21 @@ impl<'a> Functions<'a> {
     pub fn new(context: Context<'a>) -> Self {
         Self {
             context,
+            is_hidden_apart: false,
             ids: RefCell::default(),
             all: RefCell::default(),
             facts: Memory::default(),
             active: RefCell::default(),
             foreign_promises: RefCell::default(),
+        }
+    }
+
+    /// The same, but the hidden functions of the objects that code creates do not count
+    /// as if that code runs them. It is only told which there are, and what could run them.
+    pub fn keeping_hidden_apart(context: Context<'a>) -> Self {
+        Self {
+            is_hidden_apart: true,
+            ..Self::new(context)
         }
     }
 

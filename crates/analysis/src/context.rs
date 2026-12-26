@@ -45,11 +45,20 @@ pub struct ContextData<'a> {
     /// What the contexts of the project and of its packages have together.
     pub shared: &'a Shared<'a>,
     is_library: bool,
+    /// If this is a program with calls of what a library exports, where that is. See [`Context::calling`].
+    called: Option<Called<'a>>,
     found: Found<'a>,
     pub callees: ProgramCallees<'a>,
     pub other_files: OtherFiles<'a>,
     pub owners: ProgramOwners<'a>,
     pub tags: ProgramTags,
+}
+
+/// What a file imports from the program of another context.
+struct Called<'a> {
+    library: Context<'a>,
+    /// By the import path.
+    modules: Vec<(String, Symbol<'a>)>,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -132,6 +141,29 @@ impl<'a> Room<'a> {
         settings: Settings,
         worker: Worker,
     ) -> Result<Context<'a>, String> {
+        self.create(store, session, program, settings, worker, false)
+    }
+
+    /// For a program that reads the JavaScript of packages itself, so that all imports lead to files of its own.
+    pub fn library(
+        &'a self,
+        store: &'a Store<'a>,
+        session: &Session,
+        program: &'a Program<'a>,
+        settings: Settings,
+    ) -> Result<Context<'a>, String> {
+        self.create(store, session, program, settings, Worker::default(), true)
+    }
+
+    fn create(
+        &'a self,
+        store: &'a Store<'a>,
+        session: &Session,
+        program: &'a Program<'a>,
+        settings: Settings,
+        worker: Worker,
+        is_library: bool,
+    ) -> Result<Context<'a>, String> {
         let target = Target {
             production_only: settings.production_only.unwrap_or(true),
             platform: settings.platform.unwrap_or_default(),
@@ -173,7 +205,7 @@ impl<'a> Room<'a> {
         let shared: &'a Shared<'a> = shared;
         Ok(*shared
             .main
-            .get_or_init(|| shared.create_context(program, false)))
+            .get_or_init(|| shared.create_context(program, is_library, None)))
     }
 }
 
@@ -185,11 +217,17 @@ impl<'a> Context<'a> {
 }
 
 impl<'a> Shared<'a> {
-    fn create_context(&'a self, program: &'a Program<'a>, is_library: bool) -> Context<'a> {
+    fn create_context(
+        &'a self,
+        program: &'a Program<'a>,
+        is_library: bool,
+        called: Option<Called<'a>>,
+    ) -> Context<'a> {
         Context(self.contexts.alloc(ContextData {
             program,
             shared: self,
             is_library,
+            called,
             found: Found::default(),
             callees: ProgramCallees::default(),
             other_files: OtherFiles::default(),
@@ -220,7 +258,7 @@ impl<'a> Shared<'a> {
             .copied()
             .find(|context| std::ptr::eq(context.program, program));
         known.unwrap_or_else(|| {
-            let context = self.create_context(program, true);
+            let context = self.create_context(program, true, None);
             self.library_contexts.borrow_mut().push(context);
             context
         })
@@ -259,6 +297,22 @@ impl<'a> Context<'a> {
         libraries.iter().copied().find(has).unwrap_or(main)
     }
 
+    /// The context for another program, with code that calls what modules of this one export. It is
+    /// apart, because how a library uses its functions tells something about them, and those calls do not.
+    pub fn calling(
+        self,
+        program: &'a Program<'a>,
+        modules: Vec<(String, Symbol<'a>)>,
+    ) -> Context<'a> {
+        let called = Called {
+            library: self,
+            modules,
+        };
+        let context = self.shared.create_context(program, true, Some(called));
+        self.shared.library_contexts.borrow_mut().push(context);
+        context
+    }
+
     /// Whether the expression refers to one of these functions.
     pub fn refers_to(self, expression: Node<'a>, functions: Option<&FunctionList>) -> bool {
         let Some(functions) = functions.filter(|functions| !functions.is_empty()) else {
@@ -279,9 +333,14 @@ impl<'a> Context<'a> {
 
     /// Looks for an imported value in the JavaScript of its package.
     pub fn find_in_library(self, expression: Node<'a>) -> Option<(Context<'a>, Symbol<'a>)> {
-        // The imports of a library already lead to JavaScript.
+        if let Some(Called { library, modules }) = &self.0.called
+            && let Some(symbol) = self.exported_value(unwrap(expression), modules)
+        {
+            return Some((*library, symbol));
+        }
+        // The imports of a library already lead to JavaScript, in files of its own.
         if self.is_library {
-            return None;
+            return Some((self, self.imported_value(unwrap(expression))?));
         }
         let reference = self.reference_to(unwrap(expression))?;
         let files = &self.shared.effect_files;

@@ -15,6 +15,7 @@ use crate::effects::{
 };
 use crate::mapped::ContentMappers;
 use crate::paths::{find_package_file, folder_of, installed_at, package_part};
+use crate::resolve::Target;
 use crate::syntax::{is_javascript, is_string_literal_like};
 
 /// Functions of packages, by package name, or of a file of the project, by its full path.
@@ -122,6 +123,15 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Those for the code of a library, which no config is about.
+    pub fn for_libraries(target: Target) -> Self {
+        Self {
+            production_only: Some(target.production_only),
+            platform: Some(target.platform),
+            ..Self::default()
+        }
+    }
+
     /// Everything that is said about functions that are passed to a library.
     fn parameters(&self) -> Vec<Rc<ParameterEffects>> {
         let mut found = vec![];

@@ -290,7 +290,7 @@ fn is_standard_file(name: &str) -> bool {
 
 /// Whether it is a type parameter that a function fits.
 pub fn is_generic(r#type: Type) -> bool {
-    if !r#type.has_flags(type_flags::INSTANTIABLE) {
+    if !r#type.has_flags(type_flags::INSTANTIABLE) || r#type.has_flags(type_flags::STRING_LIKE) {
         return false;
     }
     r#type.constraint().is_none_or(|constraint| {

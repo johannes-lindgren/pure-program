@@ -16,6 +16,10 @@ pub fn may_be_promise(r#type: Type) -> bool {
     if r#type.is_union() {
         return r#type.types().iter().any(|&part| may_be_promise(part));
     }
+    // The type of `crypto.randomUUID()` has parts to fill in, but it is a text.
+    if r#type.has_flags(type_flags::STRING_LIKE) {
+        return false;
+    }
     if r#type.has_flags(type_flags::INSTANTIABLE) {
         return r#type.constraint().is_none_or(|constraint| {
             constraint.has_flags(type_flags::UNKNOWN) || may_be_promise(constraint)

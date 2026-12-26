@@ -4,6 +4,7 @@
 mod answers;
 mod host;
 mod project;
+mod resolutions;
 
 pub(crate) use answers::{Direct, in_order, literal, sort, text_of};
 pub(crate) use host::files_over;

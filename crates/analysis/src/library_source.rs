@@ -4,18 +4,11 @@
 //! need an effect file. But for a linked package of the repository, this creates a
 //! second program that reads the JavaScript.
 
-use std::collections::BTreeMap;
-
-use indexmap::IndexMap;
-use pure_typescript::{
-    File, Memory, Node, Program, Resolution, ResolutionResult, Session, Store, Symbol,
-    SyntaxKind as K, System, import_mode,
-};
-use serde_json::Value;
+use pure_typescript::{File, Memory, Node, Program, Symbol, SyntaxKind as K};
 
 use crate::context::Context;
+use crate::load::Loader;
 use crate::paths::{folder_of, installed_at};
-use crate::resolve::{ScriptResolver, is_empty_module};
 use crate::syntax::without_alias;
 
 /// What an expression refers to in a package: `["sortBy"]`, or `["default", "sortBy"]`.
@@ -41,101 +34,11 @@ pub struct LibraryMemory<'a> {
     references: Memory<Node<'a>, Option<Reference>>,
 }
 
-/// What some browsers have, but TypeScript does not know.
-const MORE_OF_BROWSER: &str = "
-interface NavigatorUABrandVersion { readonly brand: string; readonly version: string }
-interface NavigatorUAData { readonly brands: readonly NavigatorUABrandVersion[]; readonly mobile: boolean; readonly platform: string }
-interface Navigator { readonly userAgentData?: NavigatorUAData }
-";
-
 /// Whether a file name ends in `.js`, `.cjs` or `.mjs`.
 pub fn is_script_name(file_name: &str) -> bool {
     [".js", ".cjs", ".mjs"]
         .iter()
         .any(|extension| file_name.ends_with(extension))
-}
-
-/// Finds where all imports lead, starting with some files. Those to installed packages lead nowhere.
-fn resolutions_from<'a>(
-    store: &'a Store<'a>,
-    session: &Session,
-    scripts: &ScriptResolver,
-    texts: &mut BTreeMap<String, String>,
-) -> Result<Vec<Resolution>, String> {
-    let mut queue: Vec<String> = texts.keys().cloned().collect();
-    let mut found = IndexMap::<(String, String), IndexMap<u32, Option<String>>>::new();
-    let mut position = 0;
-    while let Some(name) = queue.get(position).cloned() {
-        position += 1;
-        let own = texts.get(&name).cloned();
-        if name.ends_with(".json") && own.is_none() {
-            continue;
-        }
-        let Some(text) = own.or_else(|| System::read_file(&name)) else {
-            continue;
-        };
-        let file = session.parse(store, &name, &text)?;
-        for specifier in file.imports() {
-            let mode = import_mode(specifier);
-            let to = scripts
-                .resolve(specifier.text(), &name, Some(mode))
-                .map(|module| module.resolved_file_name)
-                .filter(|to| installed_at(to).is_none());
-            if let Some(to) = to.as_ref().filter(|to| !queue.contains(to)) {
-                if is_empty_module(to) {
-                    texts.insert(to.clone(), "module.exports = {};".to_owned());
-                }
-                queue.push(to.clone());
-            }
-            let place = (folder_of(&name).to_owned(), specifier.text().to_owned());
-            found.entry(place).or_default().insert(mode, to);
-        }
-    }
-    let resolutions = found.into_iter().flat_map(|((folder, name), modes)| {
-        let entry = move |mode: Option<u32>, to: Option<String>| Resolution {
-            module_name: name.clone(),
-            containing_directory: folder.clone(),
-            resolution_mode: mode,
-            result: ResolutionResult {
-                resolved_file_name: to,
-            },
-        };
-        // TypeScript only gets a mode where that matters.
-        let is_same = modes.values().all(|to| Some(to) == modes.values().next());
-        let modes: Vec<_> = modes.into_iter().collect();
-        let count = if is_same { 1 } else { modes.len() };
-        modes
-            .into_iter()
-            .take(count)
-            .map(move |(mode, to)| entry((!is_same).then_some(mode), to))
-    });
-    Ok(resolutions.collect())
-}
-
-/// Reads the JavaScript of a package, starting with this file.
-fn load<'a>(
-    store: &'a Store<'a>,
-    session: &Session,
-    scripts: &ScriptResolver,
-    options: &Value,
-    file_name: &str,
-) -> Result<Option<Library<'a>>, String> {
-    let entry = format!("{file_name}.entry.js");
-    let browser = format!("{file_name}.browser.d.ts");
-    // TypeScript gives access to a CommonJS module only through an import.
-    let import = format!("import * as module0 from {};\n", Value::from(file_name));
-    let mut texts = BTreeMap::from([
-        (entry.clone(), import),
-        (browser.clone(), MORE_OF_BROWSER.to_owned()),
-    ]);
-    let resolutions = resolutions_from(store, session, scripts, &mut texts)?;
-    let roots = [entry.clone(), browser];
-    let program = Program::of_files(store, session, &roots, options, &resolutions, texts)?;
-    let module = program
-        .file(&entry)
-        .and_then(|file| file.root().statements().first()?.module_specifier())
-        .and_then(|specifier| program.symbol_at(specifier));
-    Ok(module.map(|module| Library { program, module }))
 }
 
 impl<'a> Context<'a> {
@@ -145,14 +48,21 @@ impl<'a> Context<'a> {
             if installed_at(file_name).is_some() {
                 return None;
             }
-            load(
+            let files = [file_name.to_owned()];
+            let loader = Loader::of_linked(
                 shared.store,
                 &shared.session,
                 &shared.effect_files.scripts,
                 &shared.library_options,
-                file_name,
-            )
-            .unwrap_or_else(|error| panic!("{error}"))
+            );
+            let loaded = loader
+                .load(&files)
+                .unwrap_or_else(|error| panic!("{error}"));
+            let module = loaded.modules.first().copied().flatten()?;
+            Some(Library {
+                program: loaded.program,
+                module,
+            })
         })
     }
 
@@ -231,6 +141,35 @@ impl<'a> Context<'a> {
             .filter(|name| is_script_name(name))?;
         let program = self.load(&file_name)?.program;
         Some((program, program.file(&file_name)?))
+    }
+
+    /// The same for a file that imports these modules by their names.
+    pub fn exported_value(
+        self,
+        expression: Node<'a>,
+        modules: &[(String, Symbol<'a>)],
+    ) -> Option<Symbol<'a>> {
+        if expression.is(K::PropertyAccessExpression) {
+            let object = self.exported_value(expression.expression(), modules)?;
+            let name = expression.name()?.text();
+            return without_alias(object).r#type().property(name);
+        }
+        let import = self
+            .symbol_at(expression)?
+            .declarations()
+            .first()
+            .copied()?;
+        let (specifier, path) = imported_by(import)?;
+        let (_, module) = modules.iter().find(|(name, _)| name == specifier)?;
+        member_at(*module, &path)
+    }
+
+    /// The value that an import refers to, in a program that has the files of all imports itself.
+    pub fn imported_value(self, expression: Node<'a>) -> Option<Symbol<'a>> {
+        let reference = self.reference_to(expression)?;
+        let file_name = self.script_of(&reference.specifier, &reference.from_file)?;
+        let file = self.program.file(&file_name)?;
+        member_at(self.symbol_at(file.root())?, &reference.path)
     }
 
     /// The value in the package's JavaScript that an import refers to.
