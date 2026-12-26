@@ -169,8 +169,8 @@ const test = (manager, folder, files) => {
   // The settings of ESLint can have the same map.
   rmSync(join(root, "pure-program.config.ts"));
   const file = join(root, "apps/web/eslint.config.js");
-  const settings = '{ ...react, effects: { ...effects, ...react.effects, "*.css": pure, mitt: pure, "fp-ts/function": pure } }';
-  write(`import effects from "@repo/effects" with { type: "json" };\nimport { react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
+  const settings = '{ ...react, environment: browser, effects: { ...effects, ...react.effects, "*.css": pure, mitt: pure, "fp-ts/function": pure } }';
+  write(`import effects from "@repo/effects" with { type: "json" };\nimport { browser, react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
   check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
 };
 
