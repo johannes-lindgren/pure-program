@@ -19,12 +19,6 @@ fn forbidden_by(tag: Tag) -> &'static [Effect] {
         Tag::Pure => &EFFECTS,
         Tag::NoThrow => &[Effect::Throws, Effect::Unknown],
         Tag::NoMutation => &[Effect::Unknown],
-        Tag::NoEffect => &[
-            Effect::SideEffect,
-            Effect::ReadsMutable,
-            Effect::ReadsReactive,
-            Effect::Unknown,
-        ],
         Tag::Effects => &[],
     }
 }
@@ -67,9 +61,9 @@ impl<'a> Analysis<'a> {
         }
         // A constructor does change `this`, but that is new.
         if tag == Tag::Pure && node.is(K::Constructor) {
-            return [Tag::NoEffect, Tag::NoThrow, Tag::NoMutation]
-                .into_iter()
-                .find_map(|tag| self.find_reason_for_tag(node, &Requirement::of(tag)));
+            return self
+                .explain_forbidden(node, &targets, tag, MayChange::Arguments)
+                .or_else(|| self.find_reason_for_tag(node, &Requirement::of(Tag::NoMutation)));
         }
         if tag == Tag::Effects {
             let list = required.list.as_deref()?;
@@ -92,18 +86,23 @@ impl<'a> Analysis<'a> {
                 return None;
             }
         }
-        let may_change = if tag == Tag::NoEffect {
-            MayChange::Arguments
-        } else {
-            MayChange::Nothing
-        };
+        self.explain_forbidden(node, &targets, tag, MayChange::Nothing)
+    }
+
+    fn explain_forbidden(
+        &self,
+        node: Node<'a>,
+        targets: &[Target<'a>],
+        tag: Tag,
+        may_change: MayChange,
+    ) -> Option<Explanation> {
         let mut forbidden = forbidden_by(tag).to_vec();
         // An effect with a name is a side effect, whatever it stands for.
         if let Some(index) = forbidden
             .iter()
             .position(|effect| *effect == Effect::SideEffect)
         {
-            let mut named = self.effects_of_all(&targets, may_change);
+            let mut named = self.effects_of_all(targets, may_change);
             named.retain(is_named);
             forbidden.splice(index + 1..index + 1, named);
         }

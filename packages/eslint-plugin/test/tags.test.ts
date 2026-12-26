@@ -123,42 +123,42 @@ describe("@noMutation", () => {
   });
 });
 
-describe("@noEffect", () => {
+describe("@effects with changes of an argument", () => {
   passes(
-    `/** @noEffect */ const f = (n: number) => n + 1;`,
-    `/** @noEffect */ const f = (text: string) => { if (!text) fail(); return JSON.parse(text); };`,
-    `/** @noEffect */ const f = (item: Item) => rename(item);`,
-    `/** @noEffect */ const f = (item: Item) => { item.name = "b"; };`,
-    `/** @noEffect */ const f = (list: Item[]) => list.sort();`,
-    `/** @noEffect */ const f = (list: Item[], item: Item) => { list.push(item); };`,
-    `/** @noEffect */ const f = (item: Item) => { item.tags.push("b"); };`,
-    `/** @noEffect */ const f = ({ tags }: Item) => { tags.push("b"); };`,
-    `/** @noEffect */ const f = (list: Item[]) => { for (const item of list) item.price = 0; };`,
-    `/** @noEffect */ const f = (list: Item[]) => { list.forEach((item) => { item.price = 0; }); };`,
-    `class Box { n: number; /** @noEffect */ constructor(n: number) { this.n = n; } }`,
+    `/** @effects throws, mutates(0) */ const f = (n: number) => n + 1;`,
+    `/** @effects throws, mutates(0) */ const f = (text: string) => { if (!text) fail(); return JSON.parse(text); };`,
+    `/** @effects throws, mutates(0) */ const f = (item: Item) => rename(item);`,
+    `/** @effects throws, mutates(0) */ const f = (item: Item) => { item.name = "b"; };`,
+    `/** @effects throws, mutates(0) */ const f = (list: Item[]) => list.sort();`,
+    `/** @effects throws, mutates(0), escapes(1) */ const f = (list: Item[], item: Item) => { list.push(item); };`,
+    `/** @effects throws, mutates(0) */ const f = (item: Item) => { item.tags.push("b"); };`,
+    `/** @effects throws, mutates(0) */ const f = ({ tags }: Item) => { tags.push("b"); };`,
+    `/** @effects throws, mutates(0) */ const f = (list: Item[]) => { for (const item of list) item.price = 0; };`,
+    `/** @effects throws, mutates(0) */ const f = (list: Item[]) => { list.forEach((item) => { item.price = 0; }); };`,
+    `class Box { n: number; /** @effects throws */ constructor(n: number) { this.n = n; } }`,
     `class Box { n: number; /** @pure */ constructor(n: number) { this.n = n; } }`,
   );
   fails({
-    "/** @noEffect */ const f = () => log();": "must be `@noEffect`, but it calls `log` → `console.log`",
-    "/** @noEffect */ const f = () => Math.random();": "calls `Math.random`",
-    "/** @noEffect */ const f = () => Date.now();": "calls `Date.now`",
-    "/** @noEffect */ const f = () => new Date();": "calls `Date`",
-    "let count = 0; export const add = () => { count++; }; /** @noEffect */ const f = () => count;": "reads `count`, which can change",
-    "let count = 0; /** @noEffect */ const f = () => { count = 1; };": "assigns to `count`",
-    "/** @noEffect */ const f = (item: Item) => { shared.push(item); };": "calls `shared.push`",
-    "/** @noEffect */ const f = (item: Item) => { log(); item.name = 'b'; };": "calls `log`",
-    "/** @noEffect */ const f = (item: Item) => unseen(item);": "cannot be determined",
-    "class A { n = 0; /** @noEffect */ add() { this.n++; } }": "`this.n`",
-    "class A { list: number[] = []; /** @noEffect */ add() { this.list.push(1); } }": "`this.list.push`",
-    "const other = items[0]!; /** @noEffect */ const f = (item: Item) => { item.tags = other.tags; item.tags.push('b'); };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = (list: Item[]) => { list.push(other); list[0]!.price = 1; };": "@noEffect",
-    "const other = items[0]!; const put = (list: Item[]) => { list[0] = other; }; /** @noEffect */ const f = (list: Item[]) => { put(list); list[0]!.price = 1; };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = (list: Item[]) => { [list[0]] = [other]; list[0]!.price = 1; };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = (item: Item) => { item = other; item.tags.push('b'); };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = (item: Item = other) => { item.tags.push('b'); };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = ({ tags = other.tags }: Partial<Item>) => { tags.push('b'); };": "@noEffect",
-    "const other = items[0]!; /** @noEffect */ const f = (item: Item) => { const [found = other] = [item]; found.tags.push('b'); };": "@noEffect",
-    "const other = items[0]!; const tag = (item: Item) => { item.tags.push('b'); }; /** @noEffect */ const f = (item: Item) => { tag({ ...other }); };": "@noEffect",
+    "/** @effects throws */ const f = () => log();": "must be `@effects throws`, but it calls `log` → `console.log`",
+    "/** @effects throws */ const f = () => Math.random();": "calls `Math.random`",
+    "/** @effects throws */ const f = () => Date.now();": "calls `Date.now`",
+    "/** @effects throws */ const f = () => new Date();": "calls `Date`",
+    "let count = 0; export const add = () => { count++; }; /** @effects throws */ const f = () => count;": "reads `count`, which can change",
+    "let count = 0; /** @effects throws */ const f = () => { count = 1; };": "assigns to `count`",
+    "/** @effects throws, mutates(0) */ const f = (item: Item) => { shared.push(item); };": "calls `shared.push`",
+    "/** @effects throws, mutates(0) */ const f = (item: Item) => { log(); item.name = 'b'; };": "calls `log`",
+    "/** @effects throws, mutates(0) */ const f = (item: Item) => unseen(item);": "cannot be determined",
+    "class A { n = 0; /** @effects throws */ add() { this.n++; } }": "`this.n`",
+    "class A { list: number[] = []; /** @effects throws */ add() { this.list.push(1); } }": "`this.list.push`",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (item: Item) => { item.tags = other.tags; item.tags.push('b'); };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (list: Item[]) => { list.push(other); list[0]!.price = 1; };": "@effects",
+    "const other = items[0]!; const put = (list: Item[]) => { list[0] = other; }; /** @effects throws, mutates(0) */ const f = (list: Item[]) => { put(list); list[0]!.price = 1; };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (list: Item[]) => { [list[0]] = [other]; list[0]!.price = 1; };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (item: Item) => { item = other; item.tags.push('b'); };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (item: Item = other) => { item.tags.push('b'); };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = ({ tags = other.tags }: Partial<Item>) => { tags.push('b'); };": "@effects",
+    "const other = items[0]!; /** @effects throws, mutates(0) */ const f = (item: Item) => { const [found = other] = [item]; found.tags.push('b'); };": "@effects",
+    "const other = items[0]!; const tag = (item: Item) => { item.tags.push('b'); }; /** @effects throws, mutates(0) */ const f = (item: Item) => { tag({ ...other }); };": "@effects",
   });
 });
 
@@ -167,10 +167,8 @@ test.each([
   `() => log()`, `() => fail()`, `(item: Item) => rename(item)`, `(item: Item) => unseen(item)`, `(item: Item) => { item.tags.push("b"); }`, `(list: Item[]) => list.forEach(rename)`,
   `(list: Item[]) => { for (const { tags } of list) tags.push("b"); }`, `(item: Item) => { shared.push(item); }`, `() => Math.random()`, `function (this: Item) { this.price = 1; }`,
   `(item: Item) => { const o = { item }; o.item.price = 1; }`, `(list: Item[]) => { const copy = [...list]; copy[0]!.price = 1; }`, `(list: Item[]) => list.reduce((a, b) => { a.price += b.price; return a; }, list[0]!)`,
-])("`@pure` is the same as the others together: %s", (code) => {
-  const isFine = (tag: string): boolean => check(`/** ${tag} */ export const f = ${code};`).length === 0;
-  expect(isFine("@pure")).toBe(false);
-  expect(isFine("@noThrow") && isFine("@noMutation") && isFine("@noEffect")).toBe(false);
+])("`@pure` is an error: %s", (code) => {
+  expect(check(`/** @pure */ export const f = ${code};`)).not.toEqual([]);
 });
 
 describe("callback parameters", () => {
@@ -181,7 +179,6 @@ describe("callback parameters", () => {
     `const twice = (/** @pure */ f: () => number) => compute(() => f() + f());`,
     `const twice = (/** @pure */ f: () => number) => need(f);`,
     `const twice = (/** @pure */ f: () => number) => need2(f);`,
-    `const twice = (/** @noThrow @noMutation @noEffect */ f: () => number) => compute(f);`,
     `declare function other(/** @pure */ f?: () => number): void; other(); other(undefined);`,
     `const o = { compute }; o.compute(() => 1);`,
     `type Compute = <T>(/** @pure */ getter: () => T) => T; const other: Compute = compute; other(() => 1);`,
@@ -223,7 +220,8 @@ describe("mistakes in tags", () => {
     "/** @no-throws */ const f = () => log();": "`@noThrow`",
     "/** @nothrow */ const f = () => log();": "`@noThrow`",
     "/** @noMutate */ const f = () => log();": "`@noMutation`",
-    "/** @noEffects */ const f = () => log();": "`@noEffect`",
+    "/** @noEffect */ const f = () => log();": "There is no tag `@noEffect`. Did you mean `@pure`?",
+    "/** @noEffects */ const f = () => log();": "`@pure`",
     "/** @nomutates */ const f = () => log();": "`@noMutation`",
     "// @pure\nconst f = () => log();": nothing,
     "/* @pure */ const f = () => log();": nothing,

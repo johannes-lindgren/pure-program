@@ -1,4 +1,4 @@
-//! Functions with `@pure`, `@effects`, `@noThrow`, `@noMutation` or `@noEffect` must be what that says.
+//! Functions with `@pure`, `@effects`, `@noThrow` or `@noMutation` must be what that says.
 
 use pure_analysis::{Requirement, TAGS, Tag, distance, tag_names_in};
 use pure_typescript::{Comment, Node, SyntaxKind as K};
@@ -167,6 +167,9 @@ fn is_callee(node: Node) -> bool {
 /// Tags of other tools that look like ours.
 const OTHERS: [&str; 1] = ["pre"];
 
+/// Names that suggest themselves for `@pure`, without the capital letters.
+const FOR_PURE: [&str; 2] = ["noeffect", "noeffects"];
+
 /// The tag that was meant. `None` if this is about something else, such as `@param`.
 fn similar_tag(name: &str) -> Option<Tag> {
     if OTHERS.contains(&name) {
@@ -175,6 +178,9 @@ fn similar_tag(name: &str) -> Option<Tag> {
     let exact = TAGS.into_iter().find(|tag| tag.name() == name);
     exact.or_else(|| {
         let simple = name.to_lowercase().replace(['-', '_'], "");
+        if FOR_PURE.contains(&simple.as_str()) {
+            return Some(Tag::Pure);
+        }
         let distance_to = |tag: &Tag| distance(&simple, &tag.name().to_lowercase());
         let closest = TAGS.into_iter().min_by_key(distance_to)?;
         (distance_to(&closest) <= closest.name().len() / 3).then_some(closest)

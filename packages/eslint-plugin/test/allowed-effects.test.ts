@@ -139,7 +139,6 @@ describe("globals", () => {
     // With a name, it is still an effect.
     expect(await lint(`${code};`, pureModules)).toHaveLength(1);
     expect(await lint(`/** @pure */ export const f = () => { ${code}; };`, requirePure)).toHaveLength(1);
-    expect(await lint(`/** @noEffect */ export const f = () => { ${code}; };`, requirePure)).toHaveLength(1);
   });
 
   test("an entry changes one function", async () => {
