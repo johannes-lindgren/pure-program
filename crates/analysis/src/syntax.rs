@@ -490,7 +490,7 @@ impl<'a> Context<'a> {
     }
 
     /// Whether a file belongs to the types that TypeScript brings.
-    pub fn is_default_library(self, file: &File) -> bool {
+    pub fn is_default_library(self, file: &'a File) -> bool {
         self.program.metadata(file).is_default_library
     }
 

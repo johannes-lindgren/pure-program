@@ -69,10 +69,17 @@ export const cacheFolderFor = (folder: string): string => {
 };
 
 /** Returns the exit code and what it printed, if that does not go to the terminal. */
-export const runChecker = (args: readonly string[], { folder, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
+export const runChecker = (args: readonly string[], { folder, config, files, texts, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
   // Without this, it would seem as if the project used no libraries.
   if (process.versions["pnp"] !== undefined) throw new Error('TypeScript 7 cannot find packages with Yarn Plug\'n\'Play yet. Use "nodeLinker: node-modules" in .yarnrc.yml for now.');
-  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
+  // The checker compares paths with those of TypeScript, which have `/` on each system.
+  const paths = {
+    folder: slashed(folder),
+    config: "error" in config ? config : { ...config, folder: slashed(config.folder) },
+    files: files?.map(slashed),
+    texts: texts && Object.fromEntries(Object.entries(texts).map(([name, text]) => [slashed(name), text])),
+  };
+  const text = JSON.stringify({ ...input, ...paths, typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const { status, signal, error, stdout } = spawnSync(findProgram(), args, { input: text, stdio: ["pipe", output, "inherit"], encoding: "utf8", maxBuffer: 2 ** 30 });
   if (error) throw error;
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
