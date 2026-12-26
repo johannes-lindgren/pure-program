@@ -2,6 +2,7 @@
 
 pub mod allowed_effects;
 pub mod correctness;
+mod declared;
 pub mod forbidden_effects;
 pub mod narrowed;
 pub mod pure_modules;

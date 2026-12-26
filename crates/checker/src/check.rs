@@ -3,21 +3,24 @@
 use std::rc::Rc;
 
 use pure_correctness::Correctness;
-use pure_typescript::File;
+use pure_typescript::{File, Program};
 
 use crate::config::error_names;
+use crate::declarations::Declarations;
 use crate::ignores::{forbidden, may_ignore, without_ignored};
 use crate::purity::Purity;
 use crate::rule::{FileContext, Problem, Rule};
 
 pub fn check_file<'a>(
     file: &'a File,
+    program: &'a Program<'a>,
     purity: &Purity<'a>,
     correctness: &Correctness<'a>,
+    declarations: &Declarations,
     rules: &[Rc<dyn Rule>],
     can_ignore: bool,
 ) -> Result<Vec<Problem>, String> {
-    let context = FileContext::new(file, purity, correctness);
+    let context = FileContext::new(file, program, purity, correctness, declarations);
     for rule in rules {
         rule.check_file(&context)?;
     }
