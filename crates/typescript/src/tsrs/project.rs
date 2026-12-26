@@ -14,7 +14,7 @@ use tsrs_core::context::Context;
 use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::{ParsedCommandLine, gojson};
 
-use super::host::{ConfigHost, Host, Texts, files_with};
+use super::host::{ConfigHost, Host, MadeTexts, Texts, files_with};
 use crate::ast::File;
 use crate::system::to_slashes;
 
@@ -220,12 +220,29 @@ impl SharedProject {
     pub(super) fn with_changes(&self, changes: Texts) -> Result<(Self, Seat), String> {
         let data = &*self.0;
         let names: Vec<String> = changes.keys().cloned().collect();
+        let mut made = MadeTexts::default();
+        let mut others = Texts::new();
+        for (name, text) in changes {
+            let source = data.program.get_source_file(&name);
+            let extension = source
+                .filter(|source| source.is_content_mapped())
+                .and_then(|source| source.virtual_file_name().strip_prefix(&name));
+            match extension {
+                Some(extension) => {
+                    let extension = extension.to_owned();
+                    made.insert(name, (text, extension));
+                }
+                None => {
+                    others.insert(name, text);
+                }
+            }
+        }
         let texts = data
             .texts
             .iter()
             .map(|(name, text)| (name.clone(), text.clone()));
-        let texts: Arc<Texts> = Arc::new(texts.chain(changes).collect());
-        let host = data.host.with_files(files_with(&texts));
+        let texts: Arc<Texts> = Arc::new(texts.chain(others).collect());
+        let host = data.host.with_files(files_with(&texts), made);
         let reused = match &names[..] {
             [name] => data.program.get_source_file(name).and_then(|source| {
                 let host = Arc::new(host.clone());

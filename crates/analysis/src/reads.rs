@@ -115,6 +115,22 @@ impl<'a> Context<'a> {
             })
     }
 
+    /// Whether this is a name for which a framework reads the value by itself, as Vue does for `count` in a template, where `count` is a ref.
+    pub fn is_unwrapped_reactive(self, name: Node<'a>) -> bool {
+        if !name.is_wrapped_name() || is_assigned(name) {
+            return false;
+        }
+        let reactive = self.settings().reactive.as_ref();
+        let (Some(types), Some(symbol)) = (
+            reactive.and_then(|reactive| reactive.types.as_ref()),
+            self.symbol_of(name),
+        ) else {
+            return false;
+        };
+        let own = symbol.r#type();
+        own != self.type_at(name) && self.is_reactive_type(own, types)
+    }
+
     fn is_reactive_type(self, r#type: Type<'a>, types: &FunctionList) -> bool {
         [r#type.alias_symbol(), r#type.symbol()]
             .into_iter()

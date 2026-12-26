@@ -31,8 +31,8 @@ struct RawNode {
     parent: u32,
     data: u32,
     flags: u32,
-    /// Whether the next node in the list is inside of this one.
-    has_children: bool,
+    /// The first node or list inside of this one, or 0.
+    first: u32,
 }
 
 /// Numbers of functions that are not in the code of a file start here.
@@ -45,7 +45,7 @@ static MADE_FUNCTION: RawNode = RawNode {
     parent: ROOT,
     data: 0,
     flags: 0,
-    has_children: false,
+    first: 0,
 };
 
 /// A file of the program.
@@ -62,6 +62,10 @@ pub struct File {
     imports: Vec<u32>,
     /// If a content mapper made this, the file that it is made from.
     pub written: Option<Written>,
+    /// The names that the mapper put something around, in the order of the code. See [`File::unwrap_names`].
+    wrapped: Vec<u32>,
+    /// Where that is, for each of them.
+    wrappers: Vec<Range<u32>>,
     line_starts: OnceLock<Vec<u32>>,
     order: OnceLock<Order>,
     pub(crate) comments: Comments,
@@ -121,7 +125,11 @@ impl File {
                 parent,
                 data: field(index, 20),
                 flags: field(index, 24),
-                has_children: index + 1 < count && field(index + 1, 16) as usize == index,
+                first: if index + 1 < count && field(index + 1, 16) as usize == index {
+                    index as u32 + 1
+                } else {
+                    0
+                },
             });
         }
 
@@ -150,9 +158,11 @@ impl File {
                 Some(Written::new(text, &text_at(68), text_at(72), &segments)?)
             }
         };
-        Ok(Self {
+        let mut file = Self {
             id,
             written,
+            wrapped: vec![],
+            wrappers: vec![],
             file_name,
             text,
             is_module: read(&data, extended + 44) != 0,
@@ -165,7 +175,44 @@ impl File {
             order: OnceLock::new(),
             comments: Comments::default(),
             tree: None,
-        })
+        };
+        file.unwrap_names();
+        Ok(file)
+    }
+
+    /// Where somebody wrote `count`, a content mapper can write `count.value` or `read(count)[0]`,
+    /// because the framework reads the value of a variable by itself. That is not there when the
+    /// program runs, and rules look for what somebody wrote. So this makes it `(count)`, in which
+    /// `count` has the type of what the mapper wrote.
+    fn unwrap_names(&mut self) {
+        if self.written.is_none() {
+            return;
+        }
+        let found: Vec<_> = (ROOT..self.nodes.len() as u32)
+            .filter(|&index| self.nodes[index as usize].kind.is_some())
+            .filter_map(|index| {
+                let access = self.node(index);
+                let name = wrapped_name(access)?;
+                let text = name.text().to_owned();
+                Some((index, name.index, access.range(), text, name.range()))
+            })
+            .collect();
+        for (outer, name, made, text, place) in found {
+            if let Some(written) = &mut self.written {
+                written.keep_name(made.clone(), &text, place);
+            }
+            let RawNode { pos, end, .. } = self.nodes[name as usize];
+            let inner = &mut self.nodes[name as usize];
+            inner.parent = outer;
+            inner.next = 0;
+            let outer = &mut self.nodes[outer as usize];
+            outer.kind = Some(SyntaxKind::ParenthesizedExpression);
+            // It has the first part of its kind, which is the expression.
+            outer.data = 1;
+            (outer.pos, outer.end, outer.first) = (pos, end, name);
+            self.wrapped.push(name);
+            self.wrappers.push(made);
+        }
     }
 
     /// The line and column of a node in the file that somebody wrote. What a content mapper added counts as its start.
@@ -233,6 +280,30 @@ impl File {
         let line = starts.partition_point(|&start| start <= position);
         (line, (position - starts[line - 1]) as usize + 1)
     }
+}
+
+/// The name in `name.value` or `read(name, ...)[0]`, if that is all that somebody wrote of it.
+fn wrapped_name(access: Node<'_>) -> Option<Node<'_>> {
+    let (file, written) = (access.file, access.file.written.as_ref()?);
+    let expression = match access.kind() {
+        SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
+            access.expression()
+        }
+        _ => return None,
+    };
+    let name = if expression.is(SyntaxKind::CallExpression) {
+        expression.arguments().first()?
+    } else {
+        expression
+    };
+    if !name.is(SyntaxKind::Identifier) {
+        return None;
+    }
+    let has_written = |from: u32, to: u32| from < to && written.has_written(&file.text, from..to);
+    let is_all_written = has_written(name.start(), name.end())
+        && !has_written(access.start(), name.start())
+        && !has_written(name.end(), access.end());
+    (is_all_written || written.is_in_place_of(access.range(), name.text())).then_some(name)
 }
 
 /// Reads numbers and lists in MessagePack.
@@ -489,6 +560,40 @@ impl<'a> Node<'a> {
         self.file.text.slice(self.start(), self.end())
     }
 
+    /// The code as somebody wrote it, for messages. That is not the same as [`Node::code`] if a content mapper made
+    /// something else of it, such as `count.value` of `count`.
+    pub fn written_code(self) -> &'a str {
+        let written = self.file.written.as_ref();
+        written
+            .and_then(|written| written.code(self.range()))
+            .unwrap_or(self.code())
+    }
+
+    /// Whether a content mapper put something around this name, which a rule does not see. See [`File::unwrap_names`].
+    pub fn is_wrapped_name(self) -> bool {
+        self.around_name().is_some()
+    }
+
+    /// What the mapper put around this name.
+    pub(crate) fn around_name(self) -> Option<Node<'a>> {
+        let names = &self.file.wrapped;
+        let is_wrapped = !names.is_empty() && names.binary_search(&self.index).is_ok();
+        is_wrapped.then(|| self.outer())
+    }
+
+    /// The range of what is in the made code for this. For a name, that has what the mapper put around it.
+    pub fn made_range(self) -> Range<u32> {
+        let names = &self.file.wrapped;
+        if names.is_empty() {
+            return self.range();
+        }
+        let is_around = self.is(SyntaxKind::ParenthesizedExpression);
+        let name = if is_around { self.expression() } else { self };
+        names
+            .binary_search(&name.index)
+            .map_or_else(|_| self.range(), |index| self.file.wrappers[index].clone())
+    }
+
     pub fn range(self) -> Range<u32> {
         self.start()..self.end()
     }
@@ -611,7 +716,7 @@ impl<'a> Node<'a> {
 
     /// What is directly inside of it, with lists taken apart.
     fn slots(self) -> impl Iterator<Item = Slot<'a>> {
-        let first = self.raw().has_children.then_some(self.index + 1);
+        let first = Some(self.raw().first).filter(|&first| first != 0);
         let next = move |&index: &u32| {
             Some(self.file.nodes[index as usize].next).filter(|&next| next != 0)
         };
@@ -688,10 +793,7 @@ impl<'a> Node<'a> {
 
     fn slot(self, part: Part) -> Option<Slot<'a>> {
         let RawNode {
-            data,
-            has_children,
-            kind,
-            ..
+            data, first, kind, ..
         } = *self.raw();
         let order = kind?.parts().iter().position(|&each| each == part)?;
         if self.is(SyntaxKind::SourceFile) {
@@ -699,7 +801,7 @@ impl<'a> Node<'a> {
             return self.slots().nth(order);
         }
         // The bits say which parts are there.
-        if !has_children || data >> 30 != 0 || data & 1 << order == 0 {
+        if first == 0 || data >> 30 != 0 || data & 1 << order == 0 {
             return None;
         }
         let before = (data & ((1 << order) - 1)).count_ones();

@@ -55,6 +55,32 @@ test.runIf(isChecker)("finds everything where somebody wrote it, and nothing in 
   expect(run(files, "--runExternalCode", "--workers", "2")).toEqual({ code: 1, lines: expected });
 }, 60_000);
 
+test.runIf(isChecker)("knows what a name is of which the mapper reads the value", () => {
+  const script = `---
+export const user = { value: { name: "Ada" } };
+export const late = { value: () => Date.now() };
+export const each = (/** @pure */ change: () => unknown) => change;
+---
+`;
+  const shown = ["{$user.name}", "{!user.name}", "{$user!}", "{!user ? 1 : 2}", "{$user ? 1 : 2}", "{$user.nam}"].join("\n");
+  expect(problemsIn({ "src/a.card": `${script}${shown}\n` }).map((problem) => problem.replace(/ .*(?= )/, ""))).toEqual([
+    "src/a.card:8:3 [no-non-null]",
+    "src/a.card:9:3 [no-unnecessary-condition]",
+    "src/a.card:10:3 [no-unnecessary-condition]",
+    "src/a.card:11:8 [types]",
+  ]);
+}, 60_000);
+
+test.runIf(isChecker)("checks type guards, also those that need a copy of the code", () => {
+  const guard = (test: string) => `(value: unknown): value is string => ${test}`;
+  const [right, wrong] = [guard(`typeof value === "string"`), guard("value !== 1")];
+  const code = `---\nexport const right = ${right};\nexport const wrong = ${wrong};\n---\n{${right}} {${wrong}}\n`;
+  expect(problemsIn({ "src/a.card": code }).map((problem) => problem.replace(/ .*(?= )/, ""))).toEqual([
+    "src/a.card:3:40 [no-unsafe-type-guard]",
+    "src/a.card:5:85 [no-unsafe-type-guard]",
+  ]);
+}, 60_000);
+
 test.runIf(isChecker)("all code runs on import, unless the settings say otherwise", () => {
   const files = { "src/a.card": `---\nconsole.log(1);\nexport const later = () => console.log(2);\n---\n{Math.random()} {() => Math.random()}\n`, "src/b.ts": `import Card from "./a.card";\nexport { Card };\n` };
   expect(problemsIn(files)).toEqual([

@@ -317,7 +317,8 @@ impl<'a, 'f> Search<'a, 'f> {
 
     fn visit_reads(&mut self, node: Node<'a>) {
         let context = self.context;
-        if is_property_or_element(node) && context.is_reactive(node.expression()) {
+        let is_read = is_property_or_element(node) && context.is_reactive(node.expression());
+        if is_read || context.is_unwrapped_reactive(node) {
             self.add_effect(Effect::ReadsReactive, node);
         }
         if node.is(K::Identifier) && context.reads_mutable(node, self.run) {

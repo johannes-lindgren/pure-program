@@ -92,6 +92,9 @@ impl<'a> Check<'_, 'a> {
         if !self.options.has_strict_null_checks {
             return;
         }
+        if !self.types.program.can_change(self.file) {
+            return;
+        }
         let mut guards: Vec<Guard<'a>> = self
             .file
             .root()
@@ -229,7 +232,7 @@ impl<'a> Check<'_, 'a> {
                     guard.predicate,
                     format!(
                         "Nothing checks `{}`, because `{}` can stand for something else in the code.",
-                        guard.predicate.code(),
+                        guard.predicate.written_code(),
                         guard.value()
                     ),
                 );

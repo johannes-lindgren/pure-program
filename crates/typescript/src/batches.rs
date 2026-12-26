@@ -172,6 +172,7 @@ impl<'a> Program<'a> {
         if node.is_made() {
             return self.any_type();
         }
+        let node = node.around_name().unwrap_or(node);
         self.get_at(
             node,
             Question::Type,
@@ -240,6 +241,7 @@ impl<'a> Program<'a> {
             return;
         }
         let method = "getContextualType";
+        let places = places.map(|node| node.around_name().unwrap_or(node));
         let nodes = unknown(places, |node| !self.contextual_types.is_known(&node));
         self.ask_together(
             method,
