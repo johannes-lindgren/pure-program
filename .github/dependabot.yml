@@ -68,7 +68,7 @@ updates:
 
   # Changes the digest and the version in the comment behind it.
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, "/.github/actions/*"]
     schedule:
       interval: weekly
       day: wednesday
