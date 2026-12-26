@@ -1,18 +1,13 @@
-# TURNED OFF by Johannes on 2026-12-25. DO NOT TURN IT ON AGAIN without a new yes from Johannes.
-# Why: the repository is private, so every minute of CI costs money. Run the tests on your own computer instead:
-# `CI=true pnpm test`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`.
-# All workflows are also disabled in the settings of GitHub Actions. Do not add new ones, or triggers for these.
-#
+# Checks each pull request that is not a draft. Only standard runners: those are free in a public repository.
 name: Continuous Integration
 
 on:
-  # Only by hand. Before, it ran for pull requests that were not drafts:
-  #   pull_request:
-  #     types: [opened, synchronize, reopened, ready_for_review]
-  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
+  pull-requests: read # For the title
 
 # A new push makes the run for the previous one pointless.
 concurrency:
