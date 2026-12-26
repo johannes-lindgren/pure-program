@@ -21,6 +21,8 @@ pub struct ContentMemory<'a> {
     inside: Memory<Node<'a>, Targets<'a>>,
     inside_for: Memory<(Environment<'a>, Node<'a>), Targets<'a>>,
     copies: Memory<Node<'a>, bool>,
+    /// What is inside of the results of calls.
+    pub returned: Memory<(Option<Environment<'a>>, Node<'a>), Option<Targets<'a>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -272,40 +274,20 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
     ) -> Targets<'a> {
         let memory = &self.data().callees.contents;
-        let known = match env {
-            Some(env) => memory.inside_for.known(&(env.clone(), expression)),
-            None => memory.inside.known(&expression),
-        };
-        if let Some(known) = known {
-            return known;
-        }
-        let state = &self.callees.evaluation;
-        if state.is_idle() {
-            state.start();
-        }
-        if state.active_inside.borrow().contains(&expression)
-            || state.step()
-            || self.is_out_of_time()
-        {
-            state.cut();
-            return [Target::Unresolved].into();
-        }
-        let cuts = state.cuts.get();
-        state.active_inside.borrow_mut().insert(expression);
-        let _done = crate::time_limit::OnDrop(|| {
-            state.active_inside.borrow_mut().remove(&expression);
-        });
-        let found: Targets<'a> = self.find_functions_inside(expression, env).into();
-        if state.cuts.get() == cuts {
-            match env {
-                Some(env) => {
-                    let key = (env.clone(), expression);
-                    memory.inside_for.know(key, found.clone());
-                }
-                None => memory.inside.know(expression, found.clone()),
+        let unresolved = || [Target::Unresolved].into();
+        let find = || {
+            if self.is_out_of_time() {
+                return unresolved();
             }
+            self.find_functions_inside(expression, env).into()
+        };
+        match env {
+            Some(env) => {
+                let key = (env.clone(), expression);
+                memory.inside_for.get_or(key, unresolved, find)
+            }
+            None => memory.inside.get_or(expression, unresolved, find),
         }
-        found
     }
 
     fn find_functions_inside(

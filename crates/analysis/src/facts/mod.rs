@@ -23,7 +23,6 @@ use crate::effects::is_action;
 use crate::errors::{Handled, is_plain_async};
 use crate::implicit::{HiddenName, Triggers};
 use crate::syntax::is_class_like;
-use crate::time_limit::OnDrop;
 use search::Search;
 
 pub use imports::is_imported;
@@ -151,7 +150,6 @@ pub struct Functions<'a> {
     ids: RefCell<FxHashMap<Rc<Variant<'a>>, FunctionId>>,
     all: RefCell<Vec<Rc<Variant<'a>>>>,
     facts: Memory<FunctionId, Rc<Facts<'a>>>,
-    active: RefCell<FxHashSet<FunctionId>>,
     /// Where a promise is used that nothing is known about.
     foreign_promises: RefCell<FxHashSet<Node<'a>>>,
 }
@@ -164,7 +162,6 @@ impl<'a> Functions<'a> {
             ids: RefCell::default(),
             all: RefCell::default(),
             facts: Memory::default(),
-            active: RefCell::default(),
             foreign_promises: RefCell::default(),
         }
     }
@@ -221,17 +218,17 @@ impl<'a> Functions<'a> {
     }
 
     pub fn facts_of(&self, id: FunctionId) -> Rc<Facts<'a>> {
-        if let Some(known) = self.facts.known(&id) {
-            return known;
-        }
-        let variant = self.all.borrow()[id.0 as usize].clone();
-        self.active.borrow_mut().insert(id);
-        let _done = OnDrop(|| {
-            self.active.borrow_mut().remove(&id);
-        });
-        let facts = Rc::new(self.facts_or_unknown(&variant));
-        self.facts.know(id, facts.clone());
-        facts
+        let find = || {
+            let variant = self.all.borrow()[id.0 as usize].clone();
+            Rc::new(self.facts_or_unknown(&variant))
+        };
+        // Only `is_unclear` asks about a function while its facts are being looked for.
+        self.facts.get_in_circles(
+            id,
+            || Rc::new(Facts::unknown(self.unit_of(id), false)),
+            find,
+            |_| true,
+        )
     }
 
     /// TypeScript can fail on the JavaScript of a package. That should not stop the check, nor make a function pure.
@@ -267,7 +264,7 @@ impl<'a> Functions<'a> {
     /// Whether a function, or one that it calls itself, does something that is unknown
     /// or a side effect. While the facts are being looked for, nothing is known.
     fn is_unclear(&self, id: FunctionId) -> bool {
-        let is_active = |id: &FunctionId| self.active.borrow().contains(id);
+        let is_active = |id: &FunctionId| self.facts.is_open(id);
         if is_active(&id) {
             return false;
         }

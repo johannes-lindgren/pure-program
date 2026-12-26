@@ -227,14 +227,8 @@ impl<'a> Context<'a> {
     /// Whether code that runs later than the declaration changes a variable, or the object in it.
     fn is_changed_outside(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.reads.changed;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
         // The answer can lead to itself, through a function that uses this variable. Then the rest of its uses decide.
-        known.know(declaration, false);
-        let result = self.finds_change(declaration);
-        known.know(declaration, result);
-        result
+        known.get_unless(declaration, || false, || self.finds_change(declaration))
     }
 
     fn finds_change(self, declaration: Node<'a>) -> bool {

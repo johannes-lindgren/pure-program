@@ -163,7 +163,7 @@ impl<'a> Context<'a> {
                 .position(|each| each.is(K::SpreadElement))
         };
         self.context_of(declaration.file)
-            .value_returned_by(target, passed, spread, member)
+            .value_returned_by(target, passed, spread, env, member)
     }
 
     fn result_without_body(
@@ -229,13 +229,16 @@ impl<'a> Context<'a> {
         Value::merge([bound.bound(), Value::new([], kept)])
     }
 
-    /// What the parameters of a function stand for in one call.
+    /// What the parameters of a function stand for in one call. `None` if this is inside
+    /// of another call of the same function, because that could go on forever.
     pub fn environment_in(
         self,
         target: &FunctionTarget<'a>,
         passed: &[Binding<'a>],
         spread: Option<usize>,
-    ) -> Environment<'a> {
+        caller: Option<&Environment<'a>>,
+    ) -> Option<Environment<'a>> {
+        let runs = Environment::runs_with(caller, target.declaration)?;
         let mut bindings: Bindings<'a> = target
             .env
             .as_ref()
@@ -245,7 +248,7 @@ impl<'a> Context<'a> {
             let binding = self.binding_for(parameter, index, passed, spread);
             bindings.insert(parameter, Rc::new(binding));
         }
-        Environment::new(bindings, 0)
+        Some(Environment::new(bindings, 0, runs))
     }
 
     fn value_returned_by(
@@ -253,10 +256,13 @@ impl<'a> Context<'a> {
         target: &FunctionTarget<'a>,
         passed: &[Binding<'a>],
         spread: Option<usize>,
+        caller: Option<&Environment<'a>>,
         member: Option<&str>,
     ) -> Value<'a> {
         let declaration = target.declaration;
-        let env = self.environment_in(target, passed, spread);
+        let Some(env) = self.environment_in(target, passed, spread, caller) else {
+            return Value::unresolved();
+        };
         let value_of = |expression: Node<'a>| match member {
             Some(name) => self
                 .object_literal_of(expression)
@@ -408,9 +414,10 @@ impl<'a> Context<'a> {
         if env.is_some() {
             return self.evaluate_callee(call, env);
         }
-        self.answer_once(&self.callees.evaluation.callees, call, || {
-            self.evaluate_callee(call, None)
-        })
+        self.callees
+            .evaluation
+            .callees
+            .get(call, || self.evaluate_callee(call, None))
     }
 
     pub fn evaluate_callee(self, call: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {

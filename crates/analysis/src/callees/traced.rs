@@ -3,7 +3,6 @@
 
 use crate::ownership::{Write, Written};
 use crate::syntax::call_in_place;
-use std::cell::Cell;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
@@ -30,7 +29,6 @@ pub struct TraceMemory<'a> {
     replaced: Memory<ReplacedKey<'a>, bool>,
     stand_ins: Memory<(Type<'a>, Rc<str>), StandIns<'a>>,
     adding: Memory<Node<'a>, bool>,
-    is_tracing: Cell<bool>,
 }
 
 /// Finds out whether a function gets put under a name in an object.
@@ -315,25 +313,17 @@ impl<'a> Context<'a> {
         }
         let memory = &self.shared.callees.traces;
         let key = (variable, Rc::from(name), is_standard);
-        if let Some(known) = memory.replaced.known(&key) {
-            return known;
-        }
         // Who gets the object depends on which functions are called. If one of those is
-        // replaced as well, its own call tells that, so do not go on forever here.
-        if memory.is_tracing.get() {
-            self.callees.evaluation.cut();
-            return false;
-        }
-        memory.is_tracing.set(true);
-        let _done = crate::time_limit::OnDrop(|| memory.is_tracing.set(false));
-        let mut trace = Trace {
-            name,
-            is_standard,
-            seen: FxHashSet::default(),
+        // replaced as well, its own call tells that.
+        let find = || {
+            let mut trace = Trace {
+                name,
+                is_standard,
+                seen: FxHashSet::default(),
+            };
+            trace.puts_in(self.context_of(variable.file), variable)
         };
-        let found = trace.puts_in(self.context_of(variable.file), variable);
-        memory.replaced.know(key, found);
-        found
+        memory.replaced.get_unless(key, || false, find)
     }
 
     /// Whether anything in the program puts a function under this name in an object, or under a name that is not known.
@@ -558,16 +548,12 @@ impl<'a> Context<'a> {
     /// Whether a function puts another function in what it gets for a parameter, also through another variable or by passing it on.
     pub fn adds_functions_to(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.callees.traces.adding;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
-        known.know(declaration, false);
-        let references = self.references_to(declaration);
-        let is_adding = references
-            .iter()
-            .any(|&reference| self.adds_functions_at(reference));
-        known.know(declaration, is_adding);
-        is_adding
+        let find = || {
+            let references = self.references_to(declaration);
+            let mut references = references.iter();
+            references.any(|&reference| self.adds_functions_at(reference))
+        };
+        known.get_unless(declaration, || false, find)
     }
 
     fn adds_functions_at(self, reference: Node<'a>) -> bool {

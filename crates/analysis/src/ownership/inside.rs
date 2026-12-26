@@ -25,7 +25,7 @@ fn is_assignment(node: Node) -> bool {
     node.is(K::BinaryExpression) && node.operator() == K::EqualsToken
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     /// Whether what is inside an object is new too: with a key, that property, and
     /// otherwise any of them. This needs to know everything that was ever put in the
     /// object, so it only works for a variable that is used in simple ways.

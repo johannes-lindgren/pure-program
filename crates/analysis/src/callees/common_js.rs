@@ -362,14 +362,8 @@ impl<'a> Context<'a> {
     /// Whether using an object in this way cannot change it: `object.run`, or passing it to a function that does not.
     pub fn is_only_read(self, place: Node<'a>) -> bool {
         let read = &self.memory().read;
-        if let Some(known) = read.known(&place) {
-            return known;
-        }
         // If this depends on itself, assume the worst.
-        read.know(place, false);
-        let is_read = self.finds_only_read(place);
-        read.know(place, is_read);
-        is_read
+        read.get_or(place, || false, || self.finds_only_read(place))
     }
 
     fn finds_only_read(self, place: Node<'a>) -> bool {

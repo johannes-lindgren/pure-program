@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
+use pure_typescript::leave_out;
 use rustc_hash::FxHashMap;
 
 const DEFAULT_LIMIT: f64 = 10_000.0;
@@ -41,9 +42,14 @@ impl TimeLimit {
 
     /// From then on, whatever is not known yet counts as unknown.
     pub fn is_over(&self) -> bool {
-        self.deadline
+        let is_over = self
+            .deadline
             .get()
-            .is_some_and(|deadline| Instant::now() > deadline)
+            .is_some_and(|deadline| Instant::now() > deadline);
+        if is_over {
+            leave_out();
+        }
+        is_over
     }
 }
 

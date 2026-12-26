@@ -279,7 +279,11 @@ struct Known<'a> {
     bindings: Bindings<'a>,
     /// How many described functions gave each other callbacks to get here.
     depth: usize,
+    /// The functions that are called to get here. Each is only followed once, or it could go on forever.
+    runs: Runs<'a>,
 }
+
+type Runs<'a> = Rc<[Node<'a>]>;
 
 pub type Bindings<'a> = IndexMap<Node<'a>, Rc<Binding<'a>>, FxBuildHasher>;
 
@@ -298,8 +302,23 @@ impl Hash for Environment<'_> {
 }
 
 impl<'a> Environment<'a> {
-    pub fn new(bindings: Bindings<'a>, depth: usize) -> Self {
-        Self(Rc::new(Known { bindings, depth }))
+    pub fn new(bindings: Bindings<'a>, depth: usize, runs: Runs<'a>) -> Self {
+        Self(Rc::new(Known {
+            bindings,
+            depth,
+            runs,
+        }))
+    }
+
+    pub fn runs(&self) -> Runs<'a> {
+        self.0.runs.clone()
+    }
+
+    /// The functions that are called to get to a function that is called from here.
+    /// `None` if that is one of those.
+    pub fn runs_with(caller: Option<&Self>, declaration: Node<'a>) -> Option<Runs<'a>> {
+        let runs = caller.map_or(&[][..], |caller| &caller.0.runs);
+        (!runs.contains(&declaration)).then(|| runs.iter().copied().chain([declaration]).collect())
     }
 
     pub fn get(&self, parameter: Node<'a>) -> Option<&Rc<Binding<'a>>> {
@@ -327,7 +346,9 @@ impl<'a> Environment<'a> {
         for (&parameter, binding) in inner.bindings() {
             all.insert(parameter, binding.clone());
         }
-        Self::new(all, inner.depth())
+        let others = inner.0.runs.iter().filter(|run| !self.0.runs.contains(run));
+        let runs = self.0.runs.iter().chain(others).copied().collect();
+        Self::new(all, inner.depth(), runs)
     }
 }
 
@@ -363,6 +384,8 @@ impl<'a> EnvironmentMemory<'a> {
         let known = scopes.entry(declaration).or_default();
         let is_same = |other: &&Environment<'a>| {
             other.bindings().len() == entries.len()
+                && other.0.runs == env.0.runs
+                && other.depth() == env.depth()
                 && entries.iter().all(|(&parameter, binding)| {
                     other
                         .get(parameter)
@@ -372,7 +395,7 @@ impl<'a> EnvironmentMemory<'a> {
         if let Some(same) = known.iter().find(is_same) {
             return Some(same.clone());
         }
-        let scoped = Environment::new(entries, env.depth());
+        let scoped = Environment::new(entries, env.depth(), env.runs());
         known.push(scoped.clone());
         Some(scoped)
     }

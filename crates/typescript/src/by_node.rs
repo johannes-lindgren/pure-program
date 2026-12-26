@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use rustc_hash::FxHashMap;
 
 use crate::ast::{File, Node};
-use crate::program::Memory;
+use crate::memory::Memory;
 use crate::stack::check_depth;
 
 /// Does the same as a [`Memory`] for nodes, but much faster where many nodes of a file are asked about.

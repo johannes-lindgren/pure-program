@@ -6,10 +6,7 @@ mod names;
 mod never;
 mod promises;
 
-use std::cell::RefCell;
-
 use pure_typescript::{Memory, Node, SyntaxKind as K, modifier_flags};
-use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use never::initializer_of;
 pub use promises::{is_certainly_promise, may_be_promise};
@@ -61,17 +58,11 @@ impl Handled {
     }
 }
 
-/// How many functions may pass something to each other before it counts as not handled.
-const MAX_DEPTH: usize = 6;
-
 #[derive(Default)]
 pub struct ErrorMemory<'a> {
-    /// What is being looked at, since functions can pass a parameter to each other in a circle.
-    active: RefCell<FxHashMap<Node<'a>, Handled>>,
-    /// Only answers that did not depend on what was being looked at.
     answers: Memory<(Node<'a>, Handled), Handled>,
-    /// The promises with a name that are being looked at.
-    followed: RefCell<FxHashSet<Node<'a>>>,
+    /// For the promises with a name.
+    followed: Memory<(Node<'a>, Node<'a>, Handled), bool>,
 }
 
 /// What an expression is used in, apart from syntax that does not change its value.

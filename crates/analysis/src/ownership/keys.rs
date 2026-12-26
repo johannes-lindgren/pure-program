@@ -156,14 +156,8 @@ impl<'a> Context<'a> {
             return None;
         }
         let known = &self.shared.owners.given_keys;
-        if let Some(known) = known.known(&parameter) {
-            return known;
-        }
         // If this depends on itself, it is not known.
-        known.know(parameter, None);
-        let found = self.keys_passed_to(parameter);
-        known.know(parameter, found.clone());
-        found
+        known.get_or(parameter, || None, || self.keys_passed_to(parameter))
     }
 
     /// Whether no other file of the program could import something from this one.

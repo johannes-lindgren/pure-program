@@ -310,8 +310,9 @@ impl<'a> DescribedCall<'a> {
                     Some((item, Rc::new(binding)))
                 })
                 .collect();
+            let runs = self.env.as_ref().map(Environment::runs).unwrap_or_default();
             let next = if is_too_deep { 1 } else { depth + 1 };
-            (!bindings.is_empty()).then(|| Environment::new(bindings, next))
+            (!bindings.is_empty()).then(|| Environment::new(bindings, next, runs))
         })
     }
 

@@ -661,32 +661,29 @@ impl<'a> Context<'a> {
     /// Whether a function has properties that can be functions, as in `parse.strict = () => ...`.
     fn has_functions(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.callees.methods.has_functions;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
-        known.know(declaration, true);
         let writes = self.property_writes(declaration.file);
-        let has = writes.all.iter().any(|write| {
-            let node = unwrap(write.object);
-            if write
-                .value
-                .is_some_and(|value| !self.may_be_function(value))
-                || self.is_no_function(node)
-            {
-                return false;
-            }
-            if !matches!(node.kind(), K::Identifier | K::PropertyAccessExpression) {
-                return true;
-            }
-            !self.is_exports(node)
-                && !self.is_only_new_object(node)
-                && self.functions_of(node, None).iter().any(|target| {
-                    target
-                        .declaration()
-                        .is_none_or(|other| other == declaration)
-                })
-        });
-        known.know(declaration, has);
-        has
+        let find = || {
+            writes.all.iter().any(|write| {
+                let node = unwrap(write.object);
+                if write
+                    .value
+                    .is_some_and(|value| !self.may_be_function(value))
+                    || self.is_no_function(node)
+                {
+                    return false;
+                }
+                if !matches!(node.kind(), K::Identifier | K::PropertyAccessExpression) {
+                    return true;
+                }
+                !self.is_exports(node)
+                    && !self.is_only_new_object(node)
+                    && self.functions_of(node, None).iter().any(|target| {
+                        target
+                            .declaration()
+                            .is_none_or(|other| other == declaration)
+                    })
+            })
+        };
+        known.get_or(declaration, || true, find)
     }
 }

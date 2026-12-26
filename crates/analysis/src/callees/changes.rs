@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use super::writes::ByName;
 use super::{added_by, is_only_asked};
@@ -55,7 +55,7 @@ pub struct ChangeMemory<'a> {
     rewritten: OnceCell<FxHashSet<&'a str>>,
     untouched: Memory<Node<'a>, bool>,
     /// Whether functions can be added to a variable. `None` as long as that is being asked.
-    gets_functions: std::cell::RefCell<FxHashMap<Node<'a>, Option<bool>>>,
+    gets_functions: Memory<Node<'a>, bool>,
 }
 
 impl<'a> Context<'a> {
@@ -174,13 +174,7 @@ impl<'a> Context<'a> {
             return false;
         };
         let known = &self.data().callees.changes.untouched;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
-        known.know(declaration, false);
-        let is_untouched = self.finds_no_touch(declaration);
-        known.know(declaration, is_untouched);
-        is_untouched
+        known.get_or(declaration, || false, || self.finds_no_touch(declaration))
     }
 
     fn finds_no_touch(self, declaration: Node<'a>) -> bool {
@@ -242,20 +236,9 @@ impl<'a> Context<'a> {
     /// Whether functions can be added to the object or list in a variable after it was created.
     pub fn gets_functions(self, declaration: Node<'a>) -> bool {
         let known = &self.data().callees.changes.gets_functions;
-        let answer = known.borrow().get(&declaration).copied();
-        match answer {
-            Some(Some(answer)) => return answer,
-            Some(None) => {
-                self.callees.evaluation.cut();
-                return true;
-            }
-            None => {}
-        }
         // If the answer depends on itself, assume that they can be.
-        known.borrow_mut().insert(declaration, None);
-        let answer = self.finds_added_functions(declaration);
-        known.borrow_mut().insert(declaration, Some(answer));
-        answer
+        let find = || self.finds_added_functions(declaration);
+        known.get_or(declaration, || true, find)
     }
 
     fn finds_added_functions(self, declaration: Node<'a>) -> bool {

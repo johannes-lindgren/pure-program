@@ -96,7 +96,7 @@ type Names<'a> = FxHashMap<ParameterKey<'a>, NamesCalled<'a>>;
 #[derive(Default)]
 pub struct UseMemory<'a> {
     uses: Memory<Node<'a>, Rc<Uses<'a>>>,
-    calls: RefCell<FxHashMap<(Node<'a>, Wanted<'a>), bool>>,
+    calls: Memory<(Node<'a>, Wanted<'a>), bool>,
 }
 
 #[derive(Default)]
@@ -235,9 +235,16 @@ impl<'a> Context<'a> {
 
     fn does(self, declaration: Node<'a>, key: Wanted<'a>) -> bool {
         let known = &self.data().callees.uses.calls;
-        if let Some(&result) = known.borrow().get(&(declaration, key)) {
-            return result;
-        }
+        known.get_with_others((declaration, key), || self.finds_use(declaration, key))
+    }
+
+    /// Also gives the same answer for the other functions that this depends on.
+    fn finds_use(
+        self,
+        declaration: Node<'a>,
+        key: Wanted<'a>,
+    ) -> (bool, Vec<((Node<'a>, Wanted<'a>), bool)>) {
+        let known = &self.data().callees.uses.calls;
         // Not a recursive function, because functions can pass a callback on many times.
         let mut steps = vec![Step {
             declaration,
@@ -255,20 +262,19 @@ impl<'a> Context<'a> {
             if !seen.insert((declaration, key)) {
                 continue;
             }
-            let result = known.borrow().get(&(declaration, key)).copied();
+            let result = known.known(&(declaration, key));
             if result == Some(false) {
                 continue;
             }
             let uses = self.context_of(declaration.file).uses_of(declaration);
             if result == Some(true) || uses.called.iter().any(|&other| key.has(other)) {
+                let mut others = vec![];
                 let mut found = Some(step);
                 while let Some(step) = found.map(|index| &steps[index]) {
-                    known
-                        .borrow_mut()
-                        .insert((step.declaration, step.key), true);
+                    others.push(((step.declaration, step.key), true));
                     found = step.from;
                 }
-                return true;
+                return (true, others);
             }
             uses.more.each_function(|other| {
                 steps.push(Step {
@@ -288,11 +294,7 @@ impl<'a> Context<'a> {
                 },
             );
         }
-        let mut known = known.borrow_mut();
-        for step in seen {
-            known.insert(step, false);
-        }
-        false
+        (false, seen.into_iter().map(|step| (step, false)).collect())
     }
 
     /// The names of the methods that a function calls of what is inside this parameter, also through other functions.
@@ -330,9 +332,6 @@ impl<'a> Context<'a> {
 
     fn uses_of(self, declaration: Node<'a>) -> Rc<Uses<'a>> {
         let known = &self.data().callees.uses.uses;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
         if declaration.body().is_none() {
             return Rc::default();
         }
@@ -343,45 +342,47 @@ impl<'a> Context<'a> {
             .flat_map(|function| std::iter::once(function).chain(function.parameters().iter()))
             .collect();
         let more = Rc::new(MoreUses::default());
-        let assumed = Rc::new(Uses {
-            called: parameters
-                .iter()
-                .flat_map(|&parameter| ParameterKey::all(parameter))
-                .collect(),
-            names: Names::default(),
-            more: more.clone(),
-        });
-        known.know(declaration, assumed.clone());
-        // Then it stays at that assumption too.
-        if self.is_out_of_time() {
-            return assumed;
-        }
-        let outermost = declaration
-            .ancestors()
-            .filter(|node| node.kind().is_function_like())
-            .last()
-            .unwrap_or(declaration);
-        let mut search = Search {
-            context: self,
-            declaration,
-            outermost,
-            parameters,
-            called: FxHashSet::default(),
-            names: Names::default(),
-            more: more.clone(),
-            kept: FxHashSet::default(),
+        let called: FxHashSet<_> = parameters
+            .iter()
+            .flat_map(|&parameter| ParameterKey::all(parameter))
+            .collect();
+        let assumed = || {
+            Rc::new(Uses {
+                called: called.clone(),
+                names: Names::default(),
+                more: more.clone(),
+            })
         };
-        let is_done = catch_unwind(AssertUnwindSafe(|| search.visit(declaration))).is_ok();
-        if !is_done {
-            return assumed;
-        }
-        let uses = Rc::new(Uses {
-            called: search.called,
-            names: search.names,
-            more,
-        });
-        known.know(declaration, uses.clone());
-        uses
+        let find = || {
+            if self.is_out_of_time() {
+                return assumed();
+            }
+            let outermost = declaration
+                .ancestors()
+                .filter(|node| node.kind().is_function_like())
+                .last()
+                .unwrap_or(declaration);
+            let mut search = Search {
+                context: self,
+                declaration,
+                outermost,
+                parameters,
+                called: FxHashSet::default(),
+                names: Names::default(),
+                more: more.clone(),
+                kept: FxHashSet::default(),
+            };
+            let is_done = catch_unwind(AssertUnwindSafe(|| search.visit(declaration))).is_ok();
+            if !is_done {
+                return assumed();
+            }
+            Rc::new(Uses {
+                called: search.called,
+                names: search.names,
+                more: more.clone(),
+            })
+        };
+        known.get_or(declaration, assumed, find)
     }
 
     /// The lowest number that an index can be, as far as that is clear: 1 in `for (let i = 1; i < length; i++)`.
