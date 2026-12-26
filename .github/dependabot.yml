@@ -1,0 +1,83 @@
+# Updates for npm, Cargo and GitHub Actions, once a week. Each group is one pull request, because each pull request is a
+# run of CI. Major versions come one by one.
+#
+# Dependabot's own jobs are free, also in a private repository. dependabot-auto-merge.yml merges some of the groups by
+# their name, so change the names there too.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    # A malicious release is usually found within days. This does not hold for security updates, nor for the
+    # dependencies of dependencies: for those, there is `minimumReleaseAge` in pnpm-workspace.yaml.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    # Keeps the ranges in the published packages as wide as they are.
+    versioning-strategy: increase-if-necessary
+    commit-message:
+      prefix: chore
+      include: scope
+    # A dependency is in the first group that fits.
+    groups:
+      typescript-eslint:
+        patterns: ["@typescript-eslint/*", typescript-eslint]
+        update-types: [minor, patch]
+      development:
+        dependency-type: development
+        update-types: [minor, patch]
+      # What users install too, and the libraries in apps/libraries. A new version of those can change results.json, which
+      # only the heavy tests notice: `pnpm test:heavy`.
+      production:
+        dependency-type: production
+        update-types: [minor, patch]
+    ignore:
+      # The packages support a range of versions, and the checker is built for one. Moving on is work of its own.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # Has to be the oldest version of Node.js that is supported.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      # Every version can change what its functions are and do.
+      tsrs:
+        patterns: ["tsrs_*"]
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Changes the digest and the version in the comment behind it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Stockholm
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
