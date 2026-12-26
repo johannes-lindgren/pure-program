@@ -1,6 +1,6 @@
 # Correctness
 
-These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does, and some of our own. Each is a rule of its own, and all of them are on. The command and the [ESLint plugin](../guide/eslint.md#rules-about-correctness) have the same ones.
+These are the rules of typescript-eslint's config `strict-type-checked` that are about what the code does, and some that only `pure-program` has. Each is a rule of its own, and all of them are on. The command and the [ESLint plugin](../guide/eslint.md#rules-about-correctness) have the same ones.
 
 In `pure-program.config.ts`, turn one off with its name, or all of them with `correctness`. A name counts more than `correctness` in the same entry:
 

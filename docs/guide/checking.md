@@ -4,7 +4,7 @@
 pnpm pure-program check
 ```
 
-This one command replaces three: `tsc --noEmit`, ESLint with [our plugin](./eslint.md), and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a thirtieth of the time](../reference/performance.md#next-to-other-tools). It has no rules about style.
+This one command replaces three: `tsc --noEmit`, ESLint with [the plugin](./eslint.md), and the rules of typescript-eslint against unsafe code. It reads the project once for all of them, so it takes [about a thirtieth of the time](../reference/performance.md#next-to-other-tools). It has no rules about style.
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
