@@ -177,17 +177,10 @@ pub enum Tag {
     Pure,
     NoThrow,
     NoMutation,
-    NoEffect,
     Effects,
 }
 
-pub const TAGS: [Tag; 5] = [
-    Tag::Pure,
-    Tag::NoThrow,
-    Tag::NoMutation,
-    Tag::NoEffect,
-    Tag::Effects,
-];
+pub const TAGS: [Tag; 4] = [Tag::Pure, Tag::NoThrow, Tag::NoMutation, Tag::Effects];
 
 impl Tag {
     pub fn name(self) -> &'static str {
@@ -195,7 +188,6 @@ impl Tag {
             Self::Pure => "pure",
             Self::NoThrow => "noThrow",
             Self::NoMutation => "noMutation",
-            Self::NoEffect => "noEffect",
             Self::Effects => "effects",
         }
     }
@@ -243,7 +235,6 @@ impl Requirement {
             Tag::Pure => names.is_empty() && !has_places,
             Tag::NoThrow => !has(names, "throws"),
             Tag::NoMutation => !has_places && !has(names, "sideEffect"),
-            Tag::NoEffect => !has_places && names.iter().all(|name| name == "throws"),
             Tag::Effects => own.is_some_and(|own| {
                 let is_within =
                     |some: &[Place], all: &[Place]| some.iter().all(|place| all.contains(place));
@@ -264,12 +255,7 @@ impl Requirement {
 /// for. With `is_called`, that other tag is on a function that calls this one.
 pub fn covers(tags: &[Requirement], required: &Requirement, is_called: bool) -> bool {
     let has = |tag: Tag| tags.iter().any(|other| other.tag == tag);
-    // The others together are the same as `@pure`.
-    if has(Tag::Pure)
-        || [Tag::NoThrow, Tag::NoMutation, Tag::NoEffect]
-            .into_iter()
-            .all(has)
-    {
+    if has(Tag::Pure) {
         return true;
     }
     if required.tag != Tag::Effects && has(required.tag) {
@@ -331,7 +317,7 @@ mod tests {
         };
         assert!(covers(
             &[tag("throws")],
-            &Requirement::of(Tag::NoEffect),
+            &Requirement::of(Tag::NoMutation),
             false
         ));
         assert!(!covers(

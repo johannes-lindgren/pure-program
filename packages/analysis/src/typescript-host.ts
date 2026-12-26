@@ -338,7 +338,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       if (callback) return { ...about(callback, "may do more than that, according to its own tag"), calls: [callback.name.getText()] };
     }
     // A constructor does change `this`, but that is new.
-    if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainTag(node, { tag: "noEffect" }) ?? explainTag(node, { tag: "noThrow" }) ?? explainTag(node, { tag: "noMutation" });
+    if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainForbidden(node, targets, tag, true) ?? explainTag(node, { tag: "noMutation" });
     if (tag === "effects") return explainList(node, targets, list!);
     if (tag === "noMutation") {
       for (const target of targets) {
@@ -350,13 +350,17 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
         if (change) return changeAt(change);
       }
     }
+    return explainForbidden(node, targets, tag, false);
+  };
+
+  const explainForbidden = (node: FunctionNode, targets: readonly Target[], tag: Exclude<Tag, "effects">, mayChange: MayChange): Explanation | undefined => {
     const forbidden = FORBIDDEN[tag];
     // An effect with a name is a side effect, whatever it stands for.
-    const named = forbidden.includes("sideEffect") ? targets.flatMap((target) => effectsOf(target, tag === "noEffect")).filter(isNamed) : [];
+    const named = forbidden.includes("sideEffect") ? targets.flatMap((target) => effectsOf(target, mayChange)).filter(isNamed) : [];
     for (const effect of new Set(forbidden.flatMap((effect) => (effect === "sideEffect" ? [effect, ...named] : [effect])))) {
       // Without objects, there is nothing to change.
       if (tag === "noMutation" && targets.every((target) => target.kind === "function" && !takesObjects(context, target.declaration))) continue;
-      const explanation = explainFunction(node, effect, tag === "noEffect");
+      const explanation = explainFunction(node, effect, mayChange);
       if (explanation) return explanation;
     }
     return undefined;
@@ -478,7 +482,6 @@ const FORBIDDEN: Record<Exclude<Tag, "effects">, readonly Effect[]> = {
   pure: EFFECTS,
   noThrow: ["throws", "unknown"],
   noMutation: ["unknown"],
-  noEffect: ["sideEffect", "readsMutable", "readsReactive", "unknown"],
 };
 
 /** Whether changing what was passed to a function is fine, and changing `this`. */

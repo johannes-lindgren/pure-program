@@ -11,23 +11,19 @@ Tags need no import, do not change the compiled code, and also work in JavaScrip
 
 | Tag | Meaning, including all calls |
 | --- | --- |
-| `@pure` | The function is [pure](./pure-functions.md). Equivalent to the next three tags together |
+| `@pure` | The function is [pure](./pure-functions.md): it has no effects at all |
 | `@noThrow` | It does not [throw](./errors.md), or return a promise that can reject |
 | `@noMutation` | It does not mutate its arguments, or anything inside them |
-| `@noEffect` | It has no other side effect: it does not mutate `this` or outer state, or read [mutable state](./pure-functions.md#mutable-state), the time, or a random number |
 | `@effects log, throws` | It has [no effects other than those listed](#list-effects) |
 
-Use the narrower tags for functions that cannot be fully pure:
+Use the other tags for functions that cannot be pure:
 
 ```ts
 /** @noThrow @noMutation */
 const report = (items: Item[]) => console.log(items);
 ```
 
-A tag is an assertion to be checked, never a declaration to be trusted. Code that cannot be followed is an error:
-
-- For `@noMutation`, this includes mutating an object that may have come from an argument.
-- For `@noEffect`, it includes calling a function that mutates something inside its arguments, such as `item.tags`, because that object may not belong to an argument of the tagged function.
+A tag is an assertion to be checked, never a declaration to be trusted. Code that cannot be followed is an error. For `@noMutation`, this includes mutating an object that may have come from an argument.
 
 `require-pure` also reports misspelt tags, tags outside a `/** */` comment, tags that are not attached to anything, and invalid effect lists.
 

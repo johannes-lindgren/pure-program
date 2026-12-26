@@ -158,7 +158,7 @@ const mayTakeFunction = (checker: ts.TypeChecker, parameter: ts.ParameterDeclara
 const takesPromise = (checker: ts.TypeChecker, parameter: ts.ParameterDeclaration): boolean => isCertainlyPromise(checker, passedTo(checker, parameter));
 
 /** The other tags say nothing about whether a promise can be rejected. */
-const isAboutPromise = (tag: Tag): boolean => tag !== "noMutation" && tag !== "noEffect";
+const isAboutPromise = (tag: Tag): boolean => tag !== "noMutation";
 
 /** The type of a value. For `...fs: Run[]`, it is that of each of them. */
 const passedTo = (checker: ts.TypeChecker, node: ts.Node): ts.Type => {

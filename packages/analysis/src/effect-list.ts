@@ -69,7 +69,7 @@ export const mistakeIn = (list: EffectList, named: ReadonlySet<string>): string 
   return `There is no effect \`${unknown}\`. ${similar === undefined ? `These exist: ${known.join(", ")}. The settings can add more.` : `Did you mean \`${similar}\`?`}`;
 };
 
-export const TAGS = ["pure", "noThrow", "noMutation", "noEffect", "effects"] as const;
+export const TAGS = ["pure", "noThrow", "noMutation", "effects"] as const;
 
 export type Tag = (typeof TAGS)[number];
 
@@ -83,8 +83,6 @@ export interface Requirement {
 /** For a message. */
 export const labelOf = ({ tag, list }: Requirement): string => (list ? `${tag} ${list.text}`.trimEnd() : tag);
 
-const PURE: readonly Tag[] = ["noThrow", "noMutation", "noEffect"];
-
 /** Whether everything that a list allows is fine for a function that has to do what a tag says. */
 const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }: EffectList, isCalled: boolean): boolean => {
   if (mistake !== undefined || (names.includes("unknown") && !list?.names.includes("unknown"))) return false;
@@ -96,8 +94,6 @@ const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }
       return !names.includes("throws");
     case "noMutation":
       return places === 0 && !names.includes("sideEffect");
-    case "noEffect":
-      return places === 0 && names.every((name) => name === "throws");
     case "effects": {
       const isWithin = (some: readonly Place[], all: readonly Place[]): boolean => some.every((place) => all.includes(place));
       // What a callback changes is not an argument of the function that calls it, unless that is looked at.
@@ -113,8 +109,7 @@ const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }
  */
 export const covers = (tags: readonly Requirement[], required: Requirement, isCalled = false): boolean => {
   const has = (tag: Tag): boolean => tags.some((other) => other.tag === tag);
-  // The others together are the same as `@pure`.
-  if (has("pure") || PURE.every(has)) return true;
+  if (has("pure")) return true;
   if (required.tag !== "effects" && has(required.tag)) return true;
   return tags.some(({ list }) => list !== undefined && allows(required, list, isCalled));
 };
