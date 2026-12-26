@@ -9,9 +9,13 @@
     "node": "^22.13.0 || >=24"
   },
   "scripts": {
-    "build": "pnpm --filter \"./packages/*\" build",
-    "test": "cargo test && pnpm -r --filter \"!libraries\" --filter \"!stress-test\" test && node --test scripts/*.test.mjs",
-    "test:heavy": "pnpm --filter libraries --filter stress-test test && pnpm e2e",
+    "build": "turbo run build --filter \"./packages/*\"",
+    "test": "turbo run test test:rust test:scripts --filter // --filter \"*\" --filter \"!libraries\" --filter \"!stress-test\"",
+    "test:rust": "cargo test --locked",
+    "test:scripts": "node --test scripts/*.test.mjs",
+    "test:heavy": "turbo run test --filter libraries --filter stress-test && pnpm e2e",
+    "lint:rust": "cargo clippy --locked --all-targets -- -D warnings",
+    "format:rust": "cargo fmt --check",
     "playground:lint": "pnpm --filter playground lint",
     "react-example:lint": "pnpm --filter react-example lint",
     "react-example:dev": "pnpm --filter react-example dev",
@@ -23,11 +27,10 @@
     "docs:dev": "pnpm --filter docs dev",
     "docs:build": "pnpm --filter docs build",
     "e2e": "node e2e/run.mjs",
-    "generate": "pure-program generate clsx pure-parse react react-dom/client vue"
+    "generate": "pnpm --filter @repo/effects generate"
   },
   "devDependencies": {
-    "@repo/effects": "workspace:*",
-    "pure-program": "workspace:*",
+    "turbo": "2.11.17",
     "typescript": "catalog:"
   }
 }

@@ -1,0 +1,110 @@
+{
+  "$schema": "./node_modules/turbo/schema.json",
+  "globalDependencies": ["tsconfig.base.json", ".nvmrc"],
+  // These change how tools run, not what comes out.
+  "globalPassThroughEnv": [
+    "CARGO_*",
+    "RUSTUP_*",
+    "RUST_BACKTRACE",
+    "VITEST_MAX_WORKERS",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE"
+  ],
+  "cacheMaxAge": "14d",
+  "cacheMaxSize": "1GB",
+  // A task that reads files outside its package, other than what the packages it depends on have built, needs them in `inputs`.
+  // Otherwise it is not run again when they change.
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "!test/**"],
+      "outputs": ["dist/**"]
+    },
+    "@pure-program/core#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "$TURBO_ROOT$/crates/{core,wasm}/**",
+        "$TURBO_ROOT$/Cargo.{toml,lock}",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["dist/**", "wasm/**"]
+    },
+    "@pure-program/checker#build": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!test/**",
+        "$TURBO_ROOT$/crates/{analysis,checker,core,correctness,typescript}/{src/**,Cargo.toml}",
+        "$TURBO_ROOT$/packages/builtins/*.json",
+        "$TURBO_ROOT$/Cargo.{toml,lock}",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      // The program goes to the package for this system.
+      "outputs": ["dist/**", "$TURBO_ROOT$/packages/checker-*/pure-program", "$TURBO_ROOT$/packages/checker-*/pure-program.exe"]
+    },
+
+    "docs#build": {
+      "dependsOn": ["^build"],
+      "outputs": [".vitepress/dist/**"]
+    },
+
+    "test": {
+      "dependsOn": ["build"],
+      // typescript-eslint behaves differently on CI.
+      "env": ["CI"]
+    },
+    // Builds the site itself.
+    "docs#test": {
+      "dependsOn": ["^build"]
+    },
+    "@pure-program/eslint-utils#test": {
+      "dependsOn": ["build", "@pure-program/checker#build"],
+      "env": ["CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
+    },
+    "@pure-program/eslint-plugin#test": {
+      "dependsOn": ["build"],
+      "env": ["CI"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/checker/{src,test}/**"]
+    },
+    "pure-program#test": {
+      "dependsOn": ["build"],
+      "env": ["CI"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/checker/{src,test}/**",
+        "$TURBO_ROOT$/packages/effects/*",
+        "$TURBO_ROOT$/packages/eslint-plugin/test/checker/**",
+        // One test reads the source of everything that is published.
+        "$TURBO_ROOT$/packages/*/src/**",
+        "$TURBO_ROOT$/crates/*/src/**"
+      ]
+    },
+
+    "//#test:rust": {
+      // The tests use the installed TypeScript.
+      "dependsOn": ["@pure-program/typescript#build"],
+      "inputs": [
+        "crates/**",
+        "packages/builtins/*.json",
+        "packages/typescript/**",
+        "Cargo.{toml,lock}",
+        "rust-toolchain.toml"
+      ]
+    },
+    "//#lint:rust": {
+      "inputs": ["crates/**", "packages/builtins/*.json", "Cargo.{toml,lock}", "clippy.toml", "rust-toolchain.toml"]
+    },
+    "//#format:rust": {
+      "inputs": ["crates/**", "Cargo.toml", "rust-toolchain.toml"]
+    },
+    "//#test:scripts": {
+      "inputs": ["scripts/**", ".github/workflows/**"]
+    }
+  }
+}

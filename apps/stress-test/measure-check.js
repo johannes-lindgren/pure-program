@@ -83,7 +83,7 @@ export default defineConfig({
 });
 `);
 const withPurity = writeCheckConfig(`import { componentsAndHooks, defineConfig, react } from "pure-program";
-import shared from "../../../../pure-program.config";
+import shared from "../../pure-program.config";
 
 export default defineConfig({
   extends: [shared, react],

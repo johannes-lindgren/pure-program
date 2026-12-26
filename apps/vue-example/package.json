@@ -15,6 +15,7 @@
   "devDependencies": {
     "@pure-program/eslint-plugin": "workspace:*",
     "@pure-program/example-rules": "workspace:*",
+    "@repo/effects": "workspace:*",
     "@typescript/native": "npm:typescript@~7.1.2",
     "@typescript-eslint/parser": "catalog:",
     "@vitejs/plugin-vue": "^6.1.2",

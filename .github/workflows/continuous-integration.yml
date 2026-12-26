@@ -1,9 +1,12 @@
-# Checks each pull request that is not a draft. Only standard runners: those are free in a public repository.
+# Checks each pull request that is not a draft, and main after each merge. Only standard runners: those are free in a public repository.
 name: Continuous Integration
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # Fills the caches that pull requests start with: they can read those of main, but not those of each other.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -11,8 +14,8 @@ permissions:
 
 # A new push makes the run for the previous one pointless.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
