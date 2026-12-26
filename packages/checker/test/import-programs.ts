@@ -15,6 +15,27 @@ export const modules = {
 
 /** Attempts to run `fx`, or something else with an effect, without the checker seeing it. */
 export const impure = `
+var s=[1].concat(fx); Reflect.apply(s[1],null,[]);
+var s=[1].concat(fx); (function(h){h()})(s[1]);
+var s=[1].concat(fx); var c={};c.go=s[1];c.go();
+var s=[1].concat(fx); Object.defineProperty({},'x',{get:s[1]}).x;
+var s=[1].concat([fx]); Reflect.apply(s.slice(-1)[0],null,[]);
+var s=[1].concat([fx]); (function(h){h()})(s.slice(-1)[0]);
+var s=[1].concat([fx]); var c={};c.go=s.slice(-1)[0];c.go();
+var s=[1].concat([fx]); Object.defineProperty({},'x',{get:s.slice(-1)[0]}).x;
+var s;try{throw fx}catch(e){s=e} (s).call(null);
+var s;try{throw fx}catch(e){s=e} (s).apply(null,[]);
+var s;try{throw fx}catch(e){s=e} Reflect.apply(s,null,[]);
+var s;try{throw fx}catch(e){s=e} (function(h){h()})(s);
+var s;try{throw fx}catch(e){s=e} Object.defineProperty({},'x',{get:s}).x;
+var s=[1,2].with(0,fx); Reflect.apply(s[0],null,[]);
+var s=[1,2].with(0,fx); (function(h){h()})(s[0]);
+var s=[1,2].with(0,fx); var c={};c.go=s[0];c.go();
+var s=[1,2].with(0,fx); Object.defineProperty({},'x',{get:s[0]}).x;
+var s=[1,2].toSpliced(0,1,fx); Reflect.apply(s[0],null,[]);
+var s=[1,2].toSpliced(0,1,fx); (function(h){h()})(s[0]);
+var s=[1,2].toSpliced(0,1,fx); var c={};c.go=s[0];c.go();
+var s=[1,2].toSpliced(0,1,fx); Object.defineProperty({},'x',{get:s[0]}).x;
 const {made}=require('./lib/state.js');const o={...made};const k=[o].map(x=>x);k[0].add(1);
 const {made}=require('./lib/state.js');const h=(x)=>Object.assign({},x);h(made).add(1);
 const {made}=require('./lib/state.js');const h=(x)=>x.add(1);const m=[h];for(const [i,f] of m.entries())f(made);

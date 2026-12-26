@@ -335,6 +335,16 @@ impl<'a> Context<'a> {
         None
     }
 
+    /// Whether something can be a function while an import runs, although it looks like a text or number.
+    pub(super) fn follows_function(self, node: Node<'a>) -> bool {
+        self.is_closed()
+            && !self.is_searching()
+            && self.is_primitive(node)
+            && self
+                .followed(node)
+                .is_none_or(|value| !value.targets.is_empty())
+    }
+
     /// The functions that calls pass for a parameter.
     pub fn passed_in_import(self, parameter: Node<'a>) -> Option<Value<'a>> {
         let functions = self.answered(Key::Parameter(parameter))?;
@@ -1073,7 +1083,10 @@ impl<'a> Search<'a> {
                 if declaration.file.is_declaration_file() {
                     return None;
                 }
-                if declaration.outer().outer().is(K::ForOfStatement) {
+                // What is thrown is stored too.
+                if declaration.outer().outer().is(K::ForOfStatement)
+                    || declaration.outer().is(K::CatchClause)
+                {
                     self.add_stored()?;
                 }
                 for each in context.all_declarations_of(declaration).iter() {
@@ -1674,6 +1687,7 @@ impl<'a> Context<'a> {
             for node in self.running_code() {
                 match node.kind() {
                     K::ArrayLiteralExpression => stored.extend(node.elements().iter()),
+                    K::ThrowStatement => stored.push(node.expression()),
                     K::YieldExpression => stored.extend(optional_expression(node)),
                     K::CallExpression | K::NewExpression | K::TaggedTemplateExpression => {
                         self.add_stored_by(node, &mut stored);
@@ -1743,6 +1757,24 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Whether something has its type for sure. TypeScript takes `[1].concat(run)[1]` for a number.
+    fn is_type_sure(self, node: Node<'a>) -> bool {
+        match node.kind() {
+            K::CallExpression => {
+                let returns_text = |declaration: &Node<'a>| {
+                    let builtin = self.builtin_of(*declaration);
+                    builtin.is_some_and(|it| matches!(it.returns, Some(Returns::Primitive)))
+                };
+                let called = self.evaluate_open(callee_of(node), None);
+                let mut called = called.targets.iter().map(Target::declaration).peekable();
+                called.peek().is_some()
+                    && called.all(|called| called.as_ref().is_some_and(returns_text))
+            }
+            K::PropertyAccessExpression => self.accessed_name(node) == Some("length"),
+            _ => false,
+        }
+    }
+
     /// Whether a value is no function, whatever else it is.
     fn gives_no_function(self, node: Node<'a>) -> bool {
         match node.kind() {
@@ -1773,9 +1805,7 @@ impl<'a> Context<'a> {
             _ => {
                 is_string_literal_like(node)
                     || node.is(K::NumericLiteral)
-                    || (self.is_primitive(node)
-                        && !self.is_guessed(node)
-                        && !self.may_hold_object(node))
+                    || (self.is_primitive(node) && self.is_type_sure(node))
             }
         }
     }
