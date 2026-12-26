@@ -18,10 +18,11 @@ use crate::callees::{CalleeMemory, ProgramCallees};
 use crate::checker::CheckerMemory;
 use crate::describe::Describer;
 use crate::effect_files::{EffectFiles, Problem, Written};
-use crate::effects::{Completed, FunctionEffects, ImportEffects, is_action};
+use crate::effects::{Completed, FunctionEffects, ImportEffects, Reason, is_action};
 use crate::environment::origin_of;
 use crate::errors::ErrorMemory;
 use crate::escapes::EscapeMemory;
+use crate::facts::is_imported;
 use crate::implicit::ImplicitMemory;
 use crate::library_source::{LibraryMemory, Reference};
 use crate::mapped::MappedMemory;
@@ -676,6 +677,18 @@ impl<'a> Context<'a> {
         }
         let files = &self.shared.effect_files;
         files.find_import(specifier.text(), &specifier.file.file_name)
+    }
+
+    /// Why importing the package has an effect, if that is from its effect file.
+    pub fn find_import_reason(self, specifier: Node<'a>, effect: &Effect) -> Option<Reason> {
+        if !is_imported(specifier)
+            || !self.is_from_library(specifier)
+            || self.find_written_import(specifier, None).is_some()
+        {
+            return None;
+        }
+        let files = &self.shared.effect_files;
+        files.find_import_reason(specifier.text(), &specifier.file.file_name, effect)
     }
 
     /// The names of the hidden functions with an effect, such as `toString`, that it leaves behind but does not run.

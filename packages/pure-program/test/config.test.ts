@@ -40,7 +40,7 @@ test("counts what only runs in development if the config says so", async () => {
   repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { environment: { name: "browser" }, effects, productionOnly: false };` });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described with `productionOnly: true`. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
-  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("has side effects")]);
+  expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("which calls `console.log`")]);
 
   // Files from before these were noted down say less than they should.
   repo.write({ "effects/index.json": repo.read("effects/index.json").replace(/"format": \d+/, '"format": 3, "other": true') });

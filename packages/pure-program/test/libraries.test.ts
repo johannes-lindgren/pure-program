@@ -100,7 +100,7 @@ test("tells apart the import paths of a library", async () => {
   const repo = createMonorepo(`import "math/loud"; import { add } from "math"; add(1, 2);`);
   repo.generate("--all");
   expect(Object.keys(repo.effects())).toEqual(["math", "math/loud"]);
-  expect(await repo.lintApp()).toEqual([expect.stringMatching(/^1: imports `math\/loud`, which has side effects, according to the effect file of `math\/loud`/)]);
+  expect(await repo.lintApp()).toEqual(["1: imports `math/loud`, which calls `console.log` (math/loud.js:1)."]);
 }, 60_000);
 
 test("keeps the paths that were there when another one is added by name", async () => {

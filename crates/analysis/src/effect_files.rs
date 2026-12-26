@@ -16,7 +16,8 @@ use serde_json::{Map, Value, json};
 use crate::digest::{Digests, package_folder_of};
 use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
-    Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, is_action,
+    Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, Reason,
+    is_action,
 };
 use crate::library_source::{Reference, is_script_name};
 use crate::paths::{find_package_file, folder_of, installed_at, relative};
@@ -747,6 +748,21 @@ impl EffectFiles {
     pub fn find_import(&self, specifier: &str, from_file: &str) -> Option<Vec<Effect>> {
         let library = self.described(specifier, from_file)?;
         Some(import_effects(&library))
+    }
+
+    /// Why an import has one of its effects.
+    pub fn find_import_reason(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        effect: &Effect,
+    ) -> Option<Reason> {
+        let library = self.described(specifier, from_file)?;
+        let reasons = &library.import.as_ref()?.reasons;
+        reasons
+            .iter()
+            .find(|reason| reason.effect == *effect)
+            .cloned()
     }
 
     /// The hidden functions with an effect in what an import creates.

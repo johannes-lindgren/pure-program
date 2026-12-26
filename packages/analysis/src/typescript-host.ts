@@ -152,6 +152,8 @@ export interface Explanation {
   problem?: string;
   /** If that is because nothing is known about a library. There can be many functions with the same one, so an app can report it once. */
   missing?: Missing;
+  /** Whether `problem` says where the effect of a library happens, so that the place of its import matters less. */
+  isPlaced?: true;
   /** Where the last call or the cause is. */
   location?: { fileName: string; line: number; column: number };
 }
@@ -247,11 +249,12 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     const site = cause ?? sites.at(-1);
     const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
     const first = sites[0] ?? cause;
-    const { text: problem, missing }: Partial<Problem> = isPromise ? { text: `uses \`${codeOf(cause)}\`, a promise that can be rejected` } : ((effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined) ?? {};
+    const { text: problem, missing, isPlaced }: Partial<Problem> = isPromise ? { text: `uses \`${codeOf(cause)}\`, a promise that can be rejected` } : ((effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site, effect) : undefined) ?? {};
     return {
       effect,
       ...(problem !== undefined && { problem }),
       ...(missing && { missing }),
+      ...(isPlaced && { isPlaced }),
       ...(imports.length > 0 && { imports }),
       calls: sites.filter((site) => !isImported(site)).map(codeOf),
       ...(first && ts.findAncestor(first.parent, ts.isFunctionLike) && { isInCallback: true }),

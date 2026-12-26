@@ -10,8 +10,9 @@ use pure_typescript::{File, Memory, Node};
 use rustc_hash::FxHashSet;
 
 use crate::context::Context;
-use crate::effects::{effect_name, is_action, summarized};
-use crate::facts::{Analyzer, Circumstances, Functions, HiddenEffects};
+use crate::effects::{Reason, effect_name, is_action, is_allowed, summarized};
+use crate::explain::Analysis;
+use crate::facts::{Circumstances, Functions, HiddenEffects};
 use crate::implicit::Triggers;
 
 #[derive(Clone, Debug)]
@@ -19,11 +20,13 @@ pub struct Imported {
     pub effects: Vec<Effect>,
     /// The names of the hidden functions with an effect that did not run.
     pub hidden: Vec<String>,
+    /// Why it has the effects that matter for an import.
+    pub reasons: Vec<Reason>,
 }
 
 pub struct Imports<'a> {
     functions: Rc<Functions<'a>>,
-    analyzer: Analyzer<'a>,
+    analysis: Analysis<'a>,
     known: Memory<Node<'a>, Rc<Imported>>,
 }
 
@@ -38,7 +41,7 @@ impl<'a> Imports<'a> {
     pub fn new(context: Context<'a>) -> Self {
         let functions = Rc::new(Functions::keeping_hidden_apart(context));
         Self {
-            analyzer: Analyzer::new(functions.clone()),
+            analysis: Analysis::of(context, functions.clone()),
             functions,
             known: Memory::default(),
         }
@@ -59,7 +62,7 @@ impl<'a> Imports<'a> {
 
     fn effects_of(&self, hidden: &HiddenEffects) -> Vec<Effect> {
         let called = hidden.callees.iter();
-        let called = called.flat_map(|&id| self.analyzer.effects_of(id));
+        let called = called.flat_map(|&id| self.analysis.effects_of_id(id));
         hidden.effects.iter().cloned().chain(called).collect()
     }
 
@@ -85,10 +88,11 @@ impl<'a> Imports<'a> {
 
     fn find(&self, root: Node<'a>) -> Imported {
         let id = self.functions.id_of(root, Circumstances::of_caller());
-        let mut effects = self.analyzer.effects_of(id);
+        let mut effects = self.analysis.effects_of_id(id);
         let mut seen = FxHashSet::default();
         let mut found = Found::default();
         let mut roots = vec![id];
+        let mut all_roots = vec![id];
         // What runs can run others in turn.
         while !roots.is_empty() {
             self.walk(std::mem::take(&mut roots), &mut seen, &mut found);
@@ -99,19 +103,37 @@ impl<'a> Imports<'a> {
             *hidden = left;
             for hidden in run {
                 effects.extend(self.effects_of(&hidden));
+                all_roots.extend(&hidden.callees);
                 roots.extend(hidden.callees);
             }
         }
         effects.sort();
         effects.dedup();
+        let all = effects.clone();
         let mut effects = summarized(effects);
         effects.sort_by(|a, b| effect_name(a).cmp(&effect_name(b)));
         let left = found.hidden.iter().filter(|hidden| self.has_effect(hidden));
         let hidden: BTreeSet<_> = left.map(|hidden| hidden.name.to_string()).collect();
+        let reasons = effects.iter().filter(|effect| is_action(effect));
+        let reasons = reasons.filter_map(|effect| self.reason_for(effect, &all, &all_roots));
         Imported {
+            reasons: reasons.collect(),
             effects,
             hidden: hidden.into_iter().collect(),
         }
+    }
+
+    /// `effect` can stand for several among `all`, see [`summarized`].
+    fn reason_for(&self, effect: &Effect, all: &[Effect], roots: &[FunctionId]) -> Option<Reason> {
+        let found = all.iter().find(|each| *each == effect).or_else(|| {
+            let allowed = std::slice::from_ref(effect);
+            all.iter().find(|each| is_allowed(allowed, each))
+        })?;
+        let reason = |&id| self.analysis.reason_of(id, found);
+        Some(Reason {
+            effect: effect.clone(),
+            ..roots.iter().find_map(reason)?
+        })
     }
 
     /// The names of the hidden functions that a function could run.

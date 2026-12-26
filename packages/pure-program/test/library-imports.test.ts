@@ -164,6 +164,10 @@ describe("functions that JavaScript calls by itself", () => {
     expect(functions["add"]!.effects).toEqual([]);
   });
 
+  test("one that runs on import gives the reason", () => {
+    expect(importOf(`const box = { toString() { console.log(1); return ""; } };\nexport const name = "" + box;`).reasons).toEqual([{ effect: "log", text: "calls `console.log`", file: expect.stringMatching(/^library\d+\/index\.js$/), line: 1 }]);
+  });
+
   test("code that uses such an object is reported", async () => {
     const { generate, lint, write } = createRepo({
       "package.json": { name: "app", dependencies: { box: "1.0.0" } },
@@ -251,4 +255,52 @@ describe("functions that call the next one twice, with other arguments each time
 
   // Without a limit, this needs more than 2 GB and passes, and each further function doubles that.
   test("too many are unknown, before memory runs out", () => expect(importOf(nested(16)).effects).toEqual(["unknown"]));
+});
+
+describe("the reasons for the effects of an import", () => {
+  const reasonsFor = (files: Record<string, string>): string[] =>
+    (describeFiles(files).import.reasons ?? []).map(({ effect, text, file, line }) => `${typeof effect === "string" ? effect : effect.target.kind}: ${text} (${file.replace(/^library\d+/, "library")}:${line})`);
+
+  test.each<[string, string[]]>([
+    [`const own = window.fetch;\nwindow.fetch = (...args) => own(...args);`, ["global: assigns to `window.fetch` (library/index.js:2)"]],
+    [`const start = () => { setInterval(() => {}, 1); };\nstart();`, ["timer: calls `setInterval` (library/index.js:1)"]],
+    [`Array.prototype.last = 1;\nconsole.log(1);\nconsole.log(2);`, ["log: calls `console.log` (library/index.js:2)", "global: assigns to `Array.prototype.last` (library/index.js:1)"]],
+    [`export const a = window.missing();`, ["unknown: uses a function that cannot be traced: `window.missing` (library/index.js:1)"]],
+    // An import may read what can change, and throw.
+    [`export const a = window.innerWidth; if (!a) throw new Error();`, []],
+    [`export const a = 1;`, []],
+  ])("%s", (code, reasons) => expect(reasonsFor({ "index.js": code })).toEqual(reasons));
+
+  test("one for a long list of changes", () => {
+    const changes = Array.from({ length: 20 }, (_, index) => `window.value${index} = 1;`).join("\n");
+    expect(describeFiles({ "index.js": changes }).import).toEqual({
+      effects: [{ kind: "mutates", target: { kind: "global", name: "**" } }],
+      reasons: [{ effect: { kind: "mutates", target: { kind: "global", name: "**" } }, text: expect.stringMatching(/^assigns to `window\.value\d+`$/), file: expect.any(String), line: expect.any(Number) }],
+    });
+  });
+
+  test("another module of the library", () => {
+    const files = { "index.js": `import { patch } from "./patch.js"; patch();`, "patch.js": `export const patch = () => {\n  window.fetch = 1;\n};` };
+    expect(reasonsFor(files)).toEqual(["global: assigns to `window.fetch` (library/patch.js:2)"]);
+  });
+
+  test("characters that a terminal acts on are left out", () => {
+    expect(reasonsFor({ "index.js": 'window["\u001b[31m"] = 1;' })).toEqual([expect.not.stringContaining("\u001b")]);
+  });
+
+  test("errors say what the import does and where, in the command and in ESLint", async () => {
+    const { generate, lint } = createRepo({
+      "src/direct.ts": `import { a } from "patched"; export { a };`,
+      "src/main.ts": `import { b } from "outer"; export { b };`,
+      "src/again.ts": `import { b } from "./main"; export { b };`,
+      "package.json": { name: "app", dependencies: { patched: "1.0.0", outer: "1.0.0" } },
+      ...library("patched", "1.0.0", { "index.js": `export const a = 1;\nwindow.fetch = 1;`, "index.d.ts": `export declare const a: number;` }),
+      ...library("outer", "1.0.0", { "index.js": `import "patched"; export const b = 1;`, "index.d.ts": `export declare const b: number;` }, { dependencies: { patched: "1.0.0" } }),
+    });
+    generate("patched", "outer");
+    const reason = "which assigns to `window.fetch` (patched/index.js:2).";
+    expect(await lint("src/direct.ts")).toEqual([`1: imports \`patched\`, ${reason}`]);
+    expect(await lint("src/main.ts")).toEqual([`1: imports \`outer\`, ${reason}`]);
+    expect(await lint("src/again.ts")).toEqual([`1: imports \`./main\`, which imports \`outer\`, ${reason}`]);
+  });
 });

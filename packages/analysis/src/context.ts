@@ -45,8 +45,8 @@ export interface Context {
   findImportEffects(specifier: ts.StringLiteral): readonly Effect[] | undefined;
   /** The names of the hidden functions with an effect, such as `toString`, that the import that a value comes from leaves behind but does not run. */
   hiddenIn(expression: ts.Expression): readonly string[];
-  /** Why it is not known what an import, or a function of a package, does. It is text to go after "which". */
-  problemOf(node: ts.Expression): Problem | undefined;
+  /** Why an import has the effect, or why it is not known what an import, or a function of a package, does. It is text to go after "which". */
+  problemOf(node: ts.Expression, effect?: Effect): Problem | undefined;
   /** The context for a file, which can be a file of a package. */
   contextOf(file: ts.SourceFile): Context;
 }
@@ -294,23 +294,23 @@ const lookUpEffects = (
       const reference = libraries.referenceTo(unwrap(expression), checker);
       return reference ? effectFiles.hiddenIn(reference.specifier, reference.fromFile) : [];
     },
-    problemOf: (node) => {
+    problemOf: (node, effect) => {
       const { fileName } = node.getSourceFile();
       const own = ts.isStringLiteral(node) ? effectFiles.writtenForImport(node.text, fileName) : writtenFor(node);
       if (own) {
         const text = problemIn(own);
         return text === undefined ? undefined : { text };
       }
-      if (ts.isStringLiteral(node)) return isFromLibrary(node) ? effectFiles.problemOf(node.text, fileName) : undefined;
+      if (ts.isStringLiteral(node)) return isFromLibrary(node) ? effectFiles.problemOf(node.text, fileName, { effect }) : undefined;
       const expression = unwrap(node);
       const reference = libraries.referenceTo(expression, checker);
-      if (reference) return effectFiles.problemOf(reference.specifier, reference.fromFile, reference.path);
+      if (reference) return effectFiles.problemOf(reference.specifier, reference.fromFile, { path: reference.path });
       const found = classOf(expression);
       const [declaration] = found?.symbol.declarations ?? [];
       if (!found || !declaration || !ts.isPropertyAccessExpression(expression) || installedAt(declaration.getSourceFile().fileName) === undefined) return undefined;
       // No package has the functions of an environment, only types for them.
       if (originOf(program, declaration)) return undefined;
-      return effectFiles.problemOf(found.packageName, fileName, [found.symbol.name, expression.name.text]);
+      return effectFiles.problemOf(found.packageName, fileName, { path: [found.symbol.name, expression.name.text] });
     },
   };
 };

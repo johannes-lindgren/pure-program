@@ -4,7 +4,7 @@ use pure_core::Effect;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::effects::{DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, effect_name};
+use crate::effects::{DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Reason, effect_name};
 use crate::environment::Environments;
 use crate::spelling::distance;
 
@@ -239,6 +239,7 @@ fn is_library_field(key: &str, field: &Value) -> Option<Found> {
             Some(match key {
                 "effects" => is_list(field, is_other_effect),
                 "hidden" => is_list(field, is_text),
+                "reasons" => is_list(field, is_reason),
                 "reviewed" => is_text(field).into(),
                 _ => return None,
             })
@@ -246,6 +247,12 @@ fn is_library_field(key: &str, field: &Value) -> Option<Found> {
         "functions" => field.is_object().into(),
         _ => return None,
     })
+}
+
+fn is_reason(value: &Value) -> bool {
+    let reason = Reason::deserialize(value);
+    let effect = reason.and_then(|reason| serde_json::to_value(reason.effect));
+    effect.is_ok_and(|effect| is_other_effect(&effect))
 }
 
 /// Without the place of the mistake.

@@ -112,7 +112,7 @@ test.each<[Record<string, WrittenEffects>, message: string, key?: string]>([
 ])("rejects %j", async (functions, message, key) => expect(await mistakeIn(functions, key)).toContain(message), 60_000);
 
 test("what was made is not compared, but what a person changed in it is", async () => {
-  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 11, productionOnly: true, environment: ["browser"], dependencies: {}, files: {} } as const;
+  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 12, productionOnly: true, environment: ["browser"], dependencies: {}, files: {} } as const;
   expect(await mistakeIn({ hidden: { effects: [] } }, "shapes", made)).toBe(undefined);
   expect(await mistakeIn({ hidden: { effects: [], reviewed: "*" } }, "shapes", made)).toContain("does not exist");
 }, 60_000);

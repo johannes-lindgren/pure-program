@@ -23,6 +23,8 @@ pub struct Doubt {
     /// The same without the place.
     pub short_reason: String,
     pub location: Option<Location>,
+    /// The import that has the effect by itself, if that is the place.
+    pub import: Option<String>,
     /// The library without effects that this is about, if there is one, and what to do about it.
     pub missing: Option<Missing>,
 }
@@ -45,6 +47,7 @@ impl Doubt {
     /// The place where it happens, if that is known.
     pub fn related(&self) -> Option<Related> {
         let message = match &self.effect {
+            _ if let Some(import) = &self.import => format!("`{import}` is imported here."),
             Effect::SideEffect => "The side effect happens here.".to_owned(),
             Effect::Mutates(target) => code_for(target).map_or_else(
                 || "The side effect happens here.".to_owned(),
@@ -150,6 +153,7 @@ impl<'a> Purity<'a> {
     fn doubt_with(&self, short_reason: String, explanation: Explanation) -> Doubt {
         let reason = self.with_place(&short_reason, &explanation);
         let (effect, location) = (explanation.effect.clone(), explanation.location.clone());
+        let import = explanation.imported_effect().map(str::to_owned);
         let missing = explanation.missing.clone().map(|missing| {
             // The message already says what the problem is.
             let short = Explanation {
@@ -167,6 +171,7 @@ impl<'a> Purity<'a> {
             reason,
             short_reason,
             location,
+            import,
             missing,
         }
     }
@@ -178,6 +183,7 @@ impl<'a> Purity<'a> {
             reason: NOT_CHECKED.to_owned(),
             short_reason: NOT_CHECKED.to_owned(),
             location: None,
+            import: None,
             missing: None,
         });
         Doubt {
@@ -361,7 +367,10 @@ fn help_for_import(explanation: &Explanation, effects: &[Effect]) -> String {
         };
         let names: Vec<_> = effects
             .iter()
-            .map(|effect| format!("\"{}\"", effect_name(effect)))
+            .map(|effect| match effect {
+                Effect::Mutates(_) => effect_name(effect).into_owned(),
+                _ => format!("\"{}\"", effect_name(effect)),
+            })
             .collect();
         return format!(
             "Import it in the file that starts the program instead, or accept it in the config: add `{{ path: \"{path}\", effects: [{}] }}` to `allow` of `pure-modules`.",

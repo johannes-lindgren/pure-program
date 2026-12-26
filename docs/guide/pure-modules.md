@@ -52,6 +52,12 @@ src/price.ts:1:1 - error pure-modules: Importing this file also imports `./analy
   Importing a file should only define things. Move that code into a function, and call it where it is needed.
 ```
 
+For a library, the error names the code that causes the effect, even if it is in a dependency of the library:
+
+```
+src/main.ts:1:1 - error pure-modules: Importing this file also imports `fakelib`, which assigns to `window.fetch` (fakelib/patch.js:3).
+```
+
 Definitions and pure calls are allowed:
 
 ```ts
