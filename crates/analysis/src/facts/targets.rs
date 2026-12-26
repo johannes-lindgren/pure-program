@@ -4,12 +4,12 @@ use pure_core::{Effect, FunctionId};
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::search::{Search, is_jsx};
-use super::{Circumstances, is_promise_unit};
+use super::{Circumstances, Facts, HiddenEffects, is_promise_unit};
 use crate::callees::{FunctionTarget, Target, Value, is_run_in_place};
 use crate::effect_list::{Requirement, Tag};
 use crate::effects::{IsRun, Place};
 use crate::errors::Handled;
-use crate::implicit::ImplicitCall;
+use crate::implicit::{HiddenFunction, ImplicitCall, is_followed};
 use crate::ownership::is_deferred;
 use crate::syntax::{is_property_or_element, is_within};
 
@@ -89,7 +89,17 @@ impl<'a> Search<'a, '_> {
                     self.add_effect(Effect::Unknown, site);
                 }
             }
-            Target::Function(target) => self.add_function(target, site, circumstances, used),
+            Target::Function(target) => {
+                // Unless it is called right here, there is no telling what it gets.
+                let is_apart = self.is_hidden_apart()
+                    && target.declaration.body().is_none()
+                    && (!circumstances.is_called || target.is_bound);
+                if is_apart {
+                    let builtin = self.context.builtin_of(target.declaration);
+                    self.facts.triggers.add_any_call(builtin.as_deref());
+                }
+                self.add_function(target, site, circumstances, used);
+            }
             _ => {}
         }
     }
@@ -290,33 +300,63 @@ impl<'a> Search<'a, '_> {
     pub fn add_implicit_calls(&mut self, node: Node<'a>) {
         let context = self.context;
         for found in context.hidden_functions_in(node) {
-            let value = context.hidden_value(&found);
-            for target in value.targets.iter().chain(value.captured.iter()) {
-                // The object is new, but what a setter gets may not be.
-                let may_change = target.declaration().is_some_and(|called| {
-                    let own = context.context_of(called.file);
-                    called
-                        .parameters()
-                        .iter()
-                        .all(|parameter| !own.changes(called, parameter))
-                });
-                // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
-                if !found.is_then
-                    && target
-                        .declaration()
-                        .is_some_and(|called| self.calls_given(called))
-                {
-                    self.add_effect(Effect::Unknown, found.site);
+            if !self.is_hidden_apart() || found.names.is_empty() {
+                self.add_hidden(&found, found.is_then());
+                continue;
+            }
+            for name in &found.names {
+                if !is_followed(name) {
+                    self.add_hidden(&found, name == "then");
+                    continue;
                 }
-                let circumstances = Circumstances {
-                    may_change,
-                    ..Circumstances::default()
+                let own = Facts {
+                    triggers: std::mem::take(&mut self.facts.triggers),
+                    hidden: std::mem::take(&mut self.facts.hidden),
+                    ..Facts::default()
                 };
-                self.add_target(target, found.site, &circumstances, None);
+                let mut outer = std::mem::replace(&mut self.facts, own);
+                self.add_hidden(&found, name == "then");
+                outer.triggers = std::mem::take(&mut self.facts.triggers);
+                outer.hidden = std::mem::take(&mut self.facts.hidden);
+                let found = std::mem::replace(&mut self.facts, outer);
+                self.facts.hidden.push(HiddenEffects {
+                    name: name.clone(),
+                    callees: found.calls.into_keys().collect(),
+                    effects: found.effects.into_keys().collect(),
+                });
             }
         }
         for call in context.implicit_calls_in(node) {
             self.add_implicit_call(node, call);
+        }
+    }
+
+    /// Adds what a hidden function does.
+    fn add_hidden(&mut self, found: &HiddenFunction<'a>, is_then: bool) {
+        let context = self.context;
+        let value = context.hidden_value(found);
+        for target in value.targets.iter().chain(value.captured.iter()) {
+            // The object is new, but what a setter gets may not be.
+            let may_change = target.declaration().is_some_and(|called| {
+                let own = context.context_of(called.file);
+                called
+                    .parameters()
+                    .iter()
+                    .all(|parameter| !own.changes(called, parameter))
+            });
+            // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
+            if !is_then
+                && target
+                    .declaration()
+                    .is_some_and(|called| self.calls_given(called))
+            {
+                self.add_effect(Effect::Unknown, found.site);
+            }
+            let circumstances = Circumstances {
+                may_change,
+                ..Circumstances::default()
+            };
+            self.add_target(target, found.site, &circumstances, None);
         }
     }
 

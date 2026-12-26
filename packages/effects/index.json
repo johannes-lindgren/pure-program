@@ -223,10 +223,10 @@
     "productionOnly": true,
     "platform": "browser",
     "dependencies": {
-      "@vue/runtime-dom > @vue/runtime-core > @vue/reactivity": "3.5.48",
+      "@vue/runtime-dom": "3.5.48",
       "@vue/runtime-dom > @vue/runtime-core": "3.5.48",
-      "@vue/runtime-dom > @vue/shared": "3.5.48",
-      "@vue/runtime-dom": "3.5.48"
+      "@vue/runtime-dom > @vue/runtime-core > @vue/reactivity": "3.5.48",
+      "@vue/runtime-dom > @vue/shared": "3.5.48"
     },
     "files": {
       ".": {

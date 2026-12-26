@@ -408,9 +408,9 @@ importers:
       '@pure-program/analysis':
         specifier: workspace:*
         version: link:../../packages/analysis
-      '@pure-program/typescript':
+      '@pure-program/checker':
         specifier: workspace:*
-        version: link:../../packages/typescript
+        version: link:../../packages/checker
 
   apps/playground:
     dependencies:

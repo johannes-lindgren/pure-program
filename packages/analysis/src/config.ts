@@ -226,6 +226,14 @@ export const rootOf = (folder: string): string => {
 const findWorkspace = (folder: string): string | undefined => {
   const found = ts.findConfigFile(folder, ts.sys.fileExists, "package.json");
   if (!found) return undefined;
-  const { config } = ts.readConfigFile(found, ts.sys.readFile);
-  return config?.workspaces ? found : findWorkspace(resolve(dirname(found), ".."));
+  return hasWorkspaces(found) ? found : findWorkspace(resolve(dirname(found), ".."));
+};
+
+const hasWorkspaces = (fileName: string): boolean => {
+  try {
+    const content: unknown = JSON.parse(ts.sys.readFile(fileName) ?? "");
+    return isRecord(content) && Boolean(content["workspaces"]);
+  } catch {
+    return false;
+  }
 };

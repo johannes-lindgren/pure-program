@@ -287,6 +287,10 @@ impl<'a> Program<'a> {
         resolutions: &[Resolution],
         texts: BTreeMap<String, String>,
     ) -> Result<&'a Self, String> {
+        if session.asks_directly().is_some() {
+            let project = SharedProject::of_files(roots, options, resolutions, texts)?;
+            return Ok(Self::share(store, &project, 0));
+        }
         let resolver = serde_json::json!({ "compilerOptions": options, "moduleResolutions": { "fallback": "unresolved", "entries": resolutions } });
         let resolver: u64 = serde_json::from_slice(
             &session.request("createModuleResolver", &resolver.to_string())?,

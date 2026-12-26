@@ -63,7 +63,6 @@ import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, usesUpIterator } f
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
 import { accessOf, isBrowserVariable, isReactive, readsMutable, readsMutableObject } from "./reads.js";
 import { canDivisionThrow, canThrow } from "./throws.js";
-import { isNewOf, ANY, isFollowed, triggersIn, triggersOfAnyCall, triggersOfBuiltin, triggersOfFunction } from "./triggers.js";
 import { isOutOfTime, withTimeLimit } from "./time-limit.js";
 import { isHookName, nameNodeOf } from "./react.js";
 import {
@@ -495,12 +494,7 @@ const locationOf = (node: ts.Node): NonNullable<Explanation["location"]> => {
   return { fileName: file.fileName, line: line + 1, column: character + 1 };
 };
 
-interface HostOptions {
-  /** Tells apart from the other facts what hidden functions such as `toString` do, to find out whether anything runs them. */
-  isHiddenApart?: boolean;
-}
-
-export const createHost = (context: Context, { isHiddenApart = false }: HostOptions = {}) => {
+export const createHost = (context: Context) => {
   const ids = new Map<Unit, Map<string, number>>();
   const functions: Variant[] = [];
   const sites = new Map<number, Sites>();
@@ -559,7 +553,7 @@ export const createHost = (context: Context, { isHiddenApart = false }: HostOpti
       if (!called) throw new Error(`No function has the id ${id}`);
       active.add(id);
       try {
-        const { facts, ...found } = factsOrUnknown(context.contextOf(called.declaration.getSourceFile()), idOf, isUnclear, called, isHiddenApart);
+        const { facts, ...found } = factsOrUnknown(context.contextOf(called.declaration.getSourceFile()), idOf, isUnclear, called);
         sites.set(id, found);
         answers.set(id, facts);
         return facts;
@@ -596,6 +590,14 @@ const isPromiseUnit = (unit: Unit): unit is ts.Expression => ts.isExpression(uni
 const foreignPromises = new WeakSet<ts.Node>();
 
 const hasBody = (unit: Unit): boolean => !ts.isFunctionLike(unit) || bodyOf(unit) !== undefined;
+
+/** Whether this is `new` with a class of the language that has such a name. */
+const isNewOf = ({ checker, program }: Context, expression: ts.Expression, names: RegExp): boolean => {
+  const node = unwrap(expression);
+  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || !names.test(node.expression.text)) return false;
+  const declarations = checker.getSymbolAtLocation(node.expression)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => isStandardLibrary(program, declaration));
+};
 
 interface Circumstances {
   /**
@@ -658,25 +660,14 @@ interface Sites {
   effects: Map<Effect, ts.Node>;
   /** Whether it was left out because of the time limit. */
   isOutOfTime?: boolean;
-  /** With `isHiddenApart`, the hidden functions of what it creates. */
-  hidden?: readonly HiddenEffects[];
-  /** With `isHiddenApart`, the names of the hidden functions that it can run, with the first place that can. */
-  triggers?: ReadonlyMap<string, ts.Node>;
-}
-
-export interface HiddenEffects {
-  /** Undefined if it counts in any case. */
-  name: string | undefined;
-  callees: readonly number[];
-  effects: readonly Effect[];
 }
 
 /** TypeScript can fail on the JavaScript of a package. That should not stop linting, nor make a function pure. */
-const factsOrUnknown = (context: Context, idOf: IdOf, isUnclear: IsUnclear, variant: Variant, isHiddenApart: boolean): { facts: FunctionFacts } & Sites => {
+const factsOrUnknown = (context: Context, idOf: IdOf, isUnclear: IsUnclear, variant: Variant): { facts: FunctionFacts } & Sites => {
   try {
     // Reading an effect file takes no time.
     const isDescribed = ts.isFunctionLike(variant.declaration) && effectsIn(variant.declaration) !== undefined;
-    const found = isOutOfTime() && !isDescribed ? undefined : factsOf(context, idOf, isUnclear, variant, isHiddenApart);
+    const found = isOutOfTime() && !isDescribed ? undefined : factsOf(context, idOf, isUnclear, variant);
     if (found && (isDescribed || !isOutOfTime())) return found;
   } catch {
     // Handled below.
@@ -690,7 +681,6 @@ const factsOf = (
   idOf: IdOf,
   isUnclear: IsUnclear,
   { declaration: unit, isOnOwnObject, cannotThrow, isThrowCaught, isPromiseCaught, isExcepted, isCreated, isCalled, mayChange, mayChangeInside, mayChangeThis, isCreation, run: outerRun, env }: Variant,
-  isHiddenApart: boolean,
 ): { facts: FunctionFacts } & Sites => {
   const { program, checker } = context;
   if (ts.isSourceFile(unit)) {
@@ -713,27 +703,10 @@ const factsOf = (
   }
 
   let errorUnit: ErrorUnit = { node: unit, throws: isThrowCaught, rejects: isPromiseCaught };
-  let calls = new Map<number, ts.Node>();
+  const calls = new Map<number, ts.Node>();
   /** The callees of which all errors are caught. */
-  let caught = new Set<number>();
-  let effects = new Map<Effect, ts.Node>();
-  const hidden: HiddenEffects[] = [];
-  const triggers = new Map<string, ts.Node>();
-  const addTriggers = (names: readonly string[], site: ts.Node): void => {
-    for (const name of names) if (!triggers.has(name)) triggers.set(name, site);
-  };
-  /** Runs `add`, and keeps apart what it finds. */
-  const addApart = (name: string | undefined, add: () => void): void => {
-    if (!isHiddenApart || name === undefined || !isFollowed(name)) return add();
-    const outer = { calls, caught, effects };
-    [calls, caught, effects] = [new Map(), new Set(), new Map()];
-    try {
-      add();
-      hidden.push({ name, callees: [...calls.keys()], effects: [...effects.keys()] });
-    } finally {
-      ({ calls, caught, effects } = outer);
-    }
-  };
+  const caught = new Set<number>();
+  const effects = new Map<Effect, ts.Node>();
   /** What this is a part of. Everything that was created since that began may be changed. */
   let run: Run = outerRun ?? declaration;
   const isOwn = (expression: ts.Expression): boolean => {
@@ -839,8 +812,6 @@ const factsOf = (
     if (target.kind === "unresolved") addEffect("unknown", site);
     // Nothing checks what a function that was passed does to this promise, unless its parameter has a tag.
     if (isPromiseUnit(unit) && isFromCaller(target, unit) && !(use && (use.as === "callee" ? isRejectionCaught(context, use.call, errorUnit) : handledForCallback(context, use.call, site, undefined, errorUnit).rejects))) addEffect("unknown", site);
-    // Unless it is called right here, there is no telling what it gets.
-    if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && (!circumstances.isCalled || target.isBound)) addTriggers(triggersOfAnyCall(builtinOf(context, target.declaration)), site);
     if (target.kind === "parameter" && target.isInside && !target.isElement) {
       const isOwn = target.declaration.parent === declaration;
       const isReported = isOwn ? isCalled : isCreated && !isWithin(target.declaration, declaration);
@@ -885,8 +856,6 @@ const factsOf = (
       return;
     }
     const described = context.findImportEffects(specifier);
-    const later = isHiddenApart ? context.hiddenInImport(specifier) : [];
-    for (const name of later) hidden.push({ name, callees: [], effects: ["unknown"] });
     if (described) {
       for (const effect of described) addEffect(effect, specifier);
       return;
@@ -907,17 +876,15 @@ const factsOf = (
   const addImplicitCalls = (node: ts.Node): void => {
     for (const found of hiddenFunctionsIn(context, node)) {
       const { targets, captured } = hiddenValue(context, found);
-      addApart(found.name, () => {
-        for (const target of [...targets, ...captured]) {
-          // The object is new, but what a setter gets may not be.
-          const mayChange =
-            target.kind === "function" &&
-            target.declaration.parameters.every((parameter) => !changes(context.contextOf(target.declaration.getSourceFile()), target.declaration, parameter));
-          // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
-          if (target.kind === "function" && found.name !== "then" && callsGiven(target.declaration)) addEffect("unknown", found.site);
-          addTarget(target, found.site, { mayChange });
-        }
-      });
+      for (const target of [...targets, ...captured]) {
+        // The object is new, but what a setter gets may not be.
+        const mayChange =
+          target.kind === "function" &&
+          target.declaration.parameters.every((parameter) => !changes(context.contextOf(target.declaration.getSourceFile()), target.declaration, parameter));
+        // There is no telling what a setter gets. `then` gets functions that JavaScript makes.
+        if (target.kind === "function" && found.name !== "then" && callsGiven(target.declaration)) addEffect("unknown", found.site);
+        addTarget(target, found.site, { mayChange });
+      }
     }
     for (const { declaration: called, object } of implicitCallsIn(context, node)) {
       const site = object ?? node;
@@ -988,7 +955,6 @@ const factsOf = (
     for (const parameter of node.parameters) visit(parameter);
     const body = bodyOf(node);
     if (body) visit(body);
-    if (isHiddenApart) addTriggers(triggersOfFunction(node), node);
     run = current;
   };
 
@@ -1053,7 +1019,6 @@ const factsOf = (
           const changedList = target.kind === "data" ? listChangedBy(node as Call) : undefined;
           if (changedList && !isChangeable(changedList)) addEffect("sideEffect", callee);
           const builtin = target.kind === "function" && !target.isBound ? builtinIn(context, node, target.declaration) : undefined;
-          if (isHiddenApart && target.kind === "function" && !bodyOf(target.declaration) && !target.isBound) addTriggers(builtin && !builtin.described ? triggersOfBuiltin(context, builtin, node) : triggersOfAnyCall(builtin), node);
           // Name what it changes, and not only the function that does.
           if (builtin?.described) for (const object of objectsAt(node, builtin.mutates ?? [], builtin.rest)) if (!object || !isChangeable(object)) addEffect("sideEffect", object ?? callee);
           const isOnOwnObject = builtin !== undefined && isAllowed(builtin.mutates, builtin.rest);
@@ -1104,7 +1069,6 @@ const factsOf = (
     addImplicitCalls(node);
     // `class Box extends Base { size = 1 }`, with a base that gives an object that was there already.
     if (ts.isClassLike(node) && node.members.some((member) => ts.isPropertyDeclaration(member) && !(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)) && mayReplaceThis(context, node)) addEffect("sideEffect", node);
-    if (isHiddenApart) addTriggers(triggersIn(context, node), node);
     for (const target of assignmentTargets(node)) {
       const node = unwrap(target);
       const isExport = ts.isSourceFile(declaration) && isJavaScript(declaration) && isModuleExports(node);
@@ -1147,7 +1111,7 @@ const factsOf = (
     caught: [...caught],
     effects: [...effects.keys()],
   };
-  return { facts, calls, effects, ...(isHiddenApart && { hidden, triggers }) };
+  return { facts, calls, effects };
 };
 
 /**

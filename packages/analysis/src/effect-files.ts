@@ -9,7 +9,7 @@ import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
-import { digestOf, folderOf, nameIn, type ReadFiles } from "./digest.js";
+import { digestOf } from "./digest.js";
 import { complete, effectsOfEntry, FORMAT, hasVersions, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
@@ -42,21 +42,6 @@ const otherWay = ({ format, productionOnly, platform }: LibraryEffects, wanted: 
 /** Goes from a library to a package that it uses, such as `"other > package"`. */
 const follow = (library: ts.ResolvedModuleFull, path: string, options: ts.CompilerOptions): ts.ResolvedModuleFull | undefined =>
   path === "." ? library : path.split(" > ").reduce<ts.ResolvedModuleFull | undefined>((found, specifier) => found && findLibrary(specifier, found.resolvedFileName, options), library);
-
-/** What to write down about the files that were read, for `staleness`. */
-export const digestFiles = (library: ts.ResolvedModuleFull, files: ReadonlyMap<string, readonly string[]>, options: ts.CompilerOptions): Record<string, ReadFiles> =>
-  Object.fromEntries(
-    [...files]
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([path, fileNames]) => {
-        const entry = follow(library, path, options)?.resolvedFileName;
-        if (entry === undefined) throw new Error(`\`${path}\` was not found`);
-        const names = fileNames.map((fileName) => nameIn(folderOf(entry), fileName)).sort();
-        const digest = digestOf(entry, names);
-        if (digest === undefined) throw new Error(`the files of \`${path === "." ? packageIdOf(library).name : path}\` changed while they were read`);
-        return [path, { digest, names }];
-      }),
-  );
 
 /** Why a declaration that was made does not fit what is installed. Undefined if it does. */
 export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, target: Target): string | undefined => {
@@ -195,8 +180,7 @@ const createDeclarations = (layers: readonly Libraries[]) => {
 
 const UNKNOWN: FunctionEffects & ImportEffects = { effects: ["unknown"] };
 
-/** With `isAnalyzed`, the code of packages without a declaration is analyzed, so that those are no problem. */
-export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers: readonly Libraries[], isAnalyzed: boolean, target: Target): EffectFiles => {
+export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers: readonly Libraries[], target: Target): EffectFiles => {
   const options = libraryOptions(target, main);
   const withEffects: ts.CompilerOptions = { ...options, resolveJsonModule: true, customConditions: [...options.customConditions!, "effects"] };
   const declarations = createDeclarations(layers);
@@ -317,7 +301,6 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       }),
     problemOf: (specifier, fromFile, path) => {
       const found = lookUp(specifier, fromFile);
-      if (found?.kind === "problem" && isAnalyzed && !found.isUnbuilt && !found.isBroken) return undefined;
       if (found?.kind !== "described") return found?.problem;
       const { library } = found;
       const hidden = hiddenOf(library);

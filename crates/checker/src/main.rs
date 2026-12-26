@@ -1,4 +1,4 @@
-//! `pure-program check`. The config comes as JSON on the standard input, because it is a program that only Node.js can run.
+//! `pure-program check` and `pure-program generate`. The config comes as JSON on the standard input, because it is a program that only Node.js can run.
 
 use std::io::{Read, Write};
 use std::process::exit;
@@ -22,9 +22,16 @@ fn run() -> i32 {
         };
     }
     // Without a reader, as in `| head`, there is nobody to tell.
-    let code = pure_checker::run(&args, &input, &mut |line| {
+    let mut print = |line: &str| {
         let _ = writeln!(out, "{line}");
-    });
+        let _ = out.flush();
+    };
+    if args == ["--generate"] {
+        let (code, outcome) = pure_checker::generate(&input, &mut print);
+        eprintln!("{outcome}");
+        return code;
+    }
+    let code = pure_checker::run(&args, &input, &mut print);
     let _ = out.flush();
     code
 }

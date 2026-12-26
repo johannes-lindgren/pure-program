@@ -49,7 +49,7 @@ const resolutionIn = (text: string): string => {
 const slashed = (path: string): string => path.replaceAll("\\", "/");
 
 /** The folder of the package that a file is in, also if it is linked. */
-export const folderOf = (fileName: string): string => {
+const folderOf = (fileName: string): string => {
   const installed = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/s.exec(slashed(fileName))?.[0];
   if (installed !== undefined) return installed;
   for (let folder = dirname(slashed(fileName)); ; folder = dirname(folder)) {
@@ -59,7 +59,7 @@ export const folderOf = (fileName: string): string => {
 };
 
 /** The path of a file from the folder of a package. It is the same on every computer. */
-export const nameIn = (folder: string, fileName: string): string => slashed(relative(folder, fileName));
+const nameIn = (folder: string, fileName: string): string => slashed(relative(folder, fileName));
 
 /** For the file that an import leads to, and the files that were read. Undefined if one of them does not exist. */
 export const digestOf = (entry: string, names: readonly string[]): string | undefined => {

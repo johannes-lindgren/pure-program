@@ -107,6 +107,11 @@ impl<'a, 'f> Search<'a, 'f> {
         self.facts
     }
 
+    /// See [`Functions::keeping_hidden_apart`].
+    pub fn is_hidden_apart(&self) -> bool {
+        self.functions.is_hidden_apart
+    }
+
     pub fn add_effect(&mut self, effect: Effect, site: Node<'a>) {
         self.facts.effects.entry(effect).or_insert(Some(site));
     }
@@ -145,6 +150,9 @@ impl<'a, 'f> Search<'a, 'f> {
         }
         for part in function.parameters().iter().chain(function.body()) {
             self.visit(part);
+        }
+        if self.is_hidden_apart() {
+            self.facts.triggers.add_function(function);
         }
         self.run = outer;
     }
@@ -213,6 +221,10 @@ impl<'a, 'f> Search<'a, 'f> {
             self.add_effect(Effect::Unknown, node.expression());
         }
         self.add_implicit_calls(node);
+        if self.is_hidden_apart() {
+            let context = self.context;
+            context.add_triggers_in(node, &mut self.facts.triggers);
+        }
         self.visit_changes(node);
         self.visit_reads(node);
     }

@@ -15,7 +15,9 @@ use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::{ParsedCommandLine, gojson};
 
 use super::host::{ConfigHost, Host, MadeTexts, Texts, files_with};
+use super::resolutions::Resolutions;
 use crate::ast::File;
+use crate::program::Resolution;
 use crate::system::to_slashes;
 
 /// Bytes that a checker needs at least.
@@ -191,6 +193,53 @@ impl SharedProject {
                 .collect(),
             read: AtomicUsize::default(),
             groups: groups_of(program),
+        })))
+    }
+
+    /// The project of a program that has no `tsconfig.json`, for one thread. `resolutions` says where each import leads.
+    pub(crate) fn of_files(
+        roots: &[String],
+        options: &serde_json::Value,
+        resolutions: &[Resolution],
+        texts: BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let raw = tsrs_core::json::unmarshal(&options.to_string())?;
+        let parsed = CompilerOptions {
+            checkers: Some(1),
+            ..gojson::compiler_options_from_go_json(&raw)?
+        };
+        let folder = roots.first().map_or("/".into(), |root| {
+            tspath::get_directory_path(root).to_string()
+        });
+        let texts = Arc::new(texts);
+        let files = files_with(&texts);
+        let compared = tspath::ComparePathsOptions {
+            use_case_sensitive_file_names: files.use_case_sensitive_file_names(),
+            current_directory: folder.clone(),
+        };
+        let config = P::new(tsrs_tsoptions::new_parsed_command_line(
+            P::new(parsed),
+            roots.to_vec(),
+            vec![],
+            compared,
+        ));
+        let host = Host::new(&folder, files, config);
+        let mut program_options = ProgramOptions::new(config, Arc::new(host.clone()));
+        program_options.create_module_resolver = Some(Resolutions::new(resolutions).factory());
+        let program = new_program(&Context::background(), program_options)
+            .map_err(|error| error.to_string())?;
+        program.bind_source_files();
+        let sources = program.get_source_files().iter();
+        Ok(Self(Arc::new(Data {
+            program,
+            options: options.clone(),
+            texts,
+            host,
+            files: sources
+                .map(|&source| (source, LazyFile::default()))
+                .collect(),
+            read: AtomicUsize::default(),
+            groups: vec![vec![]],
         })))
     }
 

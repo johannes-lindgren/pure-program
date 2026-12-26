@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "@pure-program/analysis": "workspace:*",
-    "@pure-program/typescript": "workspace:*"
+    "@pure-program/checker": "workspace:*"
   },
   "dependencies": {
     "@babel/runtime": "8.1.8",

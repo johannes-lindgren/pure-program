@@ -2,7 +2,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describeLibrary, isAction, type EntryPoint, type MadeEffects } from "@pure-program/analysis";
+import { isAction, type EntryPoint, type MadeEffects } from "@pure-program/analysis";
+import { describeFiles as describeAll } from "@pure-program/checker";
 import { afterAll, describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
 
@@ -18,7 +19,7 @@ const describeFiles = (files: Record<string, string>): EntryPoint => {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
     writeFileSync(join(folder, path), content);
   }
-  return describeLibrary([join(folder, "index.js")], 60_000).entryPoints[0]! as Pick<MadeEffects, "functions" | "import">;
+  return describeAll([join(folder, "index.js").replaceAll("\\", "/")])[0]! as Pick<MadeEffects, "functions" | "import">;
 };
 const importOf = (code: string): EntryPoint["import"] => describeFiles({ "index.js": code }).import;
 /** Whether the import passes. An error that it can throw does not matter. */

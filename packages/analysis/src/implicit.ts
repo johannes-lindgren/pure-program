@@ -4,7 +4,7 @@ import { builtinIn, objectsAt } from "./builtins.js";
 import { accessorsInside, calleeOf, classGivenBy, declarationsCalled, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { isPatternTarget } from "./ownership.js";
-import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./triggers.js";
+import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./hidden-names.js";
 import { argumentsOf, assignmentTargets, bodyOf, constantName, isAsync, isEmpty, isIndirect, isJavaScript, isPropertyOrElement, isStandardLibrary, symbolOf, unwrap, numberSet } from "./syntax.js";
 
 export interface ImplicitCall {

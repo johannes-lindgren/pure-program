@@ -1,214 +1,23 @@
-/** Works out what goes into an effect file: what each function that a module exports does. */
+/** Works out what a function does, in the form of an entry in an effect file. That is for a function that a person wrote a part of the entry for. */
 import { createAnalyzer, type Effect } from "@pure-program/core";
-import { dirname } from "node:path";
 import ts from "@pure-program/typescript";
-import { codeFilesOf } from "./program-files.js";
 import { builtinOf, effectsIn } from "./builtins.js";
 import type { Place } from "./catalog.js";
-import { calleeOf, calls, changes, evaluate, functionsInside, isCallable, isFunctionType, isRewritten, keyOf, mayBeFunction, overridesOf, passesOn, resultKeyOf, type Target } from "./callees.js";
-import { createContext, type Context } from "./context.js";
-import { givenAt, insideAt, isAboutArgument, isFunctionValue, isInsideRunAt, isRunAt, parameterAt, toEntry, unite, type DeclaredEffect, type EntryPoint, type FunctionEffects, type FunctionValue, type ImportEffects, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
+import { calleeOf, calls, changes, evaluate, functionsInside, isCallable, keyOf, mayBeFunction, passesOn, resultKeyOf, type Target } from "./callees.js";
+import type { Context } from "./context.js";
+import { givenAt, insideAt, parameterAt, toEntry, unite, type DeclaredEffect, type FunctionEffects, type FunctionValue, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
 import { escapingFrom } from "./escapes.js";
-import { libraryOptions, loadLibrary } from "./library-source.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
-import { DEFAULT_TARGET } from "./resolve.js";
-import { isAsync, argumentsOf, bodyOf, isIndirect, isStandardLibrary, isWithin, returnedBy, type Call, addTo } from "./syntax.js";
+import { isAsync, argumentsOf, bodyOf, isIndirect, isWithin, returnedBy, type Call, addTo } from "./syntax.js";
 import { isGenerator, mayReturnPromise } from "./errors.js";
 import { canThrow } from "./throws.js";
-import { isOutOfTime, withTimeLimit } from "./time-limit.js";
-import type { Settings } from "./trust.js";
-import { createImports } from "./library-import.js";
-import { isTriggered } from "./triggers.js";
 import { createHost } from "./typescript-host.js";
-
-export interface Described {
-  /** One for each file that was asked for. */
-  entryPoints: EntryPoint[];
-  dependencies: Record<string, string>;
-  /** The files that were read, with their full paths, by the import that leads to their package. */
-  files: ReadonlyMap<string, readonly string[]>;
-  /** Whether all functions were checked before the time limit. */
-  isComplete: boolean;
-}
-
-interface Loaded {
-  program: ts.Program;
-  modules: readonly (ts.Symbol | undefined)[];
-  dependencies?: ReadonlyMap<string, string>;
-  files?: ReadonlyMap<string, readonly string[]>;
-}
-
-/** Reads the JavaScript of a package from npm, and of the packages that it uses. */
-export const describeLibrary = (fileNames: readonly string[], timeLimit: number, target = DEFAULT_TARGET): Described => {
-  const files = new Map<string, ts.SourceFile | undefined>();
-  const getSourceFile = (name: string, read: () => ts.SourceFile | undefined): ts.SourceFile | undefined => {
-    if (!files.has(name)) files.set(name, read());
-    return files.get(name);
-  };
-  const options = libraryOptions(target, { target: ts.ScriptTarget.ESNext });
-  // Trust from the settings does not go into the file. It is applied when linting, so that taking it away has an effect.
-  return describeModules((code) => loadLibrary(fileNames, { options, target, maxDepth: Infinity, getSourceFile }, code), fileNames, { root: "" }, timeLimit);
-};
-
-const standardFiles = new Map<string, ts.SourceFile | undefined>();
-
-/** Reads the types of JavaScript itself only once, for whoever asks about many imports. */
-const readOnceIfStandard = (name: string, read: () => ts.SourceFile | undefined): ts.SourceFile | undefined => {
-  if (!/\/lib\.[\w.]+\.d\.ts$/.test(name) || dirname(name) !== dirname(ts.getDefaultLibFilePath({}))) return read();
-  if (!standardFiles.has(name)) standardFiles.set(name, read());
-  return standardFiles.get(name);
-};
-
-/** Only what importing a file does, which takes far less time. */
-export const describeImport = (fileName: string, timeLimit: number, target = DEFAULT_TARGET): ImportEffects => {
-  const options = libraryOptions(target, { target: ts.ScriptTarget.ESNext });
-  const { program } = loadLibrary([fileName], { options, target, maxDepth: Infinity, getSourceFile: readOnceIfStandard }, "");
-  const file = program.getSourceFile(fileName);
-  if (!file) return isUnknown;
-  const context = createContext(program, { root: "", readsLibraries: true });
-  try {
-    return withTimeLimit(file, timeLimit, () => {
-      const { effects, hidden } = createImports(context).describe(file);
-      return isOutOfTime() ? isUnknown : toEntry<ImportEffects>({ effects, ...(hidden.length > 0 && { hidden }) });
-    });
-  } finally {
-    release(program);
-  }
-};
-
-/** TypeScript 7 is another process, which has to be told that a program is not needed any more. */
-const release = (program: ts.Program): void => (program as { dispose?: () => void }).dispose?.();
-
-/** Reads the source of a package in the repository. */
-export const describeSource = (fileNames: readonly string[], projectFiles: readonly string[], options: ts.CompilerOptions, settings: Settings, timeLimit: number): Described => {
-  const host = ts.createCompilerHost(options);
-  const readFile = host.getSourceFile.bind(host);
-  const files = new Map<string, ts.SourceFile | undefined>();
-  const entryName = `${fileNames[0]}.entry.ts`;
-  const load = (code: string): Loaded => {
-    const imports = fileNames.map((name) => `import ${JSON.stringify(name)};\n`);
-    const entry = ts.createSourceFile(entryName, imports.join("") + code, ts.ScriptTarget.ESNext, true);
-    host.getSourceFile = (name, ...rest) => {
-      if (name === entryName) return entry;
-      if (!files.has(name)) files.set(name, readFile(name, ...rest));
-      return files.get(name);
-    };
-    const program = ts.createProgram([...new Set([...projectFiles, ...fileNames, entryName])], options, host);
-    const checker = program.getTypeChecker();
-    const modules = fileNames.map((name) => {
-      const file = program.getSourceFile(name);
-      return file && checker.getSymbolAtLocation(file);
-    });
-    return { program, modules };
-  };
-  return describeModules(load, fileNames, settings, timeLimit);
-};
-
-/** Something that a module exports, and the code to call it. */
-interface Exported {
-  name: string;
-  /** Position of the module. */
-  module: number;
-  code: string;
-}
-
-const describeModules = (load: (code: string) => Loaded, fileNames: readonly string[], settings: Settings, timeLimit: number): Described => {
-  const first = load("");
-  const imports: string[] = [];
-  const exported: Exported[] = [];
-  const checker = first.program.getTypeChecker();
-  const isCommonJs = (module: ts.Symbol | undefined): boolean => module?.exports?.has(ts.InternalSymbolName.ExportEquals) === true;
-  for (const [module, symbol] of first.modules.entries()) {
-    if (!symbol) continue;
-    for (const [index, member] of exportsOf(checker, symbol).entries()) {
-      const variable = `value${module}_${index}`;
-      imports.push(`import { ${member.name} as ${variable} } from ${JSON.stringify(fileNames[module])};`);
-      for (const { name, code } of callsOf(first.program, member.symbol, member.name, variable)) {
-        // For `module.exports = { add }`, `add` is an export.
-        const own = isCommonJs(symbol) ? name.replace(/^default\./, "") : name;
-        if (!exported.some((other) => other.module === module && other.name === own)) exported.push({ name: own, module, code });
-      }
-    }
-  }
-  // Calling each function in code of its own lets the analysis treat it as any other call.
-  const code = `${imports.join("\n")}\n${exported.map(({ code }) => `(() => ${code});`).join("\n")}\n`;
-  const { program, dependencies = new Map<string, string>(), files = new Map<string, string[]>() } = load(code);
-  const context = createContext(program, { ...settings, readsLibraries: settings.root === "" });
-  const entry = codeFilesOf(program).find(({ fileName }) => fileName === `${fileNames[0]}.entry.js` || fileName === `${fileNames[0]}.entry.ts`)!;
-  const callsInEntry = entry.statements.filter(ts.isExpressionStatement).map(({ expression }) => (expression as ts.ParenthesizedExpression).expression as ts.ArrowFunction);
-
-  const describeAll = (): Described => withTimeLimit(entry, timeLimit, () => {
-    const describer = createDescriber(context, fileNames.flatMap((fileName) => program.getSourceFile(fileName) ?? []));
-    const functions = fileNames.map(() => new Map<string, FunctionEffects>());
-    for (const [index, { name, module }] of exported.entries()) {
-      const found = functions[module]!;
-      const add = (name: string, effects: FunctionEffects): void => {
-        const known = found.get(name);
-        // A class can have a static method with the same name.
-        found.set(name, known ? merge([known, effects]) : effects);
-      };
-      const { body } = callsInEntry[index]!;
-      add(name, describer.describeCall(callsInEntry[index]!, body as Call));
-      if (ts.isNewExpression(body)) for (const [method, effects] of describer.describeMethods(body)) add(`${name}.${method}`, effects);
-    }
-    const entryPoints = fileNames.map((fileName, module): EntryPoint => {
-      const file = program.getSourceFile(fileName);
-      return {
-        import: file ? toEntry(describer.describeImport(file)) : { effects: ["unknown"] },
-        ...(isCommonJs(first.modules[module]) && { commonJs: true }),
-        functions: Object.fromEntries([...functions[module]!].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, entry]) => [name, toEntry(entry)])),
-      };
-    });
-    return { entryPoints, dependencies: Object.fromEntries([...dependencies].sort()), files, isComplete: !isOutOfTime() };
-  });
-  try {
-    return describeAll();
-  } finally {
-    release(first.program);
-    release(program);
-  }
-};
-
-const isName = (name: string): boolean => /^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(name);
-
-const exportsOf = (checker: ts.TypeChecker, module: ts.Symbol): { name: string; symbol: ts.Symbol }[] => {
-  const found = checker.getExportsOfModule(module).map((symbol) => ({ name: symbol.name, symbol }));
-  const whole = module.exports?.get(ts.InternalSymbolName.ExportEquals);
-  const all = whole && !found.some(({ name }) => name === "default") ? [...found, { name: "default", symbol: whole }] : found;
-  return all
-    .filter(({ name }) => isName(name))
-    .map(({ name, symbol }) => ({ name, symbol: symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol }))
-    .filter(({ symbol }) => symbol.flags & ts.SymbolFlags.Value || symbol.name === ts.InternalSymbolName.ExportEquals);
-};
-
-/** How deep to look for functions in objects that are exported, as in `api.dates.add`. */
-const MAX_DEPTH = 3;
-
-/** The calls that show what a value and the functions in it do. */
-const callsOf = (program: ts.Program, symbol: ts.Symbol, name: string, code: string, depth = 1): { name: string; code: string }[] => {
-  const checker = program.getTypeChecker();
-  const type = checker.getTypeOfSymbol(symbol);
-  const isClass = type.getConstructSignatures().length > 0 && symbol.declarations?.some(ts.isClassLike) === true;
-  // JavaScript does not always tell what is a function.
-  const isFunction = isFunctionType(checker, type) || (type.flags & ts.TypeFlags.Any) !== 0;
-  const own = isClass || type.getConstructSignatures().length > 0 && !isFunction ? [{ name, code: `new ${code}()` }] : isFunction ? [{ name, code: `${code}()` }] : [];
-  if (depth >= MAX_DEPTH || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) return own;
-  const parts = checker
-    .getPropertiesOfType(type)
-    .filter(({ name, declarations = [] }) => isName(name) && name !== "prototype" && declarations.length > 0 && !declarations.some((declaration) => isStandardLibrary(program, declaration)))
-    .flatMap((property) => callsOf(program, property, `${name}.${property.name}`, `${code}.${property.name}`, depth + 1));
-  // For a CommonJS module, these are exports of their own too.
-  return [...own, ...parts];
-};
 
 const isUnknown = { effects: ["unknown"] } as const satisfies FunctionEffects;
 
-export const createDescriber = (context: Context, files: readonly ts.SourceFile[]) => {
+export const createDescriber = (context: Context) => {
   const { host, idOf, reachedFrom } = createHost(context);
   const analyzer = createAnalyzer(host);
-  const imports = createImports(context);
-  /** What the entry points create on import can come from any of their functions. */
-  const hidden = new Set(files.flatMap((file) => imports.describe(file).hidden));
   const known = new Map<ts.SignatureDeclaration, FunctionEffects>();
   const entries = new WeakMap<FunctionEffects, FunctionEffects>();
   /** What was found about what they pass to their parameters. */
@@ -218,18 +27,6 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
   const contextFor = (node: ts.Node): Context => context.contextOf(node.getSourceFile());
 
   const effectsOf = (unit: ts.SignatureDeclaration): readonly Effect[] => {
-    const found = findEffects(unit);
-    return isHiddenRunBy(unit) ? withUnknown(found) : found;
-  };
-
-  /** Whether it could run one of the hidden functions that the import left behind. */
-  const isHiddenRunBy = (unit: ts.SignatureDeclaration): boolean => {
-    if (hidden.size === 0) return false;
-    const triggers = imports.triggersOf(unit);
-    return [...hidden].some((name) => isTriggered(name, triggers));
-  };
-
-  const findEffects = (unit: ts.SignatureDeclaration): readonly Effect[] => {
     // The caller answers for what it passes: it may be changed or called, which is written down apart from this.
     const effects = new Set(analyzer.effectsOf(idOf(unit, { isCreated: true, isCalled: true, mayChange: true })));
     // An effect file cannot tell that a function is only known for texts and lists of those.
@@ -451,48 +248,6 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     return found;
   };
 
-  /** Someone who gets one of the objects that the import created could run the hidden functions in it. */
-  const guarded = (entry: FunctionEffects): FunctionEffects => {
-    const isShared = entry.returns !== "primitive" || isRunAt(entry, undefined) !== false || isInsideRunAt(entry, undefined) !== false || entry.passesOn || entry.passesOnInside;
-    return hidden.size > 0 && isShared ? { ...entry, effects: withUnknown(entry.effects) } : entry;
-  };
-
-  /** An entry for a function that is called in this way, inside a function of its own. */
-  const describeCall = (caller: ts.ArrowFunction, call: Call): FunctionEffects => {
-    const effects = effectsOf(caller);
-    if (ts.isNewExpression(call)) return describeConstructor(call, effects);
-    const { targets, captured } = calleeOf(context, call);
-    const parts = targets.map((target) => (target.kind === "function" && !target.isBound ? describeFunction(target.declaration) : isUnknown));
-    const { returns, ...entry } = merge(parts);
-    const places = entry.effects.filter(isAboutArgument);
-    // The result can hold what this function was made with.
-    const isKnown = captured.length === 0 || !isFunctionValue(returns);
-    return withPromise(caller, { ...entry, effects: unite(parts.includes(isUnknown) ? withUnknown(effects) : effects, places), ...(returns !== undefined && { returns: isKnown ? returns : { ...(returns.param !== undefined && { param: returns.param }), ...(returns.new && { new: true }), effects: ["unknown"] } }) });
-  };
-
-  const describeConstructor = (call: ts.NewExpression, effects: readonly Effect[]): FunctionEffects => {
-    const declaration = context.checker.getResolvedSignature(call)?.declaration;
-    if (!declaration || !ts.isConstructorDeclaration(declaration)) return { effects };
-    const isNew = bodyOf(declaration) !== undefined && returnedBy(declaration).every((value) => isPrimitive(contextFor(declaration).checker, value));
-    return placesOf(declaration, isNew ? effects : withUnknown(effects));
-  };
-
-  /** What the methods of a class do, for each object that is an instance of it. */
-  const describeMethods = (call: ts.NewExpression): [string, FunctionEffects][] =>
-    context.checker.getPropertiesOfType(context.checker.getTypeAtLocation(call)).flatMap((property): [string, FunctionEffects][] => {
-      const { name, declarations = [] } = property;
-      if (!isName(name) || !declarations.some(ts.isMethodDeclaration) || declarations.some((declaration) => isStandardLibrary(context.program, declaration))) return [];
-      const [method, ...others] = declarations.filter((declaration) => !ts.isMethodDeclaration(declaration) || bodyOf(declaration));
-      // Something else can be assigned to it.
-      if (!method || others.length > 0 || !ts.isMethodDeclaration(method) || isRewritten(contextFor(method), method.getSourceFile(), name)) return [[name, isUnknown]];
-      return [[name, merge([method, ...overridesOf(contextFor(method), method)].map(describeFunction))]];
-    });
-
-  const describeImport = (file: ts.SourceFile): ImportEffects => {
-    const { effects, hidden } = imports.describe(file);
-    return { effects, ...(hidden.length > 0 && { hidden }) };
-  };
-
   /** What a function does that a person wrote about. Undefined if its code cannot be read. */
   const describeValue = (targets: readonly Target[]): FunctionEffects | undefined => {
     const parts = targets.flatMap((target) => (target.kind === "function" && !target.isBound && !target.env && bodyOf(target.declaration) ? [describeFunction(target.declaration)] : []));
@@ -505,10 +260,8 @@ export const createDescriber = (context: Context, files: readonly ts.SourceFile[
     return entry;
   };
 
-  return { describeImport, describeValue, describeCall: (caller: ts.ArrowFunction, call: Call) => guarded(describeCall(caller, call)), describeMethods: (call: ts.NewExpression) => describeMethods(call).map(([name, entry]): [string, FunctionEffects] => [name, guarded(entry)]) };
+  return { describeValue };
 };
-
-const withUnknown = <E extends DeclaredEffect>(effects: readonly E[]): readonly (E | "unknown")[] => (effects.some((effect) => effect === "unknown") ? effects : [...effects, "unknown" as const]);
 
 const functionsIn = (declaration: ts.SignatureDeclaration): ts.SignatureDeclaration[] => {
   const found: ts.SignatureDeclaration[] = [];

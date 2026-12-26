@@ -4,23 +4,25 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use pure_core::Effect;
-use pure_typescript::{Memory, Node, SyntaxKind as K, Visit};
+use pure_typescript::{File, Memory, Node, SyntaxKind as K, Visit};
 use rustc_hash::FxHashSet;
 
 use crate::builtins::Returns;
 use crate::callees::{ParameterKey, Target, Value};
 use crate::context::Context;
 use crate::effects::{
-    DeclaredEffect, FunctionEffects, Inside, Moment, ParameterEffects, Place, Positions,
+    DeclaredEffect, FunctionEffects, Inside, IsRun, Moment, ParameterEffects, Place, Positions,
     PromiseEffects, ValueEffects, effect_name, has_effect, inside_at,
 };
 use crate::errors::is_generator;
+use crate::exported::is_name;
 use crate::facts::{Analyzer, Circumstances, Functions};
+use crate::imports::Imports;
 use crate::syntax::{arguments_of, function_around, is_async, is_call, is_indirect, is_within};
 use crate::time_limit::OnDrop;
 
 /// Leaves out what does not say anything.
-fn without_empty(entry: &FunctionEffects) -> FunctionEffects {
+pub fn without_empty(entry: &FunctionEffects) -> FunctionEffects {
     fn of_value(value: &ValueEffects) -> ValueEffects {
         match value {
             ValueEffects::Object(object) => ValueEffects::Object(Rc::new(FunctionEffects {
@@ -83,6 +85,14 @@ pub struct Describer<'a> {
     given: Memory<Node<'a>, Positions<ValueEffects>>,
     /// The functions of which the result is being described now.
     active: RefCell<FxHashSet<Node<'a>>>,
+    /// What the entry points create on import, which can come from any of their functions.
+    left: Option<Left<'a>>,
+}
+
+/// The hidden functions that an import left behind.
+struct Left<'a> {
+    names: FxHashSet<String>,
+    imports: Rc<Imports<'a>>,
 }
 
 fn unknown_value() -> ValueEffects {
@@ -127,6 +137,15 @@ fn unite(effects: impl IntoIterator<Item = DeclaredEffect>) -> Vec<DeclaredEffec
     all.sort_by_cached_key(order_of);
     all.dedup();
     all
+}
+
+fn with_unknown(entry: FunctionEffects) -> FunctionEffects {
+    let unknown = DeclaredEffect::Named(Effect::Unknown);
+    let effects = entry.effects().iter().cloned().chain([unknown]);
+    FunctionEffects {
+        effects: Some(unite(effects)),
+        ..entry
+    }
 }
 
 fn some_if_any<Item>(items: Vec<Item>) -> Option<Vec<Item>> {
@@ -350,7 +369,7 @@ fn merge_values(values: &[ValueEffects]) -> Option<ValueEffects> {
 }
 
 /// What a function does that can be any of these.
-fn merge(all: &[FunctionEffects]) -> FunctionEffects {
+pub fn merge(all: &[FunctionEffects]) -> FunctionEffects {
     match all {
         [] => return FunctionEffects::unknown(),
         [only] => return only.clone(),
@@ -400,7 +419,30 @@ impl<'a> Describer<'a> {
             entries: Memory::default(),
             given: Memory::default(),
             active: RefCell::default(),
+            left: None,
         }
+    }
+
+    /// For functions that these files export.
+    pub fn of_exports(
+        context: Context<'a>,
+        imports: Rc<Imports<'a>>,
+        files: impl Iterator<Item = &'a File>,
+    ) -> Self {
+        let names = files.flat_map(|file| imports.describe(file).hidden.clone());
+        let names: FxHashSet<_> = names.collect();
+        Self {
+            left: (!names.is_empty()).then_some(Left { names, imports }),
+            ..Self::new(context)
+        }
+    }
+
+    /// Whether it could run one of the hidden functions that the import left behind.
+    fn is_hidden_run_by(&self, function: Node<'a>) -> bool {
+        self.left.as_ref().is_some_and(|left| {
+            let triggers = left.imports.triggers_of(function);
+            left.names.iter().any(|name| triggers.can_run(name))
+        })
     }
 
     fn context_for(&self, node: Node<'a>) -> Context<'a> {
@@ -428,8 +470,9 @@ impl<'a> Describer<'a> {
             .parameters()
             .iter()
             .any(|parameter| context.calls(function, ParameterKey::Result(parameter)));
-        let is_unclear =
-            needs_text || (effects.contains(&Effect::Throws) && self.loses_errors(function));
+        let is_unclear = needs_text
+            || (effects.contains(&Effect::Throws) && self.loses_errors(function))
+            || self.is_hidden_run_by(function);
         if is_unclear && !effects.contains(&Effect::Unknown) {
             effects.push(Effect::Unknown);
         }
@@ -536,15 +579,7 @@ impl<'a> Describer<'a> {
         });
         let inside_passed_on = at(&|parameter| is_passed_on(parameter, true));
         let is_any_passed_on = !passed_on.is_empty() || !inside_passed_on.is_empty();
-        let id = self.functions.id_of(
-            function,
-            Circumstances {
-                is_created: true,
-                is_called: true,
-                may_change: true,
-                ..Circumstances::default()
-            },
-        );
+        let id = self.functions.id_of(function, Circumstances::of_caller());
         let reached = self.functions.reached_from(id);
         let escapes = context.escaping_from(function, &reached, &names);
         let mutates = mutates
@@ -834,12 +869,7 @@ impl<'a> Describer<'a> {
             let kept = parameters.filter(|&(_, parameter)| is_kept(parameter));
             some_if_any(kept.map(|(index, _)| Place::At(index)).collect::<Vec<_>>())
         };
-        let result = self.result_of(function).filter(|_| {
-            context
-                .returned_by(function)
-                .iter()
-                .all(|value| value.kind().is_function_like())
-        });
+        let result = self.result_of(function);
         let effects = self.effects_with(function, Circumstances::default());
         Some(FunctionEffects {
             returns: value_from(self.owner_of_result(function), result),
@@ -920,6 +950,130 @@ impl<'a> Describer<'a> {
         };
         self.known.know(function, found.clone());
         found
+    }
+
+    /// Someone who gets one of the objects that the import created could run the hidden functions in it.
+    fn guarded(&self, entry: FunctionEffects) -> FunctionEffects {
+        let is_shared = || {
+            entry.returns != Some(ValueEffects::Primitive)
+                || entry.is_run_at(None) != IsRun::No
+                || entry.is_inside_run_at(None) != IsRun::No
+                || entry.passes_on.is_some()
+                || entry.passes_on_inside.is_some()
+        };
+        if self.left.is_some() && is_shared() {
+            with_unknown(entry)
+        } else {
+            entry
+        }
+    }
+
+    /// An entry for a function that is called in this way, inside a function of its own.
+    pub fn describe_call(&self, caller: Node<'a>, call: Node<'a>) -> FunctionEffects {
+        let effects = self.effects_of(caller);
+        let entry = if call.is(K::NewExpression) {
+            self.describe_constructor(call, effects)
+        } else {
+            self.describe_plain_call(caller, call, effects)
+        };
+        self.guarded(entry)
+    }
+
+    fn describe_plain_call(
+        &self,
+        caller: Node<'a>,
+        call: Node<'a>,
+        effects: Vec<Effect>,
+    ) -> FunctionEffects {
+        let value = self.functions.context.callee_of(call, None);
+        let parts = value.targets.iter().map(|target| match target {
+            Target::Function(target) if !target.is_bound => {
+                (*self.describe_function(target.declaration)).clone()
+            }
+            _ => FunctionEffects::unknown(),
+        });
+        let parts: Vec<_> = parts.collect();
+        let is_unclear = parts.contains(&FunctionEffects::unknown());
+        let merged = merge(&parts);
+        let places = merged.effects().iter();
+        let places = places.filter(|effect| !matches!(effect, DeclaredEffect::Named(_)));
+        let own = effects.into_iter().map(DeclaredEffect::Named);
+        let unknown = is_unclear.then_some(DeclaredEffect::Named(Effect::Unknown));
+        let effects = unite(own.chain(unknown).chain(places.cloned()));
+        // The result can hold what this function was made with.
+        let returns = match &merged.returns {
+            Some(ValueEffects::Object(object))
+                if object.effects.is_some() && !value.captured.is_empty() =>
+            {
+                Some(ValueEffects::Object(Rc::new(FunctionEffects {
+                    param: object.param,
+                    new: object.new,
+                    ..FunctionEffects::unknown()
+                })))
+            }
+            returns => returns.clone(),
+        };
+        let entry = FunctionEffects {
+            effects: Some(effects),
+            returns,
+            ..merged
+        };
+        self.with_promise(caller, entry)
+    }
+
+    fn describe_constructor(&self, call: Node<'a>, effects: Vec<Effect>) -> FunctionEffects {
+        let signature = self.functions.context.program.resolved_signature(call);
+        let Some(constructor) = signature
+            .declaration()
+            .filter(|declaration| declaration.is(K::Constructor))
+        else {
+            let effects = effects.into_iter().map(DeclaredEffect::Named);
+            return FunctionEffects::of(unite(effects));
+        };
+        let context = self.context_for(constructor);
+        let returned = context.returned_by(constructor);
+        let is_new = constructor.body().is_some()
+            && returned.iter().all(|&value| context.is_primitive(value));
+        let entry = self.places_of(constructor, effects);
+        if is_new { entry } else { with_unknown(entry) }
+    }
+
+    /// What the methods of a class do, for each object that is an instance of it.
+    pub fn describe_methods(&self, call: Node<'a>) -> Vec<(&'a str, FunctionEffects)> {
+        let context = self.functions.context;
+        let properties = context.program.type_at(call).properties().iter();
+        let found = properties.filter_map(|property| {
+            let declarations = property.declarations();
+            let is_method = |declaration: &&Node<'a>| declaration.is(K::MethodDeclaration);
+            let is_standard = |&declaration: &Node<'a>| context.is_standard_library(declaration);
+            let is_meant = is_name(property.name())
+                && declarations.iter().any(|each| is_method(&each))
+                && !declarations.iter().any(is_standard);
+            if !is_meant {
+                return None;
+            }
+            let own: Vec<_> = declarations
+                .iter()
+                .filter(|each| !is_method(each) || each.body().is_some())
+                .collect();
+            let entry = match own[..] {
+                [&method]
+                    if method.is(K::MethodDeclaration)
+                        && !self
+                            .context_for(method)
+                            .is_rewritten(method.file, property.name()) =>
+                {
+                    let others = self.context_for(method).overrides_of(method);
+                    let all = std::iter::once(method).chain(others);
+                    let all = all.map(|method| (*self.describe_function(method)).clone());
+                    merge(&all.collect::<Vec<_>>())
+                }
+                // Something else can be assigned to it.
+                _ => FunctionEffects::unknown(),
+            };
+            Some((property.name(), self.guarded(entry)))
+        });
+        found.collect()
     }
 
     /// What a function does that a person wrote about. `None` if its code cannot be read.

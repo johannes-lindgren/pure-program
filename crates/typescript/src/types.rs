@@ -647,7 +647,8 @@ impl<'a> Type<'a> {
         })
     }
 
-    /// What a type parameter has to extend.
+    /// What a type parameter has to extend. TypeScript gives some types, such as that of
+    /// `crypto.randomUUID()`, themselves: then there is none, because following it would never end.
     pub fn constraint(self) -> Option<Type<'a>> {
         *self.0.constraint.get_or_init(|| {
             self.direct_or_none(Checker::get_base_constraint_of_type_exported)
@@ -655,6 +656,7 @@ impl<'a> Type<'a> {
                     self.program()
                         .ask_type("getBaseConstraintOfType", &self.field())
                 })
+                .filter(|&constraint| constraint != self)
         })
     }
 

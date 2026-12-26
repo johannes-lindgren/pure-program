@@ -54,6 +54,10 @@ pub struct Implicit {
     pub then: Vec<Place>,
     #[serde(rename = "toJSON")]
     pub to_json: Vec<Place>,
+    /// What it asks for the class of what it gives back.
+    pub species: Vec<Place>,
+    /// Of what it looks for methods with other names from `Symbol`.
+    pub symbols: Vec<Place>,
     pub traps: Vec<Place>,
 }
 

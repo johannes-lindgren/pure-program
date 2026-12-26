@@ -1180,15 +1180,15 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
 | `crates/correctness` | The rules about [correctness](#correctness), in Rust, on the types of TypeScript 7.1 |
 | `crates/typescript` | Syntax, types and symbols: from tsrs, a port of TypeScript 7.1 that is built in, or from the official TypeScript, which then runs next to it |
-| `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
-| `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
+| `crates/analysis` | Finds out what TypeScript code and the JavaScript of libraries does. `packages/analysis` does the first for ESLint |
+| `crates/checker` | The program behind `pure-program check`, with its rules, comments and config, and behind `pure-program generate` |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
 | `packages/pure-program` | `pure-program`: the command that [checks a project](#checking-without-eslint) and makes [effect files](#effect-files), and `defineConfig` |
 | `packages/checker` | `@pure-program/checker`: reads the config, and runs the program from `crates/checker`. The packages `checker-linux-x64` and so on have that program, one for each system |
 | `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
-| `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
+| `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does, for the ESLint plugin. The command only reads its config with it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
 | `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `allowed-effects`, `pure-modules`, and those about [correctness](#correctness) |
@@ -1621,6 +1621,7 @@ The command `pure-program generate` needs to know what to describe:
 | Names, such as `dayjs react-dom/client` | Writes an entry for each of these [libraries](#libraries-from-npm) |
 | `--all` | Writes one for each library that your code uses, and renews what is out of date |
 | `--out <folder>` | Where the file for libraries goes, if the config does not use it yet |
+| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](#checking-without-eslint), which is slower |
 | `--help` | Explains this |
 
 ## Writing your own rules

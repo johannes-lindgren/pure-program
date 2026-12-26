@@ -3,6 +3,7 @@
 use pure_typescript::{Node, SyntaxKind as K, Type, Visit, modifier_flags, type_flags};
 
 use super::names::key_of;
+use super::triggers::{ANY, HiddenName, getter_of, setter_of};
 use crate::builtins::objects_at;
 use crate::callees::{AccessorKind, Target, Targets};
 use crate::context::Context;
@@ -18,8 +19,8 @@ pub struct HiddenFunction<'a> {
     pub targets: Option<Targets<'a>>,
     /// Whether it is used as a getter or setter, so that it has to be a function.
     pub is_accessor: bool,
-    /// Whether it is a `then`, which gets functions that JavaScript makes.
-    pub is_then: bool,
+    /// What it can be called. Empty if that is not known, or if any use of the object can run it.
+    pub names: Vec<HiddenName>,
 }
 
 impl<'a> HiddenFunction<'a> {
@@ -29,12 +30,24 @@ impl<'a> HiddenFunction<'a> {
             value,
             targets: None,
             is_accessor: false,
-            is_then: false,
+            names: vec![],
         }
     }
 
     fn of(value: Node<'a>) -> Self {
         Self::new(value, Some(value))
+    }
+
+    fn named(self, name: impl Into<HiddenName>) -> Self {
+        Self {
+            names: vec![name.into()],
+            ..self
+        }
+    }
+
+    /// Whether it can only be a `then`, which gets functions that JavaScript makes.
+    pub fn is_then(&self) -> bool {
+        !self.names.is_empty() && self.names.iter().all(|name| name == "then")
     }
 
     /// Those that an expression gives, if there are any.
@@ -166,13 +179,16 @@ impl<'a> Context<'a> {
         if self.replaces_exec(target.expression(), name) {
             return Some(HiddenFunction {
                 is_accessor: true,
-                ..HiddenFunction::of(node.right())
+                ..HiddenFunction::of(node.right()).named("exec")
             });
         }
-        self.is_hidden_name(name).then(|| HiddenFunction {
-            is_then: self.hidden_name_of(name) == Some("then"),
-            ..HiddenFunction::of(node.right())
-        })
+        self.is_hidden_name(name)
+            .then(|| HiddenFunction::of(node.right()).named(self.name_or_any(name)))
+    }
+
+    fn name_or_any(self, name: Node<'a>) -> HiddenName {
+        self.hidden_name_of(name)
+            .map_or(ANY, |name| name.to_owned().into())
     }
 
     /// Methods such as `test` and `replace` call the `exec` of a regular expression, also if that was replaced.
@@ -216,12 +232,15 @@ impl<'a> Context<'a> {
         if !is_meant || names.is_empty() {
             return vec![];
         }
-        let is_then = names.iter().all(|&name| name == "then");
+        let names: Vec<HiddenName> = names
+            .into_iter()
+            .map(|name| name.to_owned().into())
+            .collect();
         let called = values
             .into_iter()
             .filter(|&value| self.may_be_called(value));
         let hidden = |value| HiddenFunction {
-            is_then,
+            names: names.clone(),
             ..HiddenFunction::of(value)
         };
         called.chain(methods).map(hidden).collect()
@@ -244,8 +263,9 @@ impl<'a> Context<'a> {
     fn named_in_call(self, node: Node<'a>) -> Vec<HiddenFunction<'a>> {
         let arguments = node.arguments();
         let names = arguments.iter();
-        let names: Vec<_> = names
+        let mut names: Vec<HiddenName> = names
             .filter_map(|argument| self.hidden_name_in(argument))
+            .map(|name| name.to_owned().into())
             .collect();
         // `Object.assign(/a/, { exec })`
         let may_have_exec = || {
@@ -259,8 +279,10 @@ impl<'a> Context<'a> {
                     .and_then(|first| self.type_at(first).symbol())
                     .is_some_and(|symbol| symbol.name() == "RegExp")
         };
-        let has_exec = may_have_exec();
-        if (names.is_empty() && !has_exec) || !self.calls_naming(node) {
+        if may_have_exec() {
+            names.push("exec".into());
+        }
+        if names.is_empty() || !self.calls_naming(node) {
             return vec![];
         }
         let functions = |argument: Node<'a>| {
@@ -274,7 +296,7 @@ impl<'a> Context<'a> {
                 targets.retain(|target| !target.is_unresolved());
             }
             HiddenFunction::among(argument, targets).map(|hidden| HiddenFunction {
-                is_then: !has_exec && names.iter().all(|&name| name == "then"),
+                names: names.clone(),
                 ..hidden
             })
         };
@@ -372,8 +394,13 @@ impl<'a> Context<'a> {
     fn hidden_function_of(self, member: Node<'a>) -> Option<HiddenFunction<'a>> {
         let site = member.name()?;
         let found = |value| {
+            let names = match (member.kind(), self.hidden_name_of(site)) {
+                (K::GetAccessor, name) => name.map(getter_of),
+                (K::SetAccessor, name) => name.map(setter_of),
+                _ => Some(self.name_or_any(site)),
+            };
             Some(HiddenFunction {
-                is_then: !is_accessor(member) && self.hidden_name_of(site) == Some("then"),
+                names: names.into_iter().collect(),
                 ..HiddenFunction::new(site, Some(value))
             })
         };
@@ -435,14 +462,16 @@ impl<'a> Context<'a> {
         key: Node<'a>,
         description: Node<'a>,
     ) -> Vec<HiddenFunction<'a>> {
-        let is_named = self.hidden_name_of(key).is_some();
+        let name = self.hidden_name_of(key);
         let mut found = if self.has_only_data(description) {
             vec![]
         } else {
-            self.described_by(description, is_named)
+            self.described_by(description, name)
         };
-        if self.replaces_exec(object, key) || (!is_named && self.is_hidden_name(key)) {
-            found.extend(self.value_in(description));
+        if self.replaces_exec(object, key) {
+            found.extend(self.value_in(description, &"exec".into()));
+        } else if name.is_none() && self.is_hidden_name(key) {
+            found.extend(self.value_in(description, &ANY));
         }
         found
     }
@@ -456,16 +485,16 @@ impl<'a> Context<'a> {
                 .iter()
                 .all(|property| property.is(K::PropertyAssignment));
         if !is_plain {
-            return self.described_by(descriptions, false);
+            return self.described_by(descriptions, None);
         }
         let mut found = vec![];
         for property in object.properties().iter() {
             let (Some(name), Some(description)) = (property.name(), property.initializer()) else {
                 continue;
             };
-            found.extend(self.described_by(description, self.hidden_name_of(name).is_some()));
+            found.extend(self.described_by(description, self.hidden_name_of(name)));
             if self.is_hidden_name(key_of(name)) {
-                found.extend(self.value_in(description));
+                found.extend(self.value_in(description, &self.name_or_any(name)));
             }
         }
         found
@@ -487,7 +516,7 @@ impl<'a> Context<'a> {
     }
 
     /// The method in `{ value: f }`.
-    fn value_in(self, description: Node<'a>) -> Vec<HiddenFunction<'a>> {
+    fn value_in(self, description: Node<'a>, name: &HiddenName) -> Vec<HiddenFunction<'a>> {
         let Some(object) = self.object_literal_of(description) else {
             return vec![];
         };
@@ -499,22 +528,18 @@ impl<'a> Context<'a> {
         let properties = object.properties().iter().filter(is_value);
         properties
             .filter_map(value_of_property)
-            .map(HiddenFunction::of)
+            .map(|value| HiddenFunction::of(value).named(name.clone()))
             .collect()
     }
 
     /// What runs for a property. With a name, its getter and setter are apart.
-    fn described_by(self, description: Node<'a>, is_named: bool) -> Vec<HiddenFunction<'a>> {
-        let kinds: &[_] = if is_named {
-            &[AccessorKind::Get, AccessorKind::Set]
-        } else {
-            &[AccessorKind::Either]
+    fn described_by(self, description: Node<'a>, name: Option<&str>) -> Vec<HiddenFunction<'a>> {
+        let among = |kind| HiddenFunction::among(description, self.accessors_of(description, kind));
+        let Some(name) = name else {
+            return among(AccessorKind::Either).into_iter().collect();
         };
-        kinds
-            .iter()
-            .filter_map(|&kind| {
-                HiddenFunction::among(description, self.accessors_of(description, kind))
-            })
-            .collect()
+        let getter = among(AccessorKind::Get).map(|found| found.named(getter_of(name)));
+        let setter = among(AccessorKind::Set).map(|found| found.named(setter_of(name)));
+        getter.into_iter().chain(setter).collect()
     }
 }

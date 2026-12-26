@@ -2,7 +2,7 @@
  * No library is an exception. What the checker has to know about one, or takes on
  * trust, is in the presets, which a project has to choose in its config.
  */
-import { describedIn } from "../../analysis/test/described.js";
+import { describedIn } from "../../checker/test/described.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
@@ -30,7 +30,8 @@ const mentionsIn = (file: string): string[] => {
   const text = readFileSync(join(repo, file), "utf8");
   const found: string[] = [];
   if (file.endsWith(".rs")) {
-    const code = text.split("#[cfg(test)]")[0]!;
+    // The method of an iterator has the name of a library.
+    const code = text.split("#[cfg(test)]")[0]!.replace(/"throw",\s*"next",|"next",\s*"return",/g, "");
     for (const [, string = ""] of code.matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (isLibrary(string)) found.push(`${file}: ${string}`);
     return found;
   }

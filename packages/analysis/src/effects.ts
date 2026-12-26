@@ -7,7 +7,7 @@ import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
-import type { Platform, Target } from "./resolve.js";
+import type { Platform } from "./resolve.js";
 
 /**
  * What a function does with an argument from its caller. This is about functions,
@@ -227,8 +227,6 @@ export interface Effects {
 }
 
 export const FORMAT = 9;
-
-export const madeWith = (checker: string, { productionOnly, platform }: Target): MadeWith => ({ checker, format: FORMAT, productionOnly, platform });
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -649,7 +647,7 @@ const changeVersion = (library: LibraryEffects, { import: imported, functions = 
 };
 
 /** What `pure-program generate` found for a function, if a person changed the entry or not. */
-export const generatedIn = (entry: WrittenEffects | undefined): FunctionEffects | undefined => (entry?.reviewed === undefined ? (entry as FunctionEffects | undefined) : entry.generated);
+const generatedIn = (entry: WrittenEffects | undefined): FunctionEffects | undefined => (entry?.reviewed === undefined ? (entry as FunctionEffects | undefined) : entry.generated);
 
 /** Writes each function on a line of its own, to make changes easy to review. */
 export const writeLines = (value: unknown): string => {

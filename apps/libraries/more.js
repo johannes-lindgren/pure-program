@@ -27,7 +27,7 @@ const isUpdate = args.includes("--update");
 const chosen = args.filter((name) => name !== "--update");
 const all = [...pure, ...notPure].sort();
 const names = chosen.length > 0 ? chosen : all;
-const found = await check(names, () => {}, `${folder}index.js`);
+const found = check(names, `${folder}index.js`);
 
 const lost = names.filter((name) => pure.includes(name) && !isPure(found[name]));
 const gained = names.filter((name) => !pure.includes(name) && isPure(found[name]));

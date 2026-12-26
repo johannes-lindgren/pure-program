@@ -329,7 +329,7 @@ const isHarmless = (node: ts.Node): boolean => {
 };
 
 /** `(function () { ... })()`, which runs once, if what is around it does. */
-export const isCalledInPlace = (node: ts.Node): boolean => {
+const isCalledInPlace = (node: ts.Node): boolean => {
   let outer = node;
   while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
   if (ts.isPropertyAccessExpression(outer.parent) && outer.parent.name.text === "call") outer = outer.parent;

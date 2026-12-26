@@ -101,8 +101,6 @@ export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
 export interface Settings extends ParsedSettings {
   /** The folder of the repository. */
   root: string;
-  /** Whether to follow the JavaScript of npm packages, which only `pure-program generate` does. */
-  readsLibraries?: boolean;
 }
 
 const known = new WeakMap<object, { cwd: string; file: unknown; changed: string; settings: Settings }>();

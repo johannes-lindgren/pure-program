@@ -1,4 +1,4 @@
-import { describedIn } from "../../analysis/test/described.js";
+import { describedIn } from "../../checker/test/described.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import parser from "@typescript-eslint/parser";
