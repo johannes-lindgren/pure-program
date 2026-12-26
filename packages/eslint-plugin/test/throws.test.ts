@@ -1,5 +1,5 @@
 /** An error that can leave a function makes it impure, since its type does not tell. */
-import { describedIn } from "../../analysis/test/described.js";
+import { describedIn } from "../../checker/test/described.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";

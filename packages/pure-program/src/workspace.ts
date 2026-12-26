@@ -6,9 +6,6 @@ import { isSeq, parseDocument } from "yaml";
 
 export type Print = (line: string) => void;
 
-/** Milliseconds for each library. This runs once, so it can take longer than a lint. */
-export const TIME_LIMIT = 120_000;
-
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const readJson = (fileName: string): unknown => JSON.parse(readFileSync(fileName, "utf8"));

@@ -346,12 +346,16 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
     Ok(i32::from(!all.is_empty()))
 }
 
-/// Runs the command, and returns the exit code: 1 for problems in the code, 2 if it could not be checked.
-pub fn run(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> i32 {
-    // What stops an answer is caught where it matters, and told there.
+/// What stops an answer is caught where it matters, and told there.
+pub fn keep_panics_quiet() {
     if std::env::var_os("RUST_BACKTRACE").is_none() {
         std::panic::set_hook(Box::new(|_| {}));
     }
+}
+
+/// Runs the command, and returns the exit code: 1 for problems in the code, 2 if it could not be checked.
+pub fn run(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> i32 {
+    keep_panics_quiet();
     check(args, input, print).unwrap_or_else(|error| {
         print(&format!("Error: {error}"));
         2

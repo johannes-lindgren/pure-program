@@ -15,5 +15,6 @@ pure-core = { path = "../core" }
 pure-typescript = { path = "../typescript" }
 regex = "1"
 regress = "0.10"
+rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

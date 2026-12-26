@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+use indexmap::IndexSet;
 use pure_typescript::{
-    File, Node, Session, Store, Symbol, SyntaxKind as K, symbol_flags, type_flags,
+    File, Node, Program, Session, Store, Symbol, SyntaxKind as K, symbol_flags, type_flags,
 };
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::context::{Context, Room};
@@ -15,13 +17,17 @@ use crate::describe::{Describer, merge, without_empty};
 use crate::effects::{FunctionEffects, ImportEffects};
 use crate::imports::Imports;
 use crate::load::{Loaded, Loader};
+use crate::paths::folder_of;
 use crate::resolve::{ScriptResolver, Target, library_options};
 use crate::syntax::{is_class_like, without_alias};
+use crate::together::Worker;
 use crate::trust::Settings;
 
 /// What one of the files does that were asked for, as JSON: `import`, `commonJs` and `functions`.
 pub type EntryPoint = Map<String, Value>;
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Described {
     /// One for each file that was asked for.
     pub entry_points: Vec<EntryPoint>,
@@ -176,24 +182,30 @@ fn import_of<'a>(imports: &Imports<'a>, file: &'a File) -> ImportEffects {
     }
 }
 
-/// `library` is the program without the calls, and `calls` is the file with those.
+/// The code of [`code_for`], in a program of its own.
+struct Calls<'a> {
+    program: &'a Program<'a>,
+    entry: &'a File,
+    exported: Vec<Exported>,
+}
+
+/// `context` is for the program without the calls, and `modules` are what the files export there.
 fn describe_modules<'a>(
     context: Context<'a>,
-    library: &Loaded<'a>,
-    calls: &Loaded<'a>,
+    modules: &[Option<Symbol<'a>>],
     file_names: &[String],
-    exported: &[Exported],
+    calls: &Calls<'a>,
 ) -> Vec<EntryPoint> {
-    let files = file_names.iter().map(|name| library.program.file(name));
+    let files = file_names.iter().map(|name| context.program.file(name));
     let files: Vec<_> = files.collect();
     let imports = Rc::new(Imports::new(context));
-    let modules = file_names.iter().cloned().zip(library.modules.iter());
-    let modules = modules.filter_map(|(name, module)| Some((name, (*module)?)));
-    let calling = context.calling(calls.program, modules.collect());
+    let named = file_names.iter().cloned().zip(modules);
+    let named = named.filter_map(|(name, module)| Some((name, (*module)?)));
+    let calling = context.calling(calls.program, named.collect());
     let left = files.iter().copied().flatten();
     let describer = Describer::of_exports(calling, imports.clone(), left);
     let mut functions = vec![BTreeMap::<String, FunctionEffects>::new(); file_names.len()];
-    for (exported, caller) in exported.iter().zip(callers_in(calls.entry)) {
+    for (exported, caller) in calls.exported.iter().zip(callers_in(calls.entry)) {
         let found = &mut functions[exported.module];
         let mut add = |name: String, effects: FunctionEffects| {
             // A class can have a static method with the same name.
@@ -220,7 +232,7 @@ fn describe_modules<'a>(
             .collect();
         let mut entry = Map::new();
         entry.insert("import".to_owned(), import.to_json());
-        if is_common_js(library.modules[module]) {
+        if is_common_js(modules[module]) {
             entry.insert("commonJs".to_owned(), true.into());
         }
         entry.insert("functions".to_owned(), functions.into());
@@ -246,18 +258,92 @@ pub fn describe_library(
     let settings = Settings::for_libraries(target);
     let context = room.library(&store, session, library.program, settings)?;
     let (code, exported) = code_for(context, &library.modules, file_names);
-    let calls = loader.load_with(file_names, &code)?;
-    let limit = &context.shared.time_limit;
-    let (entry_points, is_complete) = limit.run(&calls.entry.file_name, Some(time_limit), || {
-        let found = describe_modules(context, &library, &calls, file_names, &exported);
-        (found, !limit.is_over())
-    });
+    let Loaded { program, entry, .. } = loader.load_with(file_names, &code)?;
+    let calls = Calls {
+        program,
+        entry,
+        exported,
+    };
+    let (entry_points, is_complete) =
+        describe_for(context, &library.modules, file_names, &calls, time_limit);
     library.program.release();
     calls.program.release();
     Ok(Described {
         entry_points,
         dependencies: library.dependencies,
         files: library.files,
+        is_complete,
+    })
+}
+
+/// The limit is in milliseconds. Also tells whether there was enough time.
+fn describe_for<'a>(
+    context: Context<'a>,
+    modules: &[Option<Symbol<'a>>],
+    file_names: &[String],
+    calls: &Calls<'a>,
+    time_limit: f64,
+) -> (Vec<EntryPoint>, bool) {
+    let limit = &context.shared.time_limit;
+    limit.run(&calls.entry.file_name, Some(time_limit), || {
+        let found = describe_modules(context, modules, file_names, calls);
+        (found, !limit.is_over())
+    })
+}
+
+/// Reads the source of a package in the repository: files of the project of a `tsconfig.json`, which
+/// can depend on where its options say that the source is.
+pub fn describe_source(
+    session: &Session,
+    config_file: &str,
+    find_files: impl FnOnce(Option<&str>) -> Result<Vec<String>, String>,
+    settings: Settings,
+    time_limit: f64,
+) -> Result<Described, String> {
+    let store = Store::default();
+    let room = Room::default();
+    let project = Program::open(&store, session, config_file, BTreeMap::new())?;
+    let root = project.options().get("rootDir").and_then(Value::as_str);
+    let file_names = &find_files(root)?[..];
+    let folder = folder_of(config_file);
+    let first = file_names.first().ok_or("there are no files")?;
+    let entry_name = format!("{first}.entry.ts");
+    // Another config adds a file to the project, for the calls.
+    let own_config = format!("{folder}/tsconfig.pure-program.json");
+    let load = |code: &str| {
+        let roots = project.file_names().iter().chain(file_names);
+        let roots: IndexSet<_> = roots.chain([&entry_name]).collect();
+        let config = json!({ "extends": config_file, "files": roots, "include": [] });
+        let texts = BTreeMap::from([
+            (own_config.clone(), config.to_string()),
+            (entry_name.clone(), code.to_owned()),
+        ]);
+        Program::open(&store, session, &own_config, texts)
+    };
+    let imports = file_names
+        .iter()
+        .map(|name| format!("import {};\n", Value::from(name.as_str())))
+        .collect::<String>();
+    let source = load(&imports)?;
+    let context = room.context(&store, session, source, settings, Worker::default())?;
+    let modules = file_names
+        .iter()
+        .map(|name| source.symbol_at(source.file(name)?.root()));
+    let modules: Vec<_> = modules.collect();
+    let (code, exported) = code_for(context, &modules, file_names);
+    let program = load(&(imports + &code))?;
+    let entry = program.file(&entry_name).ok_or("the entry was not read")?;
+    let calls = Calls {
+        program,
+        entry,
+        exported,
+    };
+    let (entry_points, is_complete) =
+        describe_for(context, &modules, file_names, &calls, time_limit);
+    Ok(Described {
+        entry_points,
+        dependencies: BTreeMap::new(),
+        files: BTreeMap::new(),
         is_complete,
     })
 }

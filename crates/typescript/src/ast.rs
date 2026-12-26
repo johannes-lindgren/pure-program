@@ -744,7 +744,8 @@ impl<'a> Node<'a> {
             .slots()
             .filter_map(|slot| {
                 if let Slot::Node(node) = slot {
-                    Some(node)
+                    // Comments come after it.
+                    (!node.is(SyntaxKind::JSDoc)).then_some(node)
                 } else {
                     None
                 }

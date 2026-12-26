@@ -1,6 +1,6 @@
 //! What happens when a module is imported.
 
-use pure_typescript::{Node, SyntaxKind as K, symbol_flags};
+use pure_typescript::{File, Node, SyntaxKind as K, symbol_flags};
 
 use crate::context::Context;
 use crate::syntax::{is_javascript, without_alias};
@@ -110,6 +110,36 @@ pub fn import_of<'a>(context: Context<'a>, statement: Node<'a>) -> Option<Import
         specifier,
         has_names,
     })
+}
+
+/// What the statements of a file import, without anything that only takes types. The file does not have
+/// to be a part of a program, so a name can turn out to be that of a type.
+pub fn imports_in(file: &File) -> Vec<&str> {
+    fn of<'t>(statement: Node<'t>, file: &File) -> Option<&'t str> {
+        let specifier = if statement.is(K::ImportEqualsDeclaration) {
+            let reference = statement.module_reference();
+            let is_module = !statement.is_type_only() && reference.is(K::ExternalModuleReference);
+            is_module.then(|| reference.expression())?
+        } else if matches!(
+            statement.kind(),
+            K::ImportDeclaration | K::ExportDeclaration
+        ) {
+            statement.module_specifier()?
+        } else {
+            return None;
+        };
+        let is_kept = statement.is(K::ImportEqualsDeclaration)
+            || match names_in(statement) {
+                Names::Types => false,
+                Names::Some(names) => !names.is_empty() || is_javascript(file),
+                Names::All | Names::None => true,
+            };
+        (is_kept && specifier.is(K::StringLiteral)).then(|| specifier.text())
+    }
+    let statements = file.root().statements().iter();
+    statements
+        .filter_map(|statement| of(statement, file))
+        .collect()
 }
 
 /// The names that an import or export takes.

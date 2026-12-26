@@ -421,6 +421,7 @@ dependencies = [
  "pure-typescript",
  "regex",
  "regress",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]

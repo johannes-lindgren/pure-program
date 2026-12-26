@@ -5,6 +5,7 @@
 export type Module = string | Record<string, string>;
 
 export const pure: Record<string, Module> = {
+  "a type that is its own constraint": "export const id = () => { try { return crypto.randomUUID(); } catch { return ''; } }; export const all = [id];",
   "a long number at the start": "const e = 1e20; export const f = e;",
   "a regular expression at the start": "const digits = /[#1e20]/g, two = 2; export const f = (text) => text.replace(digits, '');",
   "a long bigint at the start": `const e = 0x${"f".repeat(200)}n; export const f = e;`,

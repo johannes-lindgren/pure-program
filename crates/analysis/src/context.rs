@@ -27,7 +27,7 @@ use crate::narrowed::NarrowedMemory;
 use crate::ownership::{OwnerMemory, ProgramOwners};
 use crate::paths::{folder_of, installed_at};
 use crate::reads::{OtherFiles, ReadMemory};
-use crate::resolve::{Target, library_options};
+use crate::resolve::library_options;
 use crate::scopes::ScopeMemory;
 use crate::syntax::{SyntaxMemory, is_class_like, unwrap, without_alias};
 use crate::tags::{ProgramTags, TagMemory};
@@ -164,10 +164,7 @@ impl<'a> Room<'a> {
         worker: Worker,
         is_library: bool,
     ) -> Result<Context<'a>, String> {
-        let target = Target {
-            production_only: settings.production_only.unwrap_or(true),
-            platform: settings.platform.unwrap_or_default(),
-        };
+        let target = settings.target();
         let library_options = library_options(target, program.options());
         let shared = self.0.alloc(Shared {
             store,
@@ -308,7 +305,9 @@ impl<'a> Context<'a> {
             library: self,
             modules,
         };
-        let context = self.shared.create_context(program, true, Some(called));
+        let context = self
+            .shared
+            .create_context(program, self.is_library, Some(called));
         self.shared.library_contexts.borrow_mut().push(context);
         context
     }

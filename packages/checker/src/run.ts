@@ -34,19 +34,20 @@ export interface Input {
 export const slashed = (path: string): string => path.replaceAll("\\", "/");
 
 /** JSON has no regular expressions. The config runs in another context, which has a `RegExp` of its own. */
-const withExpressions = (_: string, value: unknown): unknown => {
+export const withExpressions = (_: string, value: unknown): unknown => {
   if (Object.prototype.toString.call(value) !== "[object RegExp]") return value;
   const { source, flags } = value as RegExp;
   return { regExp: { source, flags } };
 };
 
-const packageFile = createRequire(import.meta.url).resolve("@pure-program/typescript/seven");
+/** The official TypeScript is found from here. */
+export const typescriptFolder = dirname(createRequire(import.meta.url).resolve("@pure-program/typescript/seven"));
 
 /** Returns the exit code and what it printed, if that does not go to the terminal. */
 export const runChecker = (args: readonly string[], { folder, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
   // Without this, it would seem as if the project used no libraries.
   if (process.versions["pnp"] !== undefined) throw new Error('TypeScript 7 cannot find packages with Yarn Plug\'n\'Play yet. Use "nodeLinker: node-modules" in .yarnrc.yml for now.');
-  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: dirname(packageFile), memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
+  const text = JSON.stringify({ ...input, folder: slashed(folder), typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const { status, signal, error, stdout } = spawnSync(findProgram(), args, { input: text, stdio: ["pipe", output, "inherit"], encoding: "utf8", maxBuffer: 2 ** 30 });
   if (error) throw error;
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);

@@ -4,7 +4,7 @@ import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Problem, type Written } from "./effect-files.js";
-import { createDescriber } from "./describe-library.js";
+import { createDescriber } from "./describe-function.js";
 import { complete, effectsOfEntry, type FunctionEffects, type ImportEffects, type WrittenEffects } from "./effects.js";
 import { createLibrarySources, installedAt, type LibrarySources } from "./library-source.js";
 import { resolveImport, targetOf } from "./resolve.js";
@@ -42,9 +42,7 @@ export interface Context {
   findWrittenImport(specifier: ts.StringLiteral, module?: ts.SourceFile): ImportEffects | undefined;
   /** What the effect file says about importing the package. */
   findImportEffects(specifier: ts.StringLiteral): readonly Effect[] | undefined;
-  /** The names of the hidden functions with an effect, such as `toString`, that it leaves behind but does not run. */
-  hiddenInImport(specifier: ts.StringLiteral): readonly string[];
-  /** The same for the import that a value comes from. */
+  /** The names of the hidden functions with an effect, such as `toString`, that the import that a value comes from leaves behind but does not run. */
   hiddenIn(expression: ts.Expression): readonly string[];
   /** Why it is not known what an import, or a function of a package, does. It is text to go after "which". */
   problemOf(node: ts.Expression): Problem | undefined;
@@ -54,10 +52,9 @@ export interface Context {
 
 export const createContext = (program: ts.Program, settings: Settings = { root: program.getCurrentDirectory() }): Context => {
   const checker = checkerOf(program);
-  const { readsLibraries = false } = settings;
   const target = targetOf(settings);
-  const libraries = createLibrarySources(program, readsLibraries ? Infinity : 0, target);
-  const effectFiles = createEffectFiles(program.getCompilerOptions(), settings.root, settings.effects ?? [], readsLibraries, target);
+  const libraries = createLibrarySources(program, target);
+  const effectFiles = createEffectFiles(program.getCompilerOptions(), settings.root, settings.effects ?? [], target);
   const libraryContexts = new Map<ts.Program, Context>();
   const vueFiles = new Map<string, ts.SourceFile>();
 
@@ -145,7 +142,7 @@ const lookUpEffects = (
   effectFiles: EffectFiles,
   settings: Settings,
   contextOfProgram: () => Context,
-): Pick<Context, "findEffects" | "findJsx" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenInImport" | "hiddenIn" | "problemOf"> => {
+): Pick<Context, "findEffects" | "findJsx" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenIn" | "problemOf"> => {
   const checker = checkerOf(program);
 
   const isFromLibrary = (specifier: ts.StringLiteral): boolean => {
@@ -210,7 +207,7 @@ const lookUpEffects = (
     if (context.hiddenIn(node).length > 0) return undefined;
     const { targets, captured } = valueInCode(context, node);
     if (captured.length > 0 || !targets.every((target) => target.kind === "function" && bodyOf(target.declaration))) return undefined;
-    describer ??= createDescriber(context, []);
+    describer ??= createDescriber(context);
     return describer.describeValue(targets);
   };
 
@@ -291,7 +288,6 @@ const lookUpEffects = (
     findWrittenImport: (specifier, module) => effectFiles.writtenForImport(specifier.text, specifier.getSourceFile().fileName, module?.fileName)?.entry,
     findEffects,
     findImportEffects: (specifier) => (isFromLibrary(specifier) ? effectFiles.findImport(specifier.text, specifier.getSourceFile().fileName) : undefined),
-    hiddenInImport: (specifier) => (isFromLibrary(specifier) ? effectFiles.hiddenIn(specifier.text, specifier.getSourceFile().fileName) : []),
     hiddenIn: (expression) => {
       const reference = libraries.referenceTo(unwrap(expression), checker);
       return reference ? effectFiles.hiddenIn(reference.specifier, reference.fromFile) : [];

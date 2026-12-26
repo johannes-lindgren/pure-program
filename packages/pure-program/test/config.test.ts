@@ -1,4 +1,4 @@
-import { describedIn } from "../../analysis/test/described.js";
+import { describedIn } from "../../checker/test/described.js";
 import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";

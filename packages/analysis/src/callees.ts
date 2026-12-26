@@ -19,7 +19,7 @@ import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, type HiddenFunctio
 import { isPatternTarget, mayBeInherited, mayReplaceThis, assignmentsIn, callInPlace, isDeferred, isExports, isFixedList, isModuleExports, isPrimitive, objectOfCall, ownersOf, receiverOf, referencesTo, valuesOf, writtenBy, type Source } from "./ownership.js";
 import { installedAt } from "./library-source.js";
 import { isOutOfTime } from "./time-limit.js";
-import { hiddenNameOf } from "./triggers.js";
+import { hiddenNameOf } from "./hidden-names.js";
 import {
   accessedName,
   argumentsOf,
@@ -2612,7 +2612,7 @@ const subclassesOf = ({ program, checker }: Context): Map<ts.Node, ts.ClassLikeD
 };
 
 /** The same method in classes that extend its class, which a variable of that type can hold too. */
-export const overridesOf = (context: Context, definition: ts.SignatureDeclaration): ts.SignatureDeclaration[] => overridesFrom(context, definition, definition.parent);
+const overridesOf = (context: Context, definition: ts.SignatureDeclaration): ts.SignatureDeclaration[] => overridesFrom(context, definition, definition.parent);
 
 /** Only those of the classes that extend its class. */
 const inheritedOverrides = (context: Context, { name, parent }: ts.SignatureDeclaration): ts.SignatureDeclaration[] => (name && ts.isClassLike(parent) ? overridesIn(context, parent, name.getText()) : []);
@@ -2818,7 +2818,7 @@ const propertyWritesIn = (checker: ts.TypeChecker, file: ts.SourceFile): Propert
 };
 
 /** Whether some code may assign another function to a property with this name. */
-export const isRewritten = ({ program, checker }: Context, file: ts.SourceFile, name: string): boolean => {
+const isRewritten = ({ program, checker }: Context, file: ts.SourceFile, name: string): boolean => {
   const files = file.fileName.includes("/node_modules/") ? [file] : ownFiles(program);
   return (
     files.some((other) => propertyWritesIn(checker, other).byName.get(name)?.some((value) => !value || (mayBeFunction(checker, value) && !isBoundToItself(value, name)))) ||

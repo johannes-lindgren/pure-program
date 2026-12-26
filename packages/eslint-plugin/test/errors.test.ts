@@ -1,5 +1,5 @@
 /** Attempts to get a function that can throw past the checker: errors that `try` around a call does not catch. */
-import { describedIn } from "../../analysis/test/described.js";
+import { describedIn } from "../../checker/test/described.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";

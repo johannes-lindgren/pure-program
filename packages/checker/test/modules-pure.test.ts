@@ -1,13 +1,12 @@
-import ts from "@pure-program/typescript";
 import { expect, test } from "vitest";
-import { effectsOf } from "./effects-of.js";
+import { effectsOf, effectsOfAll } from "./effects-of.js";
 import { pure } from "./modules.js";
 
 /**
  * TypeScript 7 gives no types for `function Box() {}` with `Box.prototype.open = …`,
  * nor for some ways to share functions. So these are rejected, which is safe.
  */
-const NOT_PROVEN_ON_7 = new Set([
+const NOT_PROVEN = new Set([
   "instanceof guard new",
   "made: rollup",
   "made2: rollup",
@@ -29,11 +28,9 @@ const NOT_PROVEN_ON_7 = new Set([
   "own field: proto list",
   "starts empty: n4",
 ]);
-const isSeven = ts.versionMajorMinor.startsWith("7");
 
-test.each(Object.entries(pure))("%s", (name, module) => {
-  const effects = effectsOf(module);
-  if (isSeven && NOT_PROVEN_ON_7.has(name)) expect(effects).not.toEqual([]);
+test.each(effectsOfAll(pure))("%s", (name, effects) => {
+  if (NOT_PROVEN.has(name)) expect(effects).not.toEqual([]);
   else expect(effects).toEqual([]);
 });
 

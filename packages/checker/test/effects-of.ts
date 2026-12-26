@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isAction } from "@pure-program/analysis";
 import { afterAll } from "vitest";
-import { describeImport, isAction } from "../src/index.js";
+import { describeImports } from "../src/index.js";
 import type { Module } from "./modules.js";
 
 const directory = mkdtempSync(join(tmpdir(), "modules-"));
@@ -10,8 +11,8 @@ afterAll(() => rmSync(directory, { recursive: true }));
 
 let count = 0;
 
-/** What importing a package with these files does, of what counts for an import. */
-export const effectsOf = (module: Module): string[] => {
+/** Writes a package with these files, and returns the one that an import leads to. */
+const write = (module: Module): string => {
   const files = typeof module === "string" ? { "index.js": module } : module;
   const root = join(directory, String(count++), "node_modules/library");
   const isModule = /(^|[;}\n])\s*(import|export)\b/.test(files["index.js"]!);
@@ -20,5 +21,13 @@ export const effectsOf = (module: Module): string[] => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
-  return describeImport(join(root, "index.js"), 60_000).effects.filter(isAction);
+  return join(root, "index.js").replaceAll("\\", "/");
 };
+
+/** What importing each of these packages does, of what counts for an import. Asking about all at once is far faster. */
+export const effectsOfAll = (modules: Readonly<Record<string, Module>>): [name: string, effects: string[]][] => {
+  const found = describeImports(Object.values(modules).map(write));
+  return Object.keys(modules).map((name, index) => [name, found[index]!.effects.filter(isAction)]);
+};
+
+export const effectsOf = (module: Module): string[] => effectsOfAll({ module })[0]![1];

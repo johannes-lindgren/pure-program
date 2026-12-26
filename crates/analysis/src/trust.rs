@@ -132,6 +132,14 @@ impl Settings {
         }
     }
 
+    /// Which code of libraries counts.
+    pub fn target(&self) -> Target {
+        Target {
+            production_only: self.production_only.unwrap_or(true),
+            platform: self.platform.unwrap_or(Platform::Browser),
+        }
+    }
+
     /// Everything that is said about functions that are passed to a library.
     fn parameters(&self) -> Vec<Rc<ParameterEffects>> {
         let mut found = vec![];

@@ -4,20 +4,21 @@
 //! the latter has to fit what is installed. A package of the repository that has a
 //! build step names its own files in `exports`.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_core::Effect;
 use pure_typescript::{Memory, ResolvedModule, Session, System};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::digest::Digests;
+use crate::digest::{Digests, package_folder_of};
 use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
     Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, is_action,
 };
 use crate::library_source::Reference;
-use crate::paths::{find_package_file, folder_of, installed_at};
+use crate::paths::{find_package_file, folder_of, installed_at, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
 use crate::trust::{Libraries, Settings, Versions};
 
@@ -248,7 +249,8 @@ impl EffectFiles {
         }
     }
 
-    fn find_library(&self, specifier: &str, from_file: &str) -> Option<ResolvedModule> {
+    /// The JavaScript that an import leads to.
+    pub fn find_library(&self, specifier: &str, from_file: &str) -> Option<ResolvedModule> {
         self.scripts.resolve(specifier, from_file, None)
     }
 
@@ -330,7 +332,7 @@ impl EffectFiles {
     }
 
     /// Why a declaration that was made does not fit what is installed. `None` if it does.
-    fn staleness(&self, made: &LibraryEffects, library: &ResolvedModule) -> Option<String> {
+    pub fn staleness(&self, made: &LibraryEffects, library: &ResolvedModule) -> Option<String> {
         if let Some(other) = self.other_way(made) {
             return Some(other);
         }
@@ -374,6 +376,33 @@ impl EffectFiles {
             }
         }
         None
+    }
+
+    /// What tells later whether these files are still the same, as JSON. They have full paths, by
+    /// the import that leads to their package.
+    pub fn digest(
+        &self,
+        library: &ResolvedModule,
+        files: &BTreeMap<String, Vec<String>>,
+    ) -> Result<Value, String> {
+        let digest = |(path, file_names): (&String, &Vec<String>)| {
+            let entry = self
+                .follow(library, path)
+                .ok_or_else(|| format!("`{path}` was not found"))?
+                .resolved_file_name;
+            let folder = package_folder_of(&entry);
+            let names = file_names.iter().map(|name| relative(&folder, name));
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            let digest = self.digests.of(&entry, &names).ok_or_else(|| {
+                let own = package_id_of(library).name;
+                let name = if path == "." { &own } else { path };
+                format!("the files of `{name}` changed while they were read")
+            })?;
+            Ok((path.clone(), json!({ "digest": digest, "names": names })))
+        };
+        let all: Result<Map<_, _>, String> = files.iter().map(digest).collect();
+        all.map(Value::Object)
     }
 
     /// Goes from a library to a package that it uses, such as `"other > package"`.

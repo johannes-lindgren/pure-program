@@ -46,15 +46,23 @@ mod trust;
 mod widened;
 
 pub use context::{Context, Room};
-pub use effect_files::Missing;
+pub use effect_files::{EffectFiles, Missing, is_in_repo, package_name_of};
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
-pub use effects::{DeclaredEffect, EFFECTS, Place, effect_name, effect_named, is_action};
+pub use effect_mistakes::parse_library_effects;
+pub use effects::{
+    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, Platform, effect_name, effect_named,
+    is_action,
+};
 pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom, code_of};
-pub use exported::{Described, EntryPoint, describe_import, describe_library, options_for};
+pub use exported::{
+    Described, EntryPoint, describe_import, describe_library, describe_source, options_for,
+};
+pub use library_source::is_script_name;
 pub use mapped::{ContentMapper, ContentMappers, has_other_extension};
+pub use modules::imports_in;
 pub use narrowed::{Checked, Narrowed, NarrowedFile};
-pub use paths::{folder_of, join, relative};
-pub use resolve::{ScriptResolver, Target};
+pub use paths::{folder_of, installed_at, join, relative};
+pub use resolve::{ScriptResolver, Target, package_id_of};
 pub use spelling::distance;
 pub use tags::{RequiredTag, Tagged, tag_names_in};
 pub use together::Worker;
