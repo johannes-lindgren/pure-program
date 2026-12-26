@@ -1,0 +1,1 @@
+export const App = () => { console.log(Math.random()); }; export const log = () => { console.log(1); };

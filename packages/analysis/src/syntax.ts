@@ -152,6 +152,13 @@ export const unwrap = (expression: ts.Expression): ts.Expression =>
     ? unwrap(expression.expression)
     : expression;
 
+/** The expression with everything around it that does not change its value, such as parentheses. */
+export const outermost = (expression: ts.Expression): ts.Expression => {
+  const { parent } = expression;
+  const isAround = ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAssertionExpression(parent) || ts.isSatisfiesExpression(parent);
+  return isAround ? outermost(parent) : expression;
+};
+
 const declaredIn = new WeakMap<ts.SourceFile, { name: ts.Identifier; scope: ts.Node }[]>();
 
 /** What declares the name `exports` or `module` around this place, if anything does. */

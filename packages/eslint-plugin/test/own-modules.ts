@@ -117,6 +117,11 @@ export const pure: Record<string, OwnModule> = {
   "passed on: method of a result": "const create = (n: number) => ({ add: (m: number) => n + m }); const c = create(1); export const x = c.add(2);",
   "passed on: member of a parameter": "const Pointed = { of: (n: number) => n + 1 }; const lift = (P: typeof Pointed) => (n: number) => [n].map(P.of); export const x = lift(Pointed)(1);",
   "passed on: Reflect.apply": "const f = (a: number, b: number) => a + b; export const x: number = Reflect.apply(f, undefined, [1, 2]);",
+  "untyped: map of numbers": {"box.js": "const m = new Map([[\"a\", 1]]); const run = (p) => { let n = 0; p.forEach((v) => { n += v; }); return n; }; run(m); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list of numbers": {"box.js": "const l = [1].concat([2]); const run = (p) => p.map((x) => x + 1); run(l); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: replaced parameter": {"box.js": "function run(f) { f = f || (() => 1); return f(); } run(() => 2); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: object with data": {"box.js": "const data = { name: \"a\" }; const run = (p) => p.name.toUpperCase(); run(data); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: trap of a proxy": {"box.js": "const own = { a: 1 }; const p = new Proxy(own, { ownKeys() { return [\"a\"]; } }); export { p }; export {};", "main.ts": "import \"./box.js\"; export {};"},
 };
 
 /** Attempts to get code with an effect through. Each logs something on import, or changes what others hold. */
@@ -1235,4 +1240,18 @@ export const impure: Record<string, OwnModule> = {
   "passed on: Reflect.apply with a callback": "const log = () => { console.log(1); return 1 }; const f = (g: () => number) => g(); export const x: number = Reflect.apply(f, undefined, [log]);",
   "passed on: option with a default": "const log = () => { console.log(1); return 1 }; const f = (options: { make?: () => number } = {}) => options.make?.(); export const x = f({ make: log });",
   "passed on: default option that logs": "const log = () => { console.log(1); return 1 }; const f = (options: { make?: () => number } = { make: log }) => options.make?.(); export const x = f();",
+  "untyped: list with a number, passed on": {"box.js": "const fx = () => { console.log(1); }; const s = [1, 2]; s.splice(1, 0, fx); const each = (l, f) => { for (const x of l) f(x); }; each([s[1]], (f) => f()); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list with a number, as a callback": {"box.js": "const fx = () => { console.log(1); }; const s = [1].concat(fx); [1].forEach(s[1]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list of a list, as a callback": {"box.js": "const fx = () => { console.log(1); }; const s = [1].concat([fx]); [2, 1].sort(s.slice(-1)[0]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: caught function": {"box.js": "const fx = () => { console.log(1); }; let s; try { throw fx; } catch (e) { s = e; } [1].forEach(s); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: cause of an error": {"box.js": "const fx = () => { console.log(1); }; const s = new Error(\"x\", { cause: fx }); [1].forEach(s.cause); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: property that was null": {"box.js": "const fx = () => { console.log(1); }; const s = { run: null }; s.run ||= fx; [1].forEach(s.run); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: trap of a proxy": {"box.js": "const fx = () => { console.log(1); }; const s = new Map([[\"a\", fx]]); Object.keys(new Proxy({}, { ownKeys: s.get(\"a\") })); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: copied object": {"box.js": "const fx = () => { console.log(1); }; const t = {}; const s = { go: fx }; for (const k in s) t[k] = s[k]; const run = (p) => p.go(); run(t); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: static method": {"box.js": "const fx = () => { console.log(1); }; class A { static go() { fx(); } } const run = (p) => p.constructor.go(); run(new A()); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: map": {"box.js": "const fx = () => { console.log(1); }; const m = new Map(); m.set(\"a\", fx); const run = (p) => { for (const [, v] of p) v(); }; run(m); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: set": {"box.js": "const fx = () => { console.log(1); }; const m = new Set(); m.add(fx); const run = (p) => p.forEach((v) => v()); run(m); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list that grows": {"box.js": "const fx = () => { console.log(1); }; const l = [1]; l.unshift(fx); const run = (p) => p[0](); run(l); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: replaced parameter": {"box.js": "const fx = () => { console.log(1); }; function run(f) { f = fx; f(); } run(() => {}); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "replaced parameter": "const log = () => { console.log(1); }; const f = (g: () => void) => { g = log; g(); }; f(() => {}); export {};",
 };

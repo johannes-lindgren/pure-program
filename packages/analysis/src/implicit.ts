@@ -180,6 +180,8 @@ const trapsIn = (context: Context, node: ts.NewExpression): HiddenFunction[] | u
     if (!value || !property.name) return unknown;
     // What it gives for a property can be another function than the type says.
     if (!/^(apply|construct|defineProperty|deleteProperty|has|isExtensible|ownKeys|preventExtensions|set|setPrototypeOf)$/.test(property.name.getText()) && !givesNoFunctions(checker, value)) return unknown;
+    // A value without a type can be any function.
+    if (!ts.isFunctionLike(value) && !isCallable(checker, value)) return unknown;
     found.push({ site: property.name, value });
   }
   return found;

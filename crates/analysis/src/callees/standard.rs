@@ -5,12 +5,13 @@ use std::borrow::Cow;
 
 use pure_typescript::{Node, SignatureKind, Symbol, SyntaxKind as K, type_flags};
 
+use super::closed::is_logical_assignment;
 use super::writes::ReplacingWrite;
 use super::{Target, Value, extended_by, is_name_of_property};
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, function_around, is_class_like, is_function_literal, is_indirect, is_javascript,
-    is_property_or_element, unwrap,
+    is_property_or_element, outermost, unwrap,
 };
 
 /// Far more than normal code needs.
@@ -144,21 +145,11 @@ impl<'a> Context<'a> {
             return self.held_under(node, name, method);
         }
         let list = unwrap(node.expression());
-        // The type of `[1].concat(others)` does not tell what is in `others`.
+        if self.holds_others(list, 0) {
+            return None;
+        }
         if list.is(K::CallExpression) {
-            let called = unwrap(list.expression());
-            let is_adding = called.is(K::PropertyAccessExpression)
-                && called.name().is_some_and(|name| {
-                    matches!(name.text(), "concat" | "fill" | "toSpliced" | "with")
-                });
-            let is_added = |value: Node<'a>| {
-                !self.is_primitive(value) && !self.is_data_type(self.type_at(value))
-            };
-            return if is_adding && list.arguments().iter().any(is_added) {
-                None
-            } else {
-                Some(vec![])
-            };
+            return Some(vec![]);
         }
         let Some(variable) = self.variable_named(list) else {
             return Some(vec![]);
@@ -177,6 +168,49 @@ impl<'a> Context<'a> {
         Some(found)
     }
 
+    /// Whether something else is put in a list than its type says. The type of `[1].concat(others)`
+    /// does not tell what is in `others`.
+    pub fn holds_others(self, list: Node<'a>, depth: usize) -> bool {
+        let node = unwrap(list);
+        let is_other = |value: &Node<'a>| {
+            value.is(K::SpreadElement)
+                || (!self.is_primitive(*value) && !self.is_data_type(self.type_at(*value)))
+                || self.is_guessed(*value)
+        };
+        if depth > MAX_DEPTH {
+            return true;
+        }
+        if node.is(K::CallExpression) {
+            let called = unwrap(node.expression());
+            if !called.is(K::PropertyAccessExpression) {
+                return false;
+            }
+            let is_adding = called.name().is_some_and(|name| {
+                matches!(name.text(), "concat" | "fill" | "toSpliced" | "with")
+            });
+            return (is_adding && node.arguments().iter().any(|value| is_other(&value)))
+                || self.holds_others(called.expression(), depth + 1);
+        }
+        let Some(variable) = self.variable_named(node) else {
+            return false;
+        };
+        let is_added = |&reference: &Node<'a>| {
+            let method = outermost(reference).outer();
+            let call = outermost(method).outer();
+            method.is(K::PropertyAccessExpression)
+                && call.is(K::CallExpression)
+                && unwrap(call.expression()) == method
+                && method.name().is_some_and(|name| {
+                    matches!(name.text(), "fill" | "push" | "splice" | "unshift")
+                })
+                && call.arguments().iter().any(|value| is_other(&value))
+        };
+        variable
+            .initializer()
+            .is_some_and(|value| self.holds_others(value, depth + 1))
+            || self.references_to(variable).iter().any(is_added)
+    }
+
     fn held_under(
         self,
         node: Node<'a>,
@@ -192,8 +226,18 @@ impl<'a> Context<'a> {
                 .is_some_and(|target| self.type_of(target.expression()).property(name) == property)
         };
         let (own, others): (Vec<_>, Vec<_>) = written.partition(is_own);
+        // `box.run ||= run` puts it there too.
+        let is_put_if_empty = |target: Node<'a>| {
+            let write = outermost(target).outer();
+            write.is(K::BinaryExpression)
+                && is_logical_assignment(write.operator())
+                && self.is_object_put(write.right())
+        };
         let is_unclear = |write: &&ReplacingWrite<'a>| {
-            write.value.is_none() && write.target.is_some_and(is_pattern_target)
+            write.value.is_none()
+                && write
+                    .target
+                    .is_some_and(|target| is_pattern_target(target) || is_put_if_empty(target))
         };
         if own.iter().any(is_unclear) {
             return None;

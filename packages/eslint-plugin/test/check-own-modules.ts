@@ -18,6 +18,7 @@ const options: ts.CompilerOptions = {
   target: ts.ScriptTarget.ES2023,
   lib: ["lib.es2023.d.ts", "lib.dom.d.ts"],
   strict: true,
+  allowJs: true,
   types: [],
   noEmit: true,
 };
@@ -36,7 +37,7 @@ let count = 0;
 
 /** The Rust version reads the files itself. */
 const isChecker = process.env["CHECKER"] !== undefined;
-const compilerOptions = { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, types: [], noEmit: true };
+const compilerOptions = { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, allowJs: true, types: [], noEmit: true };
 
 const messagesFor = (module: OwnModule): string[] => {
   const files = typeof module === "string" ? { "main.ts": module } : module;

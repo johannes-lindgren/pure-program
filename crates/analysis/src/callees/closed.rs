@@ -1868,7 +1868,7 @@ fn is_exported(name: Node) -> bool {
     }
 }
 
-fn is_logical_assignment(operator: K) -> bool {
+pub(super) fn is_logical_assignment(operator: K) -> bool {
     matches!(
         operator,
         K::BarBarEqualsToken | K::AmpersandAmpersandEqualsToken | K::QuestionQuestionEqualsToken

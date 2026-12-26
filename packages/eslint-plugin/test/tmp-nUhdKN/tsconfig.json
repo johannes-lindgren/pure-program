@@ -1,0 +1,1 @@
+{"compilerOptions":{"module":"ESNext","moduleResolution":"Bundler","target":"ES2024","lib":["ES2024","DOM"],"strict":true,"types":[]},"include":["*.ts"]}

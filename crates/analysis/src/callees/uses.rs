@@ -142,7 +142,9 @@ impl Condition<'_> {
         match self {
             Self::Always => true,
             Self::UnlessHarmless(receivers) => receivers.get() != Receivers::Harmless,
-            Self::IfHarmful(receivers) => receivers.get() == Receivers::Harmful,
+            Self::IfHarmful(receivers) => {
+                matches!(receivers.get(), Receivers::Harmful | Receivers::Certain)
+            }
         }
     }
 }
@@ -812,7 +814,10 @@ impl<'a> Search<'a> {
                 .is_some_and(|places| context.is_passed_at(call, described.rest, argument, places))
         };
         // The callers of this function cannot see what else is passed here.
-        let is_harmful = part.receivers.get() == Receivers::Harmful;
+        let is_harmful = matches!(
+            part.receivers.get(),
+            Receivers::Harmful | Receivers::Certain
+        );
         for (places, targets) in [
             (&described.passes_on, values),
             (&described.passes_on_inside, inside),
@@ -844,7 +849,7 @@ impl<'a> Search<'a> {
         };
         let to = target.declaration;
         if context.is_only_in_arguments(target, call, index) {
-            if receivers.get() == Receivers::Harmful {
+            if matches!(receivers.get(), Receivers::Harmful | Receivers::Certain) {
                 self.add_called(values);
                 self.add_called(inside);
             }

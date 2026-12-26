@@ -350,6 +350,9 @@ impl<'a> Context<'a> {
         if self.is_callable(value) {
             return self.evaluate(value, env).all().to_vec();
         }
+        if self.is_primitive(value) && self.is_hidden_callback(value) {
+            return vec![Target::Unresolved];
+        }
         let inside = self.functions_inside(value, env);
         if self.is_primitive(value) || self.is_data_in(value, env) {
             return inside.to_vec();
