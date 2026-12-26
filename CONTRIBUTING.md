@@ -19,7 +19,12 @@ pnpm playground:dev   # the other apps have the same commands, such as vue-examp
 
 ### Documentation
 
-The documentation is in `docs`, one Markdown file for each page. `pnpm docs:dev` shows it while you write. Each change on `main` is published to <https://johannes-lindgren.github.io/pure-program/>. A new page also needs a line in `docs/.vitepress/config.mts`. `pnpm --filter docs test` builds the site, and fails if a link leads nowhere or an error is missing in the list of all errors.
+The documentation is in `docs`, with one Markdown file for each page. `pnpm docs:dev` previews it. Changes on `main` are published to <https://johannes-lindgren.github.io/pure-program/>.
+
+- Add new pages to the sidebar in `docs/.vitepress/config.mts`.
+- Every rule needs an entry in `docs/correctness/index.md`, and either a page or an incorrect and a correct example.
+- `pnpm --filter docs test` builds the site, checks the links, and runs the command on the examples of the rules.
+- Write concisely, in British English with Oxford spelling (`-ize`) and the serial comma. To check the wording, install [Vale](https://vale.sh), and run `vale .` in `docs`.
 
 ### Releases
 
@@ -47,7 +52,7 @@ It only publishes when the repository is public and the repository variable `NPM
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does, for the ESLint plugin. The command only reads its config with it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
-| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](docs/guide/tags.md#the-four-tags-and-effects), `allowed-effects`, `pure-modules`, and those about [correctness](docs/correctness/index.md) |
+| `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](docs/guide/tags.md), `allowed-effects`, `pure-modules`, and those about [correctness](docs/correctness/index.md) |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
 | `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |

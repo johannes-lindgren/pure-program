@@ -1,48 +1,52 @@
-# What you take on trust
+# Overriding effects
 
-Finding out what a library does works well for small functions in plain JavaScript, such as `clsx`. It often fails for code that relies on `any` values, that creates its functions with other functions, or that is wrapped for old module systems. Such functions are unknown. A function can also be called impure for changing an object that it did create, but in a way that could not be followed.
+The analysis works well for small functions in plain JavaScript. It often fails for code that relies on `any`, creates functions dynamically, or is wrapped for old module systems. Such functions are unknown. Occasionally, a function is reported as impure for mutating an object that it created itself.
 
-For those, write in `effects` what is true, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
+Declare the actual effects of these functions under `effects` in [`pure-program.config.ts`](../reference/config.md). Your declarations take precedence over generated ones and apply to all effect rules:
 
 ```ts
 const PURE = { effects: [] };
 
 effects: {
   ...effects,
-  // Only importing it.
+  // The import only
   "some-library": { import: { effects: [] } },
-  // Importing it, and everything in it.
+  // The import and all functions
   "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
-  // Functions by name. A method has the name of its class, and a class stands for its constructor.
+  // Individual functions. A method is prefixed with its class. A class name stands for the constructor
   dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
 },
 ```
 
-An entry is an object with these fields. [What you leave out](./callbacks.md) is filled in from what was generated, and is unknown if there is nothing:
+These declarations are trusted, so they must be correct. Callbacks are still checked: `sortBy(items, log)` is impure if `log` is.
+
+## Fields
 
 | Field | Meaning |
 | --- | --- |
-| `effects` | [The list of everything that it does](./callbacks.md) besides returning a value, such as `["network", "throws", { mutates: 0 }]`. It is empty for a pure function |
-| `params` | [What it does with functions](./callbacks.md) that are passed to it |
-| `returns` | [What it returns](./callbacks.md): a function, a promise, an object with functions inside, or one of its arguments |
-| `reviewed` | The version that you looked at |
-| `optional: true` | Not every version of the library has this function |
+| `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", { mutates: 0 }]`. Empty for a pure function |
+| `params` | [How the function uses callbacks](./callbacks.md#parameters) |
+| `returns` | [What it returns](./callbacks.md#returned-values), if that is a function, a promise, an object with functions, or an argument |
+| `reviewed` | The version that you reviewed |
+| `optional: true` | Some versions of the library do not have this function |
 
-These also mean something in `effects`:
+Omitted fields are taken from the generated declaration. If there is none, they are unknown.
 
-| Notation | Meaning |
+| Key or value | Meaning |
 | --- | --- |
-| `"*"` instead of the name of a function | All others |
-| `"*.css"`, `"react-dom/*"` | Every import that fits |
-| `false` for a library | Takes back what came before, such as from `extends` |
-| A list for a library | [Several versions](./index.md#libraries-from-npm), each with its `version` |
-| `globals` | [Functions of JavaScript and the browser](../guide/effects.md), and not a library |
+| `"*"` as a function name | All other functions |
+| `"*.css"`, `"react-dom/*"` | All matching imports |
+| `false` for a library | Removes an earlier declaration, such as one from `extends` |
+| An array for a library | One declaration for each `version` |
+| `globals` | [Functions of JavaScript and the browser](../guide/effects.md#custom-effects) |
 
-A field that is misspelled is an error, and so is an entry that [does not fit the types](./callbacks.md) of the library, so neither can make a function pure by accident.
+Unknown fields are errors, and so are entries that do not [match the types](./callbacks.md#validation) of the library.
 
-An import path is exactly what you import, so `react/jsx-runtime` is another one than `react`. A function with the same name somewhere else is not accepted. What you write is taken at its word, but functions that are passed are still checked: `sortBy(items, log)` is impure if `log` is.
+An entry applies to one import path: `react` does not include `react/jsx-runtime`.
 
-This replaces the whole entry of a library, with what was generated for it. To change some functions and keep the others, use `withChanges`. Then you only have to write what is different:
+## Change part of a library
+
+An entry replaces the generated one completely. To change only some functions, use `withChanges`:
 
 ```ts
 import { defineConfig, withChanges } from "pure-program";
@@ -50,20 +54,22 @@ import { defineConfig, withChanges } from "pure-program";
 effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
 ```
 
-Some functions change what is passed to them, and do nothing else. Give the positions of the arguments that they change, or `"this"` for the object that a method is called on:
+## Mutated arguments
+
+If a function only mutates an argument, name its position, or `"this"`:
 
 ```ts
 "gl-matrix": { functions: { "vec3.add": { effects: [{ mutates: 0 }] } } },
 ```
 
-Then `vec3.add(result, a, b)` is fine if the code that calls it created `result`, and an error otherwise. All fields are explained in [`effects.ts`](https://github.com/johannes-lindgren/pure-program/blob/main/packages/analysis/src/effects.ts).
+`vec3.add(result, a, b)` is then pure if the calling code created `result`.
 
-For a function of your own, use the path of its file, from the folder of the config. It is an error if that file does not exist. One use is a function that remembers results, which is impure to the checker because it writes to its cache:
+## Your own functions
+
+Use the path of a file, relative to the config. For example, a function that caches results is impure to the checker, because it writes to the cache:
 
 ```ts
 "src/memo.ts": { functions: { memo: { effects: [], returns: { effects: [] } } } },
 ```
 
-This accepts calling `memo(f)`, and calling the function that it returns, as long as `f` is pure. The rest, such as that the result calls `f`, comes from the code of `memo`.
-
-You can have the same map in the config of ESLint, under `settings["pure-program"].effects`. If you import an effects package there, Node.js has to load TypeScript itself, which it does since 22.18.
+Calling `memo(f)` and the function that it returns is then pure if `f` is. Omitted fields are inferred from the code of `memo`. A path that does not exist is an error.

@@ -6,7 +6,7 @@
     "dev": "vitepress dev",
     "build": "vitepress build",
     "preview": "vitepress preview",
-    "test": "vitepress build && node check-docs.mjs"
+    "test": "vitepress build && node check-docs.mjs && node check-examples.mjs"
   },
   "devDependencies": {
     "@pure-program/checker": "workspace:*",

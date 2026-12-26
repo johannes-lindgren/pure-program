@@ -1,6 +1,6 @@
-# Describe a function
+# Describing functions
 
-A function of a library cannot get a tag, so the config says what it does with the functions that are passed to it. This is what the config for React has for `useMemo` and `useCallback`:
+A description in [`effects`](./trust.md) states what a library function does, and how it uses the functions that it receives. For example, the `react` settings contain:
 
 ```ts
 effects: {
@@ -13,19 +13,50 @@ effects: {
 },
 ```
 
-`params` goes by the position of the argument. The first one is 0, and `"*"` stands for all others.
+## Effects
+
+`effects` lists everything that the function does besides returning a value: [names of effects](../guide/effects.md), and `{ mutates: 0 }` or `{ escapes: 0 }` for an argument that it mutates or [retains](../guide/tags.md#list-effects). Use `"this"` for the object of a method:
+
+```ts
+insert: { effects: ["database", "throws", { mutates: "this" }, { escapes: 0 }] },
+```
+
+The list is complete: without `"throws"`, the function does not throw.
+
+After you pass an object to a function that retains it, mutating the object is a side effect.
+
+## Parameters
+
+`params` describes arguments by position, starting at 0. `"*"` stands for all others.
 
 | Field | Meaning |
 | --- | --- |
-| `runs: "now"` | The function can run during the call, so the call does what it does. This is also so for a callback that is not described |
-| `runs: "later"` | It can only run after the call, if at all. So `useEffect(() => { document.title = "a"; })` has no side effect by itself |
-| `effects` | The only effects that the function may have, whenever it runs. With `[]`, it has to be pure. Without this, it may do anything, and what it does counts for whoever makes the call |
-| `params` | What the function gets from the library, by position |
-| `returns` | What the library does with a function that it returns. With `{ runs: "later" }`, it is only kept |
-| `promise` | For a [promise](../guide/errors.md#promises) instead of a function: `{ effects: [] }` if it must never be rejected |
-| `inside` | For an object or list of functions, the same for each of them, by name. Without this, they run when the object is described with `"now"`, or not at all |
+| `runs: "now"` | The callback may run during the call, so its effects belong to the call. This is the default |
+| `runs: "later"` | The callback runs only after the call, if at all. `useEffect(() => { document.title = "a"; })` therefore has no side effect itself |
+| `effects` | The effects that the callback may have. With `[]`, it must be pure. If omitted, any effect is permitted |
+| `params` | What the library passes to the callback |
+| `returns` | How the library uses a function that the callback returns. With `{ runs: "later" }`, it is only stored |
+| `promise` | For a [promise](../guide/errors.md#promises): `{ effects: [] }` if it must not reject |
+| `inside` | For an object or array of functions: a description of each, by name |
 
-Like types in TypeScript, these descriptions can go as deep as you need. A callback gets values from the library, and those are described in the same way as what a function returns. If such a value is a function, it has `effects` again, and can have `params` and `returns` of its own. Some examples:
+The `allowed-effects` rule reports callbacks that exceed their `effects`. Arguments of the type `any`, and arguments that are not functions or classes, are ignored. For `promise`, every argument that may be a promise is checked.
+
+## Returned values
+
+`returns`, and the `params` of a callback, describe values that the library provides:
+
+| Value | Meaning |
+| --- | --- |
+| `{ effects: [...] }` | A function, with the same fields as any other |
+| `{ inside: { stop: ... } }` | An object or array, with its contents by name or position. `"*"` stands for all others. For a promise, this describes the resolved value |
+| `{ promise: { effects: ["throws"] } }` | A promise that can reject. With an empty list, it never does |
+| `{ param: 0 }` | The argument at this position. Calling the result of `useCallback(f)` is equivalent to calling `f` |
+| `"new"` | A new object, which the receiver may mutate, such as the draft in `produce(state, (draft) => { ... })`. With contents: `{ new: true, inside: { ... } }` |
+| `"primitive"` | A string, number, or other primitive |
+
+## Examples
+
+Descriptions can be nested to any depth:
 
 ```ts
 // withLock((release) => release())
@@ -43,31 +74,18 @@ transaction: {
 watch: { effects: ["timer"], params: { 0: { runs: "later" } }, returns: { inside: { stop: { effects: ["timer"] } } } },
 ```
 
-`effects` is one list with everything that the function does besides returning a value. Next to [names](../guide/effects.md), it can have `{ mutates: 0 }` and `{ escapes: 0 }`, for an argument that it changes or [keeps](../guide/tags.md#list-the-effects). Instead of a position, that can be `"this"`:
+## Omitted fields
 
-```ts
-insert: { effects: ["database", "throws", { mutates: "this" }, { escapes: 0 }] },
-```
+Omitted fields are taken from the [generated effects](./index.md) of the function, or, for [your own functions](./trust.md#your-own-functions), from its code. Otherwise they are unknown. An unknown function may have any effect, mutate or retain its arguments, and call every callback, so using it is an error where purity is required.
 
-If your code creates an object and passes it to a function that keeps it outside, the object is not only yours any more. Changing it after that is a side effect.
+For example, with `withLock: { effects: [] }`, `withLock((release) => release())` is an error, because nothing describes `release`. If the callback runs only later, as for a component in `memo`, an undescribed function that it receives is not reported.
 
-So there are two sides, as with types: a return type says what you get, and the type of a parameter says what you have to pass. For what the library gives, `effects` say what it does. For what you give, they say what it may do at most, and `runs` says when it runs. A value that a library gives is one of these:
+## Validation
 
-| Value | Meaning |
-| --- | --- |
-| `{ effects: [...] }` | A function, with the same fields as any other one |
-| `{ inside: { stop: ... } }` | An object or list, with what is in it by name or position. `"*"` stands for all others. For a promise, this is about what it resolves to |
-| `{ promise: { effects: ["throws"] } }` | A [promise](../guide/errors.md#promises) that can be rejected. With an empty list, it never is |
-| `{ param: 0 }` | The argument at this position, of the call that gives the value. So calling the result of `useCallback(f)` is the same as calling `f` |
-| `"new"` | An object that was created for this call, so that you may change it, such as the draft in `produce(state, (draft) => { draft.done = true; })`. Together with `inside`, it is `{ new: true, inside: { ... } }` |
-| `"primitive"` | A text, a number or the like |
+Descriptions are compared with the types of the library. It is an error to describe a function or parameter that does not exist, or a property that is not a function:
 
-**What you leave out** is filled in, like a type that TypeScript infers. This goes for every field, at any depth, but not for what a list leaves out: a list of effects is complete, so without `"throws"`, the function does not throw. What is inferred comes from what [`pure-program generate`](./index.md#libraries-from-npm) found for the same function. For [a function of your own](./trust.md), it comes from its code.
+> `params.0.params.1` does not exist, since the callback has no parameter at that position
 
-If that does not tell either, it is unknown, and an unknown function could do anything: have any effect, change or keep its arguments, and call every function that it gets. Using it is an error in every rule, and the error names what is missing. So without an effect file, `withLock` needs its list of `effects`. With `withLock: { effects: [] }`, `withLock((release) => release())` is still an error, because nothing says what `release` does. For a callback that only runs later, such as a component in `memo`, a function that it gets is not reported unless you describe it.
+Types that are `any` or missing are not compared. If several versions of a library share a description, add `optional: true` to functions that some of them lack.
 
-**It has to fit the types.** A declaration describes the same functions as the types of the library, so the two are compared. It is an error if an entry is about a function that the library does not have, a parameter that does not exist, or a property that is no function. The error says where: "`params.0.params.1` does not exist, since the callback has no parameter at that position". Where a type is `any`, or the library has no types, there is nothing to compare with. If several versions of a library share a declaration, add `optional: true` to the functions that some of them do not have.
-
-The rule `allowed-effects` reports what goes beyond the `effects` of a parameter. It needs no options for that. Arguments that are not functions or classes are ignored, and so are those of the type `any`. For a `promise`, every argument that is or could be one is checked.
-
-A function that is not exported can be listed by the name of its type. A state setter of React is `Dispatch`. Then only the `effects` of its parameters count: what the function does stays unknown, because any function could be given that type.
+A function that is not exported can be described by the name of its type. For example, a React state setter is a `Dispatch`. In that case, only the `effects` of its parameters apply, because any function could have that type.

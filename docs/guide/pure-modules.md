@@ -1,20 +1,22 @@
 # Pure modules
 
-The code at the top level of a module runs when it is imported. The rule `pure-modules` treats that code as one more function that must be pure:
+Code at the top level of a module runs when the module is imported. The `pure-modules` rule requires that this code has no side effects:
 
 ```ts
-export const TAX = 0.25; // Fine
-export const routes = buildRoutes(pages); // Fine if `buildRoutes` is pure
-export const log = () => console.log("Hi"); // Fine: this only defines a function
+export const TAX = 0.25; // OK
+export const routes = buildRoutes(pages); // OK if `buildRoutes` is pure
+export const log = () => console.log("Hi"); // OK: only defines a function
 
 const start = Date.now(); // Error
 window.addEventListener("resize", onResize); // Error
 import { user } from "./session"; // Error if importing `./session` has side effects
 ```
 
-If this holds, the order of imports does not matter, tests can import any file, and it is true that a package has `"sideEffects": false`, which bundlers do not check.
+The order of imports then does not matter, tests can import any file, and the `"sideEffects": false` setting of a package, which bundlers do not verify, is correct.
 
-The rule is off by default. Turn it on in [`pure-program.config.ts`](../reference/config.md), and name the file that starts your program:
+Reading mutable state and throwing are allowed here, unlike in pure functions. For example, es-toolkit looks for `window` on import and passes.
+
+The rule is off by default. Enable it in [`pure-program.config.ts`](../reference/config.md), and list the entry point under `scripts`:
 
 ```ts
 export default defineConfig({
@@ -24,9 +26,9 @@ export default defineConfig({
 
 With `"pure-modules": true`, there are no exceptions.
 
-## Accept effects
+## Permit effects
 
-Some files are there to do something, and some libraries do something when they are imported. The rule takes both as options, so this needs no comments that turn off errors, and also works with [`--no-ignores`](./adopting.md#forbid-ignores):
+Entry points need side effects, and some libraries have side effects on import. Permit them with options:
 
 ```ts
 import { defineConfig, vue, vueImports } from "pure-program";
@@ -46,34 +48,32 @@ export default defineConfig({
 });
 ```
 
-In ESLint, it is `"pure-program/pure-modules": ["error", { allow: [...], scripts: [...] }]`.
+In ESLint, use `"pure-program/pure-modules": ["error", { allow: [...], scripts: [...] }]`.
 
-| Option | Entries |
+| Option | Contents |
 | --- | --- |
-| `allow` | What importing a library may do. `path` is as written in the import, and `*` stands for any text, as in `"*.css"`. `effects` is required, with [the names of the effects](./effects.md) |
-| `scripts` | Files that run, instead of being imported. `path` is a file, folder or pattern, from the folder of the config, or in ESLint, from where it runs. `effects` is everything that its top-level code may do, including its imports. Without `effects`, that can be anything. An empty list accepts nothing |
+| `allow` | Libraries, and the [effects](./effects.md) that importing them may have. `path` is the import path, in which `*` matches any text. `effects` is required |
+| `scripts` | Files that are run instead of imported. `path` is a file, directory, or pattern, relative to the config file, or to the working directory in ESLint. `effects` lists what the top-level code may do, including its imports. If it is omitted, any effect is permitted |
 
-- **Other effects are still errors.** If an update of a library also uses the network on import, you hear about it. The error lists the effects that are not accepted, so you can start with an empty list.
-- **It is only about importing.** Calling a function of the library is checked as before.
-- **It does not matter which file has the import.** With `axios` in `allow`, you can also import a file that imports `axios`.
-- **The effects stay visible.** A file that imports a script gets an error for what the script does, and a package of yours that imports `axios` still has the effect `random`. Whoever imports that package has to accept it too.
-- **`unknown` stands for what the checker could not follow.** Accepting it accepts whatever that is. A library that nothing is known about is an error in any case, except in a script without `effects`.
+- Effects that are not listed remain errors. If a new version of a library also uses the network on import, the rule reports it. To find the effects of a library, start with an empty list: the error names them.
+- `allow` covers only the import. Calls to functions of the library are checked as usual.
+- `allow` applies to indirect imports too, so you can import a file that imports `axios`.
+- Permitted effects remain visible to importers. A file that imports a script gets an error, and a package of yours that imports `axios` still has the effect `random`.
+- `unknown` permits anything that the checker could not follow. A library without any effect information is always an error, except in a script without `effects`.
 
-`vueImports` and `reactImports` have what importing Vue and React DOM does. Importing React itself does nothing.
+`vueImports` and `reactImports` contain the effects of importing Vue and React DOM. Importing React itself has none.
 
-## What an import leads to
+If the checker is wrong about a library, correct its [`effects`](../libraries/trust.md). Do not use `effects` to hide an effect that exists.
+
+## Imports
 
 | Import | Result |
 | --- | --- |
-| Only types | Ignored, since nothing is left of it in the JavaScript |
-| A package | What its [effect file](../libraries/index.md) says. Without one, it is an error |
-| A module of Node.js, JSON, or an image, font or other asset | Pure |
-| `import styles from "./button.module.css"` | Pure, because it is used as a value |
-| A `.vue` file | Its scripts are analyzed, but only the imports of `<script setup>`, because the rest runs for each component. Its `<style>` blocks are ignored. `pure-program check` reads it, and [files of other kinds](../frameworks/vue.md), with a content mapper |
-| `import "./global.css"` | An error, because its only purpose is to change the page |
+| Types only | Ignored, because the import is removed during compilation |
+| A package | Depends on its [effects](../libraries/index.md). An error if they are not known |
+| A Node.js module, JSON file, image, font, or other asset | Pure |
+| `import styles from "./button.module.css"` | Pure |
+| `import "./global.css"` | An error. To permit it, add `{ path: "*.css", effects: ["sideEffect"] }` to `allow` |
+| A `.vue` file | Its scripts are analysed. For `<script setup>`, only the imports count, because the rest runs for each component. `<style>` blocks are ignored |
 
-To accept styles, add `{ path: "*.css", effects: ["sideEffect"] }` to `allow`. If the checker is wrong about a library, correct it in [`effects`](../libraries/trust.md). Do not write there that a library has no effects if it has some: use [`allow`](#accept-effects).
-
-In ESLint, which has no types of an imported `.vue` file, its code outside `<script setup>` is only accepted if it is a plain definition, such as `export default { ... }`.
-
-This rule is about what importing a module changes. So unlike in other pure functions, reading a value that can change, such as `window.innerWidth`, is not an error here, and neither is code that can throw. For example, es-toolkit looks for `window` when it is imported, and still passes.
+`pure-program check` reads `.vue` and [similar files](../frameworks/content-mappers.md) with a content mapper. ESLint has no type information for an imported `.vue` file, so code outside `<script setup>` is accepted there only if it is a plain definition, such as `export default { ... }`.

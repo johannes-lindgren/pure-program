@@ -2,37 +2,37 @@
 
 ## `pure-program check`
 
-[Checks a project](../guide/checking.md). It takes folders and `tsconfig.json` files, and:
+[Checks projects](../guide/checking.md). The arguments are directories or `tsconfig.json` files. The default is the current directory.
 
-| Argument | What it does |
+| Option | Description |
 | --- | --- |
-| `--workers <number>` | How many threads to use besides the first one. The default depends on the number of files and the computer |
-| `--runExternalCode` | Lets TypeScript run the [content mappers](../frameworks/vue.md) that a `tsconfig.json` names. That runs code of these packages |
-| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](../guide/checking.md#which-typescript-it-uses), which is slower |
-| `--frozen` | [Effects of libraries](../libraries/index.md#effects-during-a-check) that are missing or out of date are errors |
-| `--no-ignores` | [Comments that turn off errors](../guide/adopting.md#forbid-ignores) are errors |
-| `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
-| `--help` | Explains this |
+| `--workers <number>` | Number of threads in addition to the first. The default depends on the number of files and the computer |
+| `--no-ignores` | Reports [suppression comments](../guide/adopting.md#forbid-suppressions) as errors |
+| `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#analysis-during-a-check) as errors, and writes nothing |
+| `--runExternalCode` | Permits [content mappers](../frameworks/content-mappers.md), which run code from packages |
+| `--tsc` | Uses the [official TypeScript 7.1](../guide/checking.md#typescript-version), which is slower |
+| `--format sarif` | Prints the errors as [SARIF](https://sarifweb.azurewebsites.net), a format that GitHub and other tools can display |
+| `--help` | Prints the usage |
 
-The exit code is 1 if there are problems, and 2 if it could not check.
+The exit code is 1 if there are problems, and 2 if the check could not run.
 
 ## `pure-program generate`
 
-Makes [effect files](../libraries/index.md). It needs to know what to describe:
+Writes [effect files](../libraries/index.md).
 
-| Argument | What it does |
+| Argument | Description |
 | --- | --- |
-| A path, such as `.` | Writes the files that the [`exports` of that package](../libraries/your-packages.md) name |
-| Names, such as `dayjs react-dom/client` | Writes an entry for each of these [libraries](../libraries/index.md#libraries-from-npm) |
-| `--all` | Writes one for each library that your code uses, and renews what is out of date |
-| `--out <folder>` | Where the file for libraries goes, if the config does not use it yet |
-| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](../guide/checking.md#which-typescript-it-uses), which is slower |
-| `--help` | Explains this |
+| A path, such as `.` | Writes the files named in the [`exports` of that package](../libraries/your-packages.md) |
+| Names, such as `dayjs react-dom/client` | Writes an entry for each [library](../libraries/index.md#generate-effect-files) |
+| `--all` | Writes missing entries, and renews outdated ones |
+| `--out <folder>` | Output directory, if the config does not refer to the file yet |
+| `--tsc` | Uses the official TypeScript 7.1 |
+| `--help` | Prints the usage |
 
 ## `pure-program convert`
 
-It takes effect files, and writes them as [`.d.pts` files](./d-pts-files.md), which are easier to read. With `--out <file>`, you choose where one goes.
+Converts effect files to readable [`.d.pts` files](./d-pts-files.md). `--out <file>` sets the output path.
 
 ## `pure-program strip`
 
-It takes files or folders with [`.pts` files](./pts-files.md), and writes TypeScript. Without one, it looks in the folder that it runs in.
+Converts [`.pts` files](./pts-files.md) to TypeScript. The arguments are files or directories. The default is the current directory.

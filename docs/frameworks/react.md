@@ -10,63 +10,61 @@ export default defineConfig({
 });
 ```
 
-`react` says what the functions of React do. `componentsAndHooks` is what React requires of components and hooks. Together, they find three things.
+`react` describes the effects of the React API. `componentsAndHooks` contains the restrictions on components and hooks.
 
-## What is passed to hooks
+## Callbacks
 
-What is passed to `useMemo`, `useReducer`, `useState` and state setters has to be pure. A pure function cannot change what it did not create, so this also finds changes to state:
+Functions passed to `useMemo`, `useReducer`, `useState`, and state setters must be pure. This includes mutations of state:
 
 ```ts
-useMemo(() => todos.sort(), [todos]); // Error: changes `todos`
-useMemo(() => todos.toSorted(), [todos]); // Fine
-setTodos((old) => { old.push(todo); return old; }); // Error: changes `old`
+useMemo(() => todos.sort(), [todos]); // Error: mutates `todos`
+useMemo(() => todos.toSorted(), [todos]); // OK
+setTodos((old) => { old.push(todo); return old; }); // Error: mutates `old`
 ```
 
 Event handlers and effects may be impure, so `todos.push(todo)` is not reported there.
 
-## What components and hooks do
+## Components and hooks
 
-While they render, components and hooks may use other hooks, but may not have other effects, throw an error, or read a ref or another value that can change. Functions that cannot be traced are reported too.
+During rendering, components and hooks may call other hooks. They may not have other effects, throw, or read a ref or other mutable state. Functions that cannot be followed are errors.
 
-Components and hooks go by their name, as in React's own plugin: a function whose name starts with a capital letter, or with `use` and then a capital letter. What it returns does not matter. So other functions with such a name are checked too. For example, turn the rule off for the files with route handlers of Next.js, which have to be called `GET` and `POST`:
+As in React's own ESLint plugin, a component is any function whose name starts with a capital letter, and a hook is any function whose name starts with `use` and a capital letter. The rule therefore also matches unrelated functions, such as the `GET` and `POST` handlers of Next.js. Disable it for those files:
 
 ```ts
 { files: "src/app/**/route.ts", rules: { "allowed-effects": false } },
 ```
 
-## What is rendered
+## Rendered components
 
-`<Profile />` is an error if `Profile` does more than a component may, whatever its name is, and wherever it comes from:
+`<Profile />` is an error if `Profile` has effects that a component may not have, regardless of its name or origin:
 
 ```tsx
 const Clock = () => <p>{Date.now()}</p>;
 
-export const Page = () => <Clock />; // Error: `Clock` is used in JSX here, but it calls `Date.now`
+export const Page = () => <Clock />; // Error: `Clock` calls `Date.now`
 ```
 
-### How the two compare
+The two checks overlap, but each covers cases that the other misses:
 
-The two checks of components overlap, and each finds something that the other one misses:
-
-| | By name | Where it is rendered |
+| | Checked by name | Checked where rendered |
 | --- | --- | --- |
-| A component that this code exports, but does not render | Yes | No |
-| A hook | Yes | Only as a part of the component |
-| A component with a name in lower case, such as `ui.button`, or without a name | No | Yes |
-| A class | No | Yes, its constructor, `render` and `shouldComponentUpdate` |
-| A component of a package | No | Yes. It needs [an entry in `effects`](../libraries/callbacks.md) |
-| A component that comes from props, as in `as={Link}` | No | Always an error, because it cannot be followed |
-| Another function with a capital letter, such as `GET` | Yes, by mistake | No |
+| Exported component that is not rendered in this project | Yes | No |
+| Hook | Yes | Only as part of a component |
+| Component with a lower-case name, such as `ui.button`, or no name | No | Yes |
+| Class component | No | Yes: its constructor, `render`, and `shouldComponentUpdate` |
+| Component from a package | No | Yes, if its [effects are described](../libraries/callbacks.md) |
+| Component from props, such as `as={Link}` | No | Always an error, because it cannot be followed |
+| Other function with a capital letter, such as `GET` | Yes | No |
 
-## Allow more
+## Permit more effects
 
-To allow more for the functions that go by their name, change what `componentsAndHooks` has:
+For functions that are checked by name, extend `componentsAndHooks`:
 
 ```ts
 "allowed-effects": [{ ...componentsAndHooks, allow: [...componentsAndHooks.allow, "log"] }],
 ```
 
-For what is rendered, the list is in the settings:
+For rendered components, change the description of `jsx`:
 
 ```ts
 effects: {
@@ -74,28 +72,9 @@ effects: {
 },
 ```
 
-## Other libraries
+## JSX
 
-What the rule knows about React is in [`packages/presets`](https://github.com/johannes-lindgren/pure-program/blob/main/packages/presets/src/react.ts), as ordinary settings. The checker itself makes no exception for any library, so without `react`, React is checked like every other package. Add your own for other libraries:
-
-```ts
-export default defineConfig({
-  extends: [react],
-  effects: {
-    "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
-  },
-  // Types of objects that can change at any time, such as refs.
-  mutable: { "my-library": ["Box"] },
-});
-```
-
-## Next to React's own plugin
-
-React has its own plugin, `eslint-plugin-react-hooks`. Version 7.1.1 has rules for some of the same mistakes, such as `purity`, `globals` and `refs`. In our tests, those mostly found what happens directly in one component, while the rules here also follow calls to other functions and files. React's plugin has rules that are missing here, such as `rules-of-hooks`, `exhaustive-deps` and `set-state-in-render`, so use both.
-
-## How JSX is followed
-
-JSX is a short notation for a call: compilers turn `<Profile name="Ada" />` into `jsx(Profile, { name: "Ada" })`. The setting `jsx` says in which module that function is, and `effects` says what it does, as for every other function. This is in `react`, somewhat shortened:
+Compilers turn `<Profile name="Ada" />` into `jsx(Profile, { name: "Ada" })`. The `jsx` setting names the module that exports this function, and `effects` describes it like any other function. The `react` settings contain, in shortened form:
 
 ```ts
 jsx: "react/jsx-runtime",
@@ -118,19 +97,32 @@ effects: {
 },
 ```
 
-So the rule `allowed-effects` reports `<Profile />` if `Profile` has other effects than those. Nothing in the checker is about React, and the same goes for `createElement(Profile)`. If a library runs a component at once, say `runs: "now"`. What the component does is then a part of the function around it. Without the setting `jsx`, JSX does nothing by itself.
+If a library runs components immediately, use `runs: "now"`. The effects of the component then belong to the function that contains the JSX. Without the `jsx` setting, JSX has no effects.
 
-- **Tags of HTML**, such as `<div>`, and variables that hold a text are ignored.
-- **`memo`, `forwardRef` and context** are followed, because the settings say what they return.
-- **`lazy`** has the same `effects` for what its `import()` gives. So that component is checked where `lazy` is called.
-- **Classes** are called with `new`. `effects` are then about creating the object, and `inside` of `returns` is about its methods. This works for every parameter with `effects`. A class in `memo` cannot be followed.
-- **A component that is a parameter** is an error, unless the parameter has [a tag](../guide/tags.md#the-four-tags-and-effects): `const withBorder = (/** @effects react:hook */ Inner: ComponentType) => ...`. The rule `require-pure` then checks what is passed for it. There is no tag for a component inside of props.
-- **A component of a package** is an error until `effects` says what it does. To accept all of them: `"my-ui-library": { functions: { "*": { effects: [] } } }`.
-- In JSX, `effects` of a parameter only work for what is rendered, and not for props.
+- **HTML elements**, such as `<div>`, and variables that contain a string are ignored.
+- **`memo`, `forwardRef`, and context** are followed. A class in `memo` is not.
+- **`lazy`** checks the component that its `import()` returns, at the call to `lazy`.
+- **Classes** are called with `new`. `effects` applies to the constructor, and `inside` of `returns` to the methods.
+- **A component passed as a parameter** is an error unless the parameter has a [tag](../guide/tags.md#tag-a-parameter), as in `(/** @effects react:hook */ Inner: ComponentType) => ...`. Components inside props cannot be tagged.
+- **A component from a package** is an error until its effects are described. To accept all components of a package, use `"my-ui-library": { functions: { "*": { effects: [] } } }`.
+- **Functions in props** are not checked against `effects`.
 
-## In ESLint
+## Other libraries
 
-`configs.react` has all of this, and turns on the rules about [correctness](../correctness/index.md) too:
+The [`react` settings](https://github.com/johannes-lindgren/pure-program/blob/main/packages/presets/src/react.ts) are ordinary settings: the checker has no built-in knowledge of React. Describe other libraries in the same way:
+
+```ts
+export default defineConfig({
+  extends: [react],
+  effects: {
+    "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
+  },
+  // Types of objects that can change at any time, such as refs
+  mutable: { "my-library": ["Box"] },
+});
+```
+
+## ESLint
 
 ```js
 import purity from "@pure-program/eslint-plugin";
@@ -149,10 +141,12 @@ export default [
 ];
 ```
 
-Its options are those of [`allowed-effects` in ESLint](../guide/eslint.md#allow-some-effects). To allow more:
+To permit more effects:
 
 ```js
 const [level, components] = purity.configs.react.rules["pure-program/allowed-effects"];
 
 { rules: { "pure-program/allowed-effects": [level, { ...components, allow: [...components.allow, "log"] }] } },
 ```
+
+Use the plugin together with `eslint-plugin-react-hooks`, which has rules that are not available here, such as `rules-of-hooks`, `exhaustive-deps`, and `set-state-in-render`. Its rules `purity`, `globals`, and `refs` (version 7.1.1) overlap with `allowed-effects`. In our tests, they mostly found effects in the component itself, whereas `allowed-effects` also follows calls into other functions and files.

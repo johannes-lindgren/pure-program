@@ -1,53 +1,55 @@
 # Effects
 
-An effect is what a function does besides returning a value. The checker finds out which effects each function has, and gives them names. You use these names to say what a function may do: in [a tag](./tags.md#list-the-effects), in the rule [`allowed-effects`](#allow-some-effects), and when you [describe a library](../libraries/callbacks.md).
+An effect is anything that a function does besides returning a value. The checker infers the effects of each function and refers to them by name. The names are used in [tags](./tags.md#list-effects), in the [`allowed-effects`](#restrict-effects-by-name) rule, and in [descriptions of library functions](../libraries/callbacks.md).
 
-## The names
+## General effects
 
-| Effect | The function, or anything it calls |
+| Effect | Meaning |
 | --- | --- |
-| `sideEffect` | changes something outside, or does something else without a name of its own |
-| `unknown` | does something that cannot be traced |
-| `readsReactive` | reads a [reactive value](../frameworks/vue.md#reactive-values) |
-| `readsMutable` | reads another value from outside that [changes](./pure-functions.md#values-that-change) |
-| `throws` | can [throw an error](./errors.md), or give a promise that is rejected |
+| `sideEffect` | Mutates outer state, or has another side effect without a name of its own |
+| `readsMutable` | Reads [mutable state](./pure-functions.md#mutable-state) |
+| `readsReactive` | Reads a [reactive value](../frameworks/vue.md#reactive-values) |
+| `throws` | Can [throw](./errors.md), or return a promise that rejects |
+| `unknown` | Calls code that cannot be followed |
 
-These have a name of their own by default:
+## Built-in functions
 
 | Effect | Functions |
 | --- | --- |
 | `random` | `Math.random` |
 | `time` | `Date.now`, `new Date()`, `performance.now` |
 | `log` | `console.log` and the other methods of `console` |
-| `network` | `fetch`, and reading the response: `text`, `json` and the like |
-| `storage` | `getItem`, `setItem`, `removeItem` and `clear` of `localStorage` and `sessionStorage` |
-| `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and what clears them |
+| `network` | `fetch`, and reading a response with `text`, `json`, and similar methods |
+| `storage` | `getItem`, `setItem`, `removeItem`, and `clear` of `localStorage` and `sessionStorage` |
+| `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and the functions that cancel them |
 | `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
 
-This is only about calling these functions. `document.title = "a"` is a `sideEffect`, and `window.innerWidth` is `readsMutable`. Functions of the browser that the checker does not know are `unknown`.
+These names apply only to calls. Assigning to `document.title` is a `sideEffect`, and reading `window.innerWidth` is `readsMutable`. Browser functions that the checker does not recognize are `unknown`.
 
-## Names of your own
+Effects are bound to the declaration of a function, not to its name. If you define your own `fetch`, the checker analyses your implementation.
 
-You can make up a name for functions of a library, such as `react:hook`. For functions of JavaScript and the browser, use `globals`. The list of an entry there replaces the default as a whole:
+## Custom effects
+
+You can define names for the effects of library functions, such as `react:hook`. To rename the effects of a built-in function, use `globals`. An entry replaces the default list:
 
 ```ts
 effects: {
   ...effects,
   globals: {
     "Math.random": { effects: ["math:random"] },
-    "console.debug": { effects: [] }, // This is allowed everywhere
+    "console.debug": { effects: [] }, // Allowed everywhere
     fetch: { effects: ["api", "throws"] },
   },
 },
 ```
 
-A name can be any text without spaces, commas and parentheses. `mutates` and `escapes` always need to say which argument.
+A name may contain any characters except spaces, commas, and parentheses. `mutates` and `escapes` always need an argument.
 
-An effect belongs to where a function is declared, not to its name. If you write your own `fetch` or `useState`, the checker looks at what yours does. For `@pure` and for `pure-modules`, every named effect is an error, so giving something a name never makes it pass.
+Every named effect is an error for `@pure`, so naming an effect never makes a function pure.
 
-## Allow some effects
+## Restrict effects by name
 
-A [tag](./tags.md) is about one function. The rule `allowed-effects` is about all functions with a certain name. In [`pure-program.config.ts`](../reference/config.md):
+A [tag](./tags.md) applies to one function. The `allowed-effects` rule applies to all functions whose names match a pattern:
 
 ```ts
 export default defineConfig({
@@ -65,8 +67,8 @@ export default defineConfig({
 });
 ```
 
-- `functions` is a regular expression for the names. Without it, the entry is about all functions.
-- `allow` has everything that these functions may do, also through other functions, in the same format as [`effects`](../libraries/callbacks.md). All else is an error, and so is a name that no function has.
-- `message` is what the error says after the reason. Without it, it lists what is allowed.
+- `functions` is a regular expression. Without it, the entry applies to all functions.
+- `allow` lists the permitted effects, including those of called functions, in the format of [`effects`](../libraries/callbacks.md). An unknown effect name is an error.
+- `message` replaces the list of permitted effects in the error message.
 
-In ESLint, functions are picked [with a selector](./eslint.md#allow-some-effects).
+In ESLint, functions are matched [with a selector](./eslint.md#restrict-effects).

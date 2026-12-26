@@ -19,9 +19,9 @@ for (const [name, html] of pages) {
   }
 }
 
-const errors = readFileSync(join(import.meta.dirname, "reference/errors.md"), "utf8");
+const errors = readFileSync(join(import.meta.dirname, "correctness/index.md"), "utf8");
 for (const name of Object.keys(DESCRIPTIONS)) {
-  if (!errors.includes(`\`${name}\``)) problems.push(`reference/errors.md: \`${name}\` is missing`);
+  if (!errors.includes(`\`${name}\``)) problems.push(`correctness/index.md: \`${name}\` is missing`);
 }
 
 for (const problem of problems) console.error(problem);

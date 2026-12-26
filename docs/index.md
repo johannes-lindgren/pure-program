@@ -3,25 +3,25 @@ layout: home
 hero:
   name: pure-program
   text: Correctness for TypeScript
-  tagline: Types that are true at run time, and functions without hidden side effects. Your code stays ordinary TypeScript.
+  tagline: Checks types, unsafe code, and side effects with one command.
   actions:
     - theme: brand
       text: Getting started
       link: /guide/getting-started
     - theme: alt
-      text: What it finds
+      text: Rules
       link: /correctness/
 features:
-  - title: Closes the holes in the type system
-    details: What TypeScript only believes, such as value as User or a wrong type guard, is an error.
+  - title: Unsafe code
+    details: Reports type assertions, incorrect type guards, and other code that TypeScript accepts without checking.
     link: /correctness/
-  - title: Shows hidden side effects
-    details: A function with the tag @pure, and everything that it calls, has no side effects, does not throw, and does not depend on something that changes.
+  - title: Side effects
+    details: A function tagged @pure cannot have side effects, throw, or depend on mutable state. The check follows every call.
     link: /guide/pure-functions
-  - title: One fast command
-    details: Type errors, unsafe code and side effects in one run, written in Rust. About a thirtieth of the time of tsc and ESLint together.
-    link: /guide/checking
-  - title: Nothing to import
-    details: Tags are ordinary comments. Nothing is added to the compiled code, and there is no new compiler.
+  - title: Speed
+    details: Written in Rust. Checks a project of 1,000 files in about two seconds on four cores.
+    link: /reference/performance
+  - title: Standard TypeScript
+    details: Tags are comments. There is no runtime library and no change to the build.
     link: /guide/tags
 ---

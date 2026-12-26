@@ -1,48 +1,58 @@
 # Tags
 
+A tag in a JSDoc comment states which effects a function may have. The `require-pure` rule checks it.
+
 ```ts
 /** @pure */
 const total = (items: Item[]) => items.reduce((sum, item) => sum + item.price, 0);
-
-const computed = <T>(/** @pure */ getter: () => T) => { /* ... */ };
-
-computed(() => total(items)); // This function is checked, and everything it calls.
 ```
 
-`@pure` is a tag in an ordinary comment. There is nothing to import, and nothing is added to the compiled code. It also works in JavaScript.
+Tags need no import, do not change the compiled code, and also work in JavaScript.
 
-The point is that the return type of a pure function tells everything: it has no side effects, it does not depend on something that changes, and it does not throw. See [What counts as pure](./pure-functions.md).
+| Tag | Meaning, including all calls |
+| --- | --- |
+| `@pure` | The function is [pure](./pure-functions.md). Equivalent to the next three tags together |
+| `@noThrow` | It does not [throw](./errors.md), or return a promise that can reject |
+| `@noMutation` | It does not mutate its arguments, or anything inside them |
+| `@noEffect` | It has no other side effect: it does not mutate `this` or outer state, or read [mutable state](./pure-functions.md#mutable-state), the time, or a random number |
+| `@effects log, throws` | It has [no effects other than those listed](#list-effects) |
 
-## The four tags and `@effects`
-
-Use `@pure` for most functions. It stands for the three other tags together, so there is no need to write those next to it.
-
-The others are for a function that cannot be fully pure, or not yet. They keep the part that does hold:
+Use the narrower tags for functions that cannot be fully pure:
 
 ```ts
 /** @noThrow @noMutation */
-const report = (items: Item[]) => console.log(items); // Fine: this logs, so it cannot be `@pure`
+const report = (items: Item[]) => console.log(items);
 ```
 
-| Tag | The function, with everything it calls |
-| --- | --- |
-| `@pure` | Is [pure](./pure-functions.md), which is the same as the three others together |
-| `@noThrow` | Does not [throw an error](./errors.md), or return a promise that is rejected |
-| `@noMutation` | Does not change its arguments, or anything inside them |
-| `@effects log, throws` | Has [no other effects](#list-the-effects) than these |
-| `@noEffect` | Has no other side effect: it does not change `this` or anything else outside, and does not read [something that can change](./pure-functions.md#values-that-change), the time or a random number |
+A tag is an assertion to be checked, never a declaration to be trusted. Code that cannot be followed is an error:
 
-A tag only asks for a check. It never makes the checker believe something, and what cannot be followed is an error. For `@noMutation`, that includes changing an object that may have come from an argument. For `@noEffect`, it includes calling a function that changes something inside its arguments, such as `item.tags`, because that may not be from an argument of the function with the tag.
+- For `@noMutation`, this includes mutating an object that may have come from an argument.
+- For `@noEffect`, it includes calling a function that mutates something inside its arguments, such as `item.tags`, because that object may not belong to an argument of the tagged function.
 
-In front of a parameter, a tag is about the function that is passed for it. Everyone who calls `computed` above has to pass a pure function, so `computed(() => Date.now())` is an error. A tag does nothing in front of a function type or a property of a type, so a type for pure functions cannot be shared: the tag has to be on each parameter.
+`require-pure` also reports misspelt tags, tags outside a `/** */` comment, tags that are not attached to anything, and invalid effect lists.
 
-A parameter can also take a [promise](./errors.md#promises). There, `@pure` and `@noThrow` say that it must never be rejected.
+## Tag a parameter
 
-TypeScript keeps these comments in `.d.ts` files, so this also works between packages, unless `removeComments` is on. It is an error to give `computed` to something of which the type does not have the tag, such as `[log].map(computed)`, because the function that it gets would not be checked. The same goes for `computed.call`. It is not noticed if `computed` is inside an object that gets another type.
+A tag before a parameter applies to the function that callers pass:
 
-## List the effects
+```ts
+const computed = <T>(/** @pure */ getter: () => T) => { /* ... */ };
 
-A function at the edge of a program does have effects. `@effects` says which, so that no others get in unnoticed:
+computed(() => total(items)); // OK
+computed(() => Date.now()); // Error
+```
+
+If the parameter takes a [promise](./errors.md#promises), `@pure` and `@noThrow` require one that never rejects.
+
+A tag has no effect on a function type or on a property of a type, so it must be repeated for each parameter.
+
+TypeScript retains these comments in `.d.ts` files unless `removeComments` is set, so tags also work across packages.
+
+Passing the tagged function where its type lacks the tag is an error, as in `[log].map(computed)` or `computed.call`, because its argument would not be checked. This is not detected if `computed` is inside an object that is assigned to another type.
+
+## List effects
+
+`@effects` lists the effects that a function may have. Any other effect is an error.
 
 ```ts
 /** @effects network, throws */
@@ -57,29 +67,25 @@ class Cart {
 }
 ```
 
-The list has these, with a comma in between. It goes on after a line that ends with a comma:
-
-| In the list | The function may |
+| Entry | The function may |
 | --- | --- |
-| [A name](./effects.md), such as `network` or `throws` | have this effect |
-| `mutates(lines)` | change this argument, and what is inside of it |
-| `escapes(line)` | keep this argument after the call, in a variable outside, in `this` or in another argument. Then someone else can change it later, or notice that you do |
+| [An effect](./effects.md), such as `network` or `throws` | have this effect |
+| `mutates(lines)` | mutate this argument, or anything inside it |
+| `escapes(line)` | retain this argument after the call: in an outer variable, in `this`, or in another argument |
 
-A place is the name of a parameter, its position, starting with 0, or `this`.
+The argument of `mutates` and `escapes` is a parameter name, a position starting at 0, or `this`. Entries are separated by commas. A line that ends with a comma continues on the next line.
 
-It is the most that a function may do: it may do less, and all else is an error. Like every tag, it is only a check. A function that calls `loadUser` has the effects that the checker finds in the code, and not those in the list. A list that is empty is an error, because `@pure` says that. So is a name that no function has.
+- The list is an upper bound. Callers get the effects found in the code, not those in the list.
+- An empty list is an error: use `@pure`. An unknown effect name is also an error.
+- `sideEffect` covers every mutation of outer state, including `mutates` and `escapes`. It does not cover effects with a name of their own.
+- Retaining an argument in an outer variable also mutates that variable, which is a `sideEffect`. `escapes` is therefore mainly useful together with `mutates`, or in [descriptions of library functions](../libraries/callbacks.md).
+- The contents of an argument count as part of it: `save(item.tags)` retains `item`.
+- A callback that runs later, such as a timer, can use the arguments for as long as it exists. This alone does not count as `escapes`.
 
-- `sideEffect` stands for every change of something that the function did not create, so it covers `mutates` and `escapes` too. It does not cover effects with a name of their own.
-- Keeping an argument in a variable outside also changes that variable, which is a `sideEffect`. So `escapes` is mostly of use next to `mutates`, or for functions [that you describe](../libraries/callbacks.md).
-- What an argument holds counts as a part of it: `save(item.tags)` keeps `item`.
-- A callback that runs later, such as that of a timer, can use the arguments for as long as it exists. That alone is not an `escapes`.
-
-In front of a parameter, the list is about the function that is passed for it:
+The list can also apply to a parameter:
 
 ```ts
 const withRetry = <T>(/** @effects network, throws */ request: () => Promise<T>) => { /* ... */ };
 ```
 
-The app `apps/shop-example` uses all of these.
-
-The rule `require-pure` checks the tags. It also reports a tag that is misspelled, that is not in a `/** */` comment, or that has nothing after it that it could be about, and mistakes in a list.
+`apps/shop-example` in the repository uses all of these.
