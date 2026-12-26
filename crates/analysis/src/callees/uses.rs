@@ -336,6 +336,9 @@ impl<'a> Context<'a> {
         if declaration.body().is_none() {
             return Rc::default();
         }
+        if let Some(known) = known.known(&declaration) {
+            return known;
+        }
         // If finding out what is called here depends on the answer, assume that it calls everything.
         let parameters: Vec<_> = declaration
             .ancestors()

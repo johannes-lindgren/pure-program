@@ -9,6 +9,8 @@ use crate::{Effect, Effects, FunctionFacts, FunctionId, Host};
 pub struct Analyzer<H> {
     host: H,
     answers: HashMap<FunctionId, Answer>,
+    /// Those that are not kept. See [`Host::is_kept`].
+    others: Vec<FunctionId>,
 }
 
 struct Answer {
@@ -38,6 +40,7 @@ impl<H: Host> Analyzer<H> {
         Self {
             host,
             answers: HashMap::new(),
+            others: Vec::new(),
         }
     }
 
@@ -50,6 +53,7 @@ impl<H: Host> Analyzer<H> {
         let mut walk = Walk {
             host: &self.host,
             done: &mut self.answers,
+            others: &mut self.others,
             depth: HashMap::new(),
             open: Vec::new(),
         };
@@ -65,7 +69,9 @@ impl<H: Host> Analyzer<H> {
 
     /// Forgets the answers that depend on facts that are not kept.
     pub fn forget_others(&mut self) {
-        self.answers.retain(|_, answer| answer.is_kept);
+        for function in self.others.drain(..) {
+            self.answers.remove(&function);
+        }
     }
 
     /// Returns the shortest chain of calls that explains why `function` has an
@@ -116,6 +122,7 @@ impl<H: Host> Analyzer<H> {
 struct Walk<'a, H> {
     host: &'a H,
     done: &'a mut HashMap<FunctionId, Answer>,
+    others: &'a mut Vec<FunctionId>,
     /// Position in `open` of each open function.
     depth: HashMap<FunctionId, usize>,
     /// Functions without a final answer yet, with their effects as far as known.
@@ -219,6 +226,9 @@ impl<H: Host> Walk<'_, H> {
                 is_kept,
                 ..answer
             };
+            if !is_kept {
+                self.others.push(member);
+            }
             self.done.insert(member, answer);
         }
     }

@@ -67,10 +67,9 @@ struct Part {
     large: FxHashSet<u64>,
     /// The questions that led to one that is still open.
     closed: Vec<Number>,
-    /// The questions that are open, or have an answer that is only for this part, with how
-    /// often that is so.
-    busy: FxHashMap<Number, usize>,
-    /// For each circle that has some of those, how many.
+    /// The questions with an answer that counts to the end of this part.
+    lasting: Vec<Number>,
+    /// For each circle with questions that are open, closed or lasting, how many those are.
     blocked: FxHashMap<Circle, usize>,
 }
 
@@ -156,25 +155,15 @@ struct Circles {
 }
 
 impl Part {
-    fn add_busy(&mut self, question: Number, circles: &Circles) {
-        let times = self.busy.entry(question).or_default();
-        *times += 1;
-        if *times == 1 {
-            for &circle in circles.with.get(&question).into_iter().flatten() {
-                *self.blocked.entry(circle).or_default() += 1;
-            }
+    fn block(&mut self, question: Number, circles: &Circles) {
+        for &circle in circles.with.get(&question).into_iter().flatten() {
+            *self.blocked.entry(circle).or_default() += 1;
         }
     }
 
-    fn remove_busy(&mut self, question: Number, circles: &Circles) {
-        let times = self.busy.get_mut(&question).expect("it was added");
-        *times -= 1;
-        if *times > 0 {
-            return;
-        }
-        self.busy.remove(&question);
+    fn unblock(&mut self, question: Number, circles: &Circles) {
         for circle in circles.with.get(&question).into_iter().flatten() {
-            let blocking = self.blocked.get_mut(circle).expect("it was added too");
+            let blocking = self.blocked.get_mut(circle).expect("it was added");
             *blocking -= 1;
             if *blocking == 0 {
                 self.blocked.remove(circle);
@@ -227,7 +216,7 @@ impl Work {
 
     fn start(&mut self, number: Option<Number>) {
         if let Some(number) = number {
-            self.part.add_busy(number, &self.circles);
+            self.part.block(number, &self.circles);
         }
         let id = self.tick();
         self.part.open.push(Open {
@@ -259,9 +248,11 @@ impl Work {
             circles.with.entry(question).or_default().push(circle);
         }
         for part in outer.iter_mut().chain([part]) {
-            let busy = questions
-                .iter()
-                .filter(|question| part.busy.contains_key(question))
+            let open = part.open.iter().filter_map(|open| open.number);
+            let others = part.closed.iter().chain(&part.lasting).copied();
+            let busy = open
+                .chain(others)
+                .filter(|question| questions.binary_search(question).is_ok())
                 .count();
             if busy > 0 {
                 part.blocked.insert(circle, busy);
@@ -275,10 +266,8 @@ impl Work {
     fn end(&mut self) -> Ended {
         let place = self.part.open.len() - 1;
         let mut ended = self.part.open.pop().expect("this one is open");
-        let relies_on: Rc<[u64]> = ended.relies_on.as_slice().into();
         if ended.leads_to < place {
             self.need(&ended.circles);
-            // It stays busy until the circle is left.
             self.part.closed.extend(ended.number);
             let first = self.part.open[ended.leads_to].id;
             self.part.led_to.insert(ended.id, first);
@@ -292,20 +281,22 @@ impl Work {
             }
             outer.is_for_part |= ended.is_for_part;
             return Ended {
-                kept: Some((relies_on, Until::Closed(first))),
-                circles: ended.circles.into(),
+                kept: Some((ended.relies_on.into(), Until::Closed(first))),
+                circles: needed(ended.circles),
             };
         }
         let is_entry = ended.leads_to == place;
         let is_large = is_entry && ended.in_circle.len() > MAX_SMALL;
         let closed = self.part.closed.split_off(ended.closed_before);
-        if !is_large {
+        if is_large {
+            self.part.lasting.extend(closed);
+        } else {
             for question in closed {
-                self.part.remove_busy(question, &self.circles);
+                self.part.unblock(question, &self.circles);
             }
         }
         if ended.is_for_part || is_large {
-            // It stays busy, because it has an answer that is only for this part.
+            self.part.lasting.extend(ended.number);
             self.need(&ended.circles);
             if is_large {
                 self.part.large.insert(ended.id);
@@ -313,12 +304,12 @@ impl Work {
             self.part.mark();
             self.part.rely_on(&ended.relies_on);
             return Ended {
-                kept: Some((relies_on, Until::EndOfPart)),
-                circles: ended.circles.into(),
+                kept: Some((ended.relies_on.into(), Until::EndOfPart)),
+                circles: needed(ended.circles),
             };
         }
         if let Some(number) = ended.number {
-            self.part.remove_busy(number, &self.circles);
+            self.part.unblock(number, &self.circles);
         }
         if is_entry {
             let questions = ended.in_circle.iter().copied().chain(ended.number);
@@ -330,9 +321,13 @@ impl Work {
         self.need(&ended.circles);
         Ended {
             kept: None,
-            circles: ended.circles.into(),
+            circles: needed(ended.circles),
         }
     }
+}
+
+fn needed(circles: Vec<Circle>) -> Needed {
+    (!circles.is_empty()).then(|| circles.into())
 }
 
 /// How long an answer counts that is not kept for good.
@@ -345,10 +340,13 @@ enum Until {
 
 type ForPart = (Rc<[u64]>, Until);
 
+/// The circles that were needed to find an answer. Most need none.
+type Needed = Option<Rc<[Circle]>>;
+
 struct Ended {
     /// `None` if the answer is kept for good.
     kept: Option<ForPart>,
-    circles: Rc<[Circle]>,
+    circles: Needed,
 }
 
 thread_local! {
@@ -428,7 +426,7 @@ struct Passing<Answer> {
     answer: Answer,
     relies_on: Rc<[u64]>,
     until: Until,
-    circles: Rc<[Circle]>,
+    circles: Needed,
 }
 
 /// What a memory only keeps for one part of the work.
@@ -485,7 +483,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             let known = (in_part.part == work.part.id).then(|| in_part.answers.get(key))??;
             let does_count = work.part.uses(&known.relies_on, known.until);
             if does_count {
-                work.need(&known.circles);
+                work.need(known.circles.as_deref().unwrap_or_default());
             }
             does_count.then(|| known.answer.clone())
         })
@@ -554,7 +552,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     {
         let circles = ended.circles.clone();
         let Some((relies_on, until)) = ended.kept.clone() else {
-            if !circles.is_empty() {
+            if let Some(circles) = circles {
                 self.circles.borrow_mut().insert(key.clone(), circles);
             }
             return self.know(key, answer);
