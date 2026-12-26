@@ -31,7 +31,7 @@ features:
     details: Reads the JavaScript of your dependencies to find out what they do. Nothing has to be declared by hand first.
     link: /libraries/
   - title: Fast checks
-    details: Written in Rust. Checks a project of 1,000 files in about two seconds on four cores.
+    details: Written in Rust. Checks a project of 1,000 files in a few seconds on four cores.
     link: /reference/performance
 ---
 

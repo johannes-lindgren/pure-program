@@ -46,7 +46,7 @@ The `pure-modules` rule finds [side effects on import](https://johannes-lindgren
 
 A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions), including calls into libraries. Your source files, framework, and build stay [as they are](https://johannes-lindgren.github.io/pure-program/guide/why#no-change-to-your-stack), because tags are comments.
 
-The checker is written in Rust, and checks a project of 1,000 files in [about two seconds](https://johannes-lindgren.github.io/pure-program/reference/performance) on four cores.
+The checker is written in Rust, and checks a project of 1,000 files in [a few seconds](https://johannes-lindgren.github.io/pure-program/reference/performance) on four cores.
 
 There are settings for [React](https://johannes-lindgren.github.io/pure-program/frameworks/react) and [Vue](https://johannes-lindgren.github.io/pure-program/frameworks/vue), and an [ESLint plugin](https://johannes-lindgren.github.io/pure-program/guide/eslint) for editors.
 

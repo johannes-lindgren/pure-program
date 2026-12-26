@@ -17,7 +17,7 @@ pnpm e2e:basic        # the same for a small project, with npm. Before a release
 pnpm build:wasm       # the checker as WebAssembly, which pnpm build leaves out
 pnpm e2e:wasm         # installs that, and checks a small project
 pnpm docs:dev         # the documentation, in `docs`
-pnpm benchmark        # `pure-program check`, `tsc`, and Oxlint on 1,000 files, and ESLint with `--eslint`. Takes 4 minutes, or 15 with ESLint. Run nothing else meanwhile
+pnpm benchmark        # `pure-program check` and Oxlint on 1,000 files, and ESLint with `--eslint`. Takes 3 minutes, or 15 with ESLint. Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
