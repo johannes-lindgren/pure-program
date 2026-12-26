@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use pure_checker::Terminal;
 use pure_typescript::System;
 use serde_json::{Value, json};
 
@@ -36,9 +37,12 @@ fn run_with(
         .chain(args)
         .map(|&arg| arg.to_owned())
         .collect();
-    let code = pure_checker::run(&args, &input.to_string(), &mut |line| {
-        lines.push(line.to_owned());
-    });
+    let code = pure_checker::run(
+        &args,
+        &input.to_string(),
+        Terminal::default(),
+        &mut |line| lines.push(line.to_owned()),
+    );
     fs::remove_dir_all(folder).expect("it can be removed");
     if code != 2 {
         let output: Value = serde_json::from_str(&lines.concat()).expect("it is JSON");

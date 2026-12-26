@@ -27,14 +27,13 @@ const listOf = (required: string[]): JSONSchema.JSONSchema4 => ({
   },
 });
 
-export const pureModules = createPurityRule<"notPure" | "notAccepted" | "notAcceptedInScript", [PureModulesOptions?]>({
+export const pureModules = createPurityRule<"notPure" | "notAcceptedInScript", [PureModulesOptions?]>({
   meta: {
     type: "problem",
     docs: { description: "Disallow side effects when a module is imported" },
     messages: {
-      notPure: "Importing this module must not have side effects, but this {{reason}}.",
-      notAccepted: "Importing this module must not have side effects, but this {{reason}}. The config does not accept {{effects}} here.",
-      notAcceptedInScript: "This script must only do what the config accepts, but this {{reason}}. The config does not accept {{effects}} here.",
+      notPure: "{{reason}}. {{help}}",
+      notAcceptedInScript: "{{reason}}. The config does not accept {{effects}} in this script.",
     },
     // An update of a library could have other effects, so those of `allow` have to be there.
     schema: [{ type: "object", properties: { allow: listOf(["path", "effects"]), scripts: listOf(["path"]) }, additionalProperties: false }],
@@ -45,8 +44,8 @@ export const pureModules = createPurityRule<"notPure" | "notAccepted" | "notAcce
       return {
         Program: ({ body }) => {
           for (const statement of body) {
-            const reason = purity.importReason(statement);
-            if (reason !== undefined) context.report({ node: statement, messageId: "notPure", data: { reason } });
+            const found = purity.importProblem(statement);
+            if (found) context.report({ node: statement, messageId: "notPure", data: { reason: found.reason, help: found.help } });
           }
         },
       };
@@ -61,10 +60,11 @@ export const pureModules = createPurityRule<"notPure" | "notAccepted" | "notAcce
     return {
       Program: ({ body }) => {
         for (const statement of body) {
-          const found = purity.importReasonBesides(statement, accepted, allow);
+          const found = purity.importProblem(statement, { accepted, imports: allow });
           if (!found) continue;
+          const { reason, help } = found;
           const effects = found.effects.map((name) => `\`${name}\``).join(", ");
-          context.report({ node: statement, messageId: own.length > 0 ? "notAcceptedInScript" : "notAccepted", data: { reason: found.reason, effects } });
+          context.report({ node: statement, messageId: own.length > 0 ? "notAcceptedInScript" : "notPure", data: { reason, help, effects } });
         }
       },
     };

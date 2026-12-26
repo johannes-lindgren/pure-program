@@ -1,16 +1,16 @@
 {
   "web": [
-    "src/wrong.ts:10 Importing this module must not have side effects, but this calls `Math.random` (src/wrong.ts:10).",
     "src/wrong.ts:10 This function must be `@pure`, but it calls `Math.random` (src/wrong.ts:10).",
-    "src/wrong.ts:11 Importing this module must not have side effects, but this calls `today` (src/wrong.ts:11).",
+    "src/wrong.ts:10 This runs as soon as the file is imported, and it calls `Math.random` (src/wrong.ts:10). Importing a file should only define things. Move this into a function, and call it where it is needed.",
     "src/wrong.ts:11 This function must be `@pure`, but it calls `today` (src/wrong.ts:11).",
-    "src/wrong.ts:12 Importing this module must not have side effects, but this calls `console.log` (src/wrong.ts:12).",
+    "src/wrong.ts:11 This runs as soon as the file is imported, and it calls `today` (src/wrong.ts:11). Importing a file should only define things. Move this into a function, and call it where it is needed.",
     "src/wrong.ts:12 This function must be `@pure`, but it calls `console.log` (src/wrong.ts:12).",
-    "src/wrong.ts:4 Importing this module must not have side effects, but this imports `redux`, which has side effects, according to the effect file of `redux` (src/wrong.ts:4).",
-    "src/wrong.ts:6 Importing this module must not have side effects, but this calls `today` (src/wrong.ts:6).",
-    "src/wrong.ts:7 Importing this module must not have side effects, but this calls `createStore`, which is marked as unknown in the effect file of `redux` (src/wrong.ts:7)."
+    "src/wrong.ts:12 This runs as soon as the file is imported, and it calls `console.log` (src/wrong.ts:12). Importing a file should only define things. Move this into a function, and call it where it is needed.",
+    "src/wrong.ts:4 Importing this file also imports `redux`, which has side effects, according to the effect file of `redux` (src/wrong.ts:4). Import it in the file that starts the program instead, or accept it in the config: add `{ path: \"redux\", effects: [\"random\"] }` to `allow` of `pure-modules`.",
+    "src/wrong.ts:6 `today` runs as soon as this file is imported, and it reads the clock (src/wrong.ts:6). Importing a file should only define things. Move this into a function, and call it where it is needed.",
+    "src/wrong.ts:7 `createStore` runs as soon as this file is imported, and it is marked as unknown in the effect file of `redux` (src/wrong.ts:7). Importing a file should only define things. Move this into a function, and call it where it is needed."
   ],
   "old": [
-    "src/main.ts:6 Importing this module must not have side effects, but this calls `Date.now` (src/main.ts:6)."
+    "src/main.ts:6 `Date.now` runs as soon as this file is imported, and it reads the clock (src/main.ts:6). Importing a file should only define things. Move this into a function, and call it where it is needed."
   ]
 }

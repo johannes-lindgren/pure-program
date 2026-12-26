@@ -3,6 +3,8 @@
 use std::io::{Read, Write};
 use std::process::exit;
 
+use pure_checker::Terminal;
+
 fn run() -> i32 {
     let mut input = String::new();
     if std::io::stdin().read_to_string(&mut input).is_err() {
@@ -31,7 +33,7 @@ fn run() -> i32 {
         eprintln!("{outcome}");
         return code;
     }
-    let code = pure_checker::run(&args, &input, &mut print);
+    let code = pure_checker::run(&args, &input, Terminal::of_output(), &mut print);
     let _ = out.flush();
     code
 }
