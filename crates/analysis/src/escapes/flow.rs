@@ -59,11 +59,37 @@ fn parts_of<'a>(node: Node<'a>, found: &mut Vec<Node<'a>>) {
     }
 }
 
+/// Whether [`Search::visit`] does something with a node.
+fn matters(node: Node) -> bool {
+    let is_one = matches!(
+        node.kind(),
+        K::VariableDeclaration
+            | K::Parameter
+            | K::BindingElement
+            | K::ForOfStatement
+            | K::CatchClause
+            | K::FunctionDeclaration
+            | K::ClassDeclaration
+    );
+    is_one || is_call(node) || !assignment_targets(node).is_empty()
+}
+
 /// Functions can call each other. So this starts with nothing, and looks again until nothing new is found.
 pub struct Round<'a> {
-    found: RefCell<FxHashMap<Node<'a>, Rc<Flow<'a>>>>,
+    found: RefCell<FxHashMap<Node<'a>, Found<'a>>>,
     seen: RefCell<FxHashSet<Node<'a>>>,
     is_same: Cell<bool>,
+    /// What the functions that are being searched used so far, from the first to the last.
+    used: RefCell<Vec<Vec<Used<'a>>>>,
+}
+
+/// A function that another one calls, and the size of what was known of it.
+type Used<'a> = (Node<'a>, usize);
+
+#[derive(Clone, Default)]
+struct Found<'a> {
+    flow: Rc<Flow<'a>>,
+    used: Rc<[Used<'a>]>,
 }
 
 impl<'a> Round<'a> {
@@ -71,21 +97,41 @@ impl<'a> Round<'a> {
         if let Some(known) = context.shared.escapes.flows.known(&declaration) {
             return known;
         }
-        let before = self
-            .found
-            .borrow()
-            .get(&declaration)
-            .cloned()
-            .unwrap_or_default();
+        let flow = self.find(context, declaration);
+        if let Some(used) = self.used.borrow_mut().last_mut() {
+            let used_now = (declaration, flow.size());
+            if !used.contains(&used_now) {
+                used.push(used_now);
+            }
+        }
+        flow
+    }
+
+    fn find(&self, context: Context<'a>, declaration: Node<'a>) -> Rc<Flow<'a>> {
+        let before = self.found.borrow().get(&declaration).cloned();
         if !self.seen.borrow_mut().insert(declaration) {
-            return before;
+            return before.unwrap_or_default().flow;
+        }
+        // Flows only grow. If those that it used did not, this one is the same too.
+        if let Some(Found { flow, used }) = &before
+            && used
+                .iter()
+                .all(|&(other, size)| self.find(context, other).size() == size)
+        {
+            return flow.clone();
         }
         let own = context.context_of(declaration.file);
+        self.used.borrow_mut().push(vec![]);
         let flow = Rc::new(Search::new(own, declaration, self).run());
-        if flow.size() != before.size() {
+        let used = self.used.borrow_mut().pop().unwrap_or_default().into();
+        if flow.size() != before.unwrap_or_default().flow.size() {
             self.is_same.set(false);
         }
-        self.found.borrow_mut().insert(declaration, flow.clone());
+        let found = Found {
+            flow: flow.clone(),
+            used,
+        };
+        self.found.borrow_mut().insert(declaration, found);
         flow
     }
 }
@@ -102,6 +148,7 @@ impl<'a> Context<'a> {
             found: RefCell::default(),
             seen: RefCell::default(),
             is_same: Cell::new(true),
+            used: RefCell::default(),
         };
         let flow = loop {
             round.is_same.set(true);
@@ -115,7 +162,8 @@ impl<'a> Context<'a> {
         let others = if self.is_out_of_time() {
             vec![]
         } else {
-            round.found.into_inner().into_iter().collect()
+            let found = round.found.into_inner().into_iter();
+            found.map(|(each, found)| (each, found.flow)).collect()
         };
         (flow, others)
     }
@@ -131,6 +179,8 @@ pub struct Search<'a, 'r> {
     is_same: Cell<bool>,
     /// The answers so far, which count until a variable holds something new. Without these, `f(g(h(x)))` would take forever.
     held: RefCell<FxHashMap<Node<'a>, Held<'a>>>,
+    /// The variables in an expression, which are always the same.
+    variables: RefCell<FxHashMap<Node<'a>, Held<'a>>>,
     links: OnceCell<Links<'a>>,
     thrown: RefCell<Vec<Node<'a>>>,
 }
@@ -145,6 +195,7 @@ impl<'a, 'r> Search<'a, 'r> {
             holders: RefCell::default(),
             is_same: Cell::new(true),
             held: RefCell::default(),
+            variables: RefCell::default(),
             links: OnceCell::new(),
             thrown: RefCell::default(),
         }
@@ -165,7 +216,9 @@ impl<'a, 'r> Search<'a, 'r> {
                 if node.is(K::ThrowStatement) {
                     self.thrown.borrow_mut().push(node.expression());
                 }
-                nodes.push(node);
+                if matters(node) {
+                    nodes.push(node);
+                }
                 Visit::Continue
             });
         }
@@ -250,7 +303,17 @@ impl<'a, 'r> Search<'a, 'r> {
         node.is(K::ThisKeyword) && is_this_of(node, self.declaration)
     }
 
-    fn variables_in(&self, expression: Node<'a>) -> Set<'a> {
+    fn variables_in(&self, expression: Node<'a>) -> Held<'a> {
+        if let Some(known) = self.variables.borrow().get(&expression) {
+            return known.clone();
+        }
+        let found = Rc::new(self.find_variables_in(expression));
+        let mut variables = self.variables.borrow_mut();
+        variables.insert(expression, found.clone());
+        found
+    }
+
+    fn find_variables_in(&self, expression: Node<'a>) -> Set<'a> {
         let mut found = Set::default();
         for node in expression.walk(|_| true) {
             if self.is_own_this(node) {
@@ -334,9 +397,11 @@ impl<'a, 'r> Search<'a, 'r> {
 
     /// What a function or a class can use, although it was not passed to it.
     fn held_inside(&self, node: Node<'a>) -> Held<'a> {
-        let variables = self.variables_in(node).into_iter();
-        let outer = variables.filter(|&variable| !is_within(variable, node));
-        union(outer.map(|variable| self.holds(variable)))
+        let variables = self.variables_in(node);
+        let outer = variables
+            .iter()
+            .filter(|&&variable| !is_within(variable, node));
+        union(outer.map(|&variable| self.holds(variable)))
     }
 
     /// Puts something in an object.
@@ -357,7 +422,8 @@ impl<'a, 'r> Search<'a, 'r> {
             .links
             .get_or_init(|| self.context.links_in(declaration));
         let others = variables
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|&variable| variable != declaration);
         for variable in links.connected(others) {
             self.add(variable, sources);

@@ -14,6 +14,7 @@
 //!   them, and asks its questions in the same order each time.
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::VecDeque;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -23,6 +24,9 @@ use crate::stack::check_depth;
 
 /// How many other questions a circle can have to start a new search for each of them.
 const MAX_SMALL: usize = 10;
+
+/// How many lists of circles a question remembers that it has.
+const MOST_ADDED: usize = 8;
 
 /// The same each time that a question is asked, unlike its id.
 type Number = u32;
@@ -48,6 +52,8 @@ struct Open {
     relies_on: Vec<u64>,
     /// The circles that were needed to find the answer.
     circles: Vec<Circle>,
+    /// The last of those that were added together. Answers often need the same ones as others.
+    added: VecDeque<Rc<[Circle]>>,
     /// How many questions were in [`Part::closed`] when it was asked.
     closed_before: usize,
 }
@@ -203,15 +209,18 @@ impl Work {
     }
 
     /// Adds circles to those of the last question.
-    fn need(&mut self, circles: &[Circle]) {
-        let Some(last) = self.part.open.last_mut() else {
+    fn need(&mut self, circles: &Needed) {
+        let (Some(circles), Some(last)) = (circles, self.part.open.last_mut()) else {
             return;
         };
-        for circle in circles {
-            if let Err(place) = last.circles.binary_search(circle) {
-                last.circles.insert(place, *circle);
-            }
+        if last.added.iter().any(|added| Rc::ptr_eq(added, circles)) {
+            return;
         }
+        add_in_order(&mut last.circles, circles);
+        if last.added.len() == MOST_ADDED {
+            last.added.pop_front();
+        }
+        last.added.push_back(circles.clone());
     }
 
     fn start(&mut self, number: Option<Number>) {
@@ -227,6 +236,7 @@ impl Work {
             in_circle: vec![],
             relies_on: vec![],
             circles: vec![],
+            added: VecDeque::new(),
             closed_before: self.part.closed.len(),
         });
     }
@@ -267,7 +277,8 @@ impl Work {
         let place = self.part.open.len() - 1;
         let mut ended = self.part.open.pop().expect("this one is open");
         if ended.leads_to < place {
-            self.need(&ended.circles);
+            let circles = needed(ended.circles, &ended.added);
+            self.need(&circles);
             self.part.closed.extend(ended.number);
             let first = self.part.open[ended.leads_to].id;
             self.part.led_to.insert(ended.id, first);
@@ -282,7 +293,7 @@ impl Work {
             outer.is_for_part |= ended.is_for_part;
             return Ended {
                 kept: Some((ended.relies_on.into(), Until::Closed(first))),
-                circles: needed(ended.circles),
+                circles,
             };
         }
         let is_entry = ended.leads_to == place;
@@ -297,7 +308,8 @@ impl Work {
         }
         if ended.is_for_part || is_large {
             self.part.lasting.extend(ended.number);
-            self.need(&ended.circles);
+            let circles = needed(ended.circles, &ended.added);
+            self.need(&circles);
             if is_large {
                 self.part.large.insert(ended.id);
             }
@@ -305,7 +317,7 @@ impl Work {
             self.part.rely_on(&ended.relies_on);
             return Ended {
                 kept: Some((ended.relies_on.into(), Until::EndOfPart)),
-                circles: needed(ended.circles),
+                circles,
             };
         }
         if let Some(number) = ended.number {
@@ -318,16 +330,44 @@ impl Work {
                 ended.circles.insert(place, circle);
             }
         }
-        self.need(&ended.circles);
+        let circles = needed(ended.circles, &ended.added);
+        self.need(&circles);
         Ended {
             kept: None,
-            circles: needed(ended.circles),
+            circles,
         }
     }
 }
 
-fn needed(circles: Vec<Circle>) -> Needed {
-    (!circles.is_empty()).then(|| circles.into())
+/// Adds numbers to others, both in order and without the same one twice.
+fn add_in_order(all: &mut Vec<Circle>, added: &[Circle]) {
+    let is_there = |circle: &Circle| all.binary_search(circle).is_ok();
+    let Some(first) = added.iter().position(|circle| !is_there(circle)) else {
+        return;
+    };
+    let added = &added[first..];
+    // One by one, all that comes after it would move each time.
+    if added.len() < 4 {
+        for circle in added {
+            if let Err(place) = all.binary_search(circle) {
+                all.insert(place, *circle);
+            }
+        }
+        return;
+    }
+    all.extend_from_slice(added);
+    // This is fast for numbers that are in order already, in two parts.
+    all.sort();
+    all.dedup();
+}
+
+/// The circles of a question, as the same list as one of those that it `added` if possible.
+fn needed(circles: Vec<Circle>, added: &VecDeque<Rc<[Circle]>>) -> Needed {
+    if circles.is_empty() {
+        return None;
+    }
+    let same = added.iter().find(|added| ***added == *circles);
+    Some(same.cloned().unwrap_or_else(|| circles.into()))
 }
 
 /// How long an answer counts that is not kept for good.
@@ -466,11 +506,11 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     pub fn known(&self, key: &Key) -> Option<Answer> {
         check_depth();
         if let Some(Kept { answer, circles }) = self.answers.borrow().get(key) {
-            let Some(circles) = circles else {
+            let Some(needed) = circles else {
                 return Some(answer.clone());
             };
             let does_count = WORK.with_borrow_mut(|work| {
-                let does_count = !work.part.is_any_blocked(circles);
+                let does_count = !work.part.is_any_blocked(needed);
                 if does_count {
                     work.need(circles);
                 }
@@ -486,7 +526,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             let known = (in_part.part == work.part.id).then(|| in_part.answers.get(key))??;
             let does_count = work.part.uses(&known.relies_on, known.until);
             if does_count {
-                work.need(known.circles.as_deref().unwrap_or_default());
+                work.need(&known.circles);
             }
             does_count.then(|| known.answer.clone())
         })

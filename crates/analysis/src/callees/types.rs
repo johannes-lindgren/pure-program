@@ -24,7 +24,10 @@ impl<'a> Context<'a> {
     /// Whether a value of this type can have functions inside, such as an object of
     /// callbacks. Methods do not count, except in an object literal.
     pub fn holds_functions(self, r#type: Type<'a>, if_unknown: bool) -> bool {
-        self.holds_functions_after(r#type, if_unknown, &[])
+        let known = &self.data().callees.function_holders;
+        known.get((r#type, if_unknown), || {
+            self.holds_functions_after(r#type, if_unknown, &[])
+        })
     }
 
     fn holds_functions_after(self, r#type: Type<'a>, if_unknown: bool, seen: &[Type<'a>]) -> bool {

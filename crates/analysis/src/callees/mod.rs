@@ -88,6 +88,8 @@ pub struct ProgramCallees<'a> {
     changes: ChangeMemory<'a>,
     contents: ContentMemory<'a>,
     evaluation: Evaluation<'a>,
+    /// Types that hold functions. The second part is what counts for a type that does not tell.
+    function_holders: Memory<(Type<'a>, bool), bool>,
     function_types: Memory<Type<'a>, bool>,
     held: HeldMemory,
     methods: MethodMemory<'a>,
