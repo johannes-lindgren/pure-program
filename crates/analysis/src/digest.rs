@@ -94,6 +94,11 @@ impl Digests {
     }
 }
 
+/// Tells later whether these files are still the same. They are named from the package that `entry` belongs to.
+pub fn digest_of(entry: &str, names: &[String]) -> Option<String> {
+    Digests::default().of(entry, names)
+}
+
 #[cfg(test)]
 #[test]
 fn writes_digests_as_base64url() {

@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use indexmap::IndexMap;
 use pure_typescript::{
-    File, Program, Resolution, ResolutionResult, Session, Store, Symbol, System, import_mode,
+    File, Node, Program, Resolution, ResolutionResult, Session, Store, Symbol, SyntaxKind as K,
+    System, import_mode,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -53,6 +54,8 @@ pub struct Loader<'s, 'a> {
     options: &'s Value,
     /// Whether to read what is installed too, and then, whether without what only runs in development.
     production_only: Option<bool>,
+    /// Whether types count that nothing checks, as in `/** @returns {string} */`.
+    believes_claims: bool,
     known: RefCell<FxHashMap<String, Option<Rc<Code>>>>,
 }
 
@@ -111,6 +114,7 @@ impl<'s, 'a> Loader<'s, 'a> {
             scripts,
             options,
             production_only: None,
+            believes_claims: true,
             known: RefCell::default(),
         }
     }
@@ -126,6 +130,14 @@ impl<'s, 'a> Loader<'s, 'a> {
         Self {
             production_only: Some(production_only),
             ..Self::of_linked(store, session, scripts, options)
+        }
+    }
+
+    /// The same, but only code counts. See [`without_claims`].
+    pub fn without_unchecked_types(self) -> Self {
+        Self {
+            believes_claims: false,
+            ..self
         }
     }
 
@@ -167,6 +179,12 @@ impl<'s, 'a> Loader<'s, 'a> {
                 text = without_dead_code(file, &original, production_only);
                 if let Some(live) = &text {
                     file = self.parse(name, live)?;
+                }
+                if !self.believes_claims
+                    && let Some(plain) = without_claims(file)
+                {
+                    file = self.parse(name, &plain)?;
+                    text = Some(plain);
                 }
             }
             if is_shared(file) {
@@ -307,6 +325,41 @@ impl<'s, 'a> Loader<'s, 'a> {
             files,
         })
     }
+}
+
+/// What says that a parameter can be anything. TypeScript takes the type of `size = 10` from the default.
+pub const ANY_TYPE: &str = "/** @type {any} */";
+
+/// Takes out the types that nothing checks: those in comments, and those that parameters get from their defaults. All lines
+/// keep their number. `None` if there are none.
+fn without_claims(file: &File) -> Option<String> {
+    let comments = file.comments();
+    let mut edits: Vec<_> = comments
+        .filter(|comment| comment.text.starts_with("/**") && comment.text.contains('@'))
+        .map(|comment| (comment.start, comment.start + 3, "/* "))
+        .collect();
+    for node in file.root().walk(|_| true) {
+        let is_pattern = |name: Node| !name.is(K::Identifier);
+        if node.is(K::Parameter)
+            && node.dot_dot_dot_token().is_none()
+            && (node.initializer().is_some() || node.name().is_some_and(is_pattern))
+        {
+            edits.push((node.start(), node.start(), ANY_TYPE));
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_unstable();
+    let mut found = String::new();
+    let mut position = 0;
+    for (start, end, text) in edits {
+        found.push_str(file.text.slice(position, start));
+        found.push_str(text);
+        position = end;
+    }
+    found.push_str(file.text.slice(position, file.root().end().max(position)));
+    Some(found)
 }
 
 fn imports_of(file: &File) -> Vec<(String, u32)> {

@@ -77,7 +77,7 @@ pair[0].toUpperCase();
 // An array with empty slots
 for (const name of new Array<string>(3)) name.toUpperCase();
 
-// An incorrect `.d.ts` file: `declare const VERSION: string`, but nothing defines it
+// An incorrect `.d.ts` file in the project: `declare const VERSION: string`, but nothing defines it
 VERSION.toUpperCase();
 
 // A hidden property is read: `stored` is `{ ann: 41, note: "guess" }`

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use pure_correctness::{
     Correctness, Errors, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
+    WRONG_DECLARATION,
 };
 use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
@@ -2315,8 +2316,13 @@ fn tests_all_errors() {
         .chain(CLAIMS)
         .chain(PROPERTY_VALUES)
         .map(|(name, _)| *name)
-        // The tests of these are in `crates/checker/tests`.
-        .chain([UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD])
+        // The tests of these are in `crates/checker/tests` and `packages/pure-program/test`.
+        .chain([
+            UNSAFE_MUTATION,
+            UNSAFE_NARROWING,
+            UNSAFE_SPREAD,
+            WRONG_DECLARATION,
+        ])
         .collect();
     assert_eq!(tested.into_iter().collect::<Vec<_>>(), NAMES);
 }
