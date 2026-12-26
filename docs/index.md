@@ -18,12 +18,18 @@ features:
   - title: Your existing stack
     details: Works with your source files, framework, and bundler as they are. Tags are comments, and there is nothing to import.
     link: /guide/why#no-change-to-your-stack
+  - title: Imports without side effects
+    details: Finds modules that start timers, send requests, or change global objects when they are imported, even indirectly.
+    link: /guide/pure-modules
   - title: Correct types
     details: Reports type assertions, incorrect type guards, and other code that TypeScript accepts without checking.
     link: /correctness/
   - title: Visible side effects
     details: Follows every call to find out what a function does, and compares it with the tag of the function.
     link: /guide/pure-functions
+  - title: Libraries included
+    details: Reads the JavaScript of your dependencies to find out what they do. Nothing has to be declared by hand first.
+    link: /libraries/
   - title: Fast checks
     details: Written in Rust. Checks a project of 1,000 files in about two seconds on four cores.
     link: /reference/performance
