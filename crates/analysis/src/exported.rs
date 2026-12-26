@@ -287,7 +287,7 @@ fn describe_for<'a>(
     time_limit: f64,
 ) -> (Vec<EntryPoint>, bool) {
     let limit = &context.shared.time_limit;
-    limit.run(&calls.entry.file_name, Some(time_limit), || {
+    limit.run_alone(&calls.entry.file_name, time_limit, || {
         let found = describe_modules(context, modules, file_names, calls);
         (found, !limit.is_over())
     })
@@ -459,7 +459,7 @@ pub fn describe_import(
     let settings = Settings::for_libraries(target);
     let context = room.library(&store, session, loaded.program, settings)?;
     let limit = &context.shared.time_limit;
-    let import = limit.run(file_name, Some(time_limit), || {
+    let import = limit.run_alone(file_name, time_limit, || {
         let import = import_of(&Imports::new(context), file);
         if limit.is_over() {
             ImportEffects::unknown()

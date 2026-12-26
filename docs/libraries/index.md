@@ -105,3 +105,4 @@ Some libraries cannot be analysed, or only in part:
 - **Constructor functions.** TypeScript 7 has no types for classes written as `function Box() {}` with `Box.prototype.open = ...`. Code that uses them is unknown, so [describe it by hand](./trust.md).
 - **Yarn Plug'n'Play.** `check` and `generate` require `nodeLinker: node-modules`, because TypeScript 7 does not [support Plug'n'Play](https://github.com/microsoft/TypeScript/issues/63769). The effect rules of the ESLint plugin work with both.
 - **Time.** ESLint may spend 10 seconds on each file, and `generate` two minutes on each library. What is not known by then is an error. To change the limit for ESLint, set `timeLimit`.
+- **Memory.** The analysis of a library stops after it has worked out a million values for known arguments, so that a library with many nested calls cannot use up the memory. What is not known by then is an error. There is no such limit for your own code.
