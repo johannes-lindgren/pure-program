@@ -1,8 +1,9 @@
-# Updates for npm, Cargo and GitHub Actions, once a week. Each group is one pull request, because each pull request is a
-# run of CI. Major versions come one by one.
+# Updates for npm, Cargo and GitHub Actions, once a week. Each group is one pull request, to limit the runs of CI. Major
+# versions come one by one, and Cargo's minor versions below 1.0 too.
 #
-# Dependabot's own jobs are free, also in a private repository. dependabot-auto-merge.yml merges some of the groups by
-# their name, so change the names there too.
+# Each on its own day, because a merge puts the other pull requests behind main, and those cannot be merged then.
+#
+# dependabot-auto-merge.yml merges some of the groups by their name, so change the names there too.
 version: 2
 
 updates:
@@ -48,7 +49,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
+      day: tuesday
       time: "06:00"
       timezone: Europe/Stockholm
     cooldown:
@@ -70,7 +71,7 @@ updates:
     directory: /
     schedule:
       interval: weekly
-      day: monday
+      day: wednesday
       time: "06:00"
       timezone: Europe/Stockholm
     cooldown:
