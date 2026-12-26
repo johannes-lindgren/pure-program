@@ -7,7 +7,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  pull-requests: read # What the called workflow asks for
 
 concurrency:
   group: trial-heavy
