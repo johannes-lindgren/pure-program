@@ -437,15 +437,19 @@ struct InPart<Key, Answer> {
     answers: FxHashMap<Key, Passing<Answer>>,
 }
 
+/// An answer that is kept for good.
+struct Kept<Answer> {
+    answer: Answer,
+    /// A question of those could lead to this one, and has to find the answer itself.
+    circles: Needed,
+}
+
 /// Answers that are remembered.
 pub struct Memory<Key, Answer> {
-    answers: RefCell<FxHashMap<Key, Answer>>,
+    answers: RefCell<FxHashMap<Key, Kept<Answer>>>,
     /// The last one is for the current part, if that has any.
     in_parts: RefCell<Vec<InPart<Key, Answer>>>,
     numbers: RefCell<FxHashMap<Key, Number>>,
-    /// For the answers that are kept for good, the circles that were needed to find them. A
-    /// question of those could lead to this one, and has to find that itself.
-    circles: RefCell<FxHashMap<Key, Rc<[Circle]>>>,
 }
 
 impl<Key, Answer> Default for Memory<Key, Answer> {
@@ -454,7 +458,6 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
             answers: RefCell::default(),
             in_parts: RefCell::default(),
             numbers: RefCell::default(),
-            circles: RefCell::default(),
         }
     }
 }
@@ -462,14 +465,14 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
 impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     pub fn known(&self, key: &Key) -> Option<Answer> {
         check_depth();
-        if let Some(answer) = self.answers.borrow().get(key) {
-            let Some(circles) = self.circles_of(key) else {
+        if let Some(Kept { answer, circles }) = self.answers.borrow().get(key) {
+            let Some(circles) = circles else {
                 return Some(answer.clone());
             };
             let does_count = WORK.with_borrow_mut(|work| {
-                let does_count = !work.part.is_any_blocked(&circles);
+                let does_count = !work.part.is_any_blocked(circles);
                 if does_count {
-                    work.need(&circles);
+                    work.need(circles);
                 }
                 does_count
             });
@@ -487,14 +490,6 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             }
             does_count.then(|| known.answer.clone())
         })
-    }
-
-    fn circles_of(&self, key: &Key) -> Option<Rc<[Circle]>> {
-        let circles = self.circles.borrow();
-        if circles.is_empty() {
-            return None;
-        }
-        circles.get(key).cloned()
     }
 
     fn number_of(&self, key: &Key) -> Number
@@ -515,14 +510,19 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
 
     /// Whether an answer is known that is kept for good, and counts now.
     pub fn is_kept(&self, key: &Key) -> bool {
-        let is_open =
-            |circles: Rc<[Circle]>| WORK.with_borrow_mut(|work| work.part.is_any_blocked(&circles));
-        self.answers.borrow().contains_key(key) && !self.circles_of(key).is_some_and(is_open)
+        self.answers.borrow().get(key).is_some_and(|kept| {
+            let circles = kept.circles.as_deref().unwrap_or_default();
+            circles.is_empty() || !WORK.with_borrow(|work| work.part.is_any_blocked(circles))
+        })
     }
 
     /// Keeps an answer that does not come from other questions.
     pub fn know(&self, key: Key, answer: Answer) {
-        self.answers.borrow_mut().insert(key, answer);
+        let kept = Kept {
+            answer,
+            circles: None,
+        };
+        self.answers.borrow_mut().insert(key, kept);
     }
 
     fn with_part<Found>(&self, change: impl FnOnce(&mut InPart<Key, Answer>) -> Found) -> Found {
@@ -552,10 +552,9 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     {
         let circles = ended.circles.clone();
         let Some((relies_on, until)) = ended.kept.clone() else {
-            if let Some(circles) = circles {
-                self.circles.borrow_mut().insert(key.clone(), circles);
-            }
-            return self.know(key, answer);
+            let kept = Kept { answer, circles };
+            self.answers.borrow_mut().insert(key, kept);
+            return;
         };
         let passing = Passing {
             answer,
