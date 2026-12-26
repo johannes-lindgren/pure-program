@@ -1,4 +1,8 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig } from "vitepress";
+import benchmark from "../reference/benchmark.data.mjs";
+import { picturesOf } from "./speed.js";
 
 const BASE = "/pure-program/";
 const GITHUB = "https://github.com/johannes-lindgren/pure-program";
@@ -9,6 +13,7 @@ export default defineConfig({
   // The site is at https://johannes-lindgren.github.io/pure-program/
   base: BASE,
   cleanUrls: true,
+  head: [["link", { rel: "icon", type: "image/svg+xml", href: `${BASE}logo.svg` }]],
   markdown: {
     config: (md) => {
       // Without this, Vue runs `{{ ... }}` in code within a sentence.
@@ -19,7 +24,12 @@ export default defineConfig({
       };
     },
   },
+  // The README shows these, so they have the newest results too.
+  buildEnd: ({ outDir }) => {
+    for (const [name, picture] of picturesOf(benchmark.load())) writeFileSync(join(outDir, name), picture);
+  },
   themeConfig: {
+    logo: "/logo.svg",
     nav: [
       { text: "Guide", link: "/guide/getting-started", activeMatch: "/(guide|frameworks)/" },
       { text: "Rules", link: "/correctness/", activeMatch: "/correctness/" },

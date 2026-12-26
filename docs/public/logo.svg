@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 571 654">
+  <title>A drop of water</title>
+  <defs>
+    <clipPath id="drop"><path d="M275 4C333.5 84.4 428.1 139.5 493.4 218C561.3 299.6 589 417.4 545.3 503.5C495.9 601 389.6 645.1 291 648.9C183.8 653 77.3 604.6 30.9 518.4C-19.2 425.3 8.6 309.8 72 231.9C137.4 151.5 234.3 95.7 275 4Z"/></clipPath>
+    <linearGradient id="deep" gradientUnits="userSpaceOnUse" x1="575.2" y1="352.3" x2="115.4" y2="639.5">
+      <stop offset="0" stop-color="#77dcfe"/>
+      <stop offset="0.167" stop-color="#52bcfd"/>
+      <stop offset="0.333" stop-color="#42a6fd"/>
+      <stop offset="0.5" stop-color="#3691fd"/>
+      <stop offset="0.667" stop-color="#2e7ef9"/>
+      <stop offset="0.833" stop-color="#286ef0"/>
+      <stop offset="1" stop-color="#2766e7"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="442.4" y1="167.5" x2="78.9" y2="571.2">
+      <stop offset="0" stop-color="#dbf9fe"/>
+      <stop offset="0.167" stop-color="#c2f4fe"/>
+      <stop offset="0.333" stop-color="#b0ecfe"/>
+      <stop offset="0.5" stop-color="#97dbfe"/>
+      <stop offset="0.667" stop-color="#7cc6fe"/>
+      <stop offset="0.833" stop-color="#68affd"/>
+      <stop offset="1" stop-color="#5295fc"/>
+    </linearGradient>
+    <linearGradient id="inner" gradientUnits="userSpaceOnUse" x1="110" y1="108.5" x2="248.1" y2="391.7">
+      <stop offset="0" stop-color="#c1ebfe"/>
+      <stop offset="0.167" stop-color="#b4e6fe"/>
+      <stop offset="0.333" stop-color="#a4ddfe"/>
+      <stop offset="0.5" stop-color="#87cefe"/>
+      <stop offset="0.667" stop-color="#6ec1fe"/>
+      <stop offset="0.833" stop-color="#5aaefd"/>
+      <stop offset="1" stop-color="#4282fc"/>
+    </linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="87.8" y1="145.6" x2="192.7" y2="301.1">
+      <stop offset="0" stop-color="#7ac2fd"/>
+      <stop offset="0.167" stop-color="#7ec2fd"/>
+      <stop offset="0.333" stop-color="#76b9fd"/>
+      <stop offset="0.5" stop-color="#6baefc"/>
+      <stop offset="0.667" stop-color="#62a5fc"/>
+      <stop offset="0.833" stop-color="#5b9bfa"/>
+      <stop offset="1" stop-color="#5391f8"/>
+    </linearGradient>
+    <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="300">
+      <stop offset="0" stop-color="#b4ecfc" stop-opacity=".9"/>
+      <stop offset="1" stop-color="#6cd4fe" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#drop)">
+    <path fill="url(#deep)" d="M0 0H571V654H0Z"/>
+    <path fill="url(#light)" d="M0 0H571V300H0Z"/>
+    <path fill="url(#ribbon)" d="M275 4C322.8 79.3 418.6 163.9 448.4 222.3C504.8 332.6 405.1 402.7 317.7 446.7C225.7 493.1 86.6 484.8 63 563H-20V4Z"/>
+    <path fill="url(#inner)" d="M275 4C285.8 57.6 312.4 110.6 325.4 161.5C341.4 224.2 325.9 273.2 275 311.2C231.6 343.5 178.6 366 130.1 391.9C81 418.1 27.4 455.1 29 514H-20V4Z"/>
+    <path fill="url(#edge)" d="M275 4C278.3 66.6 233.9 116.9 191 158.8C147.5 201.3 103.2 242.8 68.9 293.4C35.7 342.6 8.4 404.7 10 461H-20V4Z"/>
+  </g>
+</svg>

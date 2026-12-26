@@ -44,6 +44,19 @@ for (const source of sources) {
   }
 }
 
+// The README starts with the text of the start page
+const start = readFileSync(join(import.meta.dirname, "index.md"), "utf8").replaceAll("\r\n", "\n");
+const readme = readFileSync(join(import.meta.dirname, "../README.md"), "utf8").replaceAll("\r\n", "\n");
+const withoutLinks = (text) => text.replace(/\]\([^)]*\)/g, "]");
+const shared = {
+  slogan: /^  text: (.+)$/m.exec(start)?.[1].replace("<br>", " "),
+  description: /^  tagline: (.+)$/m.exec(start)?.[1],
+  list: /<SpeedChart>\n\n(.+?)\n\n<\/SpeedChart>/s.exec(start)?.[1],
+};
+for (const [name, text] of Object.entries(shared)) {
+  if (text === undefined || !withoutLinks(readme).includes(withoutLinks(text))) problems.push(`README.md: the ${name} differs from the one in docs/index.md`);
+}
+
 for (const problem of problems) console.error(problem);
 if (problems.length > 0) process.exit(1);
 console.log(`${pages.size} pages, and all links to headings work`);
