@@ -45,6 +45,14 @@ declare namespace NodeJS {
     (time?: [number, number]): [number, number];
     bigint(): bigint;
   }
+  interface StandardStream {
+    readonly columns?: number;
+    readonly fd: number;
+    readonly isTTY?: boolean;
+    readonly rows?: number;
+    /** The rest is about reading, writing and events. */
+    [name: string]: any;
+  }
   interface Process {
     readonly arch: string;
     argv: string[];
@@ -58,9 +66,9 @@ declare namespace NodeJS {
     readonly release: { name: string; lts?: string };
     readonly version: string;
     readonly versions: { readonly [name: string]: string | undefined; readonly node: string; readonly v8: string };
-    readonly stdin: any;
-    readonly stdout: any;
-    readonly stderr: any;
+    readonly stdin: StandardStream;
+    readonly stdout: StandardStream;
+    readonly stderr: StandardStream;
     hrtime: HRTime;
     cwd(): string;
     uptime(): number;
@@ -69,6 +77,9 @@ declare namespace NodeJS {
   }
 }
 declare var process: NodeJS.Process;
+
+/** Code that also runs in Deno asks whether this is there. */
+declare var Deno: { readonly args: string[]; [name: string]: any } | undefined;
 
 declare module "process" {
   export = process;

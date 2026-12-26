@@ -286,6 +286,7 @@ impl<'a> Context<'a> {
     ) -> bool {
         self.may_be_function(expression)
             || (!self.is_list(expression) && self.hides_function(expression, env))
+            || self.follows_function(expression)
     }
 
     /// Whether it is known to be a function, although its type does not tell: `{ length: number }`.

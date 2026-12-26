@@ -16,24 +16,26 @@ use crate::facts::{Circumstances, Functions, HiddenEffects};
 use crate::implicit::Triggers;
 
 #[derive(Clone, Debug)]
-pub struct Imported {
+pub struct Imported<'a> {
     pub effects: Vec<Effect>,
     /// The names of the hidden functions with an effect that did not run.
     pub hidden: Vec<String>,
     /// Why it has the effects that matter for an import.
     pub reasons: Vec<Reason>,
+    /// All hidden functions that it creates, and whether they ran.
+    created: Vec<(HiddenEffects<'a>, bool)>,
 }
 
 pub struct Imports<'a> {
     functions: Rc<Functions<'a>>,
     analysis: Analysis<'a>,
-    known: Memory<Node<'a>, Rc<Imported>>,
+    known: Memory<Node<'a>, Rc<Imported<'a>>>,
 }
 
 /// What was found on the way through everything that can run, without the hidden functions.
 #[derive(Default)]
-struct Found {
-    hidden: Vec<HiddenEffects>,
+struct Found<'a> {
+    hidden: Vec<HiddenEffects<'a>>,
     triggers: Triggers,
 }
 
@@ -47,7 +49,12 @@ impl<'a> Imports<'a> {
         }
     }
 
-    fn walk(&self, roots: Vec<FunctionId>, seen: &mut FxHashSet<FunctionId>, found: &mut Found) {
+    fn walk(
+        &self,
+        roots: Vec<FunctionId>,
+        seen: &mut FxHashSet<FunctionId>,
+        found: &mut Found<'a>,
+    ) {
         let mut waiting = roots;
         while let Some(id) = waiting.pop() {
             if !seen.insert(id) {
@@ -60,14 +67,14 @@ impl<'a> Imports<'a> {
         }
     }
 
-    fn effects_of(&self, hidden: &HiddenEffects) -> Vec<Effect> {
+    fn effects_of(&self, hidden: &HiddenEffects<'a>) -> Vec<Effect> {
         let called = hidden.callees.iter();
         let called = called.flat_map(|&id| self.analysis.effects_of_id(id));
         hidden.effects.iter().cloned().chain(called).collect()
     }
 
     /// Whether a hidden function has an effect, or creates another one that has.
-    fn has_effect(&self, first: &HiddenEffects) -> bool {
+    fn has_effect(&self, first: &HiddenEffects<'a>) -> bool {
         let mut seen = FxHashSet::default();
         let mut waiting = vec![first.clone()];
         while let Some(next) = waiting.pop() {
@@ -81,18 +88,19 @@ impl<'a> Imports<'a> {
         false
     }
 
-    pub fn describe(&self, file: &'a File) -> Rc<Imported> {
+    pub fn describe(&self, file: &'a File) -> Rc<Imported<'a>> {
         let root = file.root();
         self.known.get(root, || Rc::new(self.find(root)))
     }
 
-    fn find(&self, root: Node<'a>) -> Imported {
+    fn find(&self, root: Node<'a>) -> Imported<'a> {
         let id = self.functions.id_of(root, Circumstances::of_caller());
         let mut effects = self.analysis.effects_of_id(id);
         let mut seen = FxHashSet::default();
         let mut found = Found::default();
         let mut roots = vec![id];
         let mut all_roots = vec![id];
+        let mut created = vec![];
         // What runs can run others in turn.
         while !roots.is_empty() {
             self.walk(std::mem::take(&mut roots), &mut seen, &mut found);
@@ -104,7 +112,8 @@ impl<'a> Imports<'a> {
             for hidden in run {
                 effects.extend(self.effects_of(&hidden));
                 all_roots.extend(&hidden.callees);
-                roots.extend(hidden.callees);
+                roots.extend(&hidden.callees);
+                created.push((hidden, true));
             }
         }
         effects.sort();
@@ -120,7 +129,31 @@ impl<'a> Imports<'a> {
             reasons: reasons.collect(),
             effects,
             hidden: hidden.into_iter().collect(),
+            created: {
+                created.extend(found.hidden.into_iter().map(|hidden| (hidden, false)));
+                created
+            },
         }
+    }
+
+    /// The names of the hidden functions that did not run in `other`, an analysis of nothing but
+    /// what the import does. Code that imports the file can run them, so their effects are those from here.
+    pub fn hidden_left_by(&self, other: &Imported<'a>, file: &'a File) -> Vec<String> {
+        let own = self.describe(file);
+        let is_harmless = |hidden: &HiddenEffects<'a>| {
+            let mut same = own
+                .created
+                .iter()
+                .filter(|(each, _)| each.site == hidden.site && each.name == hidden.name)
+                .peekable();
+            same.peek().is_some() && same.all(|(each, _)| !self.has_effect(each))
+        };
+        let left = other
+            .created
+            .iter()
+            .filter(|(hidden, has_run)| !has_run && !is_harmless(hidden));
+        let names: BTreeSet<_> = left.map(|(hidden, _)| hidden.name.to_string()).collect();
+        names.into_iter().collect()
     }
 
     /// `effect` can stand for several among `all`, see [`summarized`].

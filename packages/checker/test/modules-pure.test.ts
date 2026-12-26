@@ -2,27 +2,14 @@ import { expect, test } from "vitest";
 import { effectsOf, effectsOfAll } from "./effects-of.js";
 import { pure } from "./modules.js";
 
-/**
- * TypeScript 7 gives no types for `function Box() {}` with `Box.prototype.open = …`,
- * nor for some ways to share functions. So these are rejected, which is safe.
- */
+/** TypeScript 7 gives no types for `function Box() {}` with `Box.prototype.open = …`. So these are rejected, which is safe. */
 const NOT_PROVEN = new Set([
-  "instanceof guard new",
-  "made: rollup",
-  "made2: rollup",
-  "own this 1: proto assign",
-  "own this 4: p plain",
   "own this 4: p unrelated",
-  "own this 4: self plain",
   "own this 4: self unrelated",
   "constructor and descriptions: ctor",
   "constructor and descriptions: ctor other",
-  "own clear: y1",
   "own clear: y2",
   "own clear: y3",
-  "own clear: y4",
-  "described method: 1",
-  "module set twice: twice",
   "instance: f",
   "own field: fn own list",
   "own field: proto list",

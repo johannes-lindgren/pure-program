@@ -31,7 +31,7 @@ const mentionsIn = (file: string): string[] => {
   const found: string[] = [];
   if (file.endsWith(".rs")) {
     // The method of an iterator has the name of a library.
-    const code = text.split("#[cfg(test)]")[0]!.replace(/"throw",\s*"next",|"next",\s*"return",/g, "");
+    const code = text.split("#[cfg(test)]")[0]!.replace(/"throw",\s*"next",|"next",\s*"return",|takes\("next"\)/g, "");
     for (const [, string = ""] of code.matchAll(/"((?:[^"\\]|\\.)*)"/g)) if (isLibrary(string)) found.push(`${file}: ${string}`);
     return found;
   }
