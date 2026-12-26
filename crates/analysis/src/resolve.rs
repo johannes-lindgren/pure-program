@@ -9,6 +9,7 @@ use pure_typescript::{Files, Memory, PackageId, ResolvedModule, Resolver, Sessio
 use serde_json::{Map, Value, json};
 
 use crate::effects::Platform;
+use crate::node_modules::is_declared;
 use crate::paths::{folder_of, installed_at, join, package_part};
 
 /// What the code runs on, and in which mode.
@@ -182,6 +183,12 @@ impl ScriptResolver {
         })
     }
 
+    pub fn is_for_node(&self) -> bool {
+        self.options["customConditions"]
+            .as_array()
+            .is_some_and(|conditions| conditions.iter().any(|each| each == "node"))
+    }
+
     /// The JavaScript that an import in a file leads to. `mode` is for `import` or `require`.
     pub fn resolve(
         &self,
@@ -206,6 +213,10 @@ impl ScriptResolver {
             .as_array()
             .is_some_and(|conditions| conditions.iter().any(|each| each == "browser"));
         if !is_for_browser {
+            // Node.js never takes a package with the name of one of its modules.
+            if is_declared(specifier) {
+                return None;
+            }
             return self.ask(specifier, folder, mode);
         }
         let is_relative = is_relative(specifier);

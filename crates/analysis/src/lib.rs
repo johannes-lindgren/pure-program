@@ -27,6 +27,7 @@ mod load;
 mod mapped;
 mod modules;
 mod narrowed;
+mod node_modules;
 mod ownership;
 mod paths;
 mod portable;

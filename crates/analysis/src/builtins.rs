@@ -10,6 +10,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::context::Context;
+use crate::node_modules::NODE_FILE;
 use crate::effects::{
     FunctionEffects, Moment, Place, PromiseEffects, Same, ValueEffects, escaping_in, mutated_by,
     names_of,
@@ -132,6 +133,7 @@ type Entries = FxHashMap<String, Builtin>;
 pub struct BuiltinMemory<'a> {
     standard: Entries,
     platform: Entries,
+    node: Entries,
     known: Memory<Node<'a>, Option<Rc<Builtin>>>,
     /// The functions that stand for those in effect files, by the file that uses them.
     made: Memory<(Same<FunctionEffects>, Node<'a>), Node<'a>>,
@@ -157,7 +159,9 @@ impl Default for BuiltinMemory<'_> {
         }
         let mut platform: Entries =
             serde_json::from_str(platform).expect("the list of the platform is valid");
-        for (name, entry) in &mut platform {
+        let mut node: Entries = serde_json::from_str(include_str!("../../../packages/builtins/node.json"))
+            .expect("the list of Node.js is valid");
+        for (name, entry) in platform.iter_mut().chain(&mut node) {
             entry.name = name.clone();
             // They can turn what they get into text, and read its properties.
             let first = || vec![Place::At(0)];
@@ -172,6 +176,7 @@ impl Default for BuiltinMemory<'_> {
         Self {
             standard,
             platform,
+            node,
             known: Memory::default(),
             made: Memory::default(),
             count: Cell::new(0),
@@ -374,6 +379,20 @@ impl<'a> Context<'a> {
                 .file
                 .file_name
                 .contains("/node_modules/@types/node/");
+        let is_node = declaration.file.file_name == NODE_FILE
+            || (is_platform && !is_standard);
+        if is_node {
+            let key = self.node_key(declaration, name);
+            if std::env::var("KEYS").is_ok() {
+                eprintln!("{key} {}", memory.node.contains_key(&key));
+            }
+            if let Some(entry) = memory.node.get(&key) {
+                return Some(Builtin { name: name.to_owned(), ..entry.clone() });
+            }
+            if declaration.file.file_name == NODE_FILE {
+                return None;
+            }
+        }
         // `window.atob` is the same as `atob`.
         let short = ["Window.", "WindowOrWorkerGlobalScope."]
             .iter()
@@ -401,6 +420,41 @@ impl<'a> Context<'a> {
         match global.and_then(|global| self.settings().globals.get(&global)) {
             Some(written) => Some(entry.with_effects(&written.effects)),
             None => Some(entry),
+        }
+    }
+
+    /// `events.EventEmitter.on`, for what a module of Node.js declares. Globals keep their name.
+    fn node_key(self, declaration: Node<'a>, name: &str) -> String {
+        let mut outer = declaration;
+        let module = loop {
+            if outer.is(K::SourceFile) {
+                return name.to_owned();
+            }
+            if outer.is(K::ModuleDeclaration)
+                && let Some(own) = outer.name()
+            {
+                if own.text() == "global" {
+                    return name.to_owned();
+                }
+                if is_string_literal_like(own) {
+                    break own.text();
+                }
+            }
+            outer = outer.outer();
+        };
+        let module = module.strip_prefix("node:").unwrap_or(module);
+        let (start, name) = match name.strip_prefix("new ") {
+            Some(name) => ("new ", name),
+            None => ("", name),
+        };
+        let name = match name.strip_prefix('"') {
+            Some(rest) => rest.split_once("\".").map_or(module, |(_, name)| name),
+            None => name,
+        };
+        if name == module || name.starts_with(&format!("{module}.")) {
+            format!("{start}{name}")
+        } else {
+            format!("{start}{module}.{name}")
         }
     }
 
