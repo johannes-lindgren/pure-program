@@ -1,6 +1,7 @@
 import purity from "@pure-program/eslint-plugin";
 import rules from "@pure-program/example-rules";
 import typescriptParser from "@typescript-eslint/parser";
+import { vueImports } from "pure-program";
 import vueParser from "vue-eslint-parser";
 
 export default [
@@ -24,9 +25,8 @@ export default [
     rules: {
       ...purity.configs.vue.rules,
       "example/pure-computed": "error",
-      "pure-program/pure-modules": "error",
+      // The entry point is there to do something.
+      "pure-program/pure-modules": ["error", { allow: vueImports, scripts: [{ path: "src/main.ts" }] }],
     },
   },
-  // The entry point is there to do something.
-  { files: ["src/main.ts"], rules: { "pure-program/pure-modules": "off" } },
 ];

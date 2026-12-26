@@ -11,3 +11,5 @@ dist/
 
 # For people to read
 *.d.pts
+
+/docs/.vitepress/cache/

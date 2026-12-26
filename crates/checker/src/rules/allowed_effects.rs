@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::{
-    DeclaredEffect, EFFECTS, EffectList, Place, PromiseFrom, Requirement, Tag, effect_name,
-    effect_named,
+    DeclaredEffect, EffectList, Place, PromiseFrom, Requirement, Tag, effect_name, effect_named,
 };
 use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
 use regress::Regex;
 use serde_json::Value;
 
+use crate::effect_names::check_names;
 use crate::names::{is_around, is_function_node, name_of};
 use crate::purity::{Purity, names_of};
 use crate::rule::{Checked, FileContext, Rule};
@@ -63,18 +63,7 @@ fn read_entry(entry: &Value, named_effects: &IndexSet<String>) -> Result<Allowed
             ));
         }
     }
-    let known: Vec<_> = EFFECTS
-        .iter()
-        .map(effect_name)
-        .chain(named_effects.iter().map(String::as_str))
-        .collect();
-    let mut names = allow.iter().filter_map(Value::as_str);
-    if let Some(unknown) = names.find(|name| !known.contains(name)) {
-        return Err(format!(
-            "it allows the effect \"{unknown}\", but nothing in the settings has it. These exist: {}",
-            known.join(", ")
-        ));
-    }
+    check_names(allow.iter().filter_map(Value::as_str), named_effects)?;
     let read_effect = |effect: &Value| match effect {
         Value::String(name) => Some(DeclaredEffect::Named(effect_named(name))),
         place => read_place(place),

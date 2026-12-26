@@ -20,6 +20,8 @@
     "stress-test": "pnpm --filter stress-test measure",
     "benchmark": "pnpm --filter stress-test measure-check",
     "playground:dev": "pnpm --filter playground dev",
+    "docs:dev": "pnpm --filter docs dev",
+    "docs:build": "pnpm --filter docs build",
     "e2e": "node e2e/run.mjs",
     "generate": "pure-program generate clsx pure-parse react react-dom/client vue"
   },

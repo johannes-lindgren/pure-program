@@ -1,10 +1,10 @@
 import type { SharedConfig as Settings } from "@pure-program/analysis";
 import type { CheckEntry } from "@pure-program/checker";
 
-export { componentsAndHooks, react, vue } from "@pure-program/presets";
+export { componentsAndHooks, react, reactImports, vue, vueImports } from "@pure-program/presets";
 export { withChanges } from "@pure-program/analysis/effects";
 export type { DeclaredEffect, Effects, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, ObjectEffects, ParameterEffects, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
-export type { Allowed, CheckEntry, Rules } from "@pure-program/checker";
+export type { Allowed, CheckEntry, PureModules, Rules, Script } from "@pure-program/checker";
 
 /** A config that others can start from. */
 export interface SharedConfig extends Settings {

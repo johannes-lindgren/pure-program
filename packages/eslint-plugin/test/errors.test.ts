@@ -372,7 +372,7 @@ check("errors that are caught in a way that is not followed", {
   ],
 });
 
-// See "What it cannot promise" in the README. TypeScript should prevent most of these.
+// See docs/guide/limits.md. TypeScript should prevent most of these.
 check("mistakes of which only running the code can tell", {
   pure: [
     `() => Object.defineProperty(Object.freeze({}), "a", { value: 1 })`,

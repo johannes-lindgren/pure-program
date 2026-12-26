@@ -257,7 +257,7 @@ new RuleTester({ languageOptions }).run("`effects` of a parameter for what a cal
   invalid: [fails("it cannot be checked there", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: { runs: "later", effects: [] } } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`)],
 } as never);
 
-/** The examples in the README. */
+/** The examples in docs/libraries/callbacks.md. */
 const examples = {
   transaction: {
     effects: ["lock"],
@@ -266,7 +266,7 @@ const examples = {
   watch: { effects: ["lock"], params: { 0: later }, returns: { inside: { stop: lock } } },
 };
 
-new RuleTester({ languageOptions }).run("the examples in the README", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions }).run("the examples in the documentation", plugin.rules["allowed-effects"], {
   valid: [
     passes("a query", `transaction((db) => db.query("", (row) => row.id));`, examples),
     passes("a watcher", `const { stop } = watch(log); stop();`, examples),

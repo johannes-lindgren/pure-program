@@ -13,9 +13,8 @@ export default [
     rules: {
       ...purity.configs.correctness.rules,
       "pure-program/require-pure": "error",
-      "pure-program/pure-modules": "error",
+      // The entry point is there to do something.
+      "pure-program/pure-modules": ["error", { scripts: [{ path: "src/main.ts" }] }],
     },
   },
-  // The entry point is there to do something.
-  { files: ["src/main.ts"], rules: { "pure-program/pure-modules": "off" } },
 ];

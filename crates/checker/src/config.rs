@@ -18,10 +18,17 @@ use crate::rules::pure_modules::PureModules;
 use crate::rules::require_pure::RequirePure;
 
 /// The names that the settings give to effects.
-type Names = IndexSet<String>;
+pub type Names = IndexSet<String>;
+
+/// What rules need to read their options.
+pub struct Given<'g> {
+    pub names: &'g Names,
+    /// The one of the config, where paths in it start.
+    pub folder: &'g str,
+}
 
 /// Makes a rule with the options from a config. `None` stands for `true`.
-type Create = fn(Option<&Value>, &Names) -> Result<Rc<dyn Rule>, String>;
+type Create = fn(Option<&Value>, &Given) -> Result<Rc<dyn Rule>, String>;
 
 struct KnownRule {
     name: &'static str,
@@ -35,9 +42,9 @@ const RULES: [KnownRule; 3] = [
     KnownRule {
         name: "allowed-effects",
         is_on: true,
-        create: |options, names| {
+        create: |options, given| {
             Ok(match options {
-                Some(options) => Rc::new(AllowedEffects::read(options, names)?),
+                Some(options) => Rc::new(AllowedEffects::read(options, given.names)?),
                 None => Rc::new(AllowedEffects::default()),
             })
         },
@@ -46,7 +53,12 @@ const RULES: [KnownRule; 3] = [
         name: "pure-modules",
         // The module that starts an app has to do something.
         is_on: false,
-        create: |options, _| without_options(options, Rc::new(PureModules)),
+        create: |options, given| {
+            Ok(match options {
+                Some(options) => Rc::new(PureModules::read(options, given)?),
+                None => Rc::new(PureModules::default()),
+            })
+        },
     },
     KnownRule {
         name: "require-pure",
@@ -105,14 +117,14 @@ fn patterns_in(value: Option<&Value>, place: &str) -> Result<Option<Vec<String>>
 fn read_rule(
     index: usize,
     options: &Value,
-    names: &Names,
+    given: &Given,
 ) -> Result<(usize, Option<Rc<dyn Rule>>), String> {
     let options = match options {
         Value::Bool(false) => return Ok((index, None)),
         Value::Bool(true) => None,
         options => Some(options),
     };
-    let rule = (RULES[index].create)(options, names);
+    let rule = (RULES[index].create)(options, given);
     Ok((index, Some(rule?)))
 }
 
@@ -140,12 +152,12 @@ fn read_errors(rules: &Map<String, Value>) -> Result<HashMap<&'static str, bool>
 /// The rules in an entry, and which errors of `correctness` it turns on or off.
 fn read_rules(
     rules: &Map<String, Value>,
-    names: &Names,
+    given: &Given,
 ) -> Result<(Chosen, HashMap<&'static str, bool>), String> {
     let mut chosen = Chosen::new();
     for (name, options) in rules {
         if let Some(index) = RULES.iter().position(|rule| rule.name == name) {
-            let (index, rule) = read_rule(index, options, names)
+            let (index, rule) = read_rule(index, options, given)
                 .map_err(|mistake| format!(", \"{name}\": {mistake}"))?;
             chosen.insert(index, rule);
         } else if ![CORRECTNESS, OPTIONS].contains(&name.as_str())
@@ -161,7 +173,7 @@ fn read_rules(
     Ok((chosen, read_errors(rules)?))
 }
 
-fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String> {
+fn read_entry(entry: &Value, place: &str, given: &Given) -> Result<Entry, String> {
     let parts = entry
         .as_object()
         .and_then(|entry| Some((entry, entry.get("rules")?.as_object()?)));
@@ -173,7 +185,7 @@ fn read_entry(entry: &Value, place: &str, names: &Names) -> Result<Entry, String
     }
     let in_place = |error| format!("{place}{error}");
     let needs_options = read_switch(rules, OPTIONS).map_err(in_place)?;
-    let (rules, errors) = read_rules(rules, names).map_err(in_place)?;
+    let (rules, errors) = read_rules(rules, given).map_err(in_place)?;
     let matcher = |name: &str, default: &[&str]| {
         let place = format!("{place}.{name}");
         let patterns = patterns_in(entry.get(name), &place)?;
@@ -203,17 +215,17 @@ pub struct Selector {
 impl Selector {
     /// Patterns are from `folder`.
     pub fn new(check: Option<&Value>, folder: &str, names: &Names) -> Result<Self, String> {
+        let given = Given { names, folder };
         let entries = check.map_or(Some(&[][..]), |check| check.as_array().map(Vec::as_slice));
         let entries = entries.ok_or(
             "The config: check must be a list, such as [{ rules: { \"pure-modules\": true } }]",
         )?;
-        let entries = entries
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| read_entry(entry, &format!("The config: check[{index}]"), names));
+        let entries = entries.iter().enumerate().map(|(index, entry)| {
+            read_entry(entry, &format!("The config: check[{index}]"), &given)
+        });
         let defaults = RULES.iter().enumerate().filter(|(_, rule)| rule.is_on);
         let defaults = defaults.filter_map(|(index, rule)| {
-            let rule = (rule.create)(None, names).ok()?;
+            let rule = (rule.create)(None, &given).ok()?;
             Some((index, Some(rule)))
         });
         Ok(Self {
@@ -327,6 +339,7 @@ mod tests {
     #[test]
     fn mistakes_are_errors() {
         let allowed = |options: Value| json!([{ "rules": { "allowed-effects": options } }]);
+        let modules = |options: Value| json!([{ "rules": { "pure-modules": options } }]);
         for (check, message) in [
             (json!({}), "check must be a list"),
             (json!([{}]), "check[0] must have `rules`"),
@@ -345,6 +358,34 @@ mod tests {
             (
                 json!([{ "rules": { "require-pure": "error" } }]),
                 "\"require-pure\": it must be true or false",
+            ),
+            (
+                modules(json!([])),
+                "\"pure-modules\": it must be true, false, or an object",
+            ),
+            (
+                modules(json!({ "imports": [] })),
+                "it has no option \"imports\"",
+            ),
+            (
+                modules(json!({ "allow": { "vue": [] } })),
+                "`allow` must be a list",
+            ),
+            (
+                modules(json!({ "allow": [{ "path": "vue" }] })),
+                "`allow` for \"vue\" must have `effects`",
+            ),
+            (
+                modules(json!({ "scripts": [{ "path": "a.ts", "effects": [{ "mutates": 0 }] }] })),
+                "`effects` can only have names",
+            ),
+            (
+                modules(json!({ "scripts": [{ "path": "a.ts", "effects": ["react:hok"] }] })),
+                "`scripts` for \"a.ts\": it allows the effect \"react:hok\"",
+            ),
+            (
+                modules(json!({ "scripts": [{ "file": "a.ts" }] })),
+                "an entry of `scripts` has no option \"file\"",
             ),
             (allowed(json!({})), "\"allowed-effects\": it needs a list"),
             (

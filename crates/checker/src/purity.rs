@@ -1,9 +1,11 @@
 //! What rules can ask about effects, in the words that they report.
 
+use std::rc::Rc;
+
 use indexmap::IndexSet;
 use pure_analysis::{
-    Analysis, EFFECTS, Explanation, Missing, NarrowedFile, PromiseFrom, RequiredTag, Requirement,
-    Tagged, Widened, code_of, effect_name, is_action, mistake_in,
+    AcceptedImport, Analysis, EFFECTS, Explanation, Missing, NarrowedFile, PromiseFrom,
+    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, mistake_in,
 };
 use pure_core::Effect;
 use pure_typescript::{File, Node, SyntaxKind as K};
@@ -146,6 +148,24 @@ impl<'a> Purity<'a> {
         let effect = *in_order(&effects).first()?;
         let explanation = self.analysis.explain_import(statement, effect)?;
         Some(self.doubt(explanation))
+    }
+
+    /// The same for the effects besides those that are accepted, with what those are. The
+    /// ones for `imports` are only accepted from there.
+    pub fn import_reason_besides(
+        &self,
+        statement: Node<'a>,
+        accepted: &[Effect],
+        imports: &Rc<[AcceptedImport]>,
+    ) -> Option<(Doubt, Vec<Effect>)> {
+        let found = self
+            .analysis
+            .import_effects_besides(statement, accepted, imports);
+        let effects: Vec<_> = found.iter().map(|(effect, _)| effect.clone()).collect();
+        let effects: Vec<_> = in_order(&effects).into_iter().cloned().collect();
+        let first = effects.first()?;
+        let (_, explanation) = found.into_iter().find(|(effect, _)| effect == first)?;
+        Some((self.doubt(explanation?), effects))
     }
 
     /// What a call or JSX passes to where only some effects are allowed.

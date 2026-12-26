@@ -1,5 +1,6 @@
 //! Answers what a function does, and why.
 
+mod accepted;
 mod changes;
 mod tags;
 mod words;
@@ -20,6 +21,8 @@ use crate::modules::{is_inert, top_level_statement};
 use crate::react::name_node_of;
 use crate::syntax::unwrap;
 use crate::trust::FunctionList;
+
+pub use accepted::AcceptedImport;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Explanation {
@@ -177,6 +180,7 @@ pub struct Analysis<'a> {
     pub context: Context<'a>,
     functions: Rc<Functions<'a>>,
     analyzer: Analyzer<'a>,
+    all_clean: accepted::AllClean,
 }
 
 impl<'a> Analysis<'a> {
@@ -186,6 +190,7 @@ impl<'a> Analysis<'a> {
             context,
             analyzer: Analyzer::new(functions.clone()),
             functions,
+            all_clean: accepted::AllClean::default(),
         }
     }
 
@@ -275,6 +280,18 @@ impl<'a> Analysis<'a> {
     fn explain_id(&self, id: FunctionId, effect: &Effect) -> Option<Explanation> {
         let path = self.analyzer.explain(id, effect);
         let last = self.functions.facts_of(*path.last()?);
+        let cause = last.effects.get(effect).copied().flatten();
+        self.explain_path(&path, effect, cause)
+    }
+
+    /// The path is from a function to the one that has the effect by itself, because of `cause`.
+    fn explain_path(
+        &self,
+        path: &[FunctionId],
+        effect: &Effect,
+        cause: Option<Node<'a>>,
+    ) -> Option<Explanation> {
+        let last = self.functions.facts_of(*path.last()?);
         // From a module to one of its statements is not a step in the code.
         let sites: Vec<Node<'a>> = path
             .windows(2)
@@ -286,7 +303,6 @@ impl<'a> Analysis<'a> {
             .filter(|site| !site.kind().is_statement())
             .collect();
         let is_late = last.is_out_of_time;
-        let cause = last.effects.get(effect).copied().flatten();
         let site = cause.or(sites.last().copied());
         let is_promise = *effect == Effect::Throws
             && cause.is_some_and(|cause| self.functions.is_foreign_promise(cause));
