@@ -1,17 +1,19 @@
 //! Finds the functions that an expression can evaluate to.
 
-use super::is_global_getter;
+use super::{is_global_getter, is_name_of_property};
 use crate::ownership::is_deferred;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use pure_typescript::{Memory, Node, SignatureKind, SyntaxKind as K, Type, type_flags};
+use pure_typescript::{Memory, Node, SignatureKind, SyntaxKind as K, Type, Visit, type_flags};
+
+use rustc_hash::FxHashSet;
 
 use super::{Environment, FunctionTarget, Target, Value};
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::syntax::{
     decorators_of, find_ancestor, is_class_like, is_function_literal, is_javascript,
-    is_property_or_element, unwrap,
+    is_property_or_element, is_string_literal_like, unwrap,
 };
 
 #[derive(Default)]
@@ -208,7 +210,17 @@ impl<'a> Context<'a> {
         let is_inside = node.ancestors().any(|outer| {
             (outer.kind().is_function_like() && !outer.is(K::ArrowFunction)) || is_class_like(outer)
         });
-        if is_inside || self.shares_exports(node.file) {
+        if is_inside {
+            return false;
+        }
+        // No object has something like this from the start, unlike `__proto__` and `toString`.
+        let is_helper = node
+            .name()
+            .is_some_and(|name| name.text().starts_with("__") && !name.text().ends_with("__"));
+        if is_helper && is_first_to_run(node) {
+            return true;
+        }
+        if self.shares_exports(node.file) {
             return false;
         }
         // Something could set it under a name that is not clear, but only if it has the object.
@@ -436,4 +448,109 @@ fn target_in<'a>(declaration: Node<'a>, env: Option<&Environment<'a>>) -> Target
 /// Whether nothing is known about the properties of a value of this type.
 pub fn is_open(r#type: Type) -> bool {
     r#type.has_flags(type_flags::ANY | type_flags::UNKNOWN | type_flags::TYPE_PARAMETER)
+}
+
+/// Whether nothing but definitions of functions ran in the module before this, so that its exports are still empty.
+/// Compilers write their helpers like that at the start of a file.
+fn is_first_to_run(node: Node) -> bool {
+    let is_statement = |node: &Node| node.outer().is(K::SourceFile);
+    let Some(statement) = node.ancestors().find(is_statement) else {
+        return false;
+    };
+    let defined: FxHashSet<_> = node
+        .file
+        .root()
+        .statements()
+        .iter()
+        .filter(|each| each.is(K::FunctionDeclaration))
+        .filter_map(|function| Some(function.name()?.text()))
+        .collect();
+    for each in node.file.root().statements().iter() {
+        let is_prologue =
+            each.is(K::ExpressionStatement) && is_string_literal_like(each.expression());
+        let is_definition = || {
+            each.is(K::VariableStatement)
+                && each
+                    .declaration_list()
+                    .declarations()
+                    .iter()
+                    .all(only_defines)
+                && !uses_exports(each, &defined)
+        };
+        if !is_prologue && !is_definition() {
+            return false;
+        }
+        if each == statement {
+            return true;
+        }
+    }
+    false
+}
+
+fn only_defines(variable: Node) -> bool {
+    variable.name().is_some_and(|name| name.is(K::Identifier))
+        && variable.initializer().is_none_or(only_gives_function)
+}
+
+/// Whether this runs no code but that of `(function () { ... })()`.
+fn only_gives_function(value: Node) -> bool {
+    let node = unwrap(value);
+    match node.kind() {
+        K::BinaryExpression => {
+            matches!(
+                node.operator(),
+                K::AmpersandAmpersandToken | K::BarBarToken | K::QuestionQuestionToken
+            ) && only_gives_function(node.left())
+                && only_gives_function(node.right())
+        }
+        K::ConditionalExpression => [node.condition(), node.when_true(), node.when_false()]
+            .into_iter()
+            .all(only_gives_function),
+        K::PropertyAccessExpression => {
+            let object = unwrap(node.expression());
+            object.is(K::ThisKeyword) || (object.is(K::Identifier) && object.text() == "Object")
+        }
+        K::CallExpression => {
+            is_function_literal(unwrap(node.expression())) && node.arguments().is_empty()
+        }
+        K::ThisKeyword => true,
+        _ => is_function_literal(node),
+    }
+}
+
+/// Whether code could get at the exports of its module, by itself or with a function that is defined elsewhere in the module.
+fn uses_exports(code: Node, defined: &FxHashSet<&str>) -> bool {
+    let mut is_used = false;
+    code.visit(&mut |node| {
+        is_used = is_used
+            || (node.is(K::Identifier)
+                && !is_name_of_property(node)
+                && (matches!(
+                    node.text(),
+                    "exports" | "module" | "require" | "arguments" | "eval"
+                ) || defined.contains(node.text()))
+                && !is_parameter(node))
+            // In an arrow function, that is still the exports.
+            || (node.is(K::ThisKeyword)
+                && node.ancestors().any(|outer| outer.is(K::ArrowFunction)));
+        if is_used {
+            Visit::Skip
+        } else {
+            Visit::Continue
+        }
+    });
+    is_used
+}
+
+/// Whether a function around this has a parameter with this name.
+fn is_parameter(name: Node) -> bool {
+    name.ancestors()
+        .filter(|outer| outer.kind().is_function_like())
+        .any(|function| {
+            function.parameters().iter().any(|parameter| {
+                parameter
+                    .name()
+                    .is_some_and(|own| own.is(K::Identifier) && own.text() == name.text())
+            })
+        })
 }

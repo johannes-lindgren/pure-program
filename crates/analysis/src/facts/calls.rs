@@ -268,9 +268,15 @@ impl<'a> Search<'a, '_> {
             .as_ref()
             .map(|builtin| objects_at(node, &builtin.mutates, builtin.rest))
             .unwrap_or_default();
+        let is_inherits = function.is_some_and(|target| context.is_inherits(target.declaration));
         let foreign: Vec<_> = changed
             .into_iter()
-            .filter(|object| !object.is_some_and(|object| self.is_changeable(object)))
+            .filter(|object| {
+                !object.is_some_and(|object| {
+                    self.is_changeable(object)
+                        && (!is_inherits || context.has_prototype_of_owner(self.run, object, node))
+                })
+            })
             .collect();
         let mut is_all_named = true;
         if let Some(builtin) = &builtin {

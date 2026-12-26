@@ -373,9 +373,41 @@ impl<'a> Search<'a> {
                 }
             }
         }
+        self.add_inherits(node);
         if matches!(node.kind(), K::ImportSpecifier | K::ImportClause) {
             self.found.imports.push(node);
         }
+    }
+
+    /// `util.inherits(Child, Parent)`, by which instances of the child get all methods of the parent.
+    fn add_inherits(&mut self, node: Node<'a>) {
+        const NAME: &str = "inherits";
+        let context = self.context;
+        let is_mentioned = match node.kind() {
+            K::Identifier => node.text() == NAME && !is_name_of_property(node),
+            K::PropertyAccessExpression | K::ElementAccessExpression => {
+                context.accessed_name(node) == Some(NAME)
+            }
+            _ => false,
+        };
+        if !is_mentioned || !context.may_be_inherits(node) {
+            return;
+        }
+        let callee = outermost(node);
+        let call = callee
+            .parent()
+            .filter(|call| call.is(K::CallExpression) && call.expression() == callee);
+        let parent = call
+            .filter(|call| {
+                !call
+                    .arguments()
+                    .iter()
+                    .any(|each| each.is(K::SpreadElement))
+            })
+            .and_then(|call| call.arguments().get(1));
+        // Under another name, it is not known what it gets.
+        self.found.bases.push(parent.unwrap_or(node));
+        self.found.copies.push(Copy::default());
     }
 
     fn add_target(&mut self, node: Node<'a>, target: Node<'a>) {
@@ -799,6 +831,18 @@ impl<'a> Context<'a> {
             parents: with_parents(self, all!(parents)),
             on_prototypes,
         }
+    }
+
+    /// Whether a value can be `util.inherits` of Node.js, also because it is not known what it is.
+    fn may_be_inherits(self, value: Node<'a>) -> bool {
+        let r#type = self.type_at(value);
+        let signatures = r#type.call_signatures();
+        signatures.is_empty()
+            || signatures.iter().any(|signature| {
+                signature
+                    .declaration()
+                    .is_none_or(|declaration| self.is_inherits(declaration))
+            })
     }
 
     /// Whether this is a property of `Object` or `Reflect`, or can be.
