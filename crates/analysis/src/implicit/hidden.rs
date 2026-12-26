@@ -163,7 +163,32 @@ impl<'a> Context<'a> {
         }
         let mut found = self.descriptors_in(node);
         found.extend(self.named_in_call(node));
+        found.extend(self.inherited_in(node));
         found
+    }
+
+    /// Those of the parent in `util.inherits(Child, Parent)`.
+    fn inherited_in(self, call: Node<'a>) -> Vec<HiddenFunction<'a>> {
+        let targets = self.callee_of(call, None).targets;
+        let is_inherits = targets
+            .iter()
+            .filter_map(Target::declaration)
+            .any(|declaration| self.is_inherits(declaration));
+        if !is_inherits {
+            return vec![];
+        }
+        let classes = call.arguments().iter().filter_map(|argument| {
+            let value = if argument.is(K::SpreadElement) {
+                argument.expression()
+            } else {
+                argument
+            };
+            self.home_of(value)
+        });
+        classes
+            .filter(|&class| is_class_like(class) && !class.file.is_declaration_file())
+            .flat_map(|class| self.members_of(self.type_at(class)))
+            .collect()
     }
 
     fn hidden_by_assignment(self, node: Node<'a>) -> Option<HiddenFunction<'a>> {

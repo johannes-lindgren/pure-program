@@ -142,6 +142,12 @@ const withModule = (declaration: ts.Declaration, name: string): string => {
   return start + (isWithModule ? own : `${module}.${own}`);
 };
 
+/** Whether this is `util.inherits` of Node.js, which makes the prototype of one class the parent of that of another. */
+export const isInherits = (context: Context, declaration: ts.SignatureDeclaration): boolean => {
+  const builtin = builtinOf(context, declaration);
+  return builtin !== undefined && withModule(declaration, builtin.name) === "util.inherits";
+};
+
 /** When a purer answer holds. Regular expressions and texts are handled where it is checked what may be changed. */
 const CONDITIONS: Record<string, (context: Context, call: Call) => boolean> = {
   "it has arguments": (_, call) => argumentsOf(call).length > 0 && !ts.isSpreadElement(argumentsOf(call)[0]!),

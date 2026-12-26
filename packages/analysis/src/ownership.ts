@@ -10,7 +10,7 @@ import ts from "@pure-program/typescript";
 import { isOfFile } from "./scopes.js";
 import { askTogether, codeFilesOf } from "./program-files.js";
 import { argumentsGiven, passedAt, calleeOf, givenFor, type Environment, CHANGES_LIST, directCallee, exportedBy, isRunInPlace, listOfCallback, nameOf, sharesExports, GIVES_ITSELF, GIVES_NEW, usesArguments, isOnlyInItsObject, isPlainProperty, valuesUnder, classOf, constructorOf, extendedBy } from "./callees.js";
-import { builtinIn, isAt, isCallbackAt, objectsAt } from "./builtins.js";
+import { builtinIn, isAt, isCallbackAt, isInherits, objectsAt } from "./builtins.js";
 import type { Builtin, Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import {
@@ -68,6 +68,14 @@ const answers = new WeakMap<Run | Environment, Map<ts.Node, Owners>>();
 
 export const ownersOf = (context: Context, run: Run, expression: ts.Expression, env?: Environment): Owners =>
   owners({ context, run, env, active: new Map(), assumed: { depth: Infinity } }, expression);
+
+/** Whether whoever owns a class or function also owns its prototype. Something else can be assigned to that, such as `Array.prototype`. */
+export const hasPrototypeOfOwner = (context: Context, run: Run, object: ts.Expression, at: ts.Node): boolean => {
+  const question: Question = { context, run, active: new Map(), assumed: { depth: Infinity } };
+  const prototype = ownersInside(question, object, at, "prototype");
+  const own = prototype && (prototype.size === 0 ? prototype : owners(question, object));
+  return prototype !== undefined && [...prototype].every((source) => own?.has(source));
+};
 
 const owners = (question: Question, expression: ts.Expression): Owners => {
   const node = unwrap(expression);
@@ -1151,6 +1159,7 @@ const usesPrototype = (context: Context, parameter: ts.ParameterDeclaration): bo
       const { parent } = reference;
       if (ts.isPropertyAccessExpression(parent)) return parent.expression === reference && parent.name.text === "prototype";
       if (ts.isCallExpression(parent) && parent.arguments.includes(reference)) {
+        if (calleeOf(where, parent).targets.some((target) => target.kind === "function" && isInherits(where, target.declaration))) return true;
         for (const { target: to, context: other } of parametersFor(where, parent, reference)) if (!reached.has(to)) reached.set(to, other);
       }
       return false;
@@ -1316,6 +1325,8 @@ export const writtenBy = (context: Context, reference: ts.Expression): Write[] |
     const builtin = callee && builtinIn(context, parent, callee);
     if (!builtin || builtin.described || isIndirect(parent) || /^Reflect\./.test(builtin.name)) return "unknown";
     const index = parent.arguments.indexOf(node);
+    // The child keeps its own prototype, which gets another parent.
+    if (index === 0 && isInherits(context, callee) && parent.arguments[1] && !ts.isSpreadElement(parent.arguments[1])) return [{ name: "super_", value: parent.arguments[1] }];
     const isAtOneOf = (places: readonly Place[] = []): boolean => isAt(builtin, index, places);
     // `const same = Object.defineProperty(object, ...)` is another name for the object.
     const isKept = builtin.returns === index && !ts.isExpressionStatement(parent.parent);
