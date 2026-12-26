@@ -2,6 +2,7 @@
 
 use pure_typescript::{Node, SyntaxKind as K, Type, object_flags, type_flags};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{around, heritage, is_function};
 
@@ -44,6 +45,9 @@ fn is_overloaded(node: Node<'_>) -> bool {
 impl<'a> Check<'_, 'a> {
     /// `interface Empty {}`
     pub fn empty_interface(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-empty-object-type") }) {
+            return;
+        }
         if !node.is(K::InterfaceDeclaration)
             || !node.members().is_empty()
             || heritage(node).next().is_some()
@@ -61,6 +65,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `{}`
     pub fn empty_object_type(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-empty-object-type") }) {
+            return;
+        }
         if node.members().is_empty() && !around(node).0.is(K::IntersectionType) {
             self.report(
                 "no-empty-object-type",
@@ -72,6 +79,9 @@ impl<'a> Check<'_, 'a> {
 
     /// A type that turns out to be `{}`, such as `Pick<User, never>`.
     pub fn generated_type(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-generated-empty-object-type") }) {
+            return;
+        }
         if node.is(K::TypeReference)
             && (!node.type_arguments().exists() || around(node).0.is(K::IntersectionType))
         {
@@ -108,6 +118,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `void` anywhere but as the result of a function.
     pub fn void_type(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-invalid-void-type") }) {
+            return;
+        }
         let (outer, part) = around(node);
         let is_valid = match outer.kind() {
             K::UnionType => {
@@ -133,6 +146,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `new(): Item` in a class, or `constructor()` in an interface.
     pub fn misnamed_constructor(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-misused-new") }) {
+            return;
+        }
         let Some(name) = node.name().map(Node::text) else {
             return;
         };
@@ -166,6 +182,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn method_named_constructor(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-misused-new") }) {
+            return;
+        }
         let is_meant = node
             .name()
             .is_some_and(|name| name.is(K::Identifier) && name.text() == "constructor");
@@ -224,6 +243,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `function read<T>(text: string): T`, where each caller chooses the result, and nothing checks it.
     pub fn type_parameters(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-unsafe-type-parameter") }) {
+            return;
+        }
         let Some(result) = node.type_node().filter(|_| node.type_parameters().exists()) else {
             return;
         };

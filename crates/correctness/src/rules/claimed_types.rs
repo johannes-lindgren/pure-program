@@ -16,6 +16,7 @@ use pure_typescript::{
     object_flags, symbol_flags, type_flags,
 };
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{is_this_parameter, shown};
 use crate::types::ANYTHING;
@@ -292,6 +293,9 @@ impl<'a> Call<'a> {
 impl<'a> Check<'_, 'a> {
     /// `get<User>("/user")` and `const user: User = get("/user")`
     pub fn claimed_type(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let callee = if node.is(K::TaggedTemplateExpression) {
             node.tag()
         } else {

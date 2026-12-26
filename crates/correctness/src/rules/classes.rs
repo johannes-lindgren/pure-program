@@ -3,6 +3,7 @@
 use pure_typescript::{Node, Symbol, SyntaxKind as K, Type, modifier_flags, type_flags};
 use rustc_hash::FxHashSet;
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{
     around, binary_operator, has_modifier, has_written_parameter, inside, is_access, is_ambient,
@@ -169,6 +170,11 @@ type Active<'a> = Vec<(Type<'a>, Type<'a>)>;
 impl<'a> Check<'_, 'a> {
     /// `const user: User = { name }` for a class `User`, whose methods the object does not have.
     pub fn expected_types(&self) {
+        let are_classes_off =
+            self.is_off(const { Errors::one("no-unsafe-class-instance-assignment") });
+        if are_classes_off && self.is_off(const { Errors::one("no-unsafe-method") }) {
+            return;
+        }
         let mut all = Vec::new();
         for node in self.file.root().walk(|_| true) {
             values_in(node, &mut all);
@@ -193,7 +199,7 @@ impl<'a> Check<'_, 'a> {
                 continue;
             };
             self.narrowed_methods(value, expected);
-            if is_function_value(value) {
+            if are_classes_off || is_function_value(value) {
                 continue;
             }
             let is_object = value.is(K::ObjectLiteralExpression);
@@ -296,6 +302,9 @@ impl<'a> Check<'_, 'a> {
 
     /// A class and an interface with the same name.
     pub fn merged_class(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-unsafe-declaration-merging") }) {
+            return;
+        }
         let other = match node.kind() {
             K::ClassDeclaration => K::InterfaceDeclaration,
             K::InterfaceDeclaration => K::ClassDeclaration,
@@ -321,6 +330,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `get size(): string` and `set size(value: number)`
     pub fn getters_and_setters(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("related-getter-setter-pairs") }) {
+            return;
+        }
         let members = || node.members().iter();
         let is_static = |member: Node<'a>| has_modifier(member, modifier_flags::STATIC);
         for getter in members().filter(|member| member.is(K::GetAccessor)) {
@@ -358,6 +370,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `const run = object.run`
     pub fn unbound_method(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("unbound-method") }) {
+            return;
+        }
         let can_be_called = self
             .types
             .constrained_at(node)
@@ -401,6 +416,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `const { run } = object`
     pub fn unbound_methods_in_pattern(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("unbound-method") }) {
+            return;
+        }
         let is_literal = node.is(K::ObjectLiteralExpression);
         if is_literal && !is_pattern(node) || is_in_type(node) {
             return;

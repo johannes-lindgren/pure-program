@@ -9,10 +9,12 @@
 #![allow(clippy::mutable_key_type)]
 
 mod check;
+mod errors;
 mod rules;
 mod syntax;
 mod types;
 
+pub use errors::Errors;
 use pure_typescript::{File, Program};
 pub use rules::unsafe_code::hides_errors;
 
@@ -130,8 +132,8 @@ impl<'a> Correctness<'a> {
         }
     }
 
-    /// The problems of a file, in the order of the code.
-    pub fn check(&self, file: &'a File) -> Vec<Problem> {
+    /// The problems of a file, in the order of the code. What only other errors need takes no time.
+    pub fn check(&self, file: &'a File, errors: Errors) -> Vec<Problem> {
         let types = Types {
             program: self.program,
             answers: &self.answers,
@@ -143,6 +145,7 @@ impl<'a> Correctness<'a> {
             &self.methods,
             &self.claims,
             self.options,
+            errors,
         );
         check.run();
         let mut problems = check.problems.into_inner();

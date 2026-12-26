@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use pure_typescript::{Node, SyntaxKind as K, node_flags};
 use regex::Regex;
 
+use crate::Errors;
 use crate::check::Check;
 use pure_typescript::type_flags;
 
@@ -21,6 +22,9 @@ pub fn hides_errors(comment: &str) -> Option<&str> {
 impl<'a> Check<'_, 'a> {
     /// `// @ts-ignore`
     pub fn comments(&self) {
+        if self.is_off(const { Errors::one("no-ts-comment") }) {
+            return;
+        }
         for comment in self.file.comments() {
             if let Some(name) = hides_errors(comment.text) {
                 self.report_range(

@@ -7,6 +7,7 @@ use pure_typescript::{
     type_flags,
 };
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{
     around, binary_operator, declared_name, function_around, inside, is_access, is_comparison,
@@ -184,6 +185,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     fn always_same(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         if self.options.has_strict_null_checks {
             self.always_same_as_part(node, false, node);
         }
@@ -232,6 +236,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `value ?? other` for a value that is always there.
     fn always_there(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         if !self.options.has_strict_null_checks {
             return;
         }
@@ -352,6 +359,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     fn compared_sides(&self, reported: Node<'a>, sides: [Node<'a>; 2], operator: K) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         if !self.options.has_strict_null_checks {
             return;
         }
@@ -403,6 +413,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `list.filter(() => true)`
     pub fn unnecessary_condition_in_call(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let Some(callback) = node.arguments().first().map(inside) else {
             return;
         };
@@ -457,6 +470,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `value?.name` for a value that is always there.
     pub fn unnecessary_optional_chain(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let Some(token) = node.question_dot_token() else {
             return;
         };
@@ -516,6 +532,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `function run(size = 1)` where callers always give a size, and `const { size = 1 } = box`.
     pub fn default_value(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-useless-default-assignment") }) {
+            return;
+        }
         let Some(value) = node.initializer() else {
             return;
         };
@@ -637,6 +656,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `value;` or `a === b;`
     pub fn unused_expression(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-unused-expressions") }) {
+            return;
+        }
         if does_nothing(node.expression()) && !is_directive(node) {
             self.report(
                 "no-unused-expressions",
@@ -648,6 +670,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `const result = list.forEach(run)`
     pub fn void_expression(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-confusing-void-expression") }) {
+            return;
+        }
         let Some(user) = user_of(node) else { return };
         if !self
             .types

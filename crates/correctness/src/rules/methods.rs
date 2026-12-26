@@ -9,6 +9,7 @@ use pure_typescript::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{has_written_parameter, heritage, inside, is_function_value};
 use crate::types::{ANYTHING, Parameters, constrained, is_rest};
@@ -113,6 +114,9 @@ fn is_optional(parameter: Symbol<'_>) -> bool {
 impl<'a> Check<'_, 'a> {
     /// `const handler: Handler = { handle(dog: Dog) { ... } }`
     pub fn narrowed_methods(&self, value: Node<'a>, expected: Type<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         if is_function_value(value) && !has_written_parameter(value) {
             return;
         }
@@ -132,6 +136,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `class DogHandler implements Handler { handle(dog: Dog) { ... } }`
     pub fn narrowed_members(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         for (parent, narrowed) in self.declared_narrowed(node) {
             // The class can have a property with an object of another one.
             if narrowed.path.len() > 1 && self.is_reported_where_declared(&narrowed) {

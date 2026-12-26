@@ -4,6 +4,7 @@ use pure_typescript::{
     Node, SyntaxKind as K, Type, modifier_flags, node_flags, symbol_flags, type_flags,
 };
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{
     around, binary_operator, declared_name, function_around, has_modifier, heritage, inside,
@@ -66,6 +67,9 @@ fn results_of(node: Node<'_>) -> Vec<Node<'_>> {
 impl<'a> Check<'_, 'a> {
     /// `await 5`
     pub fn awaited(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("await-thenable") }) {
+            return;
+        }
         let value = self.types.at(inside(node.expression()));
         if self.types.is_awaitable(value) == Awaitable::Never {
             self.report(
@@ -78,6 +82,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `Promise.all([1, 2])`
     pub fn awaited_list(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("await-thenable") }) {
+            return;
+        }
         let Some((object, name)) = self.types.called_method(node) else {
             return;
         };
@@ -146,6 +153,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `for await (const each of list)`
     pub fn for_await(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("await-thenable") }) {
+            return;
+        }
         let list = inside(node.expression());
         if node.await_modifier().is_some() && self.lacks_symbol(list, "asyncIterator") {
             let r#type = self.types.at(list);
@@ -168,6 +178,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `await using file = open()`
     pub fn awaited_resource(&self, value: Node<'a>) {
+        if self.is_off(const { Errors::one("await-thenable") }) {
+            return;
+        }
         let value = inside(value);
         if self.lacks_symbol(value, "asyncDispose") {
             self.report(
@@ -180,6 +193,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `return load()` in a `try`, whose errors the `catch` does not see.
     pub fn unawaited_return(&self, value: Node<'a>) {
+        if self.is_off(const { Errors::one("return-await") }) {
+            return;
+        }
         if !function_around(value).is_some_and(is_async) {
             return;
         }
@@ -200,6 +216,9 @@ impl<'a> Check<'_, 'a> {
     // Promises that nothing waits for.
 
     pub fn floating_promise(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-floating-promises") }) {
+            return;
+        }
         let message = match self.unhandled(node.expression()) {
             None => return,
             Some(Unhandled::Promise) => {
@@ -282,6 +301,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `throw "text"`
     pub fn thrown(&self, value: Node<'a>) {
+        if self.is_off(const { Errors::one("only-throw-error") }) {
+            return;
+        }
         let value = inside(value);
         let r#type = self.types.at(value);
         if r#type.has_flags(type_flags::ANY | type_flags::UNKNOWN)
@@ -364,6 +386,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `Promise.reject("text")`
     pub fn rejection_of_call(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("prefer-promise-reject-errors") }) {
+            return;
+        }
         let Some((object, name)) = self.types.called_method(node) else {
             return;
         };
@@ -378,6 +403,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `new Promise((resolve, reject) => reject("text"))`
     pub fn rejection_in_executor(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("prefer-promise-reject-errors") }) {
+            return;
+        }
         let Some(executor) = node.arguments().first().map(inside) else {
             return;
         };
@@ -407,6 +435,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `load().catch((error: Error) => ...)`
     pub fn catch_callback(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("use-unknown-in-catch-callback-variable") }) {
+            return;
+        }
         let Some((object, name)) = self.types.called_method(node) else {
             return;
         };
@@ -447,6 +478,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `if (load())`
     pub fn promise_as_condition(&self, node: Node<'a>, is_condition: bool) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let node = inside(node);
         if !self.checked_conditions.borrow_mut().insert(node) {
             return;
@@ -509,6 +543,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `list.filter(async (each) => ...)` and `list.forEach(async (each) => ...)`
     pub fn misused_promise_in_call(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let arguments = node.arguments();
         if arguments.is_empty() || !is_call_or_new(node) {
             return;
@@ -570,6 +607,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn misused_promise_in_assignment(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let value = node.right();
         if self.gives_promise(value) && self.expects_no_result(self.types.at(inside(node.left()))) {
             self.report(MISUSED, inside(value), IGNORED_RESULT);
@@ -577,6 +617,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn misused_promise_in_variable(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let (Some(value), Some(name), Some(_)) =
             (node.initializer(), node.name(), node.type_node())
         else {
@@ -604,6 +647,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `using file = open()`, if closing it gives a promise.
     pub fn promise_from_dispose(&self, value: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let value = inside(value);
         if self.disposes(self.types.at(value), |dispose| {
             self.expects_promise(dispose)
@@ -617,6 +663,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn misused_promise_in_property(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let value = if node.is(K::ShorthandPropertyAssignment) {
             node.name()
         } else {
@@ -633,6 +682,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `{ async close() {} }`
     pub fn misused_promise_in_method(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let object = node.outer();
         let name = node.name().filter(|name| !name.is(K::ComputedPropertyName));
         let Some(name) = name.filter(|_| object.is(K::ObjectLiteralExpression)) else {
@@ -654,6 +706,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn misused_promise_in_return(&self, value: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         if !self.gives_promise(value) {
             return;
         }
@@ -665,6 +720,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `<button onClick={async () => ...} />`
     pub fn misused_promise_in_attribute(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let Some(container) = node
             .initializer()
             .filter(|value| value.is(K::JsxExpression))
@@ -687,6 +745,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `class File implements Closable { async close() {} }`
     pub fn misused_promise_in_members(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(MISUSED) }) {
+            return;
+        }
         let parents: Vec<Type<'a>> = heritage(node).map(|each| self.types.at(each)).collect();
         if parents.is_empty() {
             return;

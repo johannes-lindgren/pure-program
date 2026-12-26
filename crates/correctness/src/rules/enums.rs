@@ -7,6 +7,7 @@ use pure_typescript::{
 };
 use rustc_hash::FxHashSet;
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{
     binary_operator, declared_name, function_around, heritage, inside, is_ambient, is_async,
@@ -129,6 +130,9 @@ fn value_of(node: Node<'_>) -> Option<Value> {
 impl<'a> Check<'_, 'a> {
     /// `enum Size { Small = 1, Large = 1 }`
     pub fn duplicate_enum_values(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-duplicate-enum-values") }) {
+            return;
+        }
         let mut seen = Vec::new();
         for member in node.members().iter() {
             let Some(value) = member.initializer().and_then(value_of) else {
@@ -148,6 +152,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `enum Size { Small, Large = 'large' }`
     pub fn mixed_enum(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-mixed-enums") }) {
+            return;
+        }
         // An enum can be declared in several places.
         let earlier = node.name().and_then(|name| {
             let symbol = self.types.program.symbol_at(name)?;
@@ -202,6 +209,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_comparison(&self, node: Node<'a>, operator: K) {
+        if self.is_off(const { Errors::one("no-unsafe-enum-comparison") }) {
+            return;
+        }
         if is_comparison(operator) && self.has_enums() {
             let sides = [node.left(), node.right()].map(|side| self.types.at(inside(side)));
             self.report_unrelated(node, sides);
@@ -209,6 +219,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_case(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-unsafe-enum-comparison") }) {
+            return;
+        }
         if self.has_enums() {
             let switch = node.outer().outer();
             let sides =
@@ -442,6 +455,9 @@ impl<'a> Check<'_, 'a> {
 
     /// The value of a variable or the default of a parameter.
     pub fn enum_declaration_value(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if let (Some(value), Some(name)) = (node.initializer(), node.name())
             && self.has_enums()
         {
@@ -450,6 +466,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_assignment(&self, node: Node<'a>, operator: K) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() {
             return;
         }
@@ -462,6 +481,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `size++`
     pub fn enum_mutation(&self, target: Node<'a>, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() {
             return;
         }
@@ -479,6 +501,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_member_value(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         let Some(value) = node.initializer().filter(|_| self.has_enums()) else {
             return;
         };
@@ -507,6 +532,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_arguments(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() {
             return;
         }
@@ -576,6 +604,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `[Size.Small, 1]`
     pub fn enum_elements(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() || is_pattern(node) {
             return;
         }
@@ -587,6 +618,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_properties(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() || is_pattern(node) {
             return;
         }
@@ -611,6 +645,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_attribute(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         let value = node
             .initializer()
             .filter(|value| value.is(K::JsxExpression))
@@ -627,6 +664,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn enum_assertion(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if let Some(to) = node.type_node().filter(|_| self.has_enums()) {
             self.enum_value(self.types.at(to), node.expression(), node);
         }
@@ -634,6 +674,9 @@ impl<'a> Check<'_, 'a> {
 
     /// What a function returns.
     pub fn enum_result(&self, value: Node<'a>, reported: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !self.has_enums() {
             return;
         }
@@ -655,6 +698,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `names[1]` for `names: { [size in Size]: string }`
     pub fn enum_key(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(ASSIGNED) }) {
+            return;
+        }
         if !node.is(K::ElementAccessExpression) || is_ambient(node) || !self.has_enums() {
             return;
         }
