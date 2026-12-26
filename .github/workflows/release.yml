@@ -28,6 +28,9 @@ jobs:
       ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch'
       || vars.NPM_PUBLISH == 'true' && !github.event.repository.private) }}
     uses: $/.github/workflows/code-integration-checks.yml
+    permissions:
+      contents: read
+      pull-requests: read # What the called workflow may ask for
     with:
       heavy: true
 
