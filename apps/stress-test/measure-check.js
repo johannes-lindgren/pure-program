@@ -3,8 +3,9 @@
  * own: first with one core, and then with four. Each run is a new process, and
  * the tools take turns.
  *
- * "Same rules" are those that all three have. The other setups of the command
- * have more rules, and check an app that also uses common libraries (stack.js).
+ * "Same rules" are those that all three have, and "all rules" are all of the
+ * command. The typical setup and "everything" check an app that also uses
+ * common libraries (stack.js).
  *
  *     node measure-check.js [repetitions] [files] [--eslint] [--json <file>]
  *
@@ -154,6 +155,8 @@ const setups = {
   "Oxlint, same rules (tsgolint)": { args: oxlint, env: TSGOLINT, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
   "Oxlint, same rules (tsrs)": { args: oxlint, env: TSRS, read: readOxlint, finds: [TYPES, ANY, PROMISE] },
   "`pure-program check`, same rules": { prepare: sameRules, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE] },
+  // The difference from "same rules" is the time for everything that the other tools do not check. For the chart on the start page.
+  "`pure-program check`, all rules": { prepare: everything, args: check(), read: readCheck, finds: [TYPES, ANY, PROMISE, PURITY], findsMore: true, fillsCache: true },
   "`pure-program check --tsc`, same rules": { prepare: sameRules, args: check("--tsc"), read: readCheck, finds: [TYPES, ANY, PROMISE] },
   "ESLint, same rules": { args: eslint("eslint-same.config.js"), read: readEslint, finds: [ANY, PROMISE] },
   "ESLint, same rules with effects": {
