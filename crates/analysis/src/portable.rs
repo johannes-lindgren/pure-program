@@ -253,6 +253,24 @@ impl<'a, Part, Item: Portable<'a> + Clone> Named<'a, Part, Item> {
         }))
     }
 
+    /// Everything, in the order of the names.
+    pub fn all(&self) -> impl Iterator<Item = &Item> {
+        self.all_named(|_| true)
+    }
+
+    /// Everything with a name that passes a test, in the order of the names.
+    pub fn all_named(&self, test: impl Fn(&str) -> bool) -> impl Iterator<Item = &Item> {
+        let later = self.later.keys().copied();
+        let mut names: Vec<_> = self.index.keys().map(|name| &**name).chain(later).collect();
+        names.retain(|name| test(name));
+        names.sort_unstable();
+        names.dedup();
+        names
+            .into_iter()
+            .filter_map(|name| self.get(name))
+            .flatten()
+    }
+
     pub fn contains_key(&self, name: &str) -> bool {
         self.index.contains_key(name) || self.later.contains_key(name)
     }

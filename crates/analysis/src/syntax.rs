@@ -298,7 +298,7 @@ impl<'a> Context<'a> {
     }
 
     /// Everywhere that a variable is declared.
-    fn all_declarations_of(self, declaration: Node<'a>) -> &'a [Node<'a>] {
+    pub fn all_declarations_of(self, declaration: Node<'a>) -> &'a [Node<'a>] {
         declaration
             .name()
             .and_then(|name| self.symbol_at(name))
@@ -444,15 +444,19 @@ impl<'a> Context<'a> {
 
     /// The variable, function or property that is referred to, also if it is imported.
     pub fn symbol_of(self, node: Node<'a>) -> Option<Symbol<'a>> {
+        self.symbol_written(node).map(without_alias)
+    }
+
+    /// The same, but for something that is imported, the name in this file.
+    pub fn symbol_written(self, node: Node<'a>) -> Option<Symbol<'a>> {
         // In `{ f }`, the name stands for both the new property and the variable.
-        let symbol = if let Some(other) = self.exports_of_other(node) {
+        if let Some(other) = self.exports_of_other(node) {
             self.symbol_at(other)
         } else if node.outer().is(K::ShorthandPropertyAssignment) {
             self.program.shorthand_value_symbol(node.outer())
         } else {
             self.symbol_at(node)
-        };
-        symbol.map(without_alias)
+        }
     }
 
     /// The name of a property that is written as a literal, or kept in a variable that

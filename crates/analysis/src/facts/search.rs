@@ -165,6 +165,7 @@ impl<'a, 'f> Search<'a, 'f> {
         if !self.visited.insert(function) {
             return;
         }
+        self.context.note_visit(function);
         let outer = self.run;
         // The import of a module does not wait for these.
         if self.run.is(K::SourceFile) && is_deferred(function) {
@@ -213,6 +214,9 @@ impl<'a, 'f> Search<'a, 'f> {
             self.add_jsx(node);
         }
         self.visit_part_of_class(node);
+        if self.context.is_closed() && self.context.is_from_outside(node) {
+            self.add_effect(Effect::Unknown, node);
+        }
         if let Some(required) = required_by(node) {
             self.add_import(required, true);
             return;

@@ -34,6 +34,8 @@ pub struct Copy<'a> {
     pub sources: Option<Vec<Node<'a>>>,
     /// For descriptions of properties, what those are called.
     pub names: Option<Vec<&'a str>>,
+    /// Where that is written.
+    pub place: Option<Node<'a>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -106,6 +108,7 @@ pub struct StoredCopy {
     target: Option<Place>,
     sources: Option<Vec<Place>>,
     names: Option<Vec<String>>,
+    place: Option<Place>,
 }
 
 impl<'a> Portable<'a> for Copy<'a> {
@@ -117,6 +120,7 @@ impl<'a> Portable<'a> for Copy<'a> {
             target: self.target.store(writer),
             sources: self.sources.map(|sources| writer.write(sources)),
             names: names.map(|names| names.into_iter().map(str::to_owned).collect()),
+            place: self.place.store(writer),
         }
     }
 
@@ -127,6 +131,7 @@ impl<'a> Portable<'a> for Copy<'a> {
             target: Portable::load(&stored.target, reader),
             sources: stored.sources.as_ref().map(|sources| reader.read(sources)),
             names: names.map(|names| names.iter().map(text).collect()),
+            place: Portable::load(&stored.place, reader),
         }
     }
 }
@@ -367,7 +372,10 @@ impl<'a> Search<'a> {
                 });
             if is_of_object && let Some(name) = node.property_name().or(node.name()) {
                 if node.dot_dot_dot_token().is_some() {
-                    self.found.copies.push(Copy::default());
+                    self.found.copies.push(Copy {
+                        place: Some(node),
+                        ..Copy::default()
+                    });
                 } else if writes_properties(name.code()) {
                     self.add_name(node, name.code());
                 }
@@ -407,7 +415,10 @@ impl<'a> Search<'a> {
             .and_then(|call| call.arguments().get(1));
         // Under another name, it is not known what it gets.
         self.found.bases.push(parent.unwrap_or(node));
-        self.found.copies.push(Copy::default());
+        self.found.copies.push(Copy {
+            place: Some(node),
+            ..Copy::default()
+        });
     }
 
     fn add_target(&mut self, node: Node<'a>, target: Node<'a>) {
@@ -428,6 +439,7 @@ impl<'a> Search<'a> {
                 target: Some(target.expression()),
                 sources: value.map(|value| vec![value]),
                 names: None,
+                place: Some(node),
             });
         }
         if let Some(name) = name {
@@ -438,7 +450,7 @@ impl<'a> Search<'a> {
     }
 
     /// What a call of `Object.assign` or one of the others does.
-    fn add_call(&mut self, method: &'a str, arguments: &[Node<'a>]) {
+    fn add_call(&mut self, method: &'a str, arguments: &[Node<'a>], call: Node<'a>) {
         let context = self.context;
         let base = match method {
             "create" => arguments.first(),
@@ -488,6 +500,7 @@ impl<'a> Search<'a> {
                 sources: (is_copy && !is_spread)
                     .then(|| arguments.iter().skip(1).copied().collect()),
                 names: (is_named && !is_spread).then_some(names),
+                place: Some(call),
             });
         }
     }
@@ -498,7 +511,10 @@ impl<'a> Search<'a> {
         }
         match name_of_declaration(declaration).filter(|name| name.is(K::Identifier)) {
             Some(name) => self.waiting.push((declaration, name, method)),
-            None => self.found.copies.push(Copy::default()),
+            None => self.found.copies.push(Copy {
+                place: Some(declaration),
+                ..Copy::default()
+            }),
         }
     }
 
@@ -543,7 +559,7 @@ impl<'a> Search<'a> {
             };
             if is_callee(parent, node) {
                 let arguments: Vec<_> = parent.arguments().iter().collect();
-                return self.add_call(method, &arguments);
+                return self.add_call(method, &arguments, parent);
             }
             // `map.set` that is only passed on has nothing to do with this.
             let is_of_object =
@@ -569,14 +585,14 @@ impl<'a> Search<'a> {
                     }
                     Some("call") if !is_first_spread => {
                         let passed = arguments.get(1..).unwrap_or_default();
-                        return self.add_call(method, passed);
+                        return self.add_call(method, passed, call);
                     }
                     Some("apply") => {
                         if let Some(list) = list.map(unwrap)
                             && list.is(K::ArrayLiteralExpression)
                         {
                             let elements: Vec<_> = list.elements().iter().collect();
-                            return self.add_call(method, &elements);
+                            return self.add_call(method, &elements, call);
                         }
                         // `extend.apply(this, arguments)` inside of `extend` passes what that got.
                         let is_same = list.is_some_and(|list| {
@@ -640,7 +656,10 @@ impl<'a> Search<'a> {
             }
             node = parent;
         }
-        self.found.copies.push(Copy::default());
+        self.found.copies.push(Copy {
+            place: Some(expression),
+            ..Copy::default()
+        });
     }
 
     /// Reads files, and leaves out what needs all others.

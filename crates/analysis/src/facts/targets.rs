@@ -5,7 +5,7 @@ use pure_typescript::{Node, SyntaxKind as K};
 
 use super::search::{Search, is_jsx};
 use super::{Circumstances, Facts, HiddenEffects, is_promise_unit};
-use crate::callees::{FunctionTarget, Target, Value, is_run_in_place};
+use crate::callees::{FunctionTarget, ParameterKey, RunBy, Target, Value, is_run_in_place};
 use crate::effect_list::{Requirement, Tag};
 use crate::effects::{IsRun, Place};
 use crate::errors::Handled;
@@ -77,15 +77,29 @@ impl<'a> Search<'a, '_> {
             self.add_effect(Effect::Unknown, site);
         }
         match target {
-            Target::Parameter(parameter) if parameter.is_inside && !parameter.is_element => {
+            Target::Parameter(parameter) => {
                 let is_own = parameter.declaration.parent() == Some(self.declaration);
-                let is_reported = if is_own {
+                let is_reported = if self.context.is_closed() {
+                    // The function that passes it goes by the same.
+                    is_own
+                        && !parameter.is_inside
+                        && self.circumstances.is_called
+                        && self.context.calls(
+                            self.declaration,
+                            ParameterKey::Itself(parameter.declaration),
+                        )
+                } else if is_own {
                     self.circumstances.is_called
                 } else {
                     self.circumstances.is_created
                         && !is_within(parameter.declaration, self.declaration)
                 };
-                if !is_reported {
+                if self.context.is_closed() && is_reported {
+                    self.note_passed(parameter.declaration, used);
+                }
+                if self.context.is_closed() && !is_reported {
+                    self.add_passed_in_import(target, site, circumstances, used);
+                } else if parameter.is_inside && !parameter.is_element && !is_reported {
                     self.add_effect(Effect::Unknown, site);
                 }
             }
@@ -104,6 +118,38 @@ impl<'a> Search<'a, '_> {
         }
     }
 
+    /// Adds what a parameter, or something inside of it, can be in all calls that run.
+    fn add_passed_in_import(
+        &mut self,
+        target: &Target<'a>,
+        site: Node<'a>,
+        circumstances: &Circumstances<'a>,
+        used: Option<Use<'a, '_>>,
+    ) {
+        let context = self.context;
+        let is_shown =
+            site.kind().is_expression() && context.evaluate_open(site, None).all().contains(target);
+        let passed = if is_shown {
+            context.followed(site)
+        } else if let Target::Parameter(parameter) = target
+            && !parameter.is_inside
+        {
+            context.passed_in_import(parameter.declaration)
+        } else {
+            None
+        };
+        let Some(passed) = passed else {
+            return self.add_effect(Effect::Unknown, site);
+        };
+        for target in passed.targets.iter().chain(&*passed.captured) {
+            // What a function of JavaScript changes and converts depends on the call.
+            match used.filter(|used| !used.is_callback && used.holders.is_none()) {
+                Some(used) => self.add_called(used.call, site, target),
+                None => self.add_target(target, site, circumstances, used),
+            }
+        }
+    }
+
     fn add_function(
         &mut self,
         target: &FunctionTarget<'a>,
@@ -112,6 +158,10 @@ impl<'a> Search<'a, '_> {
         used: Option<Use<'a, '_>>,
     ) {
         let called = target.declaration;
+        self.note_run(called, target.is_bound, used);
+        if !target.is_bound {
+            self.add_global_this(called, used, site);
+        }
         // As a part of this function, it can change this function's variables.
         let given = self
             .context
@@ -142,6 +192,57 @@ impl<'a> Search<'a, '_> {
                 None => handled.throws,
             };
         self.add_call_with(id, is_caught, site);
+    }
+
+    /// A function that is called without an object gets the global one, except in strict code.
+    pub fn add_global_this(&mut self, called: Node<'a>, used: Option<Use<'a, '_>>, site: Node<'a>) {
+        let call = used.filter(|used| !used.is_callback && used.holders.is_none());
+        if self.context.is_closed()
+            && self
+                .context
+                .may_get_global(called, call.map(|used| used.call))
+        {
+            self.add_effect(Effect::Unknown, site);
+        }
+    }
+
+    /// Notes the calls of what this function got. The function that passes it reports the effects.
+    fn note_passed(&self, parameter: Node<'a>, used: Option<Use<'a, '_>>) {
+        match self.context.passed_in_import(parameter) {
+            None => self.context.note_unclear(self.declaration),
+            Some(passed) => {
+                for target in passed.targets.iter().chain(&*passed.captured) {
+                    match target.function() {
+                        Some(target) => self.note_run(target.declaration, target.is_bound, used),
+                        None => self.context.note_unclear(self.declaration),
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn note_run(&self, called: Node<'a>, is_bound: bool, used: Option<Use<'a, '_>>) {
+        if !self.context.is_closed() {
+            return;
+        }
+        let used = used.filter(|used| used.holders.is_none() && !is_bound);
+        let Some(used) = used else {
+            return self.context.note_run(called, RunBy::Other);
+        };
+        if !used.is_callback {
+            return self.context.note_run(called, RunBy::Call(used.call));
+        }
+        let value = self
+            .context
+            .callee_of(used.call, self.circumstances.env.as_ref());
+        for by in &*value.targets {
+            let run = match by.function().filter(|by| !by.is_bound) {
+                Some(by) if by.declaration.body().is_some() => RunBy::Passed(by.declaration),
+                Some(by) if self.context.is_standard_library(by.declaration) => RunBy::BuiltIn,
+                _ => RunBy::Other,
+            };
+            self.context.note_run(called, run);
+        }
     }
 
     /// The run that a function is a part of, if it is written in there.
@@ -204,6 +305,7 @@ impl<'a> Search<'a, '_> {
         // Within such a call, others are not looked at in this way, since functions that call each other could go on forever.
         let used = used.filter(|used| {
             self.circumstances.env.is_none()
+                && !self.context.is_closed()
                 && !used.is_callback
                 && circumstances.is_called
                 && called.body().is_some()
@@ -253,6 +355,7 @@ impl<'a> Search<'a, '_> {
         if self.functions.is_unclear(id) {
             return false;
         }
+        self.note_run(called, false, Some(used));
         self.add_call(id, call);
         true
     }
@@ -289,7 +392,9 @@ impl<'a> Search<'a, '_> {
 
     /// `set run(f) { f(); }`: nothing passes the function on in a call, so nothing else reports what it does.
     fn calls_given(&self, called: Node<'a>) -> bool {
-        called.body().is_some()
+        // While an import runs, its own code tells what it calls.
+        !self.context.is_closed()
+            && called.body().is_some()
             && !called.parameters().is_empty()
             && self
                 .context
@@ -321,6 +426,7 @@ impl<'a> Search<'a, '_> {
                 let found = std::mem::replace(&mut self.facts, outer);
                 self.facts.hidden.push(HiddenEffects {
                     name: name.clone(),
+                    site: node,
                     callees: found.calls.into_keys().collect(),
                     effects: found.effects.into_keys().collect(),
                 });
