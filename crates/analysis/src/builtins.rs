@@ -485,6 +485,12 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Whether this is `util.inherits` of Node.js, which makes the prototype of one class the parent of that of another.
+    pub fn is_inherits(self, declaration: Node<'a>) -> bool {
+        self.builtin_of(declaration)
+            .is_some_and(|builtin| with_module(declaration, &builtin.name) == "util.inherits")
+    }
+
     /// The same for one call.
     pub fn builtin_in(self, call: Node<'a>, declaration: Node<'a>) -> Option<Rc<Builtin>> {
         let builtin = self.builtin_of(declaration)?;

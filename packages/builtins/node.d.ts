@@ -36,6 +36,10 @@ interface BufferConstructor {
 }
 declare var Buffer: BufferConstructor;
 
+interface ErrorConstructor {
+  captureStackTrace(target: object, above?: any): void;
+}
+
 declare namespace NodeJS {
   interface HRTime {
     (time?: [number, number]): [number, number];
