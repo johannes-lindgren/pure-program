@@ -3,6 +3,7 @@ import {
   hasLimitInside,
   analyze,
   describe as describeIn,
+  describeImport,
   distance,
   EFFECTS,
   isAboutArgument,
@@ -43,6 +44,15 @@ import ts from "typescript";
 
 export { distance, EFFECTS, isAboutArgument, isNamed, labelOf, nameOfEffect, placeOf, tagNamesIn, TAGS, unknownEffectIn };
 export type { AcceptedImport, DeclaredEffect, EffectOutside, Requirement, Tag, Effect, Explanation, FunctionList, KnownEffect, NamedEffect, Purity, PuritySettings };
+
+/** Why a statement at the top level of a module has effects on import. */
+export interface ImportProblem {
+  /** A sentence without its period, such as "`listen` runs as soon as this file is imported, and it calls `fetch` (src/setup.ts:3)". */
+  reason: string;
+  /** What to do about it, in whole sentences. */
+  help: string;
+  effects: Effect[];
+}
 
 /** Answers questions about purity. A node is a function, or refers to one. */
 export interface PurityServices {
@@ -86,10 +96,10 @@ export interface PurityServices {
    */
   importReason(statement: TSESTree.ProgramStatement): string | undefined;
   /**
-   * The same for the effects besides those that are accepted, with what those are. The
-   * ones for `imports` are only accepted from there, also if another file has that import.
+   * The same as a sentence without its period, with all effects and what to do about them. Those that
+   * are accepted do not count. The ones for `imports` are only accepted from there, also if another file has that import.
    */
-  importReasonBesides(statement: TSESTree.ProgramStatement, accepted: readonly Effect[], imports: readonly AcceptedImport[]): { reason: string; effects: Effect[] } | undefined;
+  importProblem(statement: TSESTree.ProgramStatement, besides?: { accepted: readonly Effect[]; imports: readonly AcceptedImport[] }): ImportProblem | undefined;
   /**
    * The functions that a call passes to where only some effects are allowed. That
    * is what `effects` says in the settings, for a callback of the called function.
@@ -200,10 +210,13 @@ const servicesFor = <MessageIds extends string, Options extends readonly unknown
   context: Readonly<TSESLint.RuleContext<MessageIds, Options>>,
   missing: Map<string, Needed>,
 ): PurityServices => {
-  const describe = (explanation: Explanation): string => {
-    const reason = describeIn(explanation, context.cwd);
+  const remember = (reason: string, explanation: Explanation): void => {
     // The message about the library already says what the problem is.
     if (explanation.missing) missing.set(reason, { ...explanation.missing, reason: describeIn({ ...explanation, problem: "" }, context.cwd) });
+  };
+  const describe = (explanation: Explanation): string => {
+    const reason = describeIn(explanation, context.cwd);
+    remember(reason, explanation);
     return reason;
   };
   const services = ESLintUtils.getParserServices(context);
@@ -277,12 +290,18 @@ const servicesFor = <MessageIds extends string, Options extends readonly unknown
       const explanation = effect && analysis.explainImport(node, effect);
       return explanation && describe(explanation);
     },
-    importReasonBesides: (statement, accepted, imports) => {
+    importProblem: (statement, besides) => {
       if (!runsOnImport(statement)) return undefined;
-      const found = analysis.importEffectsBesides(services.esTreeNodeToTSNodeMap.get(statement), accepted, imports);
-      const effects = inOrder(found.map(({ effect }) => effect));
-      const explanation = found.find(({ effect }) => effect === effects[0])?.explanation;
-      return explanation && { reason: describe(explanation), effects };
+      const node = services.esTreeNodeToTSNodeMap.get(statement);
+      const found = besides && analysis.importEffectsBesides(node, besides.accepted, besides.imports);
+      const effects = inOrder(found ? found.map(({ effect }) => effect) : analysis.effectsOfImport(node).filter(isAction));
+      const [first] = effects;
+      if (first === undefined) return undefined;
+      const explanation = found ? found.find(({ effect }) => effect === first)?.explanation : analysis.explainImport(node, first);
+      if (!explanation) return undefined;
+      const { reason, help } = describeImport(explanation, effects, context.cwd);
+      remember(reason, explanation);
+      return { reason, help, effects };
     },
     restrictedIn: (call) => {
       if (!hasRestricted) return [];

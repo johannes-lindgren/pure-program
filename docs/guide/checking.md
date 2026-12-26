@@ -6,7 +6,7 @@ The `check` command reports all errors in a project:
 pnpm pure-program check
 ```
 
-The command combines `tsc --noEmit`, typed linting, and effect analysis. It has no stylistic rules. This is an example of its output:
+The command combines `tsc --noEmit`, typed linting, and effect analysis. It has no stylistic rules. This is an example of its output, with one line for each error:
 
 ```
 src/user.ts:3:14 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
@@ -17,6 +17,24 @@ src/cart.ts:12:7 This function must be `@pure`, but it calls `now` → `Date.now
 ```
 
 Each error ends with the name of its rule. See the [list of rules](../correctness/index.md).
+
+## Output
+
+In a terminal, errors have the format of `tsc`: the code is underlined, and related places are shown below it. This also applies to type errors:
+
+```
+src/cart.ts:12:15 - error require-pure: This function must be `@pure`, but it calls `now` → `Date.now`.
+
+12 const total = () => now() - start;
+                 ~~~~~~~~~~~~~~~~~~~
+
+  src/clock.ts:1:26
+    1 export const now = () => Date.now();
+                               ~~~~~~~~
+    This reads the clock.
+```
+
+Elsewhere, such as in a pipe or in CI, each error is one line. The `--pretty` and `--pretty false` options select the format. As in `tsc`, the environment variables `FORCE_COLOR` and `NO_COLOR` change the default.
 
 ## Files
 

@@ -136,6 +136,8 @@ export interface Explanation {
   imports?: string[];
   /** The calls that lead to the cause, as written in the code. */
   calls: string[];
+  /** Whether the first of those calls, or the cause without one, is in a function that is passed on, and can run later. */
+  isInCallback?: boolean;
   /** What the last function does, if it is not the last call itself. */
   cause?: {
     effect: Effect;
@@ -244,6 +246,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     const { isOutOfTime: isLate } = sitesOf(path.at(-1)!);
     const site = cause ?? sites.at(-1);
     const isPromise = cause !== undefined && effect === "throws" && foreignPromises.has(cause);
+    const first = sites[0] ?? cause;
     const { text: problem, missing }: Partial<Problem> = isPromise ? { text: `uses \`${codeOf(cause)}\`, a promise that can be rejected` } : ((effect === "unknown" || (cause && isImported(cause))) && !isLate && site && ts.isExpression(site) ? context.contextOf(site.getSourceFile()).problemOf(site) : undefined) ?? {};
     return {
       effect,
@@ -251,6 +254,7 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       ...(missing && { missing }),
       ...(imports.length > 0 && { imports }),
       calls: sites.filter((site) => !isImported(site)).map(codeOf),
+      ...(first && ts.findAncestor(first.parent, ts.isFunctionLike) && { isInCallback: true }),
       ...(cause && !isPromise && { cause: { effect, code: codeOf(cause), ...(isImported(cause) && { isImport: true }), ...((isPassed(cause) || isUsedUp(cause)) && { isChange: true }), ...(isLate && { isOutOfTime: true }) } }),
       ...(site && { location: locationOf(site) }),
     };

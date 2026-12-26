@@ -23,6 +23,7 @@ use crate::syntax::{arguments_of, assignment_targets, callee_of, is_call, unwrap
 use crate::trust::FunctionList;
 
 pub use accepted::AcceptedImport;
+pub use words::meaning_of;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Explanation {
@@ -31,6 +32,8 @@ pub struct Explanation {
     pub imports: Vec<String>,
     /// The calls that lead to the cause, as written in the code.
     pub calls: Vec<String>,
+    /// Whether the first of those calls, or the cause without one, is in a function that is passed on, and can run later.
+    pub is_in_callback: bool,
     /// What the last function does, if it is not the last call itself.
     pub cause: Option<Cause>,
     /// Why it is not known what a package does, as text to go after "which".
@@ -55,17 +58,22 @@ pub struct Cause {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Location {
     pub file_name: String,
+    /// From 1, as all of these.
     pub line: usize,
     pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
 }
 
 impl Location {
-    fn of(node: Node) -> Self {
-        let (line, column) = node.file.written_line_and_column(node);
+    pub fn of(node: Node) -> Self {
+        let [(line, column), (end_line, end_column)] = node.file.written_lines_and_columns(node);
         Self {
             file_name: node.file.file_name.clone(),
             line,
             column,
+            end_line,
+            end_column,
         }
     }
 }
@@ -76,10 +84,22 @@ impl Explanation {
             effect,
             imports: vec![],
             calls: vec![],
+            is_in_callback: false,
             cause: None,
             problem: None,
             missing: None,
             location: None,
+        }
+    }
+
+    /// The import that has the effect by itself, instead of the code of a file that is imported: a library, or styles.
+    pub fn imported_effect(&self) -> Option<&str> {
+        if !self.calls.is_empty() {
+            return None;
+        }
+        match &self.cause {
+            Some(cause) => cause.is_import.then_some(cause.code.as_str()),
+            None => self.imports.last().map(String::as_str),
         }
     }
 
@@ -154,6 +174,11 @@ fn is_used_up(node: Node) -> bool {
         K::BinaryExpression => parent.right() == node,
         _ => false,
     }
+}
+
+fn is_in_function(node: Node) -> bool {
+    std::iter::successors(node.parent(), |outer| outer.parent())
+        .any(|outer| outer.kind().is_function_like())
 }
 
 fn is_passed(node: Node) -> bool {
@@ -324,6 +349,8 @@ impl<'a> Analysis<'a> {
                 explanation.missing = missing;
             }
         }
+        let first = sites.first().copied().or(cause);
+        explanation.is_in_callback = first.is_some_and(is_in_function);
         // `list.push` changes the list, but it is the call that a reader looks for.
         let called = cause.filter(|_| is_change(effect)).and_then(called_at);
         let cause = cause.filter(|_| called != cause);

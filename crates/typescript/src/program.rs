@@ -107,6 +107,29 @@ pub struct Diagnostic {
     pub end: u32,
     pub code: u32,
     pub text: String,
+    /// Says more about the text, from the general to the exact.
+    #[serde(default)]
+    pub message_chain: Vec<Diagnostic>,
+    /// Other places that matter, such as where something is declared.
+    #[serde(default)]
+    pub related_information: Vec<Diagnostic>,
+}
+
+impl Diagnostic {
+    /// The text with everything that says more about it, in lines that are further and further to the right.
+    pub fn full_text(&self) -> String {
+        fn add(diagnostic: &Diagnostic, level: usize, text: &mut String) {
+            text.push_str(&diagnostic.text);
+            for more in &diagnostic.message_chain {
+                text.push('\n');
+                text.push_str(&"  ".repeat(level + 1));
+                add(more, level + 1, text);
+            }
+        }
+        let mut text = String::new();
+        add(self, 0, &mut text);
+        text
+    }
 }
 
 /// The name is empty if an error is not about a file.

@@ -6,6 +6,7 @@ use pure_typescript::Node;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::purity::code_for;
 use crate::rule::{Checked, FileContext, Rule};
 
 /// What must not be changed. A `*` in it stands for one name.
@@ -39,19 +40,6 @@ impl ForbiddenEffects {
     }
 }
 
-/// How it is written in code. `None` if only a part of its name is known.
-fn code_for(name: &str) -> Option<String> {
-    if name.contains('*') {
-        return None;
-    }
-    let is_on_window = !name.contains('.');
-    Some(if is_on_window {
-        format!("window.{name}")
-    } else {
-        name.to_owned()
-    })
-}
-
 impl Rule for ForbiddenEffects {
     fn name(&self) -> &'static str {
         "forbidden-effects"
@@ -68,7 +56,7 @@ impl Rule for ForbiddenEffects {
             let Outside::Global { name } = &target else {
                 continue;
             };
-            let what = match code_for(name) {
+            let what = match code_for(&target) {
                 Some(code) => format!("This changes `{code}`"),
                 None if &**name == "*" || &**name == "**" => {
                     "This can change any property of `window`".to_owned()

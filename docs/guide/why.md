@@ -9,7 +9,17 @@ Importing a module runs its top-level code. A file that only needs a formatting 
 Many style guides forbid side effects on import, but the rule is difficult to follow by hand. The effect can be several imports away, or in a library, and nothing in the importing file shows it. pure-program follows the imports and reports the path to the effect:
 
 ```
-src/price.ts:1:1 Importing this module must not have side effects, but this imports `./analytics`, which calls `setInterval` (src/analytics.ts:2). [pure-modules]
+src/price.ts:1:1 - error pure-modules: Importing this file also imports `./analytics`, which calls `setInterval`.
+
+1 import { track } from "./analytics";
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  src/analytics.ts:2:1
+    2 setInterval(() => queue.splice(0), 5000);
+      ~~~~~~~~~~~
+    This starts or stops a timer.
+
+  Importing a file should only define things. Move that code into a function, and call it where it is needed.
 ```
 
 This matters most in libraries, where a side effect runs in every application that imports the library.

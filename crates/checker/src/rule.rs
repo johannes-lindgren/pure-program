@@ -2,12 +2,12 @@
 
 use std::cell::RefCell;
 
-use pure_analysis::Missing;
+use pure_analysis::Location;
 use pure_correctness::Correctness;
 use pure_typescript::{File, Node};
 use serde::Serialize;
 
-use crate::purity::Purity;
+use crate::purity::{Doubt, Purity};
 
 /// Part of a file, as TypeScript counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,11 +25,34 @@ impl From<Node<'_>> for Range {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// Another place that matters for a problem, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Related {
+    pub place: Location,
+    pub message: String,
+}
+
+/// The parts of a message, for output that shows the code at each place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    /// What to show in the place of the name of the rule, such as `TS2322`.
+    pub label: Option<String>,
+    /// The message without other places and without help.
+    pub text: String,
+    pub related: Vec<Related>,
+    /// What to do about it.
+    pub help: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Problem {
     pub rule: String,
+    /// All that there is to say, in one line.
     pub message: String,
+    /// `None` if the message is all.
+    #[serde(skip)]
+    pub details: Option<Box<Details>>,
     pub file_name: String,
     pub start: u32,
     pub end: u32,
@@ -50,6 +73,7 @@ impl Problem {
         Self {
             rule: rule.to_owned(),
             message,
+            details: None,
             file_name: file.file_name.clone(),
             start: place.start,
             end: place.end,
@@ -59,6 +83,28 @@ impl Problem {
             end_line,
             end_column,
         }
+    }
+
+    pub fn change_text(&mut self, change: impl Fn(&str) -> String) {
+        self.message = change(&self.message);
+        if let Some(details) = &mut self.details {
+            details.text = change(&details.text);
+        }
+    }
+
+    /// Other places to look at, besides the one that the problem already has.
+    pub fn related(&self) -> impl Iterator<Item = &Related> {
+        let is_in_line = |place: &Location| {
+            place.file_name == self.file_name
+                && self.line == self.end_line
+                && (place.line, place.end_line) == (self.line, self.line)
+                && place.column >= self.column
+                && place.end_column <= self.end_column
+        };
+        self.details
+            .iter()
+            .flat_map(|details| &details.related)
+            .filter(move |related| !is_in_line(&related.place))
     }
 }
 
@@ -92,21 +138,62 @@ impl<'c, 'a> FileContext<'c, 'a> {
 
     /// For a rule whose errors have names of their own.
     pub fn report_error(&self, name: &str, place: impl Into<Range>, message: String) {
-        let problem = Problem::new(name, message, self.file, place.into());
+        self.report_with(name, place, message, vec![]);
+    }
+
+    /// The same with other places that matter.
+    pub fn report_with(
+        &self,
+        name: &str,
+        place: impl Into<Range>,
+        message: String,
+        related: Vec<Related>,
+    ) {
+        let mut problem = Problem::new(name, message, self.file, place.into());
+        if !related.is_empty() {
+            problem.details = Some(Box::new(Details {
+                text: problem.message.clone(),
+                related,
+                ..Details::default()
+            }));
+        }
         self.problems.borrow_mut().push(problem);
     }
 
-    /// If a library has no effects, only that is reported, and what to do about it.
-    pub fn report_unless_missing(
+    /// `message` puts a reason into words. If a library has no effects, only that is reported,
+    /// and what to do about it.
+    pub fn report_doubt(
         &self,
         rule: &dyn Rule,
         place: impl Into<Range>,
-        message: String,
-        missing: Option<&Missing>,
+        doubt: &Doubt,
+        help: Option<&str>,
+        message: impl Fn(&str) -> String,
     ) {
-        let message = missing.map_or(message, |missing| missing.message.clone());
-        let mut problem = Problem::new(rule.name(), message, self.file, place.into());
-        problem.library = missing.map(|missing| missing.library.clone());
+        let problem = if let Some(missing) = &doubt.missing {
+            Problem {
+                library: Some(missing.library.clone()),
+                ..Problem::new(
+                    rule.name(),
+                    missing.message.clone(),
+                    self.file,
+                    place.into(),
+                )
+            }
+        } else {
+            let whole = message(&doubt.reason);
+            let whole = help.map_or(whole.clone(), |help| format!("{whole} {help}"));
+            let details = Details {
+                label: None,
+                text: message(&doubt.short_reason),
+                related: doubt.related().into_iter().collect(),
+                help: help.map(str::to_owned),
+            };
+            Problem {
+                details: Some(Box::new(details)),
+                ..Problem::new(rule.name(), whole, self.file, place.into())
+            }
+        };
         self.problems.borrow_mut().push(problem);
     }
 }

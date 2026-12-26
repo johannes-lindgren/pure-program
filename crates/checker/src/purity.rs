@@ -4,30 +4,74 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::{
-    AcceptedImport, Analysis, EFFECTS, Explanation, Missing, NarrowedFile, PromiseFrom,
+    AcceptedImport, Analysis, EFFECTS, Explanation, Location, Missing, NarrowedFile, PromiseFrom,
     RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, is_allowed,
-    mistake_in,
+    meaning_of, mistake_in,
 };
 use pure_core::{Effect, Outside};
 use pure_typescript::{File, Node, SyntaxKind as K};
 
-/// Why something is not what it has to be.
+use crate::rule::Related;
+
+/// An effect that something must not have, and why it has it.
 #[derive(Clone, Debug)]
 pub struct Doubt {
+    /// If this is unknown, the checker could not tell.
+    pub effect: Effect,
     /// To use after "it", such as "calls `total` → `Math.random` (src/pricing.ts:20)".
     pub reason: String,
-    /// Otherwise, the checker could not tell.
-    pub is_certain: bool,
+    /// The same without the place.
+    pub short_reason: String,
+    pub location: Option<Location>,
     /// The library without effects that this is about, if there is one, and what to do about it.
     pub missing: Option<Missing>,
 }
 
-/// An effect of a function, and why it has it.
+/// Why importing a module has effects. The reason is a sentence without its period.
 #[derive(Clone, Debug)]
-pub struct Reason {
-    pub effect: Effect,
-    pub reason: String,
-    pub missing: Option<Missing>,
+pub struct ImportDoubt {
+    pub doubt: Doubt,
+    /// All effects that are not accepted.
+    pub effects: Vec<Effect>,
+    /// What can be done about it.
+    pub help: String,
+}
+
+impl Doubt {
+    pub fn is_certain(&self) -> bool {
+        self.effect != Effect::Unknown
+    }
+
+    /// The place where it happens, if that is known.
+    pub fn related(&self) -> Option<Related> {
+        let message = match &self.effect {
+            Effect::SideEffect => "The side effect happens here.".to_owned(),
+            Effect::Mutates(target) => code_for(target).map_or_else(
+                || "The side effect happens here.".to_owned(),
+                |code| format!("`{code}` is changed here."),
+            ),
+            Effect::Unknown => "This cannot be traced.".to_owned(),
+            Effect::ReadsReactive => "The reactive value is read here.".to_owned(),
+            Effect::ReadsMutable => "The value that can change is read here.".to_owned(),
+            Effect::Throws => "The error comes from here.".to_owned(),
+            Effect::Named(name) => match meaning_of(name) {
+                Some(meaning) => format!("This {meaning}."),
+                None => format!("The effect `{name}` happens here."),
+            },
+        };
+        self.location
+            .clone()
+            .map(|place| Related { place, message })
+    }
+}
+
+/// How something is written in code. `None` if only a part of its name is known.
+pub fn code_for(target: &Outside) -> Option<String> {
+    match target {
+        Outside::Global { name } if name.contains('*') => None,
+        Outside::Global { name } if !name.contains('.') => Some(format!("window.{name}")),
+        Outside::Global { name } | Outside::Variable { name, .. } => Some(name.to_string()),
+    }
 }
 
 pub struct Restricted<'a> {
@@ -35,7 +79,7 @@ pub struct Restricted<'a> {
     pub promise: Option<PromiseFrom>,
     pub allow: Vec<Effect>,
     /// The first of the effects that it has besides those.
-    pub other: Option<Reason>,
+    pub other: Option<Doubt>,
 }
 
 const NOT_CHECKED: &str = "is not a function that can be checked";
@@ -88,42 +132,69 @@ impl<'a> Purity<'a> {
         }
     }
 
+    fn with_place(&self, text: &str, explanation: &Explanation) -> String {
+        match self.analysis.place_in(explanation, &self.folder) {
+            Some(place) => format!("{text} ({place})"),
+            None => text.to_owned(),
+        }
+    }
+
     fn doubt(&self, explanation: Explanation) -> Doubt {
-        let reason = self.analysis.describe(&explanation, &self.folder);
-        let is_certain = explanation.effect != Effect::Unknown;
+        let reason = self.analysis.describe(&explanation);
+        self.doubt_with(reason, explanation)
+    }
+
+    fn doubt_with(&self, short_reason: String, explanation: Explanation) -> Doubt {
+        let reason = self.with_place(&short_reason, &explanation);
+        let (effect, location) = (explanation.effect.clone(), explanation.location.clone());
         let missing = explanation.missing.clone().map(|missing| {
             // The message already says what the problem is.
             let short = Explanation {
                 problem: Some(String::new()),
                 ..explanation
             };
-            let code = self.analysis.describe(&short, &self.folder);
+            let code = self.with_place(&self.analysis.describe(&short), &short);
             Missing {
                 message: format!("{} The code here {code}.", missing.message),
                 ..missing
             }
         });
         Doubt {
+            effect,
             reason,
-            is_certain,
+            short_reason,
+            location,
             missing,
         }
     }
 
-    fn reason(&self, effect: &Effect, explanation: Option<Explanation>) -> Reason {
+    fn reason(&self, effect: &Effect, explanation: Option<Explanation>) -> Doubt {
         let doubt = explanation.map(|explanation| self.doubt(explanation));
-        let (reason, missing) = doubt.map_or((NOT_CHECKED.to_owned(), None), |doubt| {
-            (doubt.reason, doubt.missing)
-        });
-        Reason {
+        let doubt = doubt.unwrap_or_else(|| Doubt {
             effect: effect.clone(),
-            reason,
-            missing,
+            reason: NOT_CHECKED.to_owned(),
+            short_reason: NOT_CHECKED.to_owned(),
+            location: None,
+            missing: None,
+        });
+        Doubt {
+            effect: effect.clone(),
+            ..doubt
+        }
+    }
+
+    fn import_doubt(&self, explanation: Explanation, effects: Vec<Effect>) -> ImportDoubt {
+        let help = help_for_import(&explanation, &effects);
+        let sentence = self.analysis.describe_import(&explanation);
+        ImportDoubt {
+            doubt: self.doubt_with(sentence, explanation),
+            effects,
+            help,
         }
     }
 
     /// The effects of a function that are not among these.
-    pub fn effects_besides(&self, node: Node<'a>, allowed: &[Effect]) -> Vec<Reason> {
+    pub fn effects_besides(&self, node: Node<'a>, allowed: &[Effect]) -> Vec<Doubt> {
         let is_place = is_function_place(node);
         let mut effects = if is_place {
             self.analysis.effects_of(node)
@@ -143,22 +214,22 @@ impl<'a> Purity<'a> {
     }
 
     /// Why importing a module has effects, for a statement at the top level of it.
-    pub fn import_reason(&self, statement: Node<'a>) -> Option<Doubt> {
+    pub fn import_reason(&self, statement: Node<'a>) -> Option<ImportDoubt> {
         let mut effects = self.analysis.effects_of_import(statement);
         effects.retain(is_action);
-        let effect = *in_order(&effects).first()?;
-        let explanation = self.analysis.explain_import(statement, effect)?;
-        Some(self.doubt(explanation))
+        let effects: Vec<_> = in_order(&effects).into_iter().cloned().collect();
+        let explanation = self.analysis.explain_import(statement, effects.first()?)?;
+        Some(self.import_doubt(explanation, effects))
     }
 
-    /// The same for the effects besides those that are accepted, with what those are. The
-    /// ones for `imports` are only accepted from there.
+    /// The same for the effects besides those that are accepted. The ones for `imports` are
+    /// only accepted from there.
     pub fn import_reason_besides(
         &self,
         statement: Node<'a>,
         accepted: &[Effect],
         imports: &Rc<[AcceptedImport]>,
-    ) -> Option<(Doubt, Vec<Effect>)> {
+    ) -> Option<ImportDoubt> {
         let found = self
             .analysis
             .import_effects_besides(statement, accepted, imports);
@@ -166,7 +237,7 @@ impl<'a> Purity<'a> {
         let effects: Vec<_> = in_order(&effects).into_iter().cloned().collect();
         let first = effects.first()?;
         let (_, explanation) = found.into_iter().find(|(effect, _)| effect == first)?;
-        Some((self.doubt(explanation?), effects))
+        Some(self.import_doubt(explanation?, effects))
     }
 
     /// What a call or JSX passes to where only some effects are allowed.
@@ -273,6 +344,45 @@ impl<'a> Purity<'a> {
     pub fn runs_on_import(&self, statement: Node<'a>) -> bool {
         self.analysis.context.runs_on_import(statement)
     }
+}
+
+/// What to do about code that has effects on import.
+fn help_for_import(explanation: &Explanation, effects: &[Effect]) -> String {
+    if let Some(path) = explanation.imported_effect() {
+        // Another file can also import others.
+        let is_all = explanation.imports.len() + usize::from(explanation.cause.is_some()) == 1;
+        let effects = if is_all {
+            effects
+        } else {
+            std::slice::from_ref(&explanation.effect)
+        };
+        let names: Vec<_> = effects
+            .iter()
+            .map(|effect| format!("\"{}\"", effect_name(effect)))
+            .collect();
+        return format!(
+            "Import it in the file that starts the program instead, or accept it in the config: add `{{ path: \"{path}\", effects: [{}] }}` to `allow` of `pure-modules`.",
+            names.join(", ")
+        );
+    }
+    let loads_module = explanation.effect == Effect::Unknown
+        && explanation
+            .cause
+            .as_ref()
+            .is_some_and(|cause| cause.code == "import");
+    let example = if loads_module {
+        ", such as `() => import(\"./module.js\")`"
+    } else {
+        ""
+    };
+    let code = if explanation.imports.is_empty() {
+        "this"
+    } else {
+        "that code"
+    };
+    format!(
+        "Importing a file should only define things. Move {code} into a function{example}, and call it where it is needed."
+    )
 }
 
 /// For a message, such as "`throws`, `react:hook`".
