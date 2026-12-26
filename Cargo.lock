@@ -458,6 +458,7 @@ dependencies = [
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
+ "tsrs_spanmap",
  "tsrs_tsoptions",
  "tsrs_vfs",
  "typed-arena",

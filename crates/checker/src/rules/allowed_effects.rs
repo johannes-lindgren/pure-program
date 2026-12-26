@@ -149,7 +149,9 @@ impl AllowedEffects {
                 if !reported.insert(found.effect.clone()) {
                     continue;
                 }
-                let subject = name.map_or("This".to_owned(), |name| format!("`{}`", name.code()));
+                let subject = name.map_or("This".to_owned(), |name| {
+                    format!("`{}`", name.written_code())
+                });
                 let why = entry.message.clone();
                 let why = why.unwrap_or_else(|| listed(effect, &entry.allow));
                 context.report_unless_missing(
@@ -207,7 +209,7 @@ impl AllowedEffects {
             let tag = element.tag_name();
             let message = format!(
                 "`{}` is used in JSX here, which needs {}, but it {}.",
-                tag.code(),
+                tag.written_code(),
                 needed_for(&restricted.allow),
                 first.reason
             );

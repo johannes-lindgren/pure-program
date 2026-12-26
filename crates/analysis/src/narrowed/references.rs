@@ -1,5 +1,7 @@
 //! Expressions that TypeScript remembers checks of, such as `user.name` and `list[0]`.
 
+use std::ops::Range;
+
 use pure_typescript::{File, Node, SyntaxKind as K, Type, symbol_flags, type_flags};
 
 use crate::context::Context;
@@ -31,6 +33,8 @@ pub struct Reference<'a> {
     pub steps: Vec<Step<'a>>,
     /// The code of each step, after that of the root: `["user", ".name"]`.
     parts: Vec<String>,
+    /// The code of the root, if a content mapper made something else of it, such as `user.value` in a template of Vue.
+    made_root: Option<&'a str>,
 }
 
 /// What TypeScript knows about a value at one place.
@@ -72,11 +76,18 @@ impl<'a> Reference<'a> {
             root: Root::This(node),
             steps: vec![],
             parts: vec![],
+            made_root: None,
         }
     }
 
     pub fn text(&self) -> String {
         self.parts.concat()
+    }
+
+    /// The code of it that TypeScript reads.
+    pub fn made_text(&self) -> String {
+        let root = self.made_root.unwrap_or(&self.parts[0]);
+        root.to_owned() + &self.parts[1..].concat()
     }
 
     /// The code of only the first steps.
@@ -133,6 +144,7 @@ impl<'a> Context<'a> {
                 root: Root::This(holder_of_this(node)?),
                 steps: vec![],
                 parts: vec!["this".to_owned()],
+                made_root: None,
             },
             K::Identifier => {
                 let declaration = self.symbol_of(node)?.value_declaration()?;
@@ -141,6 +153,10 @@ impl<'a> Context<'a> {
                     root: Root::Variable(Some(declaration).filter(|each| is_variable(*each))?),
                     steps: vec![],
                     parts: vec![node.text().to_owned()],
+                    made_root: node.is_wrapped_name().then(|| {
+                        let Range { start, end } = node.made_range();
+                        node.file.text.slice(start, end)
+                    }),
                 }
             }
             _ if is_property_or_element(node) => {

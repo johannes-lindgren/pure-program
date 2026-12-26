@@ -2,6 +2,7 @@
  * A content mapper for files that no framework has, to see that nothing is made for
  * one of them only. In `a.card`, code is between lines of `---`. After that comes
  * text with expressions in `{}`, for which the mapper makes a call of its own.
+ * In `{$count}`, it reads the value of `count`, and `{!count}` does the same in another way.
  */
 import { library, type Files } from "./repo.js";
 
@@ -19,12 +20,24 @@ const transform = ({ content, fileName }) => {
   add(before.length, before.length + script.length);
   const isTyped = !content.includes("// untyped");
   const type = isTyped ? ": unknown" : "";
-  const card = 'console.log("made by the mapper");\nconst made = (show' + type + ') => show;\nmade(() => {\n';
+  const read = isTyped ? 'declare const read: <T>(value: { value: T }) => [T];\n' : "";
+  const card = read + 'console.log("made by the mapper");\nconst made = (show' + type + ') => show;\nmade(() => {\n';
   text += "\n" + card;
   for (const { index, 1: expression } of content.matchAll(/\{([^}]*)\}/g)) {
     if (index < before.length + script.length) continue;
+    const [, sign, name, rest] = /^([$!]?)(\w*)([^]*)$/.exec(expression);
+    const start = index + 1 + sign.length;
     text += "void (";
-    add(index + 1, index + 1 + expression.length);
+    if (sign === "$") {
+      text += "read(";
+      add(start, start + name.length);
+      text += ")[0]";
+      add(start + name.length, start + name.length + rest.length);
+    } else if (sign === "!") {
+      mappings.push([text.length, name.length + 6, start, name.length, 1]);
+      text += name + ".value";
+      add(start + name.length, start + name.length + rest.length);
+    } else add(index + 1, index + 1 + expression.length);
     text += ");\n";
   }
   text += "});\nexport default made;\n";

@@ -7,3 +7,4 @@ dist/
 
 /apps/stress-test/generated/
 /apps/libraries/more/
+/apps/vue-example/.templates-*/

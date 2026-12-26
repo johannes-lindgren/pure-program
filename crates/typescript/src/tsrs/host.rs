@@ -226,6 +226,64 @@ impl MapperProject for MapperProjects {
     }
 }
 
+/// TypeScript code that counts instead of what a mapper would make of a file, by the name of the file, and the
+/// extension that the code has.
+pub(super) type MadeTexts = FxHashMap<String, (String, String)>;
+
+/// Gives what is already made for some files.
+struct WithMadeTexts<'a> {
+    project: &'a dyn MapperProject,
+    texts: &'a MadeTexts,
+}
+
+impl MapperProject for WithMadeTexts<'_> {
+    fn identity(&self, mapper: &Mapper) -> Result<String, MapperError> {
+        self.project.identity(mapper)
+    }
+
+    fn transform(
+        &self,
+        mapper: &Mapper,
+        request: Request<'_>,
+    ) -> Result<TransformResultFiles, MapperError> {
+        let Some((text, extension)) = self.texts.get(request.file_name) else {
+            return self.project.transform(mapper, request);
+        };
+        Ok(TransformResultFiles {
+            text: text.clone(),
+            virtual_extension: extension.clone(),
+            // None of it comes from the file.
+            mappings: Some(tsrs_spanmap::new(&[])),
+            ..TransformResultFiles::default()
+        })
+    }
+
+    fn identities(&self) -> Result<Vec<String>, MapperError> {
+        self.project.identities()
+    }
+
+    fn watched_files(&self) -> Result<Vec<String>, MapperError> {
+        self.project.watched_files()
+    }
+
+    fn collect_watched_files(&self, files: &mut Vec<String>) -> Result<(), MapperError> {
+        self.project.collect_watched_files(files)
+    }
+
+    fn diagnostics(&self) -> Vec<OptionDiagnostic> {
+        self.project.diagnostics()
+    }
+
+    fn refresh(&self) -> Result<(), MapperError> {
+        self.project.refresh()
+    }
+
+    /// The mappers belong to the project.
+    fn close(&self) -> Result<(), MapperError> {
+        Ok(())
+    }
+}
+
 impl RunningMappers {
     /// Starts none if the project names none, or if the user does not allow it.
     fn start(config: P<ParsedCommandLine>, host: &Host) -> Option<Self> {
@@ -268,6 +326,7 @@ pub(super) struct Host {
     /// Each project that this one refers to is only read once, because mappers are known by their address.
     references: Arc<References>,
     mappers: Option<Arc<RunningMappers>>,
+    made: Arc<MadeTexts>,
 }
 
 fn inner_host(folder: &str, files: Arc<dyn FS>) -> Arc<dyn CompilerHost> {
@@ -282,16 +341,20 @@ impl Host {
             config,
             references: Arc::default(),
             mappers: None,
+            made: Arc::default(),
         };
         let mappers = RunningMappers::start(config, &host).map(Arc::new);
         Self { mappers, ..host }
     }
 
-    /// The same for other files.
-    pub fn with_files(&self, files: Arc<dyn FS>) -> Self {
+    /// The same for other files, and with other code for those that need a mapper.
+    pub fn with_files(&self, files: Arc<dyn FS>, made: MadeTexts) -> Self {
         let inner = inner_host(self.inner.get_current_directory(), files);
+        let before = self.made.iter();
+        let before = before.map(|(name, made)| (name.clone(), made.clone()));
         Self {
             inner,
+            made: Arc::new(before.chain(made).collect()),
             ..self.clone()
         }
     }
@@ -330,7 +393,14 @@ impl CompilerHost for Host {
         mapper: &Mapper,
     ) -> Result<SourceFiles, MapperError> {
         let project = self.content_mapper_project();
-        get_content_mapped_source_files_with(self.fs(), project.as_deref(), options, mapper)
+        let with_made = project.as_deref().map(|project| WithMadeTexts {
+            project,
+            texts: &self.made,
+        });
+        let project = with_made
+            .as_ref()
+            .map(|project| project as &dyn MapperProject);
+        get_content_mapped_source_files_with(self.fs(), project, options, mapper)
     }
 
     fn content_mapper_project(&self) -> Option<Arc<dyn MapperProject>> {

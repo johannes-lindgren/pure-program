@@ -97,10 +97,10 @@ fn scope_of(node: Node<'_>) -> Node<'_> {
 /// The smallest node with all of this in it.
 fn node_around(file: &File, place: Range<u32>) -> Node<'_> {
     let mut node = file.root();
-    while let Some(inner) = node
-        .children()
-        .find(|child| child.start() <= place.start && child.end() >= place.end)
-    {
+    while let Some(inner) = node.children().find(|child| {
+        let range = child.made_range();
+        range.start <= place.start && range.end >= place.end
+    }) {
         node = inner;
     }
     node
@@ -116,8 +116,7 @@ impl<'a> Analysis<'a> {
     /// The uses of values in a file that a call, or other code during an `await`, has changed since they were checked.
     /// `conditions` are those that seem to be always the same.
     pub fn narrowed_in(&self, file: &'a File, conditions: &[Range<u32>]) -> NarrowedFile<'a> {
-        // What a content mapper made is not the text of the file, so there can be no copy of that.
-        if file.written.is_some() {
+        if !self.context.program.can_change(file) {
             return NarrowedFile::default();
         }
         self.limited(file.root(), || self.find_narrowed(file, conditions))
@@ -253,7 +252,7 @@ impl<'a> Analysis<'a> {
         for (index, (each, change)) in later.iter().zip(changes).enumerate() {
             let Some(change) = change else { continue };
             let known = self.context.type_at(each.reference.node);
-            let code = each.reference.text();
+            let code = each.reference.made_text();
             let is_there = change.steps.len() > each.reference.steps.len() && !has_nothing(known);
             harmed.push((index, change));
             // Nothing can be assigned to `this`.

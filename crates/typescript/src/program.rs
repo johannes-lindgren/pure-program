@@ -341,6 +341,9 @@ impl<'a> Program<'a> {
 
     /// The same program with other code in some files. Only those are read again, but what is
     /// known about types starts from nothing. Call [`Program::release`] when it is not needed any more.
+    ///
+    /// For a file that a content mapper reads, this is other code than what the mapper made. See
+    /// [`Program::can_change`].
     pub fn with_changes(&self, changes: BTreeMap<String, String>) -> Result<&'a Self, String> {
         let (session, snapshot) = match &self.source {
             Source::Direct(direct) => {
@@ -357,6 +360,12 @@ impl<'a> Program<'a> {
         let answer = session.request("updateSnapshot", &question.to_string())?;
         let texts = self.texts.clone().into_iter().chain(changes).collect();
         Self::read(self.store, session, &answer, texts)
+    }
+
+    /// Whether there can be a copy of this file with other code. The official TypeScript gives the text of a
+    /// `.vue` file to its content mapper, also in a copy, so there the made code cannot be changed.
+    pub fn can_change(&self, file: &File) -> bool {
+        file.written.is_none() || matches!(self.source, Source::Direct(_))
     }
 
     /// Lets TypeScript forget this program. Nothing can be asked about it afterwards.
@@ -965,6 +974,7 @@ impl<'a> Program<'a> {
 
     /// The type that is expected at this place.
     pub fn contextual_type(&'a self, node: Node<'a>) -> Option<Type<'a>> {
+        let node = node.around_name().unwrap_or(node);
         self.contextual_types.get(node, || {
             if self.is_direct() {
                 let raw = raw_node(node);

@@ -588,7 +588,9 @@ Good to know:
 - **You trust the mapper** to translate everything. What it adds itself is not checked, because it is not there when the program runs.
 - **Scripts without types**, such as those without `lang="ts"`, only get type errors and the rules about effects.
 - **Comments that accept an error** work in scripts, but not in HTML. There, `<!-- @vue-ignore -->`, `<!-- @vue-expect-error -->` and `<!-- @vue-skip -->` hide type errors, so they are errors themselves, as [`@ts-ignore`](#correctness) is.
-- **In ESLint**, type errors in templates are not shown, and the rules about effects do not use the mapper. They need a parser that reads the file, such as `vue-eslint-parser`.
+- **What is not found in templates of Vue:** a call without a result in `{{ log(1) }}`, a list that a component [adds something to](#wider-types), and a ref that is [changed after it was checked](#checks-that-a-function-or-an-await-undoes). No rule looks at what a template does while it is shown, such as `{{ Date.now() }}`. The [tests of the Vue example](apps/vue-example/template-tests) have code for each rule.
+- **With `--tsc`**, type guards and values that change after a check are not looked at in these files, because the official TypeScript cannot check a changed copy of them.
+- **In ESLint**, type errors in templates are not shown, comments such as `<!-- @vue-ignore -->` are not found, and the rules about effects do not use the mapper. They need a parser that reads the file, such as `vue-eslint-parser`.
 
 ### Correctness
 
@@ -834,7 +836,7 @@ It does not find everything:
 - **Code that runs later**, as in `setTimeout`, if there is no `await` in between.
 - **Another name for the same object**, as in `const same = user; clearName(same)`.
 - **Getters and setters** that change something.
-- **Files that a content mapper reads**, such as `.vue`.
+- **Refs in templates of Vue**, as in `v-if="user"`. In scripts, `user.value` is checked. With `--tsc`, nothing in [files that a content mapper reads](#vue-svelte-and-others) is.
 
 It also cannot know that a result tells whether something changed. If `remove(user)` returns `false` when it changed nothing, a use of `user.name` after `if (!remove(user))` is still an error.
 
@@ -1198,7 +1200,7 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `apps/react-example` | A React app with working components, and mistakes for each of the rules |
 | `apps/shop-example` | The core and the edge of a small shop, with `@pure`, `@effects` and mistakes in both |
 | `apps/stress-test` | Generates a large React app, and [measures](#performance) what linting it takes |
-| `apps/vue-example` | A Vue app where computed properties may only read reactive values, with mistakes in a template |
+| `apps/vue-example` | A Vue app where computed properties may only read reactive values, with mistakes in a template. Its tests have code for each rule in a template |
 | `e2e` | A small monorepo that installs what would be published, and uses it as you would |
 
 ## How it works
