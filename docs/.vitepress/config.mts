@@ -1,10 +1,13 @@
 import { defineConfig } from "vitepress";
 
+const BASE = "/pure-program/";
 const GITHUB = "https://github.com/johannes-lindgren/pure-program";
 
 export default defineConfig({
   title: "pure-program",
   description: "Correctness for TypeScript: types that are true at run time, and functions without hidden side effects",
+  // The site is at https://johannes-lindgren.github.io/pure-program/
+  base: BASE,
   cleanUrls: true,
   markdown: {
     config: (md) => {

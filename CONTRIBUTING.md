@@ -19,7 +19,7 @@ pnpm playground:dev   # the other apps have the same commands, such as vue-examp
 
 ### Documentation
 
-The documentation is in `docs`, one Markdown file for each page. `pnpm docs:dev` shows it while you write. A new page also needs a line in `docs/.vitepress/config.mts`. `pnpm --filter docs test` builds the site, and fails if a link leads nowhere or an error is missing in the list of all errors.
+The documentation is in `docs`, one Markdown file for each page. `pnpm docs:dev` shows it while you write. Each change on `main` is published to <https://johannes-lindgren.github.io/pure-program/>. A new page also needs a line in `docs/.vitepress/config.mts`. `pnpm --filter docs test` builds the site, and fails if a link leads nowhere or an error is missing in the list of all errors.
 
 ### Releases
 

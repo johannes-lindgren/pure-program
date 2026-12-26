@@ -32,6 +32,8 @@ The name says what this helps you write: a program with a pure core, and its eff
 
 ## Documentation
 
+<https://johannes-lindgren.github.io/pure-program/>
+
 - [Getting started](https://github.com/johannes-lindgren/pure-program/blob/main/docs/guide/getting-started.md): install it, and fix your first errors
 - [Adopt it step by step](https://github.com/johannes-lindgren/pure-program/blob/main/docs/guide/adopting.md): for a project that exists already
 - [Tags](https://github.com/johannes-lindgren/pure-program/blob/main/docs/guide/tags.md) and [what counts as pure](https://github.com/johannes-lindgren/pure-program/blob/main/docs/guide/pure-functions.md)
