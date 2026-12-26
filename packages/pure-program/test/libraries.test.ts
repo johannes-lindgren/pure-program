@@ -302,10 +302,9 @@ test("one package has several versions of a library", async () => {
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([]);
   expect(linesOf(await repo.lintApp())).toEqual(["3"]);
 
-  // The same as a `.d.pts` file.
+  // A `.d.pts` file has a block for each.
   expect(repo.run(["convert", "effects/index.json", "--out", "all.d.pts"]).code).toBe(0);
-  expect(repo.run(["convert", "all.d.pts", "--out", "all.json"]).code).toBe(0);
-  expect(repo.json("all.json").math).toEqual(repo.effects().math);
+  expect(repo.read("all.d.pts").match(/^module "math" ⊨ \{.*version: "[\d.]+"/gm)).toHaveLength(2);
 
   // One that nothing has any more is left out.
   repo.write({ ...library("math", "1.0.0", math, { exports }, "old/node_modules"), ...library("rounding", "2.0.0", rounding, {}, "old/node_modules") });

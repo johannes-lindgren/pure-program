@@ -1,4 +1,4 @@
-/** Reads blocks of facts, which are JSON5, and what is around them. Both `.d.pts` and `.pts` files have these. */
+/** Reads blocks of facts, which are JSON5. `.pts` files have these. */
 import ts from "@pure-program/typescript";
 
 /** Stands between a signature and its facts. In logic, it means "satisfies". */
@@ -6,7 +6,7 @@ export const SATISFIES = "⊨";
 
 const LOOK_ALIKES = "⊧⊢⊦⊩⊫⊬⊭⊮⊯╞╟├┠┝";
 
-export interface Token {
+interface Token {
   kind: "word" | "string" | "number" | "other" | "end";
   /** What is in the file. */
   text: string;
@@ -17,24 +17,11 @@ export interface Token {
 }
 
 export interface Reader {
-  token(): Token;
-  /** The one that comes this many tokens later. */
-  peek(offset: number): Token;
-  /** Whether the next token is this. `"end"` stands for the end of the file. */
-  is(text: string): boolean;
-  tryTake(text: string): boolean;
-  take(text: string, hint?: string): void;
-  word(hint: string): string;
-  string(hint: string): string;
-  /** The name of a function, such as `vec3.add`, `"#private"` or `*`. */
-  name(): string;
-  /** The name of something in an object. */
-  key(): string;
+  take(text: string): void;
   /** An object in JSON5. */
   object(): Record<string, unknown>;
   /** Where the last thing that was read ends. */
   end(): number;
-  fail(message: string, token?: Token): never;
 }
 
 /** Why a character is not the right one, if it is easy to take for it. */
@@ -81,17 +68,16 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
   const next = (): Token => at(index++);
   const fail = (message: string, { start }: Token = token()): never => reject(message, start);
   const shown = ({ kind, text }: Token): string => (kind === "end" ? "the end of the file" : text);
-  const is = (text: string): boolean => (text === "end" && token().kind === "end") || ((token().kind === "word" || token().kind === "other") && token().text === text);
+  const is = (text: string): boolean => (token().kind === "word" || token().kind === "other") && token().text === text;
   const tryTake = (text: string): boolean => {
     const isNext = is(text);
     if (isNext) index++;
     return isNext;
   };
-  const take = (text: string, hint = `${text} was expected`): void => {
-    if (!tryTake(text)) fail(`${hint}, but this is ${shown(token())}`);
+  const take = (text: string): void => {
+    if (!tryTake(text)) fail(`${text} was expected, but this is ${shown(token())}`);
   };
   const word = (hint: string): string => (token().kind === "word" ? next().value : fail(`${hint}, but this is ${shown(token())}`));
-  const string = (hint: string): string => (token().kind === "string" ? next().value : fail(`${hint}, but this is ${shown(token())}`));
 
   const value = (): unknown => {
     const { kind, text, value } = token();
@@ -139,20 +125,7 @@ export const createReader = (text: string, fileName: string, start = 0): Reader 
     return Object.fromEntries(fields);
   };
 
-  const name = (): string => {
-    if (tryTake("*")) return "*";
-    if (token().kind === "string") return next().value;
-    let found = word("The name of a function was expected");
-    while (tryTake(".")) found += `.${word("A name was expected after the dot")}`;
-    return found;
-  };
-  const key = (): string => {
-    if (tryTake("*")) return "*";
-    if (token().kind === "string" || (token().kind === "number" && /^(?:0|[1-9]\d*)$/.test(token().text))) return next().value;
-    return word("A name was expected");
-  };
-
-  return { token, peek: (offset) => at(index + offset), is, tryTake, take, word, string, name, key, object, end: () => tokens[index - 1]?.end ?? start, fail };
+  return { take, object, end: () => tokens[index - 1]?.end ?? start };
 };
 
 const codeOf = (character: string): string => `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
