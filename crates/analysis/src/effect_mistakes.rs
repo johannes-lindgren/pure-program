@@ -1,8 +1,10 @@
 //! Finds mistakes in effect files. A typing error must not make a function pure.
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::effects::{EFFECTS, FORMAT, LibraryEffects, effect_name};
+use crate::environment::Environments;
 use crate::spelling::distance;
 
 /// Whether a value is right.
@@ -216,7 +218,7 @@ fn is_library_field(key: &str, field: &Value) -> Option<Found> {
         "package" | "version" | "checker" => is_text(field).into(),
         "format" => is_position(field).into(),
         "productionOnly" | "commonJs" => field.is_boolean().into(),
-        "platform" => (field == "browser" || field == "node").into(),
+        "environment" => Environments::deserialize(field).is_ok().into(),
         "dependencies" => is_flat(is_record(field, |_| true, |item| is_text(item).into())),
         "files" => is_flat(is_record(
             field,
@@ -380,7 +382,7 @@ pub fn parse_library_effects(value: Value, whose: &str) -> Result<LibraryEffects
         "package",
         "version",
         "productionOnly",
-        "platform",
+        "environment",
         "dependencies",
         "files",
         "import",

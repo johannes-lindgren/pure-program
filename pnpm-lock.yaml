@@ -635,6 +635,12 @@ importers:
 
   packages/builtins:
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261223.1
+        version: 5.20261223.1
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -1036,6 +1042,9 @@ packages:
 
   '@cacheable/utils@2.5.2':
     resolution: {integrity: sha512-tg+/fHidqcD3cDa1n3CzrGjCVL9UzxP4UORvMgNtR1qSa3k95v8qkD3JfigHJwkoyec3ewI4pDlSIvWbs709pQ==}
+
+  '@cloudflare/workers-types@5.20261223.1':
+    resolution: {integrity: sha512-PEjuRkN/BvRDV2Wi56s2LQLjmQplNfApEa9eA27NLV+Nk5NGjSpoharpasnc16Dxs7TesTsu+fsN3FOqXdGiHA==}
 
   '@docsearch/css@3.8.2':
     resolution: {integrity: sha512-y05ayQFyUmCXze79+56v/4HpycYF3uFqB78pLPrSV5ZKAlDuIAAJNhaRi8tTdRNXh05yxX/TyNnzD6LwSM89vQ==}
@@ -4125,6 +4134,8 @@ snapshots:
     dependencies:
       hashery: 3.0.6
       keyv: 5.6.0
+
+  '@cloudflare/workers-types@5.20261223.1': {}
 
   '@docsearch/css@3.8.2': {}
 

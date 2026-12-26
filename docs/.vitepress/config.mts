@@ -34,6 +34,7 @@ export default defineConfig({
           { text: "How it works", link: "/guide/how-it-works" },
           { text: "Getting started", link: "/guide/getting-started" },
           { text: "Check a project", link: "/guide/checking" },
+          { text: "Environments", link: "/guide/environments" },
           { text: "Gradual adoption", link: "/guide/adopting" },
           { text: "ESLint", link: "/guide/eslint" },
           { text: "WebAssembly", link: "/guide/webassembly" },

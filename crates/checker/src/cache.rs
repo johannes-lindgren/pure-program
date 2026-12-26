@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use indexmap::IndexMap;
 use pure_analysis::{
-    EffectFiles, Generator, LibraryEffects, NotGenerated, Settings, Target, join, options_for,
-    package_id_of, parse_library_effects,
+    EffectFiles, Environment, Environments, Generator, LibraryEffects, NotGenerated, Settings,
+    Target, folder_of, join, options_for, package_id_of, parse_library_effects,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::Deserialize;
@@ -56,9 +56,13 @@ fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Such as `react-dom+client.json`. No name can lead out of the folder.
-fn file_name_of(specifier: &str) -> String {
-    let mut name = String::new();
+/// Such as `react-dom+client.json`, or `cloudflare/react-dom+client.json`. No name can lead out of the folder.
+fn file_name_of(specifier: &str, environments: Environments) -> String {
+    let mut name = if environments == Environments::from(Environment::Browser) {
+        String::new()
+    } else {
+        environments.names().collect::<Vec<_>>().join("+") + "/"
+    };
     for byte in specifier.bytes() {
         match byte {
             b'/' => name.push('+'),
@@ -72,20 +76,20 @@ fn file_name_of(specifier: &str) -> String {
 
 /// Two checks can run at once, and none may read a part of a file.
 fn write(folder: &str, name: &str, text: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(folder)?;
-    let part = join(folder, &format!("{name}.{}.part", System::process_id()));
+    let path = join(folder, name);
+    std::fs::create_dir_all(folder_of(&path))?;
+    let part = format!("{path}.{}.part", System::process_id());
     std::fs::write(&part, text)
-        .and_then(|()| std::fs::rename(&part, join(folder, name)))
+        .and_then(|()| std::fs::rename(&part, &path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&part);
         })
 }
 
 impl Cache {
-    /// `None` if the one who asks does not want this.
-    pub fn of(input: &Input) -> Option<Self> {
+    /// For the projects with this target. `None` if the one who asks does not want this.
+    pub fn of(input: &Input, target: Target) -> Option<Self> {
         let options = input.cache.clone()?;
-        let target = input.config.settings.target();
         // Settings of the project do not go into the files.
         let own = json!({
             "folder": input.folder,
@@ -96,7 +100,7 @@ impl Cache {
                 "version": options.version,
                 "target": {
                     "productionOnly": target.production_only,
-                    "platform": target.platform.name(),
+                    "environment": target.environments,
                 },
             },
         });
@@ -168,7 +172,11 @@ impl Cache {
         let key = (specifier.to_owned(), library.resolved_file_name.clone());
         let is_known = lock(&self.known).contains_key(&key)
             || self
-                .read(files, &file_name_of(specifier), library)
+                .read(
+                    files,
+                    &file_name_of(specifier, self.target.environments),
+                    library,
+                )
                 .is_some();
         if !is_known {
             plan.insert(key, library.clone());
@@ -224,7 +232,7 @@ impl Cache {
         specifier: &str,
         library: &ResolvedModule,
     ) -> Result<Value, Option<String>> {
-        let name = &file_name_of(specifier);
+        let name = &file_name_of(specifier, self.target.environments);
         if let Some(content) = self.read(files, name, library) {
             return Ok(content);
         }
@@ -263,15 +271,18 @@ impl Generator for Cache {
 
 #[cfg(test)]
 mod tests {
+    use pure_analysis::Environment;
+
     use super::file_name_of;
 
     #[test]
     fn stays_in_the_folder() {
         assert_eq!(
-            file_name_of("@mui/material/Button"),
+            file_name_of("@mui/material/Button", Environment::Browser.into()),
             "@mui+material+Button.json"
         );
-        assert_eq!(file_name_of("a/../../b"), "a+..+..+b.json");
-        assert_eq!(file_name_of("a\\..:b"), "a%5C..%3Ab.json");
+        let name = |specifier| file_name_of(specifier, Environment::Cloudflare.into());
+        assert_eq!(name("a/../../b"), "cloudflare/a+..+..+b.json");
+        assert_eq!(name("a\\..:b"), "cloudflare/a%5C..%3Ab.json");
     }
 }

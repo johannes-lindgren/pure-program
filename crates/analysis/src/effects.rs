@@ -13,6 +13,8 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use crate::environment::Environments;
+
 /// An argument of a function, by its position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Place {
@@ -557,7 +559,7 @@ pub struct LibraryEffects {
     pub checker: Option<String>,
     pub format: Option<i64>,
     pub production_only: Option<bool>,
-    pub platform: Option<Platform>,
+    pub environment: Option<Environments>,
     pub dependencies: IndexMap<String, String>,
     pub files: IndexMap<String, ReadFiles>,
 }
@@ -573,26 +575,8 @@ impl LibraryEffects {
     }
 }
 
-/// What the code runs on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Platform {
-    #[default]
-    Browser,
-    Node,
-}
-
-impl Platform {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Browser => "browser",
-            Self::Node => "node",
-        }
-    }
-}
-
 /// Goes up when declarations say more than before, so that the old ones have to be made again.
-pub const FORMAT: i64 = 9;
+pub const FORMAT: i64 = 10;
 
 /// Something that is the same only if it is the very same object.
 #[derive(Debug)]

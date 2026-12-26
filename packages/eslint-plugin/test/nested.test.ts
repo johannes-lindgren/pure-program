@@ -1,6 +1,7 @@
 /** What the settings say about functions of functions, at any depth. Mostly attempts to get impure code through. */
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, it } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 import { fullFunctions } from "./full.js";
 
@@ -9,7 +10,7 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
-const settings = (functions: object) => ({ "pure-program": { effects: { nested: { import: { effects: [] }, functions: fullFunctions({ known: { effects: ["lock"], optional: true }, ...functions }) } } } });
+const settings = (functions: object) => ({ "pure-program": { environment: browser, effects: { nested: { import: { effects: [] }, functions: fullFunctions({ known: { effects: ["lock"], optional: true }, ...functions }) } } } });
 const names = "withLock, open, connect, pair, wait, deep, setup, start, same, curry, produce, each, transaction, watch";
 const selector = "VariableDeclarator[id.name='main'] > ArrowFunctionExpression";
 
@@ -37,7 +38,7 @@ const gives = (release: unknown, others = {}) => ({ withLock: { effects: [], par
 const opens = (api: unknown) => ({ open: { effects: [], params: { 0: { runs: "now", params: { 0: api } } } } });
 const nothing = { withLock: pure };
 
-new RuleTester({ languageOptions }).run("what a callback gets", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("what a callback gets", plugin.rules["allowed-effects"], {
   valid: [
     passes("an effect that is allowed", `withLock((release) => release());`, gives(lock)),
     passes("a pure function", `withLock((release) => { release(); });`, gives(pure)),
@@ -137,7 +138,7 @@ new RuleTester({ languageOptions }).run("what a callback gets", plugin.rules["al
 const setup = (returns: object) => ({ setup: { effects: [], params: { 0: { runs: "now", returns } } } });
 const start = (inside: object, runs = "later") => ({ start: { effects: [], params: { 0: { runs, inside } } } });
 
-new RuleTester({ languageOptions }).run("what a callback returns, and objects of callbacks", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("what a callback returns, and objects of callbacks", plugin.rules["allowed-effects"], {
   valid: [
     passes("later", `setup(() => log);`, setup(later)),
     passes("nothing", `setup(() => {});`, setup(now)),
@@ -174,7 +175,7 @@ new RuleTester({ languageOptions }).run("what a callback returns, and objects of
 
 const returns = (value: unknown, params: object = { "*": later }) => ({ effects: [], params, returns: value });
 
-new RuleTester({ languageOptions }).run("what a function returns", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("what a function returns", plugin.rules["allowed-effects"], {
   valid: [
     passes("a property", `connect().release();`, { connect: returns({ inside: { release: lock, close: loud } }) }),
     passes("a property of a variable", `const api = connect(); api.release();`, { connect: returns({ inside: { release: lock } }) }),
@@ -231,7 +232,7 @@ new RuleTester({ languageOptions }).run("what a function returns", plugin.rules[
 const allowing = (functions: object, code: string) => ({ code: `import { ${names} } from "nested"; const log = () => console.log(1); ${code}`, settings: settings(functions) });
 const restricted = { effects: ["lock"] };
 
-new RuleTester({ languageOptions }).run("`effects` of a parameter, at any depth", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("`effects` of a parameter, at any depth", plugin.rules["allowed-effects"], {
   valid: [
     allowing(gives(lock, restricted), `withLock((release) => release());`),
     allowing(gives(lock, restricted), `const run = (release: () => void) => release(); withLock(run);`),
@@ -252,7 +253,7 @@ new RuleTester({ languageOptions }).run("`effects` of a parameter, at any depth"
   ],
 } as never);
 
-new RuleTester({ languageOptions }).run("`effects` of a parameter for what a callback calls, by name", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("`effects` of a parameter for what a callback calls, by name", plugin.rules["allowed-effects"], {
   valid: [],
   invalid: [fails("it cannot be checked there", `open(run);`, opens({ inside: { on: { effects: [], params: { 0: { runs: "later", effects: [] } } } } }), `const run = (api: { on: (f: () => void) => void }) => api.on(log);`)],
 } as never);
@@ -266,7 +267,7 @@ const examples = {
   watch: { effects: ["lock"], params: { 0: later }, returns: { inside: { stop: lock } } },
 };
 
-new RuleTester({ languageOptions }).run("the examples in the documentation", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("the examples in the documentation", plugin.rules["allowed-effects"], {
   valid: [
     passes("a query", `transaction((db) => db.query("", (row) => row.id));`, examples),
     passes("a watcher", `const { stop } = watch(log); stop();`, examples),

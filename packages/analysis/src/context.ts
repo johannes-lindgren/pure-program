@@ -2,6 +2,7 @@
 import { dirname } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
+import { originOf } from "./builtins.js";
 import { checkerOf } from "./checker.js";
 import { createEffectFiles, entryIn, type EffectFiles, type Problem, type Written } from "./effect-files.js";
 import { createDescriber } from "./describe-function.js";
@@ -10,14 +11,14 @@ import { createLibrarySources, installedAt, type LibrarySources } from "./librar
 import { resolveImport, targetOf } from "./resolve.js";
 import { valueInCode } from "./callees.js";
 import { bodyOf, symbolOf, unwrap } from "./syntax.js";
-import { isImportListed, isListed, packageOf, placeOf, type FunctionList, type Settings } from "./trust.js";
+import { isImportListed, isListed, packageOf, placeOf, settingsFor, type FunctionList, type ProjectSettings, type Settings } from "./trust.js";
 import { isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
 /** What is needed to find out which function is called. */
 export interface Context {
   program: ts.Program;
   checker: ts.TypeChecker;
-  settings: Settings;
+  settings: ProjectSettings;
   /** Whether the expression refers to one of these functions. */
   refersTo(expression: ts.Expression, functions: FunctionList): boolean;
   /** Looks for an imported value in the JavaScript of its package. */
@@ -50,7 +51,8 @@ export interface Context {
   contextOf(file: ts.SourceFile): Context;
 }
 
-export const createContext = (program: ts.Program, settings: Settings = { root: program.getCurrentDirectory() }): Context => {
+export const createContext = (program: ts.Program, all: Settings = { root: program.getCurrentDirectory() }): Context => {
+  const settings = settingsFor(all, program.getCompilerOptions()["configFilePath"] as string | undefined);
   const checker = checkerOf(program);
   const target = targetOf(settings);
   const libraries = createLibrarySources(program, target);
@@ -140,7 +142,7 @@ const lookUpEffects = (
   program: ts.Program,
   libraries: LibrarySources,
   effectFiles: EffectFiles,
-  settings: Settings,
+  settings: ProjectSettings,
   contextOfProgram: () => Context,
 ): Pick<Context, "findEffects" | "findJsx" | "findWritten" | "findWrittenByType" | "findWrittenFor" | "findWrittenImport" | "findImportEffects" | "hiddenIn" | "problemOf"> => {
   const checker = checkerOf(program);
@@ -304,7 +306,10 @@ const lookUpEffects = (
       const reference = libraries.referenceTo(expression, checker);
       if (reference) return effectFiles.problemOf(reference.specifier, reference.fromFile, reference.path);
       const found = classOf(expression);
-      if (!found || !ts.isPropertyAccessExpression(expression) || installedAt(found.symbol.declarations![0]!.getSourceFile().fileName) === undefined) return undefined;
+      const [declaration] = found?.symbol.declarations ?? [];
+      if (!found || !declaration || !ts.isPropertyAccessExpression(expression) || installedAt(declaration.getSourceFile().fileName) === undefined) return undefined;
+      // No package has the functions of an environment, only types for them.
+      if (originOf(program, declaration)) return undefined;
       return effectFiles.problemOf(found.packageName, fileName, [found.symbol.name, expression.name.text]);
     },
   };

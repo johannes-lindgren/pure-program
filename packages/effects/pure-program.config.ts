@@ -1,4 +1,4 @@
-import { defineConfig } from "pure-program";
+import { browser, defineConfig } from "pure-program";
 
 /** For `pnpm generate`. */
-export default defineConfig({ effects: "./index.json" });
+export default defineConfig({ environment: browser, effects: "./index.json" });

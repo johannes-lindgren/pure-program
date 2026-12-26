@@ -10,14 +10,14 @@ afterAll(() => rmSync(directory, { recursive: true }));
 let count = 0;
 
 /** The file that `import "library"` leads to, for a package with this `package.json` and these files. */
-const fileOf = (content: object, files: readonly string[], { platform = "browser", specifier = "library" }: { platform?: "browser" | "node"; specifier?: string } = {}): string | undefined => {
+const fileOf = (content: object, files: readonly string[], { environment = "browser", specifier = "library" }: { environment?: "browser" | "node" | "cloudflare"; specifier?: string } = {}): string | undefined => {
   const folder = join(directory, String(count++));
   const root = join(folder, "node_modules/library");
   for (const [path, text] of [["package.json", JSON.stringify({ name: "library", version: "1.0.0", ...content })], ...files.map((path) => [path, ""])]) {
     mkdirSync(dirname(join(root, path!)), { recursive: true });
     writeFileSync(join(root, path!), text!);
   }
-  const found = findLibrary(specifier, join(folder, "main.js"), libraryOptions({ productionOnly: true, platform }))?.resolvedFileName;
+  const found = findLibrary(specifier, join(folder, "main.js"), libraryOptions({ productionOnly: true, environment: [environment] }))?.resolvedFileName;
   return found && relative(root, found).replaceAll("\\", "/");
 };
 
@@ -37,7 +37,7 @@ test.each([
 ])("follows %s", (_, content, browser, node) => {
   const files = ["main.js", "module.js", "browser.js"];
   expect(fileOf(content, files)).toBe(browser);
-  expect(fileOf(content, files, { platform: "node" })).toBe(node);
+  expect(fileOf(content, files, { environment: "node" })).toBe(node);
 });
 
 test("takes the JavaScript of a package that also has TypeScript", () => {

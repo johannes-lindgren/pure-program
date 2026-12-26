@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effects";
 import ts from "@pure-program/typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
-import { changesOf, readConfigFile, readRunOptions, rootOf } from "./config.js";
+import { changesOf, readConfigFile, readRunOptions, rootOf, withoutEnvironment } from "./config.js";
+import { environmentsIn, type EnvironmentNames, type Environments } from "./environments.js";
 import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
-import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
 
 /**
@@ -65,10 +65,12 @@ export interface PuritySettings {
    */
   productionOnly?: boolean;
   /**
-   * What your code runs on, `"browser"` if not set. A package can have other files
-   * for Node.js. With `"browser"`, the ones that bundlers such as Vite take count.
+   * What your code runs on, such as `browser`. This is required. Functions of other
+   * environments are unknown. It also decides which build of a package counts, for
+   * which the first one in a list goes. If parts of your code run on something else,
+   * name the `tsconfig.json` of each: `{ "tsconfig.worker.json": cloudflare }`.
    */
-  platform?: Platform;
+  environment?: Environments | Readonly<Record<string, Environments>>;
   /**
    * What the content mappers in your `tsconfig.json` do not tell, by package.
    * They make TypeScript from other files, such as those of a framework, so that
@@ -91,7 +93,9 @@ export interface ContentMapper {
 }
 
 /** Settings from every source together, with full paths. */
-export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
+export interface ParsedSettings extends Omit<PuritySettings, "effects" | "environment"> {
+  /** For a config with one for each `tsconfig.json`, those have full paths. */
+  environment?: EnvironmentNames | Readonly<Record<string, EnvironmentNames>>;
   /** Those of each source, with the ones that count most last. */
   effects?: readonly Libraries[];
   /** By name, those of all sources together. */
@@ -117,6 +121,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const { value } = splitLinterSettings(all);
   const own = parseSettings(value, `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
+  if (!settings.environment) throw new Error(withoutEnvironment(cwd));
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
   for (const effect of parametersIn(settings).flatMap(({ effects = [] }) => effects)) {
@@ -125,6 +130,23 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   known.set(all, { cwd, file, changed, settings });
   return settings;
 };
+
+/** Those of one project. */
+export interface ProjectSettings extends Settings {
+  environment?: EnvironmentNames;
+}
+
+/** The settings for the project of a `tsconfig.json`, which can have environments of its own. */
+export const settingsFor = (settings: Settings, configFile: string | undefined): ProjectSettings => {
+  const { environment, ...others } = settings;
+  if (environment === undefined) return others;
+  if (isForAll(environment)) return { ...others, environment };
+  const own = configFile === undefined ? undefined : environment[configFile.replaceAll("\\", "/")];
+  if (!own) throw new Error(`\`environment\` in the config says nothing about ${configFile === undefined ? "a project without a tsconfig.json" : relative(settings.root, configFile).replaceAll("\\", "/")}`);
+  return { ...others, environment: own };
+};
+
+const isForAll = (environment: NonNullable<ParsedSettings["environment"]>): environment is EnvironmentNames => Array.isArray(environment);
 
 /** What is no setting of the analysis, and the rest. */
 const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: unknown; runExternalCode: unknown } => {
@@ -295,8 +317,22 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     return globals;
   };
 
+  const readEnvironments = (value: unknown): EnvironmentNames | Record<string, EnvironmentNames> => {
+    const all = environmentsIn(value);
+    if (all) return all;
+    const wrong = (where: string) => fail(`${where} must be \`browser\`, \`node\`, \`cloudflare\`, or a list of those, which you import from "pure-program"`);
+    if (!isRecord(value) || Object.keys(value).length === 0) return wrong(".environment");
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => {
+        const path = resolve(folder, key);
+        if (!ts.sys.fileExists(path)) return fail(`.environment: there is no file ${key}`);
+        return [path.replaceAll("\\", "/"), environmentsIn(item) ?? wrong(`.environment["${key}"]`)];
+      }),
+    );
+  };
+
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, platform, contentMappers, ...others } = value;
+  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, environment, contentMappers, ...others } = value;
   rejectOthers(others, "");
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
@@ -313,7 +349,6 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   if (react !== undefined && typeof react !== "boolean") fail(".react must be true or false");
   if (jsx !== undefined && !(typeof jsx === "string" && jsx !== "")) fail(".jsx must be the import path of a module, such as `react/jsx-runtime`");
   if (productionOnly !== undefined && typeof productionOnly !== "boolean") fail(".productionOnly must be true or false");
-  if (platform !== undefined && platform !== "browser" && platform !== "node") fail('.platform must be "browser" or "node"');
   if (timeLimit !== undefined && !(typeof timeLimit === "number" && timeLimit >= 0)) fail(".timeLimit must be a number of milliseconds");
   if (contentMappers !== undefined && !isRecord(contentMappers)) fail(".contentMappers must be an object with the names of packages");
   for (const [name, mapper] of Object.entries((contentMappers ?? {}) as Record<string, unknown>)) {
@@ -338,7 +373,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     jsx,
     timeLimit,
     productionOnly,
-    platform,
+    environment: environment === undefined ? undefined : readEnvironments(environment),
     contentMappers,
   };
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));

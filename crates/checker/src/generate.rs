@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, FORMAT, Generator, LibraryEffects, Platform, Settings, Target,
+    Described, EffectFiles, Environments, FORMAT, Generator, LibraryEffects, Settings, Target,
     describe_import, describe_library, describe_source, folder_of, join, package_id_of,
     package_name_of, relative,
 };
@@ -132,14 +132,14 @@ struct Question {
 #[serde(rename_all = "camelCase")]
 struct AsJson {
     production_only: bool,
-    platform: Platform,
+    environment: Environments,
 }
 
 impl From<AsJson> for Target {
     fn from(target: AsJson) -> Self {
         Self {
             production_only: target.production_only,
-            platform: target.platform,
+            environments: target.environment,
         }
     }
 }
@@ -161,7 +161,7 @@ fn made_with(version: &str, target: Target) -> [(String, Value); 4] {
         ("checker", version.into()),
         ("format", FORMAT.into()),
         ("productionOnly", target.production_only.into()),
-        ("platform", target.platform.name().into()),
+        ("environment", json!(target.environments)),
     ]
     .map(|(name, value)| (name.to_owned(), value))
 }
@@ -619,7 +619,7 @@ fn generate_own(
         Ok(sources.clone())
     };
     let config_file = &task.config_file;
-    let cache = Cache::of(own).map(|cache| Arc::new(cache) as Arc<dyn Generator>);
+    let cache = Cache::of(own, target).map(|cache| Arc::new(cache) as Arc<dyn Generator>);
     let (found, read) = describe_source(
         &session,
         config_file,
@@ -686,9 +686,13 @@ fn answer(input: &str, print: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
     let content: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
     let question = Question::deserialize(&content["generate"])
         .map_err(|error| format!("the input has a mistake: {error}"))?;
-    let target = match question.target {
-        Some(target) => target.into(),
-        None => own.config.settings.target(),
+    let target = match (question.target, &question.task) {
+        (Some(target), _) => target.into(),
+        (None, Task::Own(task)) => {
+            let settings = own.config.settings.clone();
+            settings.for_project(&task.config_file)?.target()
+        }
+        (None, _) => own.config.settings.target(),
     };
     match &question.task {
         Task::Libraries(task) => {

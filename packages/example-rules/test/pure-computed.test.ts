@@ -1,7 +1,7 @@
 import { relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, it } from "vitest";
-import { vue as settings } from "@pure-program/presets";
+import { browser, vue } from "@pure-program/presets";
 import plugin from "../src/index.js";
 
 RuleTester.afterAll = afterAll;
@@ -12,20 +12,20 @@ const tester = new RuleTester({
   languageOptions: {
     parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
-  settings: { "pure-program": settings } as unknown as Record<string, unknown>,
+  settings: { "pure-program": { ...vue, environment: browser } } as unknown as Record<string, unknown>,
 });
 
 // Messages have paths relative to the working directory of the rule tester, which is the root.
 const file = relative("/", `${import.meta.dirname}/file.ts`).replaceAll("\\", "/");
 
-const vue = `import * as Vue from "vue";
+const imports = `import * as Vue from "vue";
   import { computed, reactive, readonly, ref, shallowReactive, shallowRef, toRef, toRefs, toValue, unref } from "vue";
   import type { ComputedRef, MaybeRefOrGetter, Reactive, Ref } from "vue";
   const count = ref(1);
   const state = reactive({ user: { name: "a", tags: ["b"] }, list: [{ n: 1 }] });
 `;
 const reports = (code: string, ...reasons: string[]) => ({
-  code: vue + code,
+  code: imports + code,
   errors: reasons.map((reason) => ({
     messageId: "notPure" as const,
     data: { reason: reason.replace(/@(\d+)/, (_, line) => `(${file}:${Number(line) + 5})`) },
@@ -69,7 +69,7 @@ tester.run("pure-computed", plugin.rules["pure-computed"], {
 
     // Another function with this name.
     `const own = { computed: (f: () => void) => f }; own.computed(() => console.log(1));`,
-  ].map((code) => vue + code),
+  ].map((code) => imports + code),
 
   invalid: [
     reports(`computed(() => { if (count.value > 1) throw new Error("no"); return 1; });`, "throws `new Error(\"no\")` @1"),
