@@ -1,9 +1,12 @@
 /** What browsers, Node.js and Cloudflare Workers have, in the code of a project. In the code of packages, that is tested in `packages/checker`. */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { browser, cloudflare, node, type Environments } from "../src/index.js";
 import { createRepo, OPTIONS, type Files } from "./repo.js";
+
+const COMMAND = resolve(import.meta.dirname, "../bin/pure-program.js");
 
 const optionsWith = (types: readonly string[], lib: readonly string[] = ["ES2023"]): object => ({
   compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib, strict: true, skipLibCheck: true, ...OPTIONS, types, noEmit: true },
@@ -68,6 +71,29 @@ test("functions of Node.js are known if the config names it", async () => {
     "9: This function must be `@pure`, but it calls `process.exit` (src/main.ts:9).",
     "10: This function must be `@pure`, but it calls `events.setMaxListeners` (src/main.ts:10).",
   ]);
+}, 60_000);
+
+test("functions of Node.js that can throw with arguments of the right types cannot be used with `@noThrow`", async () => {
+  const throwing = [
+    "process.chdir(text)",
+    "process.exit(text)",
+    "process.kill(1)",
+    `process.on("SIGKILL", () => {})`,
+    `process.once("SIGKILL", () => {})`,
+    "process.send?.(text)",
+    "process.disconnect?.()",
+    "process.setUncaughtExceptionCaptureCallback(null)",
+    "process.umask(text)",
+    `process.emit("exit", 0)`,
+    "inherits(() => {}, () => {})",
+  ];
+  const harmless = ["process.nextTick(() => {})", "process.uptime()", "basename(text)"];
+  const code = [`import { inherits } from "node:util"; import { basename } from "node:path";`, ...[...throwing, ...harmless].map((call, index) => `/** @noThrow */ export const f${index} = (text: string) => { ${call}; };`)].join("\n");
+  const { lint, root } = createProject(node, { "tsconfig.json": optionsWith(["node"]), [main]: code });
+  const lines = throwing.map((_, index) => index + 2);
+  expect(linesOf(await lint(main, {}, ".", pureRule))).toEqual(lines);
+  const { stdout } = spawnSync(process.execPath, [COMMAND, "check"], { cwd: root, encoding: "utf8" });
+  expect([...stdout.matchAll(/^src\/main\.ts:(\d+):.*\[require-pure\]$/gm)].map(([, line]) => Number(line))).toEqual(lines);
 }, 60_000);
 
 test("without it, only what all environments have is known", async () => {
