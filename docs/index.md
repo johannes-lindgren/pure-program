@@ -23,7 +23,7 @@ import SpeedChart from "./.vitepress/components/SpeedChart.vue";
 <!-- README.md has the same slogan, description, and list. Change both: check-docs.mjs compares them. -->
 <SpeedChart>
 
-- **[Reveals side effects](./guide/why.md#hidden-effects)** Shows which functions can throw, change their arguments, or access the network.
+- **[Infers side effects](./guide/why.md#hidden-effects)** Shows which functions can throw, change their arguments, or access the network. It reads the code of libraries too, so you do not have to declare their effects.
 - **[Scans npm packages](./guide/pure-modules.md)** Finds what the packages in your project do when you import them, for security and tree shaking.
 - **[Reports incorrect types](./correctness/index.md)** Finds type assertions, type guards that do not prove their type, and other unchecked code.
 - **[Reports incorrect declarations](./correctness/wrong-declarations.md)** Compares the `.d.ts` files of libraries with their JavaScript.

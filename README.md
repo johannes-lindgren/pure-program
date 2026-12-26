@@ -6,7 +6,7 @@
 
 pure-program fills gaps in TypeScript. It analyses your code to find incorrect types, and infers the side effects that types do not show. You add it to your existing stack, without new syntax or dependencies at run time. If you remove it, your program works as before.
 
-- **[Reveals side effects](https://johannes-lindgren.github.io/pure-program/guide/why#hidden-effects)** Shows which functions can throw, change their arguments, or access the network.
+- **[Infers side effects](https://johannes-lindgren.github.io/pure-program/guide/why#hidden-effects)** Shows which functions can throw, change their arguments, or access the network. It reads the code of libraries too, so you do not have to declare their effects.
 - **[Scans npm packages](https://johannes-lindgren.github.io/pure-program/guide/pure-modules)** Finds what the packages in your project do when you import them, for security and tree shaking.
 - **[Reports incorrect types](https://johannes-lindgren.github.io/pure-program/correctness/)** Finds type assertions, type guards that do not prove their type, and other unchecked code.
 - **[Reports incorrect declarations](https://johannes-lindgren.github.io/pure-program/correctness/wrong-declarations)** Compares the `.d.ts` files of libraries with their JavaScript.
