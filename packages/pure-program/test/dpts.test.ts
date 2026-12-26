@@ -85,7 +85,7 @@ test("a library cannot vouch for itself with a file that nobody named", async ()
 
 test("the config names a file from its own folder, and a change to it is noticed", async () => {
   const repo = createBox();
-  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { effects: "./declared/box.json" };`, "declared/box.json": box({ load: { effects: ["network"] } }) });
+  repo.write({ "src/main.ts": `${setup}load({});`, "pure-program.config.ts": `export default { environment: { name: "browser" }, effects: "./declared/box.json" };`, "declared/box.json": box({ load: { effects: ["network"] } }) });
   expect(await repo.lint("src/main.ts")).not.toEqual([]);
   repo.write({ "declared/box.json": box({ load: { effects: [] } }) });
   expect(await repo.lint("src/main.ts")).toEqual([]);

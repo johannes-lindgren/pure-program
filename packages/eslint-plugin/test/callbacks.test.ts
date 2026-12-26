@@ -4,6 +4,7 @@ import { RuleTester } from "@typescript-eslint/rule-tester";
 import * as parser from "@typescript-eslint/parser";
 import { Linter } from "eslint";
 import { afterAll, describe, expect, it } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 import { fullFunctions } from "./full.js";
 
@@ -13,7 +14,7 @@ RuleTester.it = it;
 
 const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
 const PURE = { runs: "now", effects: [] } as const;
-const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
+const settings = (functions: object) => ({ "pure-program": { environment: browser, effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
 const restricted = settings({
   memo: { effects: [], params: { 0: PURE } },
   Lazy: { effects: [], params: { 0: { ...PURE, runs: "later" } } },
@@ -30,7 +31,7 @@ const invalid = (name: string, code: string, messageId: "impure" | "unknown" = "
 
 const only = settings({ memo: { effects: ["cache"], params: { "*": { runs: "later", effects: ["cache", "random"] } } } });
 
-new RuleTester({ languageOptions }).run("allowed-effects for callbacks", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("allowed-effects for callbacks", plugin.rules["allowed-effects"], {
   valid: [
     valid("pure", `memo(() => 1);`),
     valid("another position", `memo(() => 1, () => console.log(1));`),
@@ -73,7 +74,7 @@ const later = { runs: "later" };
 const now = { runs: "now" };
 const log = "() => console.log(1)";
 
-new RuleTester({ languageOptions }).run("when callbacks run", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("when callbacks run", plugin.rules["allowed-effects"], {
   valid: [
     inMain("later", `memo(${log});`, entry({ 0: later })),
     inMain("all later", `memo(${log}, ${log});`, entry({ "*": later })),

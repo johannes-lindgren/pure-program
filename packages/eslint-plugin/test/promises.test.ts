@@ -2,6 +2,7 @@
 import { relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import { afterAll, describe, expect, it, test } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 import { fullFunctions } from "./full.js";
 import { reasonsFor } from "./required.js";
@@ -240,12 +241,12 @@ describe("a parameter that needs a promise that is never rejected", () => {
 
 const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
 const imports = `declare const flag: boolean; import { run, memo } from "library"; const load = async (): Promise<number> => { throw 1; }; const fine = async (): Promise<number> => 1;\n`;
-const settings = (functions: object) => ({ "pure-program": { effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
+const settings = (functions: object) => ({ "pure-program": { environment: browser, effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
 const never = settings({ run: { effects: [], params: { 0: { runs: "later", promise: { effects: [] } } } } });
 const returning = (callback: object) => settings({ run: { effects: [], params: { 0: { runs: "now", ...callback } } } });
 const any = settings({ run: { effects: [], params: { 0: { runs: "later", promise: { effects: ["throws"] } } } } });
 
-new RuleTester({ languageOptions }).run("allowed-effects for promises", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("allowed-effects for promises", plugin.rules["allowed-effects"], {
   valid: [
     { name: "never rejected", code: `${imports}run(fine());`, settings: never },
     { name: "caught", code: `${imports}run(load().catch(() => 1));`, settings: never },

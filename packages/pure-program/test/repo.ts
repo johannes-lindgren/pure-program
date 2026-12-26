@@ -32,6 +32,10 @@ const programOf = (path: string): ts.Program => {
   return ts.createProgram(fileNames, options, host);
 };
 
+const CONFIG = "pure-program.config.ts";
+/** Nothing works without an environment. */
+export const DEFAULT_CONFIG = `export default { environment: { name: "browser" } };`;
+
 export type Files = Record<string, string | object>;
 
 /** A repository in a temporary folder. */
@@ -46,7 +50,7 @@ export const createRepo = (files: Files) => {
       writeFileSync(join(root, path), typeof content === "string" ? content : JSON.stringify(content, null, 2));
     }
   };
-  write({ "tsconfig.json": tsconfig, ...files });
+  write({ "tsconfig.json": tsconfig, [CONFIG]: DEFAULT_CONFIG, ...files });
   const run = (args: string[], folder = "."): { code: number; output: string } => {
     const lines: string[] = [];
     const code = main(args, join(root, folder), (line) => lines.push(line));
@@ -71,7 +75,7 @@ export const createRepo = (files: Files) => {
     generate: (...names: string[]): string => {
       const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.json")) ? [] : ["--out", "effects"])]);
       expect(result, result.output).toMatchObject({ code: 0 });
-      if (!existsSync(join(root, "pure-program.config.ts"))) write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects };` });
+      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import effects from "./effects/index.json"; export default { environment: { name: "browser" }, effects };` });
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */

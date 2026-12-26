@@ -19,6 +19,7 @@ use crate::checker::CheckerMemory;
 use crate::describe::Describer;
 use crate::effect_files::{EffectFiles, Problem, Written};
 use crate::effects::{Completed, FunctionEffects, ImportEffects, is_action};
+use crate::environment::origin_of;
 use crate::errors::ErrorMemory;
 use crate::escapes::EscapeMemory;
 use crate::implicit::ImplicitMemory;
@@ -724,7 +725,12 @@ impl<'a> Context<'a> {
             return files.problem_of(specifier, from_file, Some(path));
         }
         let (class, package_name) = self.library_class_of(expression)?;
-        installed_at(&class.declarations().first()?.file.file_name)?;
+        let file = class.declarations().first()?.file;
+        installed_at(&file.file_name)?;
+        // No package has the functions of an environment, only types for them.
+        if origin_of(file).is_some() {
+            return None;
+        }
         let path = [
             class.name().to_owned(),
             expression.name()?.text().to_owned(),

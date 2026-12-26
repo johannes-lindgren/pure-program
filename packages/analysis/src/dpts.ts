@@ -67,7 +67,7 @@ export const writeDpts = (effects: Effects, namesOf: (path: string, name: string
 
 /** What a library does, and its version, without how that was found out. */
 const withoutOrigin = (library: LibraryEffects, all: VersionedEffects): LibraryEffects => {
-  const { package: _, checker: __, format: ___, productionOnly: ____, platform: _____, files: ______, dependencies, ...others } = library;
+  const { package: _, checker: __, format: ___, productionOnly: ____, environment: _____, files: ______, dependencies, ...others } = library;
   // One version can be there twice, with other versions of what it uses. Only those tell them apart.
   const isTwice = versionsOf(all).filter(({ version }) => version === library.version).length > 1;
   return { ...others, ...(isTwice && dependencies && { dependencies }) };

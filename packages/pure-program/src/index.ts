@@ -1,7 +1,8 @@
 import type { SharedConfig as Settings } from "@pure-program/analysis";
 import type { CheckEntry } from "@pure-program/checker";
 
-export { componentsAndHooks, react, reactImports, vue, vueImports } from "@pure-program/presets";
+export { browser, cloudflare, componentsAndHooks, node, react, reactImports, vue, vueImports } from "@pure-program/presets";
+export type { Environment, Environments } from "@pure-program/presets";
 export { withChanges } from "@pure-program/analysis/effects";
 export type { DeclaredEffect, Effects, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, ObjectEffects, ParameterEffects, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
 export type { Allowed, CheckEntry, PureModules, Rules, Script } from "@pure-program/checker";

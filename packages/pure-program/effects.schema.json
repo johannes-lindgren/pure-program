@@ -8,7 +8,7 @@
       "type": "string"
     },
     "globals": {
-      "description": "What functions of JavaScript and the platform do, by name, such as `Math.random`.",
+      "description": "What functions of JavaScript and the environment do, by name, such as `Math.random`.",
       "type": "object",
       "additionalProperties": {
         "type": "object",
@@ -505,12 +505,18 @@
           "description": "The setting with which this was generated.",
           "type": "boolean"
         },
-        "platform": {
+        "environment": {
           "description": "The setting with which this was generated.",
-          "enum": [
-            "browser",
-            "node"
-          ]
+          "type": "array",
+          "items": {
+            "enum": [
+              "browser",
+              "node",
+              "cloudflare"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
         },
         "dependencies": {
           "description": "The versions of other packages that it uses.",
@@ -548,7 +554,7 @@
           "package",
           "version",
           "productionOnly",
-          "platform",
+          "environment",
           "dependencies",
           "files",
           "import",

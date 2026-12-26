@@ -33,13 +33,29 @@ Proxies can run code for any use of an object. That is left out of `implicit`.
 - `returns: "inside"` for `subarray`, `new DataView` and `new Uint8Array(buffer)` is deliberate: writing to the result changes the original, so it must not count as an object of the function's own.
 - `Iterator.map` and the like have `mutates: ["this"]` with a callback in `later`: both happen as the result is read.
 - Names such as `new DurationConstructor` (Temporal) lack their namespace, because `nameOf` returns them that way. Only trust them from TypeScript's own library.
-- `structuredClone`, timers, `console` and `URL` are not in the standard, so they are not here.
+- `structuredClone`, timers, `console` and `URL` are not in the standard, so they are in the lists for [environments](#environments).
+
+## Environments
+
+Functions that are not part of JavaScript are in separate lists, in the same format. The setting `environment` decides which lists count:
+
+| File | Contents |
+| --- | --- |
+| `platform.json` | Functions that browsers, Node.js, and Cloudflare Workers all have, such as `fetch`. Always counts |
+| `browser.json` | Functions that only browsers have |
+| `node.json` | Functions that only Node.js has |
+| `cloudflare.json` | Functions that only Cloudflare Workers have |
+
+In these lists, `effects` names the effects, such as `network`. The key of a function in a module starts with the name of the module, without `node:`, as in `path.join`. Functions that are missing are unknown.
+
+`node.d.ts` and `cloudflare.d.ts` declare these functions for the analysis of libraries, which cannot use the types that a project has installed.
 
 ## Tests
 
 `npm install`, then `npm test`, with Node.js 26 or later.
 
 - `names.test.js` fails when TypeScript declares a function that is not in the catalog.
+- `environments.test.js` fails when a list for an environment contains a name that `@types/node`, `@cloudflare/workers-types`, or the DOM types of TypeScript do not declare.
 - `behaviour.test.js` runs the functions on the examples in `samples.js` and compares what they change, store, share, call and return. It passes in objects that log hidden code being run, and repeats everything in another time zone and language.
 
 What the tests cannot show: `effects`, `touches`, `engine` and `throws` come from reading the standard. For `implicit`, the test finds kinds that are missing, not ones that are too many. Functions without an example, mostly generators, `eval` and the newest iterator methods, were not run.

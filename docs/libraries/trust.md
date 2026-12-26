@@ -42,7 +42,7 @@ Some keys and values have a special meaning:
 | `"*.css"`, `"react-dom/*"` | All matching imports |
 | `false` for a library | Removes an earlier declaration, such as one from `extends` |
 | An array for a library | One declaration for each `version` |
-| `globals` | [Functions of JavaScript and the browser](../guide/effects.md#custom-effects) |
+| `globals` | [Functions of JavaScript and the environment](../guide/effects.md#custom-effects) |
 
 Unknown fields are errors, and so are entries that do not [match the types](./callbacks.md#validation) of the library.
 

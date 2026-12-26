@@ -1,8 +1,9 @@
 import effects from "@repo/effects";
-import { defineConfig, vue, vueImports } from "pure-program";
+import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 /** For `pnpm check`. */
 export default defineConfig({
+  environment: browser,
   effects,
   extends: [vue],
   check: [

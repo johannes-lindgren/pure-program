@@ -155,7 +155,7 @@ const test = (manager, folder, files) => {
 
   // The app can have files of its own.
   generate("apps/old", "--all", "--out", "effects");
-  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("{ effects }", '{ effects: "./effects/index.json" }'), root, "apps/old/pure-program.config.ts");
+  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("browser, effects }", 'browser, effects: "./effects/index.json" }'), root, "apps/old/pure-program.config.ts");
   check("lints an app with other versions", lint("apps/old"), expected.old);
   step("type checks them", () => run(join(root, "apps/old"), ...exec("tsc", "--noEmit")));
 

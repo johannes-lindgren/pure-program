@@ -151,6 +151,11 @@ fn with_project<Answer>(
     if let Some(error) = error {
         return Err(error);
     }
+    settings = match settings.clone().for_project(config_file) {
+        // One that only has references is about no code.
+        Err(_) if program.file_names().is_empty() => settings,
+        found => found?,
+    };
     settings.time_limit.get_or_insert(TIME_LIMIT);
     let context = room.context(store, &session, program, settings, worker.clone())?;
     context.check_shapes()?;

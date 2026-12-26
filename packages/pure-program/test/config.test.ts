@@ -16,7 +16,7 @@ const create = (config: string) =>
 const linesOf = (problems: string[]): string => problems.map((problem) => problem.split(":")[0]).join(" ");
 
 test("ESLint reads the file, and adds the settings of its own config", async () => {
-  const repo = create(`import base from "./base.cjs"; export default { extends: [base], effects: { math: { import: { effects: [] } } } as const };`);
+  const repo = create(`import base from "./base.cjs"; export default { environment: { name: "browser" }, extends: [base], effects: { math: { import: { effects: [] } } } as const };`);
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("3");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { functions: { other: { effects: [] } } } } }))).toBe("");
   expect(linesOf(await repo.lint("src/main.ts", { effects: { math: { import: { effects: ["sideEffect"] } } } }))).toBe("1 3");
@@ -37,7 +37,7 @@ test("counts what only runs in development if the config says so", async () => {
   expect(await repo.lint("src/main.ts")).toEqual([]);
   expect(generate()).toBe("Every effect file is up to date.");
 
-  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { effects, productionOnly: false };` });
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.json"; export default { environment: { name: "browser" }, effects, productionOnly: false };` });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described with `productionOnly: true`. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("has side effects")]);
@@ -49,17 +49,17 @@ test("counts what only runs in development if the config says so", async () => {
 });
 
 test("notices that the file changed", async () => {
-  const repo = create(`export default {};`);
+  const repo = create(`export default { environment: { name: "browser" } };`);
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("1");
-  repo.write({ "pure-program.config.ts": `export default { effects: { math: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };` });
+  repo.write({ "pure-program.config.ts": `export default { environment: { name: "browser" }, effects: { math: { import: { effects: [] }, functions: { "*": { effects: [] } } } } };` });
   utimesSync(join(repo.root, "pure-program.config.ts"), new Date(), new Date(Date.now() + 5000));
   expect(linesOf(await repo.lint("src/main.ts"))).toBe("");
 }, 60_000);
 
 test.each([
-  [`export default { effect: {} };`, /no option "effect"/],
+  [`export default { environment: { name: "browser" }, effect: {} };`, /no option "effect"/],
   [`export const config = {};`, /must have a default export/],
-  [`export default { extends: {} };`, /extends must be a list/],
+  [`export default { environment: { name: "browser" }, extends: {} };`, /extends must be a list/],
 ])("a mistake is an error: %s", async (config, message) => {
   await expect(create(config).lint("src/main.ts")).rejects.toThrow(message);
 }, 60_000);

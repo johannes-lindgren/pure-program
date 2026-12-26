@@ -83,7 +83,7 @@ test("a kind of fact that does not exist yet is written too", () => {
 
 test("how the declaration was made is left out", () => {
   const made = (version: string, dependencies: Record<string, string>) =>
-    ({ package: "lib", version, checker: "0.0.0", format: 9, productionOnly: true, platform: "browser", dependencies, files: { ".": { digest: "x", names: ["a.js"] } }, import: { effects: [] }, commonJs: true, functions: {} }) as const;
+    ({ package: "lib", version, checker: "0.0.0", format: 10, productionOnly: true, environment: ["browser"], dependencies, files: { ".": { digest: "x", names: ["a.js"] } }, import: { effects: [] }, commonJs: true, functions: {} }) as const;
   expect(writeDpts({ lib: made("1.0.0", { other: "2.0.0" }) })).toBe(`module "lib" ⊨ { version: "1.0.0", import: { effects: [] }, commonJs: true } {}\n`);
   // Unless nothing else tells two of them apart.
   const text = writeDpts({ lib: [made("1.0.0", { other: "2.0.0" }), made("1.0.0", { other: "3.0.0" }), made("2.0.0", {})] });

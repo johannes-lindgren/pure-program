@@ -260,7 +260,7 @@ impl EffectFiles {
         if let Some(conditions) = with_effects["customConditions"].as_array_mut() {
             conditions.push("effects".into());
         }
-        let scripts = ScriptResolver::new(session, options.clone());
+        let scripts = ScriptResolver::new(session, options.clone(), target.environments);
         Self {
             root: settings.root.clone(),
             target,
@@ -470,11 +470,11 @@ impl EffectFiles {
                 .map_or("undefined".to_owned(), |own| own.to_string());
             return Some(format!("was described with `productionOnly: {own}`"));
         }
-        if made.platform != Some(self.target.platform) {
+        if made.environment != Some(self.target.environments) {
             let own = made
-                .platform
-                .map_or("undefined", |platform| platform.name());
-            return Some(format!("was described with `platform: \"{own}\"`"));
+                .environment
+                .map_or("undefined".to_owned(), |own| own.to_string());
+            return Some(format!("was described for the environment {own}"));
         }
         None
     }
