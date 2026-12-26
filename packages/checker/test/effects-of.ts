@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { isAction } from "@pure-program/analysis";
+import { isAction, type EnvironmentNames } from "@pure-program/analysis";
 import { afterAll } from "vitest";
 import { describeImports } from "../src/index.js";
 import type { Module } from "./modules.js";
@@ -25,8 +25,8 @@ const write = (module: Module): string => {
 };
 
 /** What importing each of these packages does, of what counts for an import. Asking about all at once is far faster. */
-export const effectsOfAll = (modules: Readonly<Record<string, Module>>): [name: string, effects: string[]][] => {
-  const found = describeImports(Object.values(modules).map(write));
+export const effectsOfAll = (modules: Readonly<Record<string, Module>>, environment?: EnvironmentNames): [name: string, effects: string[]][] => {
+  const found = describeImports(Object.values(modules).map(write), environment && { target: { productionOnly: true, environment } });
   return Object.keys(modules).map((name, index) => [name, found[index]!.effects.filter(isAction)]);
 };
 

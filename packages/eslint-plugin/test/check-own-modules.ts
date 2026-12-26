@@ -5,6 +5,7 @@ import parser from "@typescript-eslint/parser";
 import { Linter } from "eslint";
 import ts from "typescript";
 import { afterAll, describe, expect, test } from "vitest";
+import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 import { impure, pure, type OwnModule } from "./own-modules.js";
 
@@ -50,6 +51,7 @@ const messagesFor = (module: OwnModule): string[] => {
     languageOptions: { parser, parserOptions: isChecker ? { project: "./tsconfig.json", tsconfigRootDir: root } : { programs: [ts.createProgram([main], options, host)] } },
     plugins: { "pure-program": plugin },
     rules: { "pure-program/pure-modules": "error" },
+    settings: { "pure-program": { environment: browser } },
   } as unknown as Linter.Config;
   return new Linter({ cwd: directory }).verify(files["main.ts"]!, [config], main).map(({ message }) => message);
 };

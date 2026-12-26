@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import type catalog from "@pure-program/builtins/catalog.json";
 import type { Effect } from "@pure-program/core/effects";
 import type { FunctionEffects } from "./effects.js";
+import type { EnvironmentName } from "./environments.js";
 
 type Entry = Omit<Builtin, "name">;
 
@@ -26,6 +27,8 @@ export interface Builtin {
   js?: string;
   /** For something from the platform, the name that it has in `globals` of the settings. */
   global?: string;
+  /** The only environment that has it. */
+  onlyIn?: EnvironmentName;
   /** What it reads or changes outside of the program, such as `clock`. */
   touches?: readonly string[];
   mutates?: readonly Place[];
@@ -77,20 +80,44 @@ export const standard = once(() => {
 /** They can turn what they get into text, and read its properties. */
 const READS_ARGUMENTS: Pick<Builtin, "implicit" | "rest"> = { implicit: { convert: [0], getters: [0], iterate: [0] }, rest: 0 };
 
-/** What browsers and Node.js add to JavaScript. Both declare some of these. */
-export const platform = once(() => {
-  const listed = read("@pure-program/builtins/platform.json") as Record<string, Entry>;
-  return Object.fromEntries(Object.entries(listed).map(([name, entry]) => [name, { ...READS_ARGUMENTS, ...entry }]));
-});
+const readList = (name: string) =>
+  once(() => {
+    const listed = read(`@pure-program/builtins/${name}.json`) as Record<string, Entry>;
+    return new Map(Object.entries(listed).map(([name, entry]): [string, Entry] => [name, { ...READS_ARGUMENTS, ...entry }]));
+  });
+
+/** What browsers, Node.js and Cloudflare Workers all add to JavaScript. */
+export const shared = readList("platform");
+
+/** What only one of them adds. Functions in a module start with its name, as in `fs.readFileSync`. */
+export const additions: Readonly<Record<EnvironmentName, () => ReadonlyMap<string, Entry>>> = {
+  browser: readList("browser"),
+  node: readList("node"),
+  cloudflare: readList("cloudflare"),
+};
 
 /** `Window` and every kind of element have these. */
 export const IMPURE = /^Console\.|(^|\.)(addEventListener|dispatchEvent|removeEventListener)$/;
 
-/** What `globals` calls something of the platform: `console.log`, and `addEventListener` for every object that has it. */
-export const globalNameOf = (name: string): string => IMPURE.exec(name)?.[2] ?? name.replace(/^(?:Console|Performance)\./, (type) => type.toLowerCase());
+/** What code calls an object, by what the start of the name is in the types. */
+const OBJECTS = [
+  ["Console.", "console."],
+  ["Performance.", "performance."],
+  ["BufferConstructor.", "Buffer."],
+  ["NodeJS.EventEmitter.", "events.EventEmitter."],
+  ["NodeJS.Process.", "process."],
+  ["events.EventEmitter.InternalEventEmitter.", "events.EventEmitter."],
+  ["path.PlatformPath.", "path."],
+] as const;
+
+/** What `globals` calls something of an environment: `console.log`, and `addEventListener` for every object that has it. */
+export const globalNameOf = (name: string): string => {
+  const [type, object] = OBJECTS.find(([type]) => name.startsWith(type)) ?? ["", ""];
+  return IMPURE.exec(name)?.[2] ?? object + name.slice(type.length);
+};
 
 /** All that an entry in `globals` can be about. */
-const globalNames = once(() => new Set([...[...standard().values()].map(({ js }) => js), ...Object.keys(platform()).map(globalNameOf)]));
+const globalNames = once(() => new Set([...[...standard().values()].map(({ js }) => js), ...[shared, ...Object.values(additions)].flatMap((list) => [...list().keys()].map(globalNameOf))]));
 
 /** Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that. */
 export const mayThrow = ({ throws, throwsUnless = "" }: Pick<Builtin, "throws" | "throwsUnless">): boolean =>

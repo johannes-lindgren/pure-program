@@ -54,7 +54,7 @@ test.each<[boolean, object]>([
   [false, { math: [] }],
   [false, { math: [{}] }],
   [false, { math: { import: {} } }],
-  [false, { math: { platform: "deno" } }],
+  [false, { math: { environment: ["deno"] } }],
   [false, { clsx: withoutPackage }],
   [false, { globals: { "Math.random": { effects: [], returns: "new" } } }],
 ])("%j: %j", (isRight, effects) => {

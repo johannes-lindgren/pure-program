@@ -23,7 +23,7 @@ test.runIf(isChecker)("reports type errors, effects and unsafe code together, in
     "src/a.ts": `export const a = JSON.parse("") as string;\nconsole.log(a);\n`,
     "src/clock.ts": clock,
     "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] }, include: ["src"] },
-    "pure-program.config.ts": `export default { check: [{ files: "src/a.ts", rules: { "pure-modules": true } }] };`,
+    "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ files: "src/a.ts", rules: { "pure-modules": true } }] };`,
   });
   expect(lines).toEqual([
     "src/a.ts:1:18 Nothing checks that this has the type `string`. Check it in code, or give the value the right type where it is made. [no-assertion]",
@@ -38,7 +38,7 @@ test.runIf(isChecker)("reports type errors, effects and unsafe code together, in
 
 test.runIf(isChecker)("a script can do what the config accepts, without ignore comments", async () => {
   const start = `import { now } from "./clock.js";\nexport const id = now() + Math.random();\n`;
-  const config = (options: string): string => `export default { check: [{ rules: { "pure-modules": ${options} } }] };`;
+  const config = (options: string): string => `export default { environment: { name: "browser" }, check: [{ rules: { "pure-modules": ${options} } }] };`;
   const files = { "src/clock.ts": clock, "src/main.ts": start, "src/other.ts": `import "./main.js";\n` };
   const problemsOf = async (options: string): Promise<string[]> => {
     const { lines } = await run({ ...files, "pure-program.config.ts": config(options) }, "--no-ignores");
@@ -124,7 +124,7 @@ test.runIf(isChecker)("the effects are the same, however many libraries are read
       "index.d.ts": `export declare const run: (f: (n: number) => number) => number;`,
     }))),
     ...Object.fromEntries(names.map((name) => [`src/${name}.ts`, `import { run } from "${name}";\n/** @pure */\nexport const f = () => run((n) => n);\n`])),
-    "pure-program.config.ts": `export default { effectsFolder: "./effects" };`,
+    "pure-program.config.ts": `export default { environment: { name: "browser" }, effectsFolder: "./effects" };`,
   };
   const results = ["0", "1", "3", undefined].map((workers) => {
     const { checkIn, read, root } = start(files);
@@ -154,7 +154,7 @@ test.runIf(isChecker)("only reads libraries whose effects matter", () => {
 }, 60_000);
 
 test.runIf(isChecker)("what the config says about a library counts first", () => {
-  const { checkIn, root } = start({ ...withLibraries, "pure-program.config.ts": `export default { effects: { "tools/one": { functions: { one: { effects: [] } } } } };` });
+  const { checkIn, root } = start({ ...withLibraries, "pure-program.config.ts": `export default { environment: { name: "browser" }, effects: { "tools/one": { functions: { one: { effects: [] } } } } };` });
   expect(checkIn()).toEqual([]);
   expect(existsSync(join(root, CACHE, "math.json"))).toBe(true);
 }, 60_000);
@@ -168,7 +168,7 @@ test.runIf(isChecker)("keeps the effects in the package where it runs, and not i
 }, 60_000);
 
 test.runIf(isChecker)("with a folder in the config and --frozen, someone has to commit the effects", () => {
-  const { checkIn, root, write } = start({ ...withLibraries, "pure-program.config.ts": `export default { effectsFolder: "./effects" };` });
+  const { checkIn, root, write } = start({ ...withLibraries, "pure-program.config.ts": `export default { environment: { name: "browser" }, effectsFolder: "./effects" };` });
   const advice = "Run `pure-program check` without `--frozen`, and commit what it writes.";
   const notCompared = (name: string) => `The declarations of \`${name}\` were not compared with its code. ${advice}`;
   expect(checkIn(".", "--frozen")).toEqual([
@@ -208,7 +208,7 @@ test.runIf(isChecker).each<[name: string, files: Files, args: string[], message:
   ["no files", { "src/a.js": "" }, [], "There are no TypeScript files in tsconfig.json"],
   ["an option that does not exist", { "src/a.ts": "" }, ["--fix"], "Unknown option '--fix'"],
   ["a wrong number", { "src/a.ts": "" }, ["--workers", "many"], "--workers needs a whole number"],
-  ["a mistake in the config", { "src/a.ts": "", "pure-program.config.ts": `export default { check: [{ rules: { "no-anny": true } }] };` }, [], 'there is no rule "no-anny"'],
+  ["a mistake in the config", { "src/a.ts": "", "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ rules: { "no-anny": true } }] };` }, [], 'there is no rule "no-anny"'],
 ])("%s is an error", async (_, files, args, message) => {
   const { code, lines } = await run(files, ...args);
   expect(lines.join("\n")).toContain(message);
@@ -221,7 +221,7 @@ test.runIf(isChecker)("starts from the rules of a shared config", async () => {
       "tsconfig.json": { compilerOptions: { strict: true, module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023"], types: [] }, include: ["src"] },
       "src/a.ts": "export const a: any = 1;\nexport const b = a!;\n",
       "shared.ts": `export const shared = { check: [{ rules: { "no-any": false, "no-non-null": false, "no-unnecessary-condition": false, "typescript-options": false } }] };`,
-      "pure-program.config.ts": `import { shared } from "./shared";\nexport default ${config};`,
+      "pure-program.config.ts": `import { shared } from "./shared";\nexport default { environment: { name: "browser" }, ...${config} };`,
     });
     return lines.flatMap((line) => /\[(.*)\]$/.exec(line)?.[1] ?? []);
   };
@@ -231,7 +231,7 @@ test.runIf(isChecker)("starts from the rules of a shared config", async () => {
 }, 60_000);
 
 test("ESLint takes a config with `check` too", async () => {
-  const repo = createRepo({ "src/a.ts": "", "pure-program.config.ts": `export default { check: [{ rules: { correctness: true } }] };` });
+  const repo = createRepo({ "src/a.ts": "", "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ rules: { correctness: true } }] };` });
   expect(await repo.lint("src/a.ts")).toEqual([]);
 }, 60_000);
 

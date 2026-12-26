@@ -19,7 +19,7 @@ const createRepo = (files: Files) => {
 
 const RULE = "no-wrong-declaration";
 const FOUND = "node_modules/.cache/pure-program/declarations/lib.json";
-const only = { "pure-program.config.ts": `export default { check: [{ rules: { correctness: false, "${RULE}": true } }] };` };
+const only = { "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ rules: { correctness: false, "${RULE}": true } }] };` };
 
 interface Mistake {
   name: string;
@@ -145,7 +145,7 @@ test.each([
 });
 
 const use = `import { size } from "lib"; export const all = size;`;
-const message = "The declarations of lib are wrong: `size` is declared as `number`, but the code gives a string. This is about the production build for the platform `browser`. See lib/index.d.ts:2:22 and lib/index.js:1:34.";
+const message = "The declarations of lib are wrong: `size` is declared as `number`, but the code gives a string. This is about the production build for the environment browser. See lib/index.d.ts:2:22 and lib/index.js:1:34.";
 
 test("says what is wrong, and where", () => {
   expect(errorsIn(use, wrong)).toEqual([`src/index.ts:1:48 ${message} [${RULE}]`]);
@@ -156,7 +156,7 @@ test("gives the same answer with the official TypeScript", () => {
 });
 
 test("can be turned off", () => {
-  const off = { "pure-program.config.ts": `export default { check: [{ rules: { "${RULE}": false } }] };` };
+  const off = { "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ rules: { "${RULE}": false } }] };` };
   const repo = createRepo({ "src/index.ts": use, ...wrong, ...off });
   expect(repo.check()).toMatchObject({ code: 0 });
   expect(() => repo.read(FOUND)).toThrow();
@@ -182,7 +182,7 @@ test("compares a library again when its files change", () => {
 });
 
 test("with a folder in the config and `--frozen`, someone has to commit the results", () => {
-  const config = { "pure-program.config.ts": only["pure-program.config.ts"].replace("{ check", `{ effectsFolder: "./effects", check`) };
+  const config = { "pure-program.config.ts": only["pure-program.config.ts"].replace("{ environment", `{ effectsFolder: "./effects", environment`) };
   const repo = createRepo({ ...config, "src/index.ts": use, ...wrong });
   const advice = "The declarations of `lib` were not compared with its code. Run `pure-program check` without `--frozen`, and commit what it writes.";
   expect(repo.check("--frozen").output).toContain(`src/index.ts:1:22 ${advice} [${RULE}]`);

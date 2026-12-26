@@ -80,7 +80,7 @@ impl Declarations {
         at_once: usize,
     ) -> Self {
         let target = cache.target();
-        let scripts = ScriptResolver::new(session, options_for(target));
+        let scripts = ScriptResolver::new(session, options_for(target), target.environments);
         let mut imports = IndexMap::new();
         for file in files.iter().filter_map(|name| program.file(name)) {
             for specifier in file.imports().filter(|&specifier| !is_only_type(specifier)) {
@@ -115,13 +115,13 @@ impl Declarations {
         }
         let imports: Vec<_> = imports.into_values().flatten().collect();
         let build = format!(
-            "the {}build for the platform `{}`",
+            "the {}build for the environment {}",
             if target.production_only {
                 "production "
             } else {
                 ""
             },
-            target.platform.name()
+            target.environments
         );
         let mut found = Self::default();
         let verdicts = cache.verdicts(&imports, at_once);

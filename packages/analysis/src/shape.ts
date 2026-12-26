@@ -9,7 +9,7 @@ import { escapingIn, isMade, mutatedBy, versionsOf, type FunctionEffects, type L
 import { libraryOptions } from "./library-source.js";
 import { targetOf } from "./resolve.js";
 import { isJavaScript, addTo } from "./syntax.js";
-import { packageOf, type ParsedSettings } from "./trust.js";
+import { packageOf, settingsFor, type ParsedSettings, type Settings } from "./trust.js";
 
 /**
  * Throws an error if an entry is about something that the types of a library do
@@ -17,7 +17,8 @@ import { packageOf, type ParsedSettings } from "./trust.js";
  * program imports, since other types are not there. A library without types has
  * nothing to compare with.
  */
-export const checkShapes = (program: ts.Program, settings: ParsedSettings): void => {
+export const checkShapes = (program: ts.Program, all: Settings): void => {
+  const settings = settingsFor(all, program.getCompilerOptions()["configFilePath"] as string | undefined);
   const written = writtenIn(settings.effects ?? []);
   if (written.length === 0) return;
   const checker = checkerOf(program);

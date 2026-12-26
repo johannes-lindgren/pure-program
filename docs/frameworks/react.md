@@ -4,9 +4,10 @@ The `react` preset supports components, hooks, and the callbacks passed to them.
 
 ```ts
 // pure-program.config.ts
-import { componentsAndHooks, defineConfig, react } from "pure-program";
+import { browser, componentsAndHooks, defineConfig, react } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   extends: [react],
   check: [{ rules: { "allowed-effects": [componentsAndHooks] } }],
 });
@@ -115,6 +116,7 @@ The [`react` settings](https://github.com/johannes-lindgren/pure-program/blob/ma
 
 ```ts
 export default defineConfig({
+  environment: browser,
   extends: [react],
   effects: {
     "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },

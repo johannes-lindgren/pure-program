@@ -1,4 +1,5 @@
 import { RuleTester } from "@typescript-eslint/rule-tester";
+import { browser } from "@pure-program/presets";
 import { afterAll, describe, it } from "vitest";
 import plugin from "../src/index.js";
 
@@ -10,6 +11,7 @@ const tester = new RuleTester({
   languageOptions: {
     parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
+  settings: { "pure-program": { environment: browser } },
 });
 
 tester.run("pure-array-callbacks", plugin.rules["pure-array-callbacks"], {

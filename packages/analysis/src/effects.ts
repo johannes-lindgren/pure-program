@@ -7,7 +7,7 @@ import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
-import type { Platform } from "./resolve.js";
+import { isEnvironmentNames, type EnvironmentNames } from "./environments.js";
 
 /**
  * What a function does with an argument from its caller. This is about functions,
@@ -172,8 +172,8 @@ export interface MadeWith {
   format: number;
   /** The setting with this name. */
   productionOnly: boolean;
-  /** The same. */
-  platform: Platform;
+  /** The names in the setting with this name. */
+  environment: EnvironmentNames;
 }
 
 /** What `pure-program generate` adds, to see whether the declaration fits what is installed. */
@@ -226,7 +226,7 @@ export interface Effects {
   readonly globals?: GlobalEffects;
 }
 
-export const FORMAT = 9;
+export const FORMAT = 10;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -349,7 +349,7 @@ const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   checker: optional(isText),
   format: optional(isPosition),
   productionOnly: isFlag,
-  platform: optional((value) => value === "browser" || value === "node"),
+  environment: optional(isEnvironmentNames),
   dependencies: optional((value) => isRecord(value) && Object.values(value).every(isText)),
   files: optional((value) => isRecord(value) && Object.values(value).every((files) => isRecord(files) && isText(files.digest) && Array.isArray(files.names) && files.names.every(isText))),
   import: optional((value) => findMistake(value, IMPORT_FIELDS) === undefined),
@@ -603,7 +603,7 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
     reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
   }
   if (isMade(library)) {
-    for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
+    for (const key of ["package", "version", "productionOnly", "environment", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }
   return library;
 };

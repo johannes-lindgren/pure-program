@@ -1,7 +1,7 @@
 {
   "name": "@pure-program/builtins",
   "version": "0.0.0",
-  "description": "What every function of standard JavaScript does besides returning a value",
+  "description": "What every function of JavaScript, browsers, Node.js and Cloudflare Workers does besides returning a value",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -9,11 +9,31 @@
     "directory": "packages/builtins"
   },
   "type": "module",
-  "exports": { "./catalog.json": "./catalog.json", "./platform.json": "./platform.json" },
-  "files": ["catalog.json", "platform.json"],
+  "exports": {
+    "./browser.json": "./browser.json",
+    "./catalog.json": "./catalog.json",
+    "./cloudflare.d.ts": "./cloudflare.d.ts",
+    "./cloudflare.json": "./cloudflare.json",
+    "./node.d.ts": "./node.d.ts",
+    "./node.json": "./node.json",
+    "./platform.json": "./platform.json"
+  },
+  "files": [
+    "browser.json",
+    "catalog.json",
+    "cloudflare.d.ts",
+    "cloudflare.json",
+    "node.d.ts",
+    "node.json",
+    "platform.json"
+  ],
   "scripts": {
-    "test": "node --test test/names.test.js",
+    "test": "node --test test/names.test.js test/environments.test.js",
     "test:behaviour": "node --test test/behaviour.test.js"
   },
-  "devDependencies": { "typescript": "catalog:" }
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
 }

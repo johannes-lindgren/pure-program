@@ -70,16 +70,18 @@ const theirsInBoth = inBoth.flatMap(({ theirs }) => theirs);
 const same = writeOxlintConfig("oxlint-same.json", tseslint.configs.recommendedTypeChecked, (rule) => theirsInBoth.includes(rule));
 
 const writeCheckConfig = (text) => () => writeFileSync(join(root, "pure-program.config.ts"), text);
-const withoutPurity = writeCheckConfig(`import { defineConfig } from "pure-program";
+const withoutPurity = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   check: [{ rules: { "require-pure": false, "allowed-effects": false } }],
 });
 `);
 const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some(({ ours }) => ours === rule));
-const sameRules = writeCheckConfig(`import { defineConfig } from "pure-program";
+const sameRules = writeCheckConfig(`import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
+  environment: browser,
   check: [{ rules: ${JSON.stringify(Object.fromEntries(["require-pure", "allowed-effects", ...onlyInOurs].map((rule) => [rule, false])))} }],
 });
 `);
