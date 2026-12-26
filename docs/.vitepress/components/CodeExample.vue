@@ -1,5 +1,6 @@
 <!-- Examples of code, with the errors of `pure-program check` in the style of an editor. -->
 <script setup>
+import { withBase } from "vitepress";
 import { computed, ref } from "vue";
 
 // In `code`, `~` stands around the part with the wavy line.
@@ -67,6 +68,9 @@ const example = computed(() => examples[index.value]);
         <template v-for="(word, part) of words(example.error)" :key="part"><code v-if="part % 2 === 1">{{ word }}</code><template v-else>{{ word }}</template></template>
       </p>
       <p class="consequence">{{ example.consequence }}</p>
+    </div>
+    <div class="playground">
+      <a :href="withBase('/playground')">Edit code in the playground</a>
     </div>
   </figure>
 </template>
@@ -144,18 +148,25 @@ pre {
 
 .consequence {
   margin: 0;
-  padding: 12px 20px 16px;
+  padding: 12px 20px;
   color: var(--vp-c-text-2);
   font-size: 14px;
   line-height: 22px;
 }
 
-button {
+.playground {
+  padding: 0 20px 16px;
+  font-size: 13px;
+}
+
+button,
+a {
   color: var(--vp-c-brand-1);
   font-weight: 500;
 }
 
-button:hover {
+button:hover,
+a:hover {
   color: var(--vp-c-brand-2);
 }
 </style>

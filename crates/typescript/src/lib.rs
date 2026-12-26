@@ -41,6 +41,8 @@ pub use program::{
 #[cfg(target_os = "wasi")]
 pub use sandbox::generate_apart;
 pub use session::{Engine, IMPORT, Resolver, Session, import_mode};
+#[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
+pub use stack::run_deep;
 pub use stack::spawn_deep;
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;

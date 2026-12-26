@@ -8,3 +8,11 @@ rustflags = [
   "-Clink-arg=--initial-memory=4294901760",
   "-Clink-arg=--max-memory=4294901760",
 ]
+
+# The same for a browser, where pages can only share memory between threads if the server sends certain headers.
+[target.wasm32-wasip1]
+rustflags = [
+  "-Cpanic=unwind",
+  # `SIZE` in crates/typescript/src/stack.rs.
+  "-Clink-arg=-zstack-size=67108864",
+]

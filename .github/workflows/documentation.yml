@@ -5,7 +5,8 @@ name: Documentation
 on:
   push:
     branches: [main]
-    paths: [docs/**, .github/workflows/documentation.yml]
+    # The playground has the checker in it.
+    paths: [docs/**, crates/**, packages/builtins/*.json, .cargo/config.toml, Cargo.*, .github/workflows/documentation.yml]
   workflow_dispatch:
   workflow_call: # From benchmark.yml
 
@@ -19,7 +20,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       actions: read # For the results of the benchmark
       contents: read
@@ -48,6 +49,15 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/benchmark.zip"
             unzip -p "$RUNNER_TEMP/benchmark.zip" benchmark.json > docs/reference/benchmark-latest.json
           fi
+      # Compiling takes several minutes, and most changes of the documentation do not need it.
+      - id: checker
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docs/public/checker.wasm.gz
+          key: playground-${{ hashFiles('crates/**', 'packages/builtins/*.json', '.cargo/config.toml', 'Cargo.*', 'rust-toolchain.toml', 'docs/build-checker.mjs') }}
+      - if: ${{ steps.checker.outputs.cache-hit != 'true' }}
+        run: pnpm --filter docs build:checker
+      - run: pnpm --filter docs test:playground
       - run: pnpm docs:build
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
