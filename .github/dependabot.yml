@@ -3,7 +3,7 @@
 #
 # Each on its own day, because a merge puts the other pull requests behind main, and those cannot be merged then.
 #
-# dependabot-auto-merge.yml merges some of the groups by their name, so change the names there too.
+# dependabot-auto-merge.yml merges the updates of npm and Cargo, major versions too, once the checks pass.
 version: 2
 
 updates:
@@ -32,8 +32,7 @@ updates:
       development:
         dependency-type: development
         update-types: [minor, patch]
-      # What users install too, and the libraries in apps/libraries. A new version of those can change results.json, which
-      # only the heavy tests notice: `pnpm test:heavy`.
+      # What users install too, and the libraries in apps/libraries.
       production:
         dependency-type: production
         update-types: [minor, patch]

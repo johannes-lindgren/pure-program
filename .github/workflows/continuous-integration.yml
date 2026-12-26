@@ -22,4 +22,5 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     uses: $/.github/workflows/code-integration-checks.yml
     with:
-      heavy: false
+      # Updates are merged without a review, and a new version of a library can change apps/libraries/results.json.
+      heavy: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
