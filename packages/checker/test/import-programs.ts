@@ -5,7 +5,7 @@ export const commonJs = {
   "lib/state.js": `const list=[];const seen={count:0,last:null};exports.list=list;exports.seen=seen; const mk=()=>{const own=[];return{add(x){own.push(x)},size:()=>own.length}};exports.made=mk(); class T{n=0;reset=()=>{this.n=this.n+1}};exports.t=new T(); function B(){this.n=0;this.go=this.go.bind(this)}B.prototype.go=function(){this.n++};exports.b=new B(); class P{ #l=[]; add(x){this.#l.push(x)} get size(){return this.#l.length}};exports.p=new P(); exports.count=(()=>{let n=0;const f=()=>{n++};f.get=()=>n;return f})();`,
   "lib/run.js": `exports.run=function(o){return o.go()}; exports.reg=[]; exports.fire=function(){exports.reg.forEach(function(f){f()})}; exports.box={}; exports.apply=function(f){return f.apply(null,[].slice.call(arguments,1))};`,
   "lib/lazy.js": `globalThis.hit=1; exports.x=1;`,
-  "lib/given.js": `exports.id=function(x){return x}; exports.over=function(o){return Object.assign({},o)}; exports.each=function(l,f){for(var i=0;i<l.length;i++)f(l[i],i)}; exports.emit=function(l){l.slice().map(function(f){return f&&f()})}; exports.curry=function(f){return function(){return f.apply(this,arguments)}};`,
+  "lib/given.js": `exports.id=function(x){return x}; exports.over=function(o){return Object.assign({},o)}; exports.each=function(l,f){for(var i=0;i<l.length;i++)f(l[i],i)}; exports.emit=function(l){l.slice().map(function(f){return f&&f()})}; exports.put=function(o,k,v){o[k]=v;return o}; exports.inv=function(f){return f.apply(void 0,[].slice.call(arguments,1))}; exports.curry=function(f){return function(){return f.apply(this,arguments)}};`,
   "lib/bad.js": `exports.go=function(){globalThis.hit=1};`,
 };
 
@@ -628,6 +628,66 @@ const l=[1]; l.unshift(fx); const run=p=>p[0](); run(l);
 var __assign=function(){ __assign=Object.assign||function(t){ for(var s,i=1;i<arguments.length;i++){ s=arguments[i]; for(var p in s) t[p]=s[p] } return t }; return __assign.apply(this,arguments) }; const run=p=>p.go(); run(__assign({}, {go:fx}));
 function _extends(){ _extends=Object.assign?Object.assign.bind():function(t){ return t }; return _extends.apply(null,arguments) } const run=p=>p.go(); run(_extends({}, {go:fx}));
 const o={}; const put=(k,f)=>{ o[k]=f }; put("0",fx); const go=p=>{ let i=0; p[i]() }; go(o);
+const L=require("./lib/given"); var s=[1,2];[s[0]]=[fx]; L.each([s[0]],function(f){f()});
+var s=[1,2];[s[0]]=[fx]; [1].some(s[0]);
+const L=require("./lib/given"); var s=[1,2];[s[0]]=[fx]; L.inv(s[0],1);
+var s=[1,2];[s[0]]=[fx]; JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[1,2];({a:s[1]}={a:fx}); L.each([s[1]],function(f){f()});
+var s=[1,2];({a:s[1]}={a:fx}); [1].some(s[1]);
+const L=require("./lib/given"); var s=[1,2];({a:s[1]}={a:fx}); L.inv(s[1],1);
+var s=[1,2];({a:s[1]}={a:fx}); JSON.parse("[1]",s[1]);
+const L=require("./lib/given"); var s=[1,2];Object.assign(s,{0:fx}); L.each([s[0]],function(f){f()});
+var s=[1,2];Object.assign(s,{0:fx}); [1].some(s[0]);
+const L=require("./lib/given"); var s=[1,2];Object.assign(s,{0:fx}); L.inv(s[0],1);
+var s=[1,2];Object.assign(s,{0:fx}); JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[1,2];Reflect.set(s,0,fx); L.each([s[0]],function(f){f()});
+var s=[1,2];Reflect.set(s,0,fx); [1].some(s[0]);
+const L=require("./lib/given"); var s=[1,2];Reflect.set(s,0,fx); L.inv(s[0],1);
+var s=[1,2];Reflect.set(s,0,fx); JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[1,2];Array.prototype.push.apply(s,[fx]); L.each([s[2]],function(f){f()});
+var s=[1,2];Array.prototype.push.apply(s,[fx]); [1].some(s[2]);
+const L=require("./lib/given"); var s=[1,2];Array.prototype.push.apply(s,[fx]); L.inv(s[2],1);
+var s=[1,2];Array.prototype.push.apply(s,[fx]); JSON.parse("[1]",s[2]);
+const L=require("./lib/given"); var s=[1,2];[].push.apply(s,[fx]); L.each([s.pop()],function(f){f()});
+var s=[1,2];[].push.apply(s,[fx]); [1].some(s.pop());
+const L=require("./lib/given"); var s=[1,2];[].push.apply(s,[fx]); L.inv(s.pop(),1);
+var s=[1,2];[].push.apply(s,[fx]); JSON.parse("[1]",s.pop());
+const L=require("./lib/given"); var s=[1,2];s=[...s,fx]; L.each([s[2]],function(f){f()});
+var s=[1,2];s=[...s,fx]; [1].some(s[2]);
+const L=require("./lib/given"); var s=[1,2];s=[...s,fx]; L.inv(s[2],1);
+var s=[1,2];s=[...s,fx]; JSON.parse("[1]",s[2]);
+const L=require("./lib/given"); var a=[1,2],b=a;b[0]=fx;var s=a; L.each([s[0]],function(f){f()});
+var a=[1,2],b=a;b[0]=fx;var s=a; [1].some(s[0]);
+const L=require("./lib/given"); var a=[1,2],b=a;b[0]=fx;var s=a; L.inv(s[0],1);
+var a=[1,2],b=a;b[0]=fx;var s=a; JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[1,2];(function(l){l[0]=fx})(s); L.each([s[0]],function(f){f()});
+var s=[1,2];(function(l){l[0]=fx})(s); [1].some(s[0]);
+const L=require("./lib/given"); var s=[1,2];(function(l){l[0]=fx})(s); L.inv(s[0],1);
+var s=[1,2];(function(l){l[0]=fx})(s); JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[1,2];L.put(s,0,fx); L.each([s[0]],function(f){f()});
+const L=require("./lib/given"); var s=[1,2];L.put(s,0,fx); [1].some(s[0]);
+const L=require("./lib/given"); var s=[1,2];L.put(s,0,fx); L.inv(s[0],1);
+const L=require("./lib/given"); var s=[1,2];L.put(s,0,fx); JSON.parse("[1]",s[0]);
+const L=require("./lib/given"); var s=[[1],[2]];s[0][0]=fx; L.each([s[0][0]],function(f){f()});
+var s=[[1],[2]];s[0][0]=fx; [1].some(s[0][0]);
+const L=require("./lib/given"); var s=[[1],[2]];s[0][0]=fx; L.inv(s[0][0],1);
+var s=[[1],[2]];s[0][0]=fx; JSON.parse("[1]",s[0][0]);
+const L=require("./lib/given"); var s=[1,2].reduceRight(function(a,x){return fx},0); L.each([s],function(f){f()});
+var s=[1,2].reduceRight(function(a,x){return fx},0); [1].some(s);
+const L=require("./lib/given"); var s=[1,2].reduceRight(function(a,x){return fx},0); L.inv(s,1);
+var s=[1,2].reduceRight(function(a,x){return fx},0); JSON.parse("[1]",s);
+const L=require("./lib/given"); var s=[1].reduce(function(){return fx},0); L.each([s],function(f){f()});
+var s=[1].reduce(function(){return fx},0); [1].some(s);
+const L=require("./lib/given"); var s=[1].reduce(function(){return fx},0); L.inv(s,1);
+var s=[1].reduce(function(){return fx},0); JSON.parse("[1]",s);
+const L=require("./lib/given"); var m=new Map([[1,1]]);m.set(1,fx);var s=m; L.each([s.get(1)],function(f){f()});
+var m=new Map([[1,1]]);m.set(1,fx);var s=m; [1].some(s.get(1));
+const L=require("./lib/given"); var m=new Map([[1,1]]);m.set(1,fx);var s=m; L.inv(s.get(1),1);
+var m=new Map([[1,1]]);m.set(1,fx);var s=m; JSON.parse("[1]",s.get(1));
+const L=require("./lib/given"); var s=new Set([1]).add(fx); L.each([[...s][1]],function(f){f()});
+var s=new Set([1]).add(fx); [1].some([...s][1]);
+const L=require("./lib/given"); var s=new Set([1]).add(fx); L.inv([...s][1],1);
+var s=new Set([1]).add(fx); JSON.parse("[1]",[...s][1]);
 `.trim().split("\n");
 
 /** Nothing of this can be seen outside. */
@@ -648,4 +708,7 @@ const L=require("./lib/given"); exports.x=L.curry(function(a){return a+1})(1); L
 function run(f){f=f||function(){return 1}; return f()} exports.x=run(function(){return 2})
 const data={name:"a",size:1}; const run=p=>p.name.toUpperCase(); exports.x=run(data)
 const own={a:1}; module.exports=new Proxy(own,{ownKeys(){return ["a"]}})
+const L=require("./lib/given"); const s=[1,2]; s[0]=3; s.push(4); L.each([s[0],s.length],function(n){return n+1})
+const L=require("./lib/given"); const m=new Map([[1,1]]); m.set(1,2); L.each([m.get(1)],function(n){return n+1})
+const L=require("./lib/given"); const n=[1,2].reduce(function(a,x){return a+x},0); L.each([n],function(n){return n+1})
 `.trim().split("\n");
