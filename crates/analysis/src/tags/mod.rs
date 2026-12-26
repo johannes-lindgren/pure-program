@@ -20,7 +20,7 @@ pub use origins::is_this_of;
 pub use required::RequiredTag;
 
 use crate::context::Context;
-use crate::effect_list::{Requirement, Tag, WrittenList, parse_list, resolve_list};
+use crate::effect_list::{Requirement, TAGS, Tag, WrittenList, parse_list, resolve_list};
 use crate::errors::is_certainly_promise;
 use crate::syntax::{is_class_like, is_function_literal};
 
@@ -72,7 +72,7 @@ impl WrittenTag {
 }
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"@(pure|noThrow|noMutation|noEffect|effects)(?-u:\b)").expect("it is valid")
+    Regex::new(r"@(pure|noThrow|noMutation|effects)(?-u:\b)").expect("it is valid")
 });
 
 /// `@name` that ends the line or that something follows after a space.
@@ -138,15 +138,7 @@ pub fn tag_names_in(comment: &str) -> Vec<&str> {
 }
 
 fn tag_named(name: &str) -> Option<Tag> {
-    [
-        Tag::Pure,
-        Tag::NoThrow,
-        Tag::NoMutation,
-        Tag::NoEffect,
-        Tag::Effects,
-    ]
-    .into_iter()
-    .find(|tag| tag.name() == name)
+    TAGS.into_iter().find(|tag| tag.name() == name)
 }
 
 /// This reads the text, because the parser of TypeScript can be set to skip these comments.
@@ -309,12 +301,10 @@ impl<'a> Context<'a> {
             let is_function = is_parameter && self.may_take_function(node);
             let is_callback = is_function || (is_parameter && self.takes_promise(node));
             let mut tags = tags_before(node);
-            // The other tags say nothing about whether a promise can be rejected.
+            // `@noMutation` says nothing about whether a promise can be rejected.
             tags.retain(|written| {
                 !seen.contains(&written.comment)
-                    && (!is_callback
-                        || is_function
-                        || !matches!(written.tag, Tag::NoMutation | Tag::NoEffect))
+                    && (!is_callback || is_function || written.tag != Tag::NoMutation)
             });
             if tags.is_empty() {
                 return Visit::Continue;

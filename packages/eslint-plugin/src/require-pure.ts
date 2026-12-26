@@ -5,7 +5,7 @@ import { similarTag } from "./tags.js";
 export const requirePure = createPurityRule({
   meta: {
     type: "problem",
-    docs: { description: "Require functions with `@pure`, `@effects`, `@noThrow`, `@noMutation` or `@noEffect` to be what that says" },
+    docs: { description: "Require functions with `@pure`, `@effects`, `@noThrow` or `@noMutation` to be what that says" },
     messages: {
       impure: "This function must be `@{{tag}}`, but it {{reason}}.",
       unknown: "This function must be `@{{tag}}`, but that cannot be determined: it {{reason}}.",
