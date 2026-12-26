@@ -72,6 +72,9 @@ impl<'a> ParameterKey<'a> {
     }
 }
 
+/// Whether a function does something.
+type Question<'a> = (Node<'a>, Wanted<'a>);
+
 /// What to look for in a function.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Wanted<'a> {
@@ -96,7 +99,7 @@ type Names<'a> = FxHashMap<ParameterKey<'a>, NamesCalled<'a>>;
 #[derive(Default)]
 pub struct UseMemory<'a> {
     uses: Memory<Node<'a>, Rc<Uses<'a>>>,
-    calls: Memory<(Node<'a>, Wanted<'a>), bool>,
+    calls: Memory<Question<'a>, bool>,
 }
 
 #[derive(Default)]
@@ -243,7 +246,7 @@ impl<'a> Context<'a> {
         self,
         declaration: Node<'a>,
         key: Wanted<'a>,
-    ) -> (bool, Vec<((Node<'a>, Wanted<'a>), bool)>) {
+    ) -> (bool, Vec<(Question<'a>, bool)>) {
         let known = &self.data().callees.uses.calls;
         // Not a recursive function, because functions can pass a callback on many times.
         let mut steps = vec![Step {

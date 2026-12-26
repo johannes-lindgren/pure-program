@@ -106,6 +106,16 @@ impl<'a> Context<'a> {
         self.shared.callees.environments.scoped_to(declaration, env)
     }
 
+    /// What parameters stand for in one call.
+    pub fn environment(
+        self,
+        bindings: Bindings<'a>,
+        depth: usize,
+        runs: Rc<[Node<'a>]>,
+    ) -> Environment<'a> {
+        self.shared.callees.environments.of(bindings, depth, runs)
+    }
+
     /// The functions that an expression can be, with those that they keep.
     pub fn functions_of(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> Targets<'a> {
         self.evaluate(expression, env).all()

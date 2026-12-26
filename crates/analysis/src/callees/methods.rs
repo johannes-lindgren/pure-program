@@ -391,6 +391,8 @@ impl<'a> Search<'a, '_> {
             };
             search.visit_type(r#type, Some(object), 0, is_part);
             let mut found = search.found.into_inner();
+            // An environment is only equal to itself, so what is inside of it does not matter.
+            #[expect(clippy::mutable_key_type)]
             let mut known = FxHashSet::default();
             found.retain(|method| {
                 let function = method.target.function();

@@ -248,7 +248,7 @@ impl<'a> Context<'a> {
             let binding = self.binding_for(parameter, index, passed, spread);
             bindings.insert(parameter, Rc::new(binding));
         }
-        Some(Environment::new(bindings, 0, runs))
+        Some(self.environment(bindings, 0, runs))
     }
 
     fn value_returned_by(

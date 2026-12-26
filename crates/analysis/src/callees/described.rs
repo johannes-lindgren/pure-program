@@ -22,7 +22,7 @@ use crate::syntax::{
 use pure_core::Effect;
 
 /// A call of a function that is described, which passes a callback.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DescribedCall<'a> {
     pub context: Context<'a>,
     pub call: Node<'a>,
@@ -31,7 +31,7 @@ pub struct DescribedCall<'a> {
 }
 
 /// What a callback can get.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Given<'a> {
     /// A value that is described, and the call that `param` in it is about.
     Value(DescribedCall<'a>, ValueEffects),
@@ -312,7 +312,7 @@ impl<'a> DescribedCall<'a> {
                 .collect();
             let runs = self.env.as_ref().map(Environment::runs).unwrap_or_default();
             let next = if is_too_deep { 1 } else { depth + 1 };
-            (!bindings.is_empty()).then(|| Environment::new(bindings, next, runs))
+            (!bindings.is_empty()).then(|| self.context.environment(bindings, next, runs))
         })
     }
 

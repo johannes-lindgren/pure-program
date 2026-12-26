@@ -5,15 +5,15 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use indexmap::IndexMap;
-use pure_typescript::{Memory, Node};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use pure_typescript::Node;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
 
 use super::Given;
 use crate::context::Context;
 use crate::syntax::is_within;
 
 /// Something that an expression can evaluate to, if that is a function.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Target<'a> {
     Function(FunctionTarget<'a>),
     /// It gives the global object, and does nothing else.
@@ -24,7 +24,7 @@ pub enum Target<'a> {
     Unresolved,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FunctionTarget<'a> {
     pub declaration: Node<'a>,
     /// Whether the code that created this function reports what is in the objects
@@ -118,7 +118,7 @@ impl<'a> Target<'a> {
 pub type Targets<'a> = Rc<[Target<'a>]>;
 
 /// What an expression can be.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Value<'a> {
     /// The functions that this can be.
     pub targets: Targets<'a>,
@@ -253,7 +253,7 @@ pub fn unique<'a>(targets: impl IntoIterator<Item = Target<'a>>) -> Vec<Target<'
 }
 
 /// What was passed for a parameter: the function that it is, or the functions inside of it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Binding<'a> {
     pub value: Value<'a>,
     pub inside: Targets<'a>,
@@ -263,14 +263,15 @@ pub struct Binding<'a> {
     pub given: Option<Rc<[Given<'a>]>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoundArgument<'a> {
     pub expression: Node<'a>,
     pub context: Context<'a>,
     pub env: Option<Environment<'a>>,
 }
 
-/// What the parameters of functions stand for in one call. Only equal to itself.
+/// What the parameters of functions stand for in one call. [`EnvironmentMemory`] makes sure that
+/// equal ones are the same object, so it is only compared by that.
 #[derive(Clone, Debug)]
 pub struct Environment<'a>(Rc<Known<'a>>);
 
@@ -302,14 +303,6 @@ impl Hash for Environment<'_> {
 }
 
 impl<'a> Environment<'a> {
-    pub fn new(bindings: Bindings<'a>, depth: usize, runs: Runs<'a>) -> Self {
-        Self(Rc::new(Known {
-            bindings,
-            depth,
-            runs,
-        }))
-    }
-
     pub fn runs(&self) -> Runs<'a> {
         self.0.runs.clone()
     }
@@ -339,29 +332,64 @@ impl<'a> Environment<'a> {
             .values()
             .any(|binding| binding.given.is_some())
     }
+}
 
-    /// What is known in both.
-    fn joined(&self, inner: &Self) -> Self {
-        let mut all = self.bindings().clone();
-        for (&parameter, binding) in inner.bindings() {
-            all.insert(parameter, binding.clone());
-        }
-        let others = inner.0.runs.iter().filter(|run| !self.0.runs.contains(run));
-        let runs = self.0.runs.iter().chain(others).copied().collect();
-        Self::new(all, inner.depth(), runs)
+impl PartialEq for Known<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.depth == other.depth
+            && self.runs == other.runs
+            // Also in the same order, which is that in which functions are reported.
+            && self.bindings.iter().eq(&other.bindings)
     }
 }
 
+impl Known<'_> {
+    /// Not of everything in it, but enough to tell most of them apart.
+    fn short_hash(&self) -> u64 {
+        let mut state = FxHasher::default();
+        self.depth.hash(&mut state);
+        self.runs.hash(&mut state);
+        for (parameter, binding) in &self.bindings {
+            parameter.hash(&mut state);
+            let argument = binding.argument.as_ref();
+            argument
+                .map(|argument| (argument.expression, &argument.env))
+                .hash(&mut state);
+            for target in binding.value.targets.iter().chain(&*binding.inside) {
+                key_of(target).hash(&mut state);
+            }
+        }
+        state.finish()
+    }
+}
+
+/// All environments, by their short hash.
 #[derive(Default)]
 pub struct EnvironmentMemory<'a> {
-    scopes: RefCell<FxHashMap<Node<'a>, Vec<Environment<'a>>>>,
-    joined: Memory<(Environment<'a>, Environment<'a>), Environment<'a>>,
+    all: RefCell<FxHashMap<u64, Vec<Environment<'a>>>>,
 }
 
 impl<'a> EnvironmentMemory<'a> {
+    /// It is the same object each time for the same content. Answers are remembered by that,
+    /// and how large a circle of questions is depends on how many different ones there are.
+    pub fn of(&self, bindings: Bindings<'a>, depth: usize, runs: Runs<'a>) -> Environment<'a> {
+        let known = Known {
+            bindings,
+            depth,
+            runs,
+        };
+        let mut all = self.all.borrow_mut();
+        let alike = all.entry(known.short_hash()).or_default();
+        if let Some(same) = alike.iter().find(|other| *other.0 == known) {
+            return same.clone();
+        }
+        let new = Environment(Rc::new(known));
+        alike.push(new.clone());
+        new
+    }
+
     /// What a function can use of what is known, so without what only another
-    /// function gets. It is the same object for the same values, by which answers
-    /// are remembered.
+    /// function gets.
     pub fn scoped_to(
         &self,
         declaration: Node<'a>,
@@ -380,29 +408,18 @@ impl<'a> EnvironmentMemory<'a> {
         if entries.len() == env.bindings().len() {
             return Some(env.clone());
         }
-        let mut scopes = self.scopes.borrow_mut();
-        let known = scopes.entry(declaration).or_default();
-        let is_same = |other: &&Environment<'a>| {
-            other.bindings().len() == entries.len()
-                && other.0.runs == env.0.runs
-                && other.depth() == env.depth()
-                && entries.iter().all(|(&parameter, binding)| {
-                    other
-                        .get(parameter)
-                        .is_some_and(|other| Rc::ptr_eq(other, binding))
-                })
-        };
-        if let Some(same) = known.iter().find(is_same) {
-            return Some(same.clone());
-        }
-        let scoped = Environment::new(entries, env.depth(), env.runs());
-        known.push(scoped.clone());
-        Some(scoped)
+        Some(self.of(entries, env.depth(), env.runs()))
     }
 
-    /// What is known in both. It is the same object each time.
+    /// What is known in both.
     pub fn joined(&self, outer: &Environment<'a>, inner: &Environment<'a>) -> Environment<'a> {
-        self.joined
-            .get((outer.clone(), inner.clone()), || outer.joined(inner))
+        let mut all = outer.bindings().clone();
+        for (&parameter, binding) in inner.bindings() {
+            all.insert(parameter, binding.clone());
+        }
+        let (runs, inner_runs) = (outer.runs(), inner.runs());
+        let others = inner_runs.iter().filter(|run| !runs.contains(run));
+        let runs = runs.iter().chain(others).copied().collect();
+        self.of(all, inner.depth(), runs)
     }
 }

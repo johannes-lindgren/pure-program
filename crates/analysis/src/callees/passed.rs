@@ -104,7 +104,7 @@ impl<'a> Context<'a> {
             })
             .filter(|(_, binding)| is_meant(binding))
             .collect();
-        (!known.is_empty()).then(|| Environment::new(known, 0, Rc::default()))
+        (!known.is_empty()).then(|| self.environment(known, 0, Rc::default()))
     }
 
     /// Tells which arguments of a call are functions that run during the call. If the
