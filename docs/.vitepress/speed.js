@@ -16,7 +16,7 @@ export const barsOf = (data) => {
   ];
 };
 
-export const legendOf = (data) => ({ same: `The same ${data.rules.same} type-aware rules`, more: "Checks that only pure-program has" });
+export const legendOf = (data) => ({ same: `Subset of ${data.rules.same} type-aware rules that all three have`, more: "Checks that only pure-program has" });
 
 const THEMES = {
   light: { text: "#1f2328", muted: "#59636e", line: "#d1d9e0", same: "#f2a600", more: "#2b7df5" },
@@ -46,10 +46,10 @@ const pictureOf = (data, colors) => {
 <path d="M0 ${bottom + 0.5}H720" stroke="${colors.line}"/>
 ${parts.join("\n")}
 <g text-anchor="start" fill="${colors.muted}">
-<rect x="110" y="345" width="12" height="12" rx="3" fill="${colors.same}"/>
-<text x="130" y="356">${legend.same}</text>
-<rect x="355" y="345" width="12" height="12" rx="3" fill="${colors.more}"/>
-<text x="375" y="356">${legend.more}</text>
+<rect x="50" y="345" width="12" height="12" rx="3" fill="${colors.same}"/>
+<text x="70" y="356">${legend.same}</text>
+<rect x="435" y="345" width="12" height="12" rx="3" fill="${colors.more}"/>
+<text x="455" y="356">${legend.more}</text>
 </g>
 </svg>
 `;

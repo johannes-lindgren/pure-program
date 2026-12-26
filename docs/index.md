@@ -23,11 +23,11 @@ import SpeedChart from "./.vitepress/components/SpeedChart.vue";
 <!-- README.md has the same slogan, description, and list. Change both: check-docs.mjs compares them. -->
 <SpeedChart>
 
-- **[Hidden effects](./guide/why.md#hidden-effects)** Shows which functions can throw, change their arguments, or have other side effects.
-- **[Dependencies](./guide/pure-modules.md)** Finds side effects in the packages that you import, which matters for security and tree shaking.
-- **[Incorrect types](./correctness/index.md)** Reports type assertions, type guards that do not prove their type, and other unchecked code.
-- **[Incorrect declarations](./correctness/wrong-declarations.md)** Compares the `.d.ts` files of libraries with their JavaScript.
-- **[Vue components](./frameworks/vue.md)** Checks `.vue` files, including the types in their templates.
-- **[Gradual adoption](./guide/adopting.md)** Enable one rule or one directory at a time in an existing project.
+- **[Reveals side effects](./guide/why.md#hidden-effects)** Shows which functions can throw, change their arguments, or access the network.
+- **[Scans npm packages](./guide/pure-modules.md)** Finds what the packages in your project do when you import them, for security and tree shaking.
+- **[Reports incorrect types](./correctness/index.md)** Finds type assertions, type guards that do not prove their type, and other unchecked code.
+- **[Reports incorrect declarations](./correctness/wrong-declarations.md)** Compares the `.d.ts` files of libraries with their JavaScript.
+- **[Checks Vue components](./frameworks/vue.md)** Reads `.vue` files, including the types in their templates.
+- **[Supports gradual adoption](./guide/adopting.md)** Lets you enable one rule or one directory at a time in an existing project.
 
 </SpeedChart>

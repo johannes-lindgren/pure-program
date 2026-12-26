@@ -6,12 +6,12 @@
 
 pure-program fills gaps in TypeScript. It analyses your code to find incorrect types, and infers the side effects that types do not show. You add it to your existing stack, without new syntax or dependencies at run time. If you remove it, your program works as before.
 
-- **[Hidden effects](https://johannes-lindgren.github.io/pure-program/guide/why#hidden-effects)** Shows which functions can throw, change their arguments, or have other side effects.
-- **[Dependencies](https://johannes-lindgren.github.io/pure-program/guide/pure-modules)** Finds side effects in the packages that you import, which matters for security and tree shaking.
-- **[Incorrect types](https://johannes-lindgren.github.io/pure-program/correctness/)** Reports type assertions, type guards that do not prove their type, and other unchecked code.
-- **[Incorrect declarations](https://johannes-lindgren.github.io/pure-program/correctness/wrong-declarations)** Compares the `.d.ts` files of libraries with their JavaScript.
-- **[Vue components](https://johannes-lindgren.github.io/pure-program/frameworks/vue)** Checks `.vue` files, including the types in their templates.
-- **[Gradual adoption](https://johannes-lindgren.github.io/pure-program/guide/adopting)** Enable one rule or one directory at a time in an existing project.
+- **[Reveals side effects](https://johannes-lindgren.github.io/pure-program/guide/why#hidden-effects)** Shows which functions can throw, change their arguments, or access the network.
+- **[Scans npm packages](https://johannes-lindgren.github.io/pure-program/guide/pure-modules)** Finds what the packages in your project do when you import them, for security and tree shaking.
+- **[Reports incorrect types](https://johannes-lindgren.github.io/pure-program/correctness/)** Finds type assertions, type guards that do not prove their type, and other unchecked code.
+- **[Reports incorrect declarations](https://johannes-lindgren.github.io/pure-program/correctness/wrong-declarations)** Compares the `.d.ts` files of libraries with their JavaScript.
+- **[Checks Vue components](https://johannes-lindgren.github.io/pure-program/frameworks/vue)** Reads `.vue` files, including the types in their templates.
+- **[Supports gradual adoption](https://johannes-lindgren.github.io/pure-program/guide/adopting)** Lets you enable one rule or one directory at a time in an existing project.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://johannes-lindgren.github.io/pure-program/speed-dark.svg">
