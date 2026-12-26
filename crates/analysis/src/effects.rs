@@ -14,7 +14,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use crate::environment::Environments;
+use crate::platform::Platforms;
 
 /// An argument of a function, by its position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -696,7 +696,7 @@ pub struct LibraryEffects {
     pub checker: Option<String>,
     pub format: Option<i64>,
     pub production_only: Option<bool>,
-    pub environment: Option<Environments>,
+    pub platform: Option<Platforms>,
     pub dependencies: IndexMap<String, String>,
     pub files: IndexMap<String, ReadFiles>,
 }
@@ -713,7 +713,7 @@ impl LibraryEffects {
 }
 
 /// Goes up when declarations say more than before, so that the old ones have to be made again.
-pub const FORMAT: i64 = 12;
+pub const FORMAT: i64 = 13;
 
 /// Something that is the same only if it is the very same object.
 #[derive(Debug)]

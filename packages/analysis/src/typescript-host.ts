@@ -912,7 +912,7 @@ const factsOf = (
       if (!module.fileName.endsWith(".json")) calls.set(idOf(module), specifier);
       return;
     }
-    // Modules that come with an environment only do something when they are used.
+    // Modules that come with a platform only do something when they are used.
     if (isBuiltin(specifier.text) || specifier.text.startsWith("cloudflare:")) return;
     const effect = assetEffect(specifier.text, hasNames);
     if (effect !== "none") addEffect(effect, specifier);

@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import ts from "@pure-program/typescript";
 import { checkerOf } from "./checker.js";
-import { ENVIRONMENT_FOLDER, type EnvironmentNames } from "./environments.js";
+import { PLATFORM_FOLDER, type PlatformNames } from "./platforms.js";
 import { conditionsOf, DEFAULT_TARGET, isEmptyModule, resolveImport, resolveScript, type Target } from "./resolve.js";
 
 /** What an expression refers to in a package: `["sortBy"]`, or `["default", "sortBy"]`. */
@@ -76,12 +76,12 @@ interface Navigator { readonly userAgentData?: NavigatorUAData }
 
 /** The types of what Node.js and Cloudflare Workers have, for code that comes without types. */
 const readTypes = createRequire(import.meta.url);
-const typesOf = (fileName: string, environment: EnvironmentNames): Map<string, ts.SourceFile> =>
+const typesOf = (fileName: string, platform: PlatformNames): Map<string, ts.SourceFile> =>
   new Map(
-    environment
+    platform
       .filter((name) => name !== "browser")
       .map((name) => {
-        const own = `${fileName}${ENVIRONMENT_FOLDER}${name}.d.ts`;
+        const own = `${fileName}${PLATFORM_FOLDER}${name}.d.ts`;
         return [own, ts.createSourceFile(own, readFileSync(readTypes.resolve(`@pure-program/builtins/${name}.d.ts`), "utf8"), ts.ScriptTarget.ESNext, true)];
       }),
   );
@@ -89,7 +89,7 @@ const typesOf = (fileName: string, environment: EnvironmentNames): Map<string, t
 type GetSourceFile = (name: string, read: () => ts.SourceFile | undefined) => ts.SourceFile | undefined;
 
 /** Reads the JavaScript of a package of the repository, starting with this file, and what that exports. The packages from npm that it uses are left out. */
-const loadLinked = (fileName: string, options: ts.CompilerOptions, environment: EnvironmentNames, getSourceFile: GetSourceFile): { program: ts.Program; module: ts.Symbol | undefined } => {
+const loadLinked = (fileName: string, options: ts.CompilerOptions, platform: PlatformNames, getSourceFile: GetSourceFile): { program: ts.Program; module: ts.Symbol | undefined } => {
   const host = ts.createCompilerHost(options);
   const readFile = host.getSourceFile.bind(host);
   // TypeScript gives access to a CommonJS module only through an import.
@@ -97,7 +97,7 @@ const loadLinked = (fileName: string, options: ts.CompilerOptions, environment: 
   const entry = ts.createSourceFile(entryName, `import * as module from ${JSON.stringify(fileName)};\n`, ts.ScriptTarget.ESNext, true);
   const browserName = `${fileName}.browser.d.ts`;
   const browser = ts.createSourceFile(browserName, MORE_OF_BROWSER, ts.ScriptTarget.ESNext, true);
-  const types = typesOf(fileName, environment);
+  const types = typesOf(fileName, platform);
   host.getSourceFile = (name, ...rest) => types.get(name) ?? (name === entryName ? entry : name === browserName ? browser : isEmptyModule(name) ? emptyFile(name) : getSourceFile(name, () => readFile(name, ...rest)));
   host.resolveModuleNameLiterals = (literals, fromFile, _, options, file) =>
     literals.map((literal) => {
@@ -130,7 +130,7 @@ export const createLibrarySources = (main: ts.Program, target = DEFAULT_TARGET):
 
   const load = (fileName: string): { program: ts.Program; module: ts.Symbol } | undefined => {
     if (!libraries.has(fileName)) {
-      const { program, module } = installedAt(fileName) === undefined ? loadLinked(fileName, options, target.environment, getSourceFile) : {};
+      const { program, module } = installedAt(fileName) === undefined ? loadLinked(fileName, options, target.platform, getSourceFile) : {};
       libraries.set(fileName, program && module && { program, module });
     }
     return libraries.get(fileName);

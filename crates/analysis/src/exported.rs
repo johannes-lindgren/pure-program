@@ -254,7 +254,7 @@ pub fn describe_library(
     let store = Store::default();
     let room = Room::default();
     let options = options_for(target);
-    let scripts = ScriptResolver::new(session, options.clone(), target.environments);
+    let scripts = ScriptResolver::new(session, options.clone(), target.platforms);
     let loader = Loader::of_installed(&store, session, &scripts, &options, target.production_only);
     let library = loader.load(file_names)?;
     // Trust from the settings does not go into the file. It is applied when code is checked, so that taking it away has an effect.
@@ -451,7 +451,7 @@ pub fn describe_import(
     let store = Store::default();
     let room = Room::default();
     let options = options_for(target);
-    let scripts = ScriptResolver::new(session, options.clone(), target.environments);
+    let scripts = ScriptResolver::new(session, options.clone(), target.platforms);
     let loader = Loader::of_installed(&store, session, &scripts, &options, target.production_only);
     let loaded = loader.load(&[file_name.to_owned()])?;
     let Some(file) = loaded.program.file(file_name) else {

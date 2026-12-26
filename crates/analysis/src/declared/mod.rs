@@ -150,7 +150,7 @@ pub fn compare_declarations(
 
     let store = Store::default();
     let options = options_for(target);
-    let scripts = ScriptResolver::new(session, options.clone(), target.environments);
+    let scripts = ScriptResolver::new(session, options.clone(), target.platforms);
     let loader = Loader::of_installed(&store, session, &scripts, &options, target.production_only)
         .without_unchecked_types();
     let loaded = loader.load(std::slice::from_ref(&import.script))?;

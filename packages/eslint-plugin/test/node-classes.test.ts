@@ -31,7 +31,7 @@ const messagesFor = (body: string): string[] => {
     languageOptions: { parser, parserOptions: { programs: [ts.createProgram([file], options, host)] } },
     plugins: { "pure-program": plugin },
     rules: { "pure-program/pure-modules": "error" },
-    settings: { "pure-program": { environment: node } },
+    settings: { "pure-program": { effects: { platform: node } } },
   } as unknown as Linter.Config;
   return new Linter({ cwd: directory }).verify(code, [config], file).map(({ message }) => message);
 };

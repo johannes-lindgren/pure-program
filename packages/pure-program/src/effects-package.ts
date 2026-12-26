@@ -50,8 +50,8 @@ export const finish = ({ root, scope, out, config }: { root: string; scope: stri
     const where = relative(root, config ?? join(scope, "pure-program.config.ts")).replaceAll("\\", "/");
     print(
       isInWorkspace
-        ? `Then import them in ${where}:\n\nimport effects from "${name}";\n\nexport default defineConfig({ …, effects });`
-        : `Then name the file in ${where}:\n\nexport default defineConfig({ …, effects: "./${path}/${INDEX}" });`,
+        ? `Then import them in ${where}:\n\nimport effects from "${name}";\n\nexport default defineConfig({ effects: { …, packages: effects } });`
+        : `Then name the file in ${where}:\n\nexport default defineConfig({ effects: { …, packages: "./${path}/${INDEX}" } });`,
     );
   }
 };

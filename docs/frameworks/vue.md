@@ -24,7 +24,7 @@ Extend the `vue` settings, which describe the Vue API:
 import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   extends: [vue],
   runExternalCode: true,
   check: [

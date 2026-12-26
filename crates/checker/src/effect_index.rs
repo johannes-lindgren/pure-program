@@ -142,15 +142,9 @@ impl Index {
 
     /// From JSON alone, TypeScript only knows that `"primitive"` is some text.
     fn types(&self) -> String {
-        let names = if self.0.contains_key("globals") {
-            "GlobalEffects, LibraryEffects"
-        } else {
-            "LibraryEffects"
-        };
         let fields = self.0.iter().map(|(specifier, entry)| {
             let kind = match entry {
                 Value::Bool(false) => "false",
-                _ if specifier == "globals" => "GlobalEffects",
                 Value::Array(_) => "readonly LibraryEffects[]",
                 _ => "LibraryEffects",
             };
@@ -158,7 +152,7 @@ impl Index {
         });
         let fields: String = fields.collect();
         format!(
-            "// Made by `pure-program generate`: the types of {INDEX}.\nimport type {{ {names} }} from \"pure-program\";\n\ndeclare const effects: {{\n{fields}}};\nexport default effects;\n"
+            "// Made by `pure-program generate`: the types of {INDEX}.\nimport type {{ LibraryEffects }} from \"pure-program\";\n\ndeclare const effects: {{\n{fields}}};\nexport default effects;\n"
         )
     }
 }

@@ -1,6 +1,6 @@
 /** What browsers, Node.js and Cloudflare Workers have, in the code of packages. In the code of a project, that is tested in `packages/pure-program`. */
 import { expect, test } from "vitest";
-import { global, mutates, type EnvironmentName } from "@pure-program/analysis";
+import { global, mutates, type PlatformName } from "@pure-program/analysis";
 import { effectsOfAll } from "./effects-of.js";
 import type { Module } from "./modules.js";
 import { impure, other, pure } from "./node-programs.js";
@@ -28,7 +28,7 @@ test.each(effectsOfAll(packagesFor(impure), ["node"]))("in Node.js, this does so
 /** The time and random values are effects, but nothing else is. */
 test.each(effectsOfAll(packagesFor(pure), ["node"]))("in Node.js, this does nothing: %s", (_, effects) => expect(effects.filter((effect) => effect !== "time" && effect !== "random")).toEqual([]));
 
-const cases: [code: string, knownIn: EnvironmentName[]][] = [
+const cases: [code: string, knownIn: PlatformName[]][] = [
   [`export const url = new URL("https://a.b/c?d=1").searchParams.get("d");`, ["browser", "node", "cloudflare"]],
   [`export const text = new TextDecoder().decode(new TextEncoder().encode("a"));`, ["browser", "node", "cloudflare"]],
   [`export const answer = Response.json({ a: 1 });`, ["browser", "node", "cloudflare"]],
@@ -42,20 +42,20 @@ const cases: [code: string, knownIn: EnvironmentName[]][] = [
 
 const programs = Object.fromEntries(cases.map(([code]) => [code, code]));
 
-test.each(["browser", "node", "cloudflare"] as const)("what is only in another environment than %s is unknown", (environment) => {
-  const found = effectsOfAll(programs, [environment]);
-  expect(found.filter(([, effects]) => effects.length === 0).map(([code]) => code)).toEqual(cases.filter(([, knownIn]) => knownIn.includes(environment)).map(([code]) => code));
+test.each(["browser", "node", "cloudflare"] as const)("what is only in another platform than %s is unknown", (platform) => {
+  const found = effectsOfAll(programs, [platform]);
+  expect(found.filter(([, effects]) => effects.length === 0).map(([code]) => code)).toEqual(cases.filter(([, knownIn]) => knownIn.includes(platform)).map(([code]) => code));
 });
 
-test("several environments together have what each of them has", () => {
+test("several platforms together have what each of them has", () => {
   expect(effectsOfAll(programs, ["cloudflare", "browser", "node"]).filter(([, effects]) => effects.length > 0)).toEqual([]);
 });
 
-test("the first environment decides which build of a package counts", () => {
+test("the first platform decides which build of a package counts", () => {
   const files = { "index.js": `import "other";`, "../other/browser.js": "", "../other/node.js": `console.log(1);`, "../other/worker.js": "globalThis.a = 1;" };
   const exports = { workerd: "./worker.js", node: "./node.js", browser: "./browser.js" };
   const module = { ...files, "../other/package.json": JSON.stringify({ name: "other", version: "1.0.0", type: "module", exports }) };
-  const effects = (environment: readonly EnvironmentName[]) => effectsOfAll({ module }, environment)[0]![1];
+  const effects = (platform: readonly PlatformName[]) => effectsOfAll({ module }, platform)[0]![1];
   expect(effects(["browser", "node"])).toEqual([]);
   expect(effects(["node", "browser"])).toEqual(["log"]);
   expect(effects(["cloudflare", "node"])).toEqual([mutates(global("a"))]);

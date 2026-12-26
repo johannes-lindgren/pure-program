@@ -43,7 +43,7 @@ const repo = createRepo({
 const mistakeIn = async (functions: Record<string, WrittenEffects>, key = "shapes", others: Partial<LibraryEffects> = {}): Promise<string | undefined> => {
   repo.write({ "src/main.ts": `import * as shapes from "shapes"; import whole from "whole"; import record from "record"; import * as own from "./own"; import * as ambient from "ambient"; // @ts-ignore\nimport * as untyped from "untyped";\nexport { shapes, whole, record, own, ambient, untyped };` });
   try {
-    await repo.lint("src/main.ts", { effects: { [key]: { import: { effects: [] }, functions, ...others } } });
+    await repo.lint("src/main.ts", { effects: { packages: { [key]: { import: { effects: [] }, functions, ...others } } } });
     return undefined;
   } catch (error) {
     return (error as Error).message.split("\n")[0]!;
@@ -112,7 +112,7 @@ test.each<[Record<string, WrittenEffects>, message: string, key?: string]>([
 ])("rejects %j", async (functions, message, key) => expect(await mistakeIn(functions, key)).toContain(message), 60_000);
 
 test("what was made is not compared, but what a person changed in it is", async () => {
-  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 12, productionOnly: true, environment: ["browser"], dependencies: {}, files: {} } as const;
+  const made = { package: "shapes", version: "1.0.0", checker: "0.0.0", format: 13, productionOnly: true, platform: ["browser"], dependencies: {}, files: {} } as const;
   expect(await mistakeIn({ hidden: { effects: [] } }, "shapes", made)).toBe(undefined);
   expect(await mistakeIn({ hidden: { effects: [], reviewed: "*" } }, "shapes", made)).toContain("does not exist");
 }, 60_000);

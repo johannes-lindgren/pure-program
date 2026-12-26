@@ -12,7 +12,7 @@ const tester = new RuleTester({
   languageOptions: {
     parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname },
   },
-  settings: { "pure-program": { ...vue, environment: browser } } as unknown as Record<string, unknown>,
+  settings: { "pure-program": { ...vue, effects: { ...vue.effects, platform: browser } } } as unknown as Record<string, unknown>,
 });
 
 // Messages have paths relative to the working directory of the rule tester, which is the root.

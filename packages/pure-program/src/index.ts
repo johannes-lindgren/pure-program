@@ -2,9 +2,10 @@ import type { SharedConfig as Settings } from "@pure-program/analysis";
 import type { CheckEntry } from "@pure-program/checker";
 
 export { browser, cloudflare, componentsAndHooks, node, react, reactImports, vue, vueImports } from "@pure-program/presets";
-export type { Environment, Environments } from "@pure-program/presets";
+export type { Platform, Platforms } from "@pure-program/presets";
 export { escapes, global, mutates, param, thisObject, variable, withChanges } from "@pure-program/analysis/effects";
-export type { Argument, DeclaredEffect, EffectOutside, Effects, Escapes, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, Mutates, ObjectEffects, Outside, ParameterEffects, Reason, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
+export type { Argument, DeclaredEffect, EffectOutside, Escapes, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, Mutates, ObjectEffects, Outside, PackageEffects, ParameterEffects, Reason, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
+export type { Effects } from "@pure-program/analysis";
 export type { Allowed, CheckEntry, PureModules, Rules, Script } from "@pure-program/checker";
 
 /** A config that others can start from. */

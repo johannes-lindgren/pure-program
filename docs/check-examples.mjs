@@ -36,7 +36,7 @@ const folder = mkdtempSync(join(tmpdir(), "examples-"));
 const problems = [];
 try {
   writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: COMPILER_OPTIONS, include: ["."] }));
-  writeFileSync(join(folder, "pure-program.config.ts"), 'export default { environment: { name: "browser" } };');
+  writeFileSync(join(folder, "pure-program.config.ts"), 'export default { effects: { platform: { name: "browser" } } };');
   copyFileSync(join(DOCS, "examples.d.ts"), join(folder, "examples.d.ts"));
   for (const { rule, kind, code } of examples) writeFileSync(join(folder, `${rule}.${kind}.ts`), `${code}export {};\n`);
 

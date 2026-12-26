@@ -27,7 +27,7 @@ The option is an array of [mutations](./effects.md#mutations). The default forbi
 import { browser, defineConfig, global, mutates } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [
     { rules: { "forbidden-effects": [mutates(global("*")), mutates(global("*.prototype.*"))] } },
     { files: "test/setup.ts", rules: { "forbidden-effects": false } },

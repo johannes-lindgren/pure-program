@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effects";
 import ts from "@pure-program/typescript";
-import { mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
-import { changesOf, readConfigFile, readRunOptions, rootOf, withoutEnvironment } from "./config.js";
-import { environmentsIn, type EnvironmentNames, type Environments } from "./environments.js";
-import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
+import { isOfPlatform, mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
+import { changesOf, readConfigFile, readRunOptions, rootOf, withoutPlatform } from "./config.js";
+import { platformsIn, type PlatformNames, type Platforms } from "./platforms.js";
+import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type PackageEffects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type PlatformEffects, type Libraries } from "./effects.js";
 import { bodyOf } from "./syntax.js";
 
 /**
@@ -21,17 +21,8 @@ export type FunctionList = Readonly<Record<string, "*" | readonly string[]>>;
 
 /** In `pure-program.config.ts`, or under the key `"pure-program"` in the `settings` of an ESLint config. */
 export interface PuritySettings {
-  /**
-   * What libraries do, by import path. Most of it comes from an effects package,
-   * which `pure-program generate` writes, and the rest is what you take on trust:
-   * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`. Under
-   * `globals`, it has what JavaScript itself does.
-   *
-   * It can also be the path of a `.json` file, from the folder of the config,
-   * or a list of paths and objects, in which a later one goes before those
-   * that come before it: `[effects, "./effects/react.json"]`.
-   */
-  effects?: Effects | string | readonly (Effects | string)[];
+  /** What the functions do that your code calls, but that are not part of it. */
+  effects?: Effects;
   /** How to recognize values of which changes are tracked. */
   reactive?: {
     /** Types of such values. */
@@ -65,18 +56,38 @@ export interface PuritySettings {
    */
   productionOnly?: boolean;
   /**
-   * What your code runs on, such as `browser`. This is required. Functions of other
-   * environments are unknown. It also decides which build of a package counts, for
-   * which the first one in a list goes. If parts of your code run on something else,
-   * name the `tsconfig.json` of each: `{ "tsconfig.worker.json": cloudflare }`.
-   */
-  environment?: Environments | Readonly<Record<string, Environments>>;
-  /**
    * What the content mappers in your `tsconfig.json` do not tell, by package.
    * They make TypeScript from other files, such as those of a framework, so that
    * `pure-program check` can read them.
    */
   contentMappers?: Readonly<Record<string, ContentMapper>>;
+}
+
+/** The setting `effects`. */
+export interface Effects {
+  /**
+   * What your code runs on, such as `browser`. This is required. Functions of other
+   * platforms are unknown. It also decides which build of a package counts, for
+   * which the first one in a list goes. If parts of your code run on something else,
+   * name the `tsconfig.json` of each: `{ "tsconfig.worker.json": cloudflare }`.
+   */
+  platform?: Platforms | Readonly<Record<string, Platforms>>;
+  /**
+   * What global functions do, by name. An entry for one of the platform, such as
+   * `Math.random`, replaces the effects that it has by default. You can also describe
+   * others that your code declares, such as `analytics.track`.
+   */
+  globals?: GlobalEffects;
+  /**
+   * What libraries do, by import path. Most of it comes from an effects package,
+   * which `pure-program generate` writes, and the rest is what you take on trust:
+   * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`.
+   *
+   * It can also be the path of a `.json` file, from the folder of the config,
+   * or a list of paths and objects, in which a later one goes before those
+   * that come before it: `[effects, "./effects/react.json"]`.
+   */
+  packages?: PackageEffects | string | readonly (PackageEffects | string)[];
 }
 
 export interface ContentMapper {
@@ -93,19 +104,22 @@ export interface ContentMapper {
 }
 
 /** Settings from every source together, with full paths. */
-export interface ParsedSettings extends Omit<PuritySettings, "effects" | "environment"> {
+export interface ParsedSettings extends Omit<PuritySettings, "effects"> {
   /** For a config with one for each `tsconfig.json`, those have full paths. */
-  environment?: EnvironmentNames | Readonly<Record<string, EnvironmentNames>>;
+  platform?: PlatformNames | Readonly<Record<string, PlatformNames>>;
   /** Those of each source, with the ones that count most last. */
   effects?: readonly Libraries[];
-  /** By name, those of all sources together. */
-  globals?: GlobalEffects;
+  /** Those of the platform by name, from all sources together. Others are in `effects`, under `GLOBALS`. */
+  globals?: PlatformEffects;
 }
 
 export interface Settings extends ParsedSettings {
   /** The folder of the repository. */
   root: string;
 }
+
+/** What `effects` has functions under that are not from a module. No import path can be like this. */
+export const GLOBALS = "declare global";
 
 const known = new WeakMap<object, { cwd: string; file: unknown; changed: string; settings: Settings }>();
 
@@ -121,7 +135,7 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
   const { value } = splitLinterSettings(all);
   const own = parseSettings(value, `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
-  if (!settings.environment) throw new Error(withoutEnvironment(cwd));
+  if (!settings.platform) throw new Error(withoutPlatform(cwd));
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
   for (const effect of parametersIn(settings).flatMap(({ effects = [] }) => effects)) {
@@ -133,20 +147,20 @@ export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string
 
 /** Those of one project. */
 export interface ProjectSettings extends Settings {
-  environment?: EnvironmentNames;
+  platform?: PlatformNames;
 }
 
-/** The settings for the project of a `tsconfig.json`, which can have environments of its own. */
+/** The settings for the project of a `tsconfig.json`, which can have platforms of its own. */
 export const settingsFor = (settings: Settings, configFile: string | undefined): ProjectSettings => {
-  const { environment, ...others } = settings;
-  if (environment === undefined) return others;
-  if (isForAll(environment)) return { ...others, environment };
-  const own = configFile === undefined ? undefined : environment[configFile.replaceAll("\\", "/")];
-  if (!own) throw new Error(`\`environment\` in the config says nothing about ${configFile === undefined ? "a project without a tsconfig.json" : relative(settings.root, configFile).replaceAll("\\", "/")}`);
-  return { ...others, environment: own };
+  const { platform, ...others } = settings;
+  if (platform === undefined) return others;
+  if (isForAll(platform)) return { ...others, platform };
+  const own = configFile === undefined ? undefined : platform[configFile.replaceAll("\\", "/")];
+  if (!own) throw new Error(`\`effects.platform\` in the config says nothing about ${configFile === undefined ? "a project without a tsconfig.json" : relative(settings.root, configFile).replaceAll("\\", "/")}`);
+  return { ...others, platform: own };
 };
 
-const isForAll = (environment: NonNullable<ParsedSettings["environment"]>): environment is EnvironmentNames => Array.isArray(environment);
+const isForAll = (platform: NonNullable<ParsedSettings["platform"]>): platform is PlatformNames => Array.isArray(platform);
 
 /** What is no setting of the analysis, and the rest. */
 const splitLinterSettings = (all: Readonly<Record<string, unknown>>): { value: unknown; runExternalCode: unknown } => {
@@ -245,15 +259,15 @@ export const hasLimitInside = (settings: ParsedSettings): boolean => {
   return all.some((parameter) => !returned.has(parameter) && (parameter.promise !== undefined || Object.values(parameter.inside ?? {}).some(hasLimitIn)));
 };
 
-const listOfEffects = (effects: unknown): readonly unknown[] => (effects === undefined ? [] : Array.isArray(effects) ? effects : [effects]);
+const listOfPackages = (packages: unknown): readonly unknown[] => (packages === undefined ? [] : Array.isArray(packages) ? packages : [packages]);
 
 /** The full paths of the files that settings name. */
 export const effectFilesIn = (settings: unknown, folder: string): string[] =>
-  isRecord(settings) ? listOfEffects(settings.effects).flatMap((item) => (typeof item === "string" ? [resolve(folder, item)] : [])) : [];
+  isRecord(settings) && isRecord(settings.effects) ? listOfPackages(settings.effects.packages).flatMap((item) => (typeof item === "string" ? [resolve(folder, item)] : [])) : [];
 
 /** Throws an error if there is a mistake in declarations. */
-export const checkEffects = (effects: Effects, source: string, folder: string): void => {
-  parseSettings({ effects }, source, folder);
+export const checkEffects = (packages: PackageEffects, source: string, folder: string): void => {
+  parseSettings({ effects: { packages } }, source, folder);
 };
 
 /** Checks settings, where `source` is what to call them in an error, and `folder` is where paths start. */
@@ -281,14 +295,14 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
         return [fileName.replaceAll("\\", "/"), item];
       }),
     );
-  const readFile = (path: string): Effects => {
-    if (path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but a .d.pts file is only for people to read. Name the .json file that it was made from`);
-    if (!path.endsWith(".json")) fail(`.effects names the file "${path}", but only a .json file can be named. Import another one instead`);
+  const readFile = (path: string): PackageEffects => {
+    if (path.endsWith(".d.pts")) fail(`.effects.packages names the file "${path}", but a .d.pts file is only for people to read. Name the .json file that it was made from`);
+    if (!path.endsWith(".json")) fail(`.effects.packages names the file "${path}", but only a .json file can be named. Import another one instead`);
     const fileName = resolve(folder, path);
-    if (!existsSync(fileName)) fail(`.effects names the file "${path}", which does not exist`);
+    if (!existsSync(fileName)) fail(`.effects.packages names the file "${path}", which does not exist`);
     const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
     try {
-      return JSON.parse(text) as Effects;
+      return JSON.parse(text) as PackageEffects;
     } catch (error) {
       throw new Error(`${path} cannot be read: ${(error as Error).message}`);
     }
@@ -305,44 +319,52 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     const entries = Object.entries(value).map(([key, library]) => [key, read(library, `${where}["${key}"]`)] as const);
     const isOfPerson = ([, library]: (typeof entries)[number]): boolean => library === false || !versionsOf(library).every(isMade);
     // What was made is about a library, also if its path looks like a file.
-    return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects") };
+    return { ...Object.fromEntries(entries.filter((entry) => !isOfPerson(entry))), ...withFullPaths(Object.fromEntries(entries.filter(isOfPerson)), "effects.packages") };
   };
-  const readGlobals = (value: unknown, where: string): GlobalEffects | undefined => {
-    if (value === undefined) return undefined;
-    const globals = parseGlobalEffects(value, `${where}.globals`);
-    for (const name of Object.keys(globals)) {
+  /** Those of the platform have effects of their own already. For others, an entry is all that is known. */
+  const readGlobals = (value: unknown): { ofPlatform: PlatformEffects; others: Libraries } => {
+    if (value !== undefined && !isRecord(value)) return fail(".effects.globals must give the effects of functions by name");
+    const where = `${source}.effects.globals`;
+    const entries = Object.entries(value ?? {});
+    if (entries.some(([name]) => name === "*")) return fail(".effects.globals must name each function");
+    const isOther = ([name]: (typeof entries)[number]): boolean => !isOfPlatform(name);
+    const ofPlatform = parseGlobalEffects(Object.fromEntries(entries.filter((entry) => !isOther(entry))), where);
+    for (const name of Object.keys(ofPlatform)) {
       const mistake = mistakeInGlobal(name);
-      if (mistake !== undefined) throw new Error(`${where}.globals: ${mistake}`);
+      if (mistake !== undefined) fail(`.effects.globals: ${mistake}`);
     }
-    return globals;
+    const functions = Object.fromEntries(entries.filter(isOther));
+    return { ofPlatform, others: Object.keys(functions).length === 0 ? {} : { [GLOBALS]: parseLibraryEffects({ functions }, where) } };
   };
 
-  const readEnvironments = (value: unknown): EnvironmentNames | Record<string, EnvironmentNames> => {
-    const all = environmentsIn(value);
+  const readPlatforms = (value: unknown): PlatformNames | Record<string, PlatformNames> => {
+    const all = platformsIn(value);
     if (all) return all;
     const wrong = (where: string) => fail(`${where} must be \`browser\`, \`node\`, \`cloudflare\`, or a list of those, which you import from "pure-program"`);
-    if (!isRecord(value) || Object.keys(value).length === 0) return wrong(".environment");
+    if (!isRecord(value) || Object.keys(value).length === 0) return wrong(".effects.platform");
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => {
         const path = resolve(folder, key);
-        if (!ts.sys.fileExists(path)) return fail(`.environment: there is no file ${key}`);
-        return [path.replaceAll("\\", "/"), environmentsIn(item) ?? wrong(`.environment["${key}"]`)];
+        if (!ts.sys.fileExists(path)) return fail(`.effects.platform: there is no file ${key}`);
+        return [path.replaceAll("\\", "/"), platformsIn(item) ?? wrong(`.effects.platform["${key}"]`)];
       }),
     );
   };
 
   if (!isRecord(value)) return fail(" must be an object");
-  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, environment, contentMappers, ...others } = value;
+  const { effects, reactive, mutable, react, jsx, timeLimit, productionOnly, contentMappers, ...others } = value;
   rejectOthers(others, "");
-  const layers = listOfEffects(effects).map((item, index) => {
-    const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
+  if (effects !== undefined && !isRecord(effects)) return fail(".effects must be an object with `platform`, `globals` and `packages`");
+  const { platform, globals, packages, ...otherEffects } = effects ?? {};
+  rejectOthers(otherEffects, ".effects");
+  const layers = listOfPackages(packages).map((item, index) => {
     const all = typeof item === "string" ? readFile(item) : item;
-    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .json file");
+    if (!isRecord(all)) return fail(".effects.packages must give a declaration for each import path, or name a .json file");
     // An editor uses `$schema` in a JSON file.
-    const { globals, $schema: _, ...libraries } = all;
-    const where = typeof item === "string" ? item : own;
-    return { libraries: readLibraries(libraries, where), globals: readGlobals(globals, where) };
+    const { $schema: _, ...libraries } = all;
+    return readLibraries(libraries, typeof item === "string" ? item : `${source}.effects.packages${Array.isArray(packages) ? `[${index}]` : ""}`);
   });
+  const { ofPlatform, others: otherGlobals } = readGlobals(globals);
   if (reactive !== undefined && !isRecord(reactive)) fail(".reactive must be an object");
   const { types, functions, ...otherReactive } = (reactive ?? {}) as Record<string, unknown>;
   rejectOthers(otherReactive, ".reactive");
@@ -362,8 +384,8 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     }
   }
   const parsed: Record<keyof ParsedSettings, unknown> = {
-    effects: effects === undefined ? undefined : layers.map(({ libraries }) => libraries),
-    globals: layers.map(({ globals }) => globals).reduce(merge, undefined),
+    effects: [...layers, ...(GLOBALS in otherGlobals ? [otherGlobals] : [])],
+    globals: globals === undefined ? undefined : ofPlatform,
     reactive: reactive && {
       ...(types !== undefined && { types: readList(types, "reactive.types") }),
       ...(functions !== undefined && { functions: readList(functions, "reactive.functions") }),
@@ -373,7 +395,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     jsx,
     timeLimit,
     productionOnly,
-    environment: environment === undefined ? undefined : readEnvironments(environment),
+    platform: platform === undefined ? undefined : readPlatforms(platform),
     contentMappers,
   };
   return Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== undefined));

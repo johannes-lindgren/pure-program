@@ -18,7 +18,7 @@ export const createNames = (paths: readonly string[], folders: readonly string[]
     }
     return undefined;
   };
-  const files = new Map(paths.flatMap((path) => (path === "globals" || path.includes("*") ? [] : [[path, typesOf(path)] as const])));
+  const files = new Map(paths.flatMap((path) => (path.includes("*") ? [] : [[path, typesOf(path)] as const])));
   const program = ts.createProgram([...files.values()].filter((name) => name !== undefined), options);
   const checker = program.getTypeChecker();
 

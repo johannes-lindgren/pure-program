@@ -6,22 +6,6 @@
   "properties": {
     "$schema": {
       "type": "string"
-    },
-    "globals": {
-      "description": "What functions of JavaScript and the environment do, by name, such as `Math.random`.",
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "effects": {
-            "$ref": "#/definitions/effects"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "effects"
-        ]
-      }
     }
   },
   "additionalProperties": {
@@ -658,7 +642,7 @@
           "description": "The setting with which this was generated.",
           "type": "boolean"
         },
-        "environment": {
+        "platform": {
           "description": "The setting with which this was generated.",
           "type": "array",
           "items": {
@@ -707,7 +691,7 @@
           "package",
           "version",
           "productionOnly",
-          "environment",
+          "platform",
           "dependencies",
           "files",
           "import",

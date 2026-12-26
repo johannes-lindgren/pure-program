@@ -12,7 +12,8 @@ const parserOptions = { project: "./tsconfig.react.json", tsconfigRootDir: impor
 const filename = "component.tsx";
 /** Only the command tells what is changed. */
 const isChecker = process.env["CHECKER"] !== undefined;
-const settings: Record<string, unknown> = { "pure-program": { ...plugin.configs.react.settings["pure-program"], environment: browser } };
+const { effects, ...react } = plugin.configs.react.settings["pure-program"];
+const settings: Record<string, unknown> = { "pure-program": { ...react, effects: { ...effects, platform: browser } } };
 const tester = new RuleTester({ languageOptions: { parserOptions }, settings });
 
 const imports = `import * as React from "react";

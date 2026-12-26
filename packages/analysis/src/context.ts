@@ -11,7 +11,7 @@ import { createLibrarySources, installedAt, type LibrarySources } from "./librar
 import { resolveImport, targetOf } from "./resolve.js";
 import { valueInCode } from "./callees.js";
 import { bodyOf, symbolOf, unwrap } from "./syntax.js";
-import { isImportListed, isListed, packageOf, placeOf, settingsFor, type FunctionList, type ProjectSettings, type Settings } from "./trust.js";
+import { GLOBALS, isImportListed, isListed, packageOf, placeOf, settingsFor, type FunctionList, type ProjectSettings, type Settings } from "./trust.js";
 import { isVueFile, readVueFile, resolveVueFile } from "./vue.js";
 
 /** What is needed to find out which function is called. */
@@ -222,6 +222,7 @@ const lookUpEffects = (
     return { ...first, entry, ...(missing.length > 0 && { missing, toGenerate: made ? undefined : specifier }) };
   };
 
+  const hasGlobals = settings.effects?.some((layer) => Object.hasOwn(layer, GLOBALS)) ?? false;
   const written = new Map<ts.Expression, Written<FunctionEffects> | undefined>();
   const writtenFor = (expression: ts.Expression): Written<FunctionEffects> | undefined => {
     if (!settings.effects?.length) return undefined;
@@ -248,6 +249,12 @@ const lookUpEffects = (
       if (found.length > 0) return { all: found, specifier };
     }
 
+    if (hasGlobals && !reference) {
+      const name = globalNameIn(checker, node)?.join(".");
+      const found = name ? effectFiles.writtenAt({ fileName: GLOBALS }, [name], fromFile, () => false) : [];
+      if (found.length > 0) return { all: found };
+    }
+
     const symbol = symbolOf(checker, node);
     const place = symbol && placeOf(checker, symbol);
     if (!place) return { all: [] };
@@ -256,6 +263,10 @@ const lookUpEffects = (
     if (reference && !name.includes(".")) return { all: [] };
     // `set` alone could be a method of any class.
     const names = name.includes(".") ? [name, ...suffixesOf(name)] : place.names;
+    if (hasGlobals && !reference && name.includes(".") && symbol.declarations?.every(({ parent }) => isType(parent) && isGlobalDeclaration(parent))) {
+      const found = effectFiles.writtenAt({ fileName: GLOBALS }, [name], fromFile, () => false);
+      if (found.length > 0) return { all: found };
+    }
     const all = effectFiles.writtenAt(place, names, fromFile, (specifier) => exportsOf(specifier, fromFile).some((exported) => withoutAlias(exported).name === name.split(".")[0]));
     return { all, ...(place.packageName !== undefined && { specifier: place.packageName }) };
   };
@@ -308,7 +319,7 @@ const lookUpEffects = (
       const found = classOf(expression);
       const [declaration] = found?.symbol.declarations ?? [];
       if (!found || !declaration || !ts.isPropertyAccessExpression(expression) || installedAt(declaration.getSourceFile().fileName) === undefined) return undefined;
-      // No package has the functions of an environment, only types for them.
+      // No package has the functions of a platform, only types for them.
       if (originOf(program, declaration)) return undefined;
       return effectFiles.problemOf(found.packageName, fileName, { path: [found.symbol.name, expression.name.text] });
     },
@@ -323,6 +334,31 @@ const problemIn = ({ entry, installed, missing = [], toGenerate }: Written<Funct
   if (effects.some((effect) => effect !== "unknown" && isAction(effect))) return "has side effects, according to `effects` in the config";
   return effects.includes("unknown") ? "is marked as unknown in `effects` of the config" : undefined;
 };
+
+/** `["analytics", "track"]` for `analytics.track` and `window.analytics.track`, if that is declared as a global variable. */
+const globalNameIn = (checker: ts.TypeChecker, node: ts.Expression): readonly string[] | undefined => {
+  if (ts.isPropertyAccessExpression(node)) {
+    const object = globalNameIn(checker, unwrap(node.expression));
+    return object && [...object, node.name.text];
+  }
+  if (!ts.isIdentifier(node)) return undefined;
+  const symbol = symbolOf(checker, node);
+  if (!symbol || !(symbol.declarations ?? []).every(isGlobalDeclaration)) return undefined;
+  // No declaration has `globalThis`.
+  return /^(?:globalThis|self|window)$/.test(node.text) ? [] : symbol.declarations ? [node.text] : undefined;
+};
+
+/** Whether it only says that a global variable exists, as in `declare const analytics: Analytics`. */
+const isGlobalDeclaration = (declaration: ts.Declaration): boolean => {
+  const file = declaration.getSourceFile();
+  const isInGlobal = ts.findAncestor(declaration, (node) => ts.isModuleDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "global") !== undefined;
+  if (isInGlobal) return true;
+  const isDeclared = file.isDeclarationFile || (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Ambient) !== 0;
+  const isInside = ts.findAncestor(declaration, (node) => (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) || (node !== declaration && ts.isFunctionLike(node))) !== undefined;
+  return isDeclared && !isInside && !ts.isExternalModule(file);
+};
+
+const isType = (node: ts.Node): node is ts.ClassLikeDeclaration | ts.InterfaceDeclaration => ts.isClassLike(node) || ts.isInterfaceDeclaration(node);
 
 /** `Color.hex` for `chroma.Color.hex`, but not `hex`, which could be anything. */
 const suffixesOf = (name: string): string[] => {

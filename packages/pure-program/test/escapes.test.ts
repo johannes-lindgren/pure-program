@@ -76,7 +76,7 @@ add((globalThis as unknown as { list: object[] }).list, item);`,
 
 test("keeping something is an effect, also if the config gives it no name", async () => {
   repo.write({ "src/main.ts": `import { remember } from "keeper";\nremember({});` });
-  const lint = (effects: unknown[]) => repo.lint("src/main.ts", { effects: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } });
+  const lint = (effects: unknown[]) => repo.lint("src/main.ts", { effects: { packages: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } } });
   expect(await lint([])).toEqual([]);
   expect(await lint([escapes(param(0))])).toEqual([expect.stringContaining("`remember`")]);
 }, 60_000);
@@ -85,7 +85,7 @@ test("a change after something was kept is reported, whatever name the config gi
   const lint = (code: string, effects: unknown[] = ["cache", escapes(param(0))]) => {
     repo.write({ "src/main.ts": `import { remember } from "keeper";\nexport const f = () => { ${code} };` });
     const rules = { "pure-program/allowed-effects": ["error", { selector: ":function", allow: ["cache"] }] } as never;
-    return repo.lint("src/main.ts", { effects: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } }, ".", rules);
+    return repo.lint("src/main.ts", { effects: { packages: { keeper: { import: { effects: [] }, functions: { remember: { effects } } } } } }, ".", rules);
   };
   expect(await lint(`const item = { n: 1 }; item.n = 2; remember(item);`)).toEqual([]);
   expect(await lint(`const item = { n: 1 }; remember(item); item.n = 2;`)).toEqual([expect.stringContaining("assigns to `item.n`")]);

@@ -28,13 +28,13 @@ yarn add -D pure-program
 
 ## Create a config file
 
-Add `pure-program.config.ts` next to `tsconfig.json`, and name what your code runs on: `browser`, `node`, `cloudflare`, or [several of these](./environments.md).
+Add `pure-program.config.ts` next to `tsconfig.json`, and name what your code runs on: `browser`, `node`, `cloudflare`, or [several of these](./platforms.md).
 
 ```ts
 // pure-program.config.ts
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ environment: browser });
+export default defineConfig({ effects: { platform: browser } });
 ```
 
 ## Run a check
@@ -140,7 +140,7 @@ The `pure-modules` rule reports modules that have side effects when they are imp
 import { browser, defineConfig } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [{ rules: { "pure-modules": { scripts: [{ path: "src/main.ts" }] } } }],
 });
 ```

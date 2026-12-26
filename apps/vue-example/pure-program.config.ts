@@ -3,8 +3,7 @@ import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 /** For `pnpm check`. */
 export default defineConfig({
-  environment: browser,
-  effects,
+  effects: { platform: browser, packages: effects },
   extends: [vue],
   check: [
     // The entry point is there to do something.

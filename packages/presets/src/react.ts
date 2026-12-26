@@ -46,52 +46,54 @@ export const reactImports = [
 /** What the checker has to know about React, and what to take on trust. */
 export const react: PuritySettings = {
   effects: {
-    react: {
-      import: IMPORT,
-      functions: {
-        use: HOOK,
-        useActionState: { ...HOOK, params: LATER },
-        // Calling what it returns is the same as calling what it got.
-        useCallback: { ...HOOK, params: LATER, returns: { param: 0 } },
-        useContext: HOOK,
-        useDebugValue: HOOK,
-        useDeferredValue: HOOK,
-        useEffect: { ...HOOK, params: LATER },
-        useEffectEvent: { ...HOOK, params: LATER },
-        useId: HOOK,
-        useImperativeHandle: { ...HOOK, params: LATER },
-        useInsertionEffect: { ...HOOK, params: LATER },
-        useLayoutEffect: { ...HOOK, params: LATER },
-        useMemo: { ...HOOK, params: { 0: PURE_CALLBACK } },
-        useOptimistic: HOOK,
-        useReducer: { ...HOOK, params: { 0: PURE_CALLBACK, 2: PURE_CALLBACK } }, // The reducer and the initializer.
-        useRef: HOOK,
-        useState: { ...HOOK, params: { 0: PURE_CALLBACK } },
-        useSyncExternalStore: { ...HOOK, params: LATER },
-        useTransition: HOOK,
-        // The type of a state setter: `setCount((count) => count + 1)`. These are not exported, so they go by that.
-        Dispatch: { ...PURE, effects: ["sideEffect"], params: { 0: { runs: "later", effects: [] } } },
-        // For `pure-modules`: a module can create these when it is imported.
-        createContext: { ...PURE, returns: { ...COMPONENT, keeps: [], optional: true, inside: { Provider: { ...COMPONENT, keeps: [] }, Consumer: { ...COMPONENT, keeps: [] } } } }, // Since version 19, the context itself is a component too.
-        createElement: ELEMENT,
-        forwardRef: { ...PURE, params: LATER, returns: COMPONENT },
-        // The component is checked here, and not where it is rendered.
-        lazy: { ...PURE, params: { 0: { runs: "later", returns: { runs: "later", inside: { default: RENDERS } } } }, returns: { ...COMPONENT, keeps: [] } },
-        memo: { ...PURE, params: LATER, returns: COMPONENT },
-        // The classes that components can extend.
-        Component: PURE,
-        PureComponent: PURE,
-        // The components that React has.
-        Activity: PURE,
-        Fragment: PURE,
-        Profiler: PURE,
-        StrictMode: PURE,
-        Suspense: PURE,
+    packages: {
+      react: {
+        import: IMPORT,
+        functions: {
+          use: HOOK,
+          useActionState: { ...HOOK, params: LATER },
+          // Calling what it returns is the same as calling what it got.
+          useCallback: { ...HOOK, params: LATER, returns: { param: 0 } },
+          useContext: HOOK,
+          useDebugValue: HOOK,
+          useDeferredValue: HOOK,
+          useEffect: { ...HOOK, params: LATER },
+          useEffectEvent: { ...HOOK, params: LATER },
+          useId: HOOK,
+          useImperativeHandle: { ...HOOK, params: LATER },
+          useInsertionEffect: { ...HOOK, params: LATER },
+          useLayoutEffect: { ...HOOK, params: LATER },
+          useMemo: { ...HOOK, params: { 0: PURE_CALLBACK } },
+          useOptimistic: HOOK,
+          useReducer: { ...HOOK, params: { 0: PURE_CALLBACK, 2: PURE_CALLBACK } }, // The reducer and the initializer.
+          useRef: HOOK,
+          useState: { ...HOOK, params: { 0: PURE_CALLBACK } },
+          useSyncExternalStore: { ...HOOK, params: LATER },
+          useTransition: HOOK,
+          // The type of a state setter: `setCount((count) => count + 1)`. These are not exported, so they go by that.
+          Dispatch: { ...PURE, effects: ["sideEffect"], params: { 0: { runs: "later", effects: [] } } },
+          // For `pure-modules`: a module can create these when it is imported.
+          createContext: { ...PURE, returns: { ...COMPONENT, keeps: [], optional: true, inside: { Provider: { ...COMPONENT, keeps: [] }, Consumer: { ...COMPONENT, keeps: [] } } } }, // Since version 19, the context itself is a component too.
+          createElement: ELEMENT,
+          forwardRef: { ...PURE, params: LATER, returns: COMPONENT },
+          // The component is checked here, and not where it is rendered.
+          lazy: { ...PURE, params: { 0: { runs: "later", returns: { runs: "later", inside: { default: RENDERS } } } }, returns: { ...COMPONENT, keeps: [] } },
+          memo: { ...PURE, params: LATER, returns: COMPONENT },
+          // The classes that components can extend.
+          Component: PURE,
+          PureComponent: PURE,
+          // The components that React has.
+          Activity: PURE,
+          Fragment: PURE,
+          Profiler: PURE,
+          StrictMode: PURE,
+          Suspense: PURE,
+        },
       },
+      "react/jsx-runtime": { import: IMPORT, functions: { jsx: ELEMENT, jsxs: ELEMENT } },
+      "react/jsx-dev-runtime": { import: IMPORT, functions: { jsxDEV: ELEMENT } },
+      "react/*": { import: IMPORT },
     },
-    "react/jsx-runtime": { import: IMPORT, functions: { jsx: ELEMENT, jsxs: ELEMENT } },
-    "react/jsx-dev-runtime": { import: IMPORT, functions: { jsxDEV: ELEMENT } },
-    "react/*": { import: IMPORT },
   },
   react: true,
   jsx: "react/jsx-runtime",

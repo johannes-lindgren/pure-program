@@ -56,24 +56,27 @@ Calls to these functions of browsers, Node.js, and Cloudflare Workers have effec
 | `timer` | `setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`, and the functions that cancel them |
 | `dom` | `addEventListener`, `removeEventListener`, `dispatchEvent`, `alert`, `confirm`, `prompt` |
 
-These names apply only to calls. Assigning to `document.title` is a [mutation](#mutations), and reading `window.innerWidth` is `readsMutable`. Functions that the checker does not recognize are `unknown`, and so are functions of an [environment](./environments.md) that the config does not name.
+These names apply only to calls. Assigning to `document.title` is a [mutation](#mutations), and reading `window.innerWidth` is `readsMutable`. Functions that the checker does not recognize are `unknown`, and so are functions of a [platform](./platforms.md) that the config does not name.
 
 Effects are bound to the declaration of a function, not to its name. If you define your own `fetch`, the checker analyses your implementation.
 
 ## Custom effects
 
-You can define names for the effects of library functions, such as `react:hook`. To rename the effects of a built-in function, use `globals`. An entry replaces the default list:
+You can define names for the effects of library functions, such as `react:hook`. To rename the effects of a built-in function, use `effects.globals`. An entry replaces the default list:
 
 ```ts
 effects: {
-  ...effects,
+  platform: browser,
   globals: {
     "Math.random": { effects: ["math:random"] },
     "console.debug": { effects: [] }, // Allowed everywhere
     fetch: { effects: ["api", "throws"] },
+    "analytics.track": { effects: ["network"], params: { "*": { runs: "later" } } }, // Not built in
   },
 },
 ```
+
+`globals` also describes global functions that are not built in, such as those of a script on the page. The function must be declared as a global in TypeScript, for example with `declare const analytics: { track(event: string): void }`. A method is named after its variable or its class. Its entry has [the same fields](../libraries/trust.md#fields) as that of a library function. A misspelt name of a built-in object, such as `Math.randon`, is an error. A misspelt name of another function has no effect, so the function stays `unknown`.
 
 A name may contain any characters except spaces, commas, and parentheses. `mutates` and `escapes` always need an argument.
 
@@ -85,7 +88,7 @@ A [tag](./tags.md) applies to one function. The `allowed-effects` rule applies t
 
 ```ts
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   check: [
     {
       files: "src/**",

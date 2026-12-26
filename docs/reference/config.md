@@ -1,15 +1,18 @@
 # Configuration
 
-`pure-program check` and the ESLint plugin both read `pure-program.config.ts`. The file is required, because it names the [environment](../guide/environments.md) of the code.
+`pure-program check` and the ESLint plugin both read `pure-program.config.ts`. The file is required, because it names the [platform](../guide/platforms.md) of the code.
 
 ```ts
 import effects from "@repo/effects";
 import { browser, defineConfig, react } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
   extends: [react],
-  effects: { ...effects, "some-library": { import: { effects: [] } } },
+  effects: {
+    platform: browser,
+    globals: { "console.debug": { effects: [] } },
+    packages: { ...effects, "some-library": { import: { effects: [] } } },
+  },
 });
 ```
 
@@ -17,14 +20,15 @@ The nearest file applies, starting from the working directory, so a monorepo can
 
 ## Options
 
-All options except `environment` are optional. Invalid names and values are errors.
+All options except `effects.platform` are optional. Invalid names and values are errors.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `environment` | Required | [What the code runs on](../guide/environments.md): `browser`, `node`, `cloudflare`, an array of these, or an object with one entry for each `tsconfig.json` |
+| `effects.platform` | Required | [What the code runs on](../guide/platforms.md): `browser`, `node`, `cloudflare`, an array of these, or an object with one entry for each `tsconfig.json` |
+| `effects.globals` | `{}` | [Effects of global functions](../guide/effects.md#custom-effects), by name |
+| `effects.packages` | `{}` | [Effects of libraries](../libraries/trust.md), by import path. An object, the path of a `.json` file, or an array of these, of which the last takes precedence |
 | `extends` | `[]` | Settings to extend, such as `react` and `vue` from `pure-program`, or [your own](../guide/adopting.md) |
 | `check` | `[]` | [Rules](#entries-of-check) for `pure-program check`. Not used by ESLint |
-| `effects` | `{}` | [Effects of libraries](../libraries/trust.md), by import path. An object, the path of a `.json` file, or an array of these, of which the last takes precedence |
 | `effectsFolder` | A cache in `node_modules` | Directory for [generated effect files](../libraries/index.md#analysis-during-a-check). Not used by ESLint |
 | `productionOnly` | `true` | Whether to skip [development code](../libraries/index.md#development-code) in packages |
 | `timeLimit` | `10_000` | Time limit in milliseconds: for each file in ESLint, and for the whole run of `pure-program check`, where the default is `300_000` |

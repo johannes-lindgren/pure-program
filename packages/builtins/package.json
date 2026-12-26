@@ -16,7 +16,7 @@
     "./cloudflare.json": "./cloudflare.json",
     "./node.d.ts": "./node.d.ts",
     "./node.json": "./node.json",
-    "./platform.json": "./platform.json"
+    "./shared.json": "./shared.json"
   },
   "files": [
     "browser.json",
@@ -25,10 +25,10 @@
     "cloudflare.json",
     "node.d.ts",
     "node.json",
-    "platform.json"
+    "shared.json"
   ],
   "scripts": {
-    "test": "node --test test/names.test.js test/environments.test.js",
+    "test": "node --test test/names.test.js test/platforms.test.js",
     "test:behaviour": "node --test test/behaviour.test.js"
   },
   "devDependencies": {

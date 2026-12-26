@@ -8,14 +8,14 @@ use std::rc::Rc;
 use pure_typescript::{Files, Memory, PackageId, ResolvedModule, Resolver, Session, System};
 use serde_json::{Map, Value, json};
 
-use crate::environment::{Environment, Environments, is_built_in};
 use crate::paths::{folder_of, installed_at, join, package_part};
+use crate::platform::{Platform, Platforms, is_built_in};
 
 /// What the code runs on, and in which mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
     pub production_only: bool,
-    pub environments: Environments,
+    pub platforms: Platforms,
 }
 
 impl Target {
@@ -26,11 +26,11 @@ impl Target {
         } else {
             "development"
         };
-        match self.environments.first() {
-            Environment::Browser => vec![mode, "module", "browser"],
-            Environment::Node => vec![mode, "node"],
+        match self.platforms.first() {
+            Platform::Browser => vec![mode, "module", "browser"],
+            Platform::Node => vec![mode, "node"],
             // The same as the plugin for Vite. Wrangler takes no `module`, which few packages have.
-            Environment::Cloudflare => vec![mode, "workerd", "worker", "module", "browser"],
+            Platform::Cloudflare => vec![mode, "workerd", "worker", "module", "browser"],
         }
     }
 }
@@ -99,7 +99,7 @@ pub struct ScriptResolver {
     /// The process that sees the files as [`Scripts`] gives them. It is only started if it is needed.
     over_scripts: Rc<OnceCell<Session>>,
     options: Value,
-    pub environments: Environments,
+    pub platforms: Platforms,
     /// With the files as [`Scripts`] gives them.
     scripts: OnceCell<Resolver>,
     /// With all files. Some packages only have TypeScript.
@@ -131,12 +131,12 @@ fn is_relative(specifier: &str) -> bool {
 }
 
 impl ScriptResolver {
-    pub fn new(session: &Session, options: Value, environments: Environments) -> Self {
+    pub fn new(session: &Session, options: Value, platforms: Platforms) -> Self {
         Self {
             session: session.clone(),
             over_scripts: Rc::default(),
             options,
-            environments,
+            platforms,
             scripts: OnceCell::new(),
             all: OnceCell::new(),
             with_json: OnceCell::new(),
@@ -149,7 +149,7 @@ impl ScriptResolver {
     pub fn with_options(&self, options: Value) -> Self {
         Self {
             over_scripts: self.over_scripts.clone(),
-            ..Self::new(&self.session, options, self.environments)
+            ..Self::new(&self.session, options, self.platforms)
         }
     }
 
@@ -206,9 +206,9 @@ impl ScriptResolver {
         folder: &str,
         mode: Option<u32>,
     ) -> Option<ResolvedModule> {
-        let is_built_in = is_built_in(self.environments, specifier);
+        let is_built_in = is_built_in(self.platforms, specifier);
         // Node.js never takes a package with the name of one of its modules.
-        if self.environments.first() == Environment::Node {
+        if self.platforms.first() == Platform::Node {
             return (!is_built_in).then(|| self.ask(specifier, folder, mode))?;
         }
         let is_relative = is_relative(specifier);

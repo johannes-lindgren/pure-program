@@ -1,3 +1,3 @@
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ environment: browser });
+export default defineConfig({ effects: { platform: browser } });

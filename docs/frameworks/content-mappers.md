@@ -38,7 +38,7 @@ Reading a reactive value has the effect `readsReactive`. List the types of such 
 
 ```ts
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   reactive: {
     types: { "@preact/signals-core": ["Signal", "ReadonlySignal"] },
   },

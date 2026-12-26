@@ -7,7 +7,7 @@ import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
-import { isEnvironmentNames, type EnvironmentNames } from "./environments.js";
+import { isPlatformNames, type PlatformNames } from "./platforms.js";
 
 /**
  * What a function does with an argument from its caller. This is about functions,
@@ -228,7 +228,7 @@ export interface MadeWith {
   /** The setting with this name. */
   productionOnly: boolean;
   /** The names in the setting with this name. */
-  environment: EnvironmentNames;
+  platform: PlatformNames;
 }
 
 /** What `pure-program generate` adds, to see whether the declaration fits what is installed. */
@@ -253,20 +253,25 @@ export interface MadeEffects extends EntryPoint, Origin {
 /**
  * What functions of JavaScript and the platform do, by name: `Math.random`,
  * `new Date`, `Array.prototype.push`. The list of an entry replaces the default
- * one as a whole. What its function calls and returns stays as it is.
+ * one as a whole. What its function calls and returns stays as it is. An entry for
+ * another global function, such as `analytics.track`, can say everything that one
+ * of a library can.
  */
-export type GlobalEffects = Readonly<Record<string, Pick<FunctionEffects, "effects">>>;
+export type GlobalEffects = Readonly<Record<string, WrittenEffects>>;
+
+/** The part of it that is about the platform. */
+export type PlatformEffects = Readonly<Record<string, Pick<FunctionEffects, "effects">>>;
 
 /** The declaration of a library, or if a repository has several versions of it, one for each. */
 export type VersionedEffects = LibraryEffects | readonly LibraryEffects[];
 
-/** Declarations by import path, without the globals. */
+/** Declarations by import path, after they were checked. */
 export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
 
 /**
  * Declarations by import path, exactly as in the import: `react/jsx-runtime` is
- * another one than `react`. An effects package exports this, and `effects` in the
- * config takes it.
+ * another one than `react`. An effects package exports this, and `effects.packages`
+ * in the config takes it.
  *
  * - `false` takes back what came before, such as from `extends`.
  * - A list has several versions of one library, each with its `version`. The one
@@ -274,14 +279,12 @@ export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
  * - In a path, `*` stands for any text: `{ "*.css": { import: { effects: [] } } }`.
  * - A function of the project itself goes under the path of its file, from the
  *   folder of the config: `{ "src/memo.ts": { functions: { memo: { effects: [] } } } }`.
- * - `globals` is not an import path. It has what JavaScript and the platform have.
  */
-export interface Effects {
-  readonly [path: string]: VersionedEffects | GlobalEffects | false | undefined;
-  readonly globals?: GlobalEffects;
+export interface PackageEffects {
+  readonly [path: string]: VersionedEffects | false | undefined;
 }
 
-export const FORMAT = 12;
+export const FORMAT = 13;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -406,8 +409,8 @@ const OBJECT_FIELDS: Record<keyof ObjectEffects, Check> = {
   optional: isFlag,
 };
 
-/** Those that an entry in `globals` can have. */
-const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: isEffects };
+/** Those that an entry in `globals` can have for a function of the platform. */
+const GLOBAL_FIELDS: Record<"effects", Check> = { effects: isEffects };
 
 const isReason: Check = (value) => {
   if (!isRecord(value)) return false;
@@ -423,7 +426,7 @@ const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   checker: optional(isText),
   format: optional(isPosition),
   productionOnly: isFlag,
-  environment: optional(isEnvironmentNames),
+  platform: optional(isPlatformNames),
   dependencies: optional((value) => isRecord(value) && Object.values(value).every(isText)),
   files: optional((value) => isRecord(value) && Object.values(value).every((files) => isRecord(files) && isText(files.digest) && Array.isArray(files.names) && files.names.every(isText))),
   import: optional((value) => findMistake(value, IMPORT_FIELDS) === undefined),
@@ -704,19 +707,18 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
     reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
   }
   if (isMade(library)) {
-    for (const key of ["package", "version", "productionOnly", "environment", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
+    for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }
   return library;
 };
 
-/** Checks `globals`. What a name stands for is checked with the built-ins. */
-export const parseGlobalEffects = (value: unknown, where: string): GlobalEffects => {
-  if (!isRecord(value)) throw new Error(`${where} must give the effects of functions by name`);
+/** Checks those of the platform in `globals`. What a name stands for is checked with the built-ins. */
+export const parseGlobalEffects = (value: Readonly<Record<string, unknown>>, where: string): PlatformEffects => {
   for (const [name, entry] of Object.entries(value)) {
     const mistake = findMistake(entry, GLOBAL_FIELDS);
     if (mistake !== undefined) throw new Error(`${where}: ${mistake} is missing or not valid in the entry for ${name}${hintFor(mistake)}`);
   }
-  return value as GlobalEffects;
+  return value as PlatformEffects;
 };
 
 /**
@@ -724,7 +726,7 @@ export const parseGlobalEffects = (value: unknown, where: string): GlobalEffects
  * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
  * have `reviewed`. In a list, each version is changed.
  *
- *     effects: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
+ *     packages: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
  */
 export const withChanges = <Library extends VersionedEffects>(library: Library, changes: Pick<EntryPoint, "import" | "functions">): Library extends readonly unknown[] ? readonly LibraryEffects[] : LibraryEffects => {
   const changed = hasVersions(library) ? library.map((version) => changeVersion(version, changes)) : changeVersion(library as LibraryEffects, changes);

@@ -32,10 +32,10 @@ const readJson = (fileName: string): unknown => {
 };
 
 /** Why the way a declaration was made does not fit. Undefined if it does. */
-const otherWay = ({ format, productionOnly, environment }: LibraryEffects, wanted: Target): string | undefined => {
+const otherWay = ({ format, productionOnly, platform }: LibraryEffects, wanted: Target): string | undefined => {
   if (format !== FORMAT) return "was described by another version of pure-program";
   if (productionOnly !== wanted.productionOnly) return `was described with \`productionOnly: ${String(productionOnly)}\``;
-  if (environment?.join() !== wanted.environment.join()) return `was described for the environment ${environment?.join(" and ")}`;
+  if (platform?.join() !== wanted.platform.join()) return `was described for the platform ${platform?.join(" and ")}`;
   return undefined;
 };
 

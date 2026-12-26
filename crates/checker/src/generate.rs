@@ -16,9 +16,9 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, Environments, FORMAT, Generator, Import, LibraryEffects, Settings,
-    Target, compare_declarations, describe_import, describe_library, describe_source, folder_of,
-    join, package_id_of, package_name_of, relative,
+    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platforms, Settings, Target,
+    compare_declarations, describe_import, describe_library, describe_source, folder_of, join,
+    package_id_of, package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::de::DeserializeOwned;
@@ -135,14 +135,14 @@ struct Question {
 #[serde(rename_all = "camelCase")]
 struct AsJson {
     production_only: bool,
-    environment: Environments,
+    platform: Platforms,
 }
 
 impl From<AsJson> for Target {
     fn from(target: AsJson) -> Self {
         Self {
             production_only: target.production_only,
-            environments: target.environment,
+            platforms: target.platform,
         }
     }
 }
@@ -164,7 +164,7 @@ fn made_with(version: &str, target: Target) -> [(String, Value); 4] {
         ("checker", version.into()),
         ("format", FORMAT.into()),
         ("productionOnly", target.production_only.into()),
-        ("environment", json!(target.environments)),
+        ("platform", json!(target.platforms)),
     ]
     .map(|(name, value)| (name.to_owned(), value))
 }

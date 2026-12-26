@@ -36,7 +36,7 @@ import { browser, defineConfig } from "pure-program";
 import { shared } from "@acme/config/pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   extends: [shared],
   check: [{ files: "src/new", rules: { "no-assertion": true } }],
 });

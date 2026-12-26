@@ -1,7 +1,7 @@
 /** Writes effect files as `.d.pts` files, which are easier to read. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
-import { checkEffects, createNames, findConfig, isMade, loadConfig, rootOf, writeDpts, type Effects, type LibraryEffects } from "@pure-program/analysis";
+import { checkEffects, createNames, findConfig, isMade, loadConfig, rootOf, writeDpts, type PackageEffects, type LibraryEffects } from "@pure-program/analysis";
 import { foldersOf, type Print } from "./workspace.js";
 
 /** By its first line, a file from this command is told apart from one that a person wrote. */
@@ -27,10 +27,10 @@ export const convert = (folder: string, path: string, out: string | undefined, p
   print(`Wrote ${shown}`);
 };
 
-const read = (fileName: string): Effects => {
+const read = (fileName: string): PackageEffects => {
   const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
   const value = fileName.endsWith(".json") ? (JSON.parse(text) as unknown) : loadConfig(fileName).value;
   if (typeof value !== "object" || value === null) throw new Error(`${fileName} must have a default export with the effects by import path`);
   const { $schema: _, ...effects } = value as Record<string, unknown>;
-  return effects as Effects;
+  return effects as PackageEffects;
 };

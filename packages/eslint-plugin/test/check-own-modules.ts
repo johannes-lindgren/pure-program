@@ -51,7 +51,7 @@ const messagesFor = (module: OwnModule): string[] => {
     languageOptions: { parser, parserOptions: isChecker ? { project: "./tsconfig.json", tsconfigRootDir: root } : { programs: [ts.createProgram([main], options, host)] } },
     plugins: { "pure-program": plugin },
     rules: { "pure-program/pure-modules": "error" },
-    settings: { "pure-program": { environment: browser } },
+    settings: { "pure-program": { effects: { platform: browser } } },
   } as unknown as Linter.Config;
   return new Linter({ cwd: directory }).verify(files["main.ts"]!, [config], main).map(({ message }) => message);
 };

@@ -1,6 +1,6 @@
 /** What a person leaves out comes from what was generated, or from the code. If neither tells, the function could do anything. */
 import { describe, expect, test } from "vitest";
-import type { Effects, LibraryEffects, WrittenEffects } from "../src/index.js";
+import type { PackageEffects, LibraryEffects, WrittenEffects } from "../src/index.js";
 import { createRepo, library } from "./repo.js";
 import { mutates, param } from "../src/index.js";
 
@@ -45,14 +45,14 @@ const repo = createRepo({
   }),
 });
 repo.generate("gaps", "dark");
-const generated = `import effects from "./effects/index.json"; export default { environment: { name: "browser" }, effects };`;
+const generated = `import effects from "./effects/index.json"; export default { effects: { platform: { name: "browser" }, packages: effects } };`;
 
 const imports = `import { log, parse, fill, run, later, open, make } from "gaps"; import * as dark from "dark"; import * as own from "./own"; export { log, parse, fill, run, later, open, make, dark, own };\n`;
 /** What is wrong with `f`, if it has to be pure. */
 const lint = async (body: string, functions: Record<string, WrittenEffects>, { key = "gaps", isGenerated = true } = {}): Promise<string[]> => {
-  repo.write({ "pure-program.config.ts": isGenerated ? generated : `export default { environment: { name: "browser" } };`, "src/main.ts": `${imports}/** @pure */ export const f = (text: string) => { ${body} };` });
-  const effects: Effects = { gaps: { import: { effects: [] } } as LibraryEffects, dark: { import: { effects: [] } }, [key]: { import: { effects: [] }, functions } };
-  return repo.lint("src/main.ts", { effects }, ".", { "pure-program/require-pure": "error" });
+  repo.write({ "pure-program.config.ts": isGenerated ? generated : `export default { effects: { platform: { name: "browser" } } };`, "src/main.ts": `${imports}/** @pure */ export const f = (text: string) => { ${body} };` });
+  const effects: PackageEffects = { gaps: { import: { effects: [] } } as LibraryEffects, dark: { import: { effects: [] } }, [key]: { import: { effects: [] }, functions } };
+  return repo.lint("src/main.ts", { effects: { packages: effects } }, ".", { "pure-program/require-pure": "error" });
 };
 
 describe("from what was generated", () => {
@@ -94,7 +94,7 @@ describe("from what was generated", () => {
     const repo = createRepo({ "package.json": { name: "app", dependencies: { gaps: "1.0.0" } }, "tsconfig.json": { compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", strict: true, types: [] }, include: ["src"] }, ...library("gaps", "1.0.0", { "index.js": `export const log = () => { console.log(1); };`, "index.d.ts": `export declare const log: () => void;` }) });
     repo.generate("gaps");
     repo.write({ "pure-program.config.ts": generated, "src/main.ts": `import { log } from "gaps"; log();` });
-    const settings = { effects: { gaps: { import: { effects: [] }, functions: { log: {} } } } };
+    const settings = { effects: { packages: { gaps: { import: { effects: [] }, functions: { log: {} } } } } };
     expect(await repo.lint("src/main.ts", settings)).toEqual([expect.stringContaining("`log`")]);
     repo.write(library("gaps", "1.1.0", { "index.js": `export const log = () => { throw 1; };`, "index.d.ts": `export declare const log: () => void;` }));
     expect(await repo.lint("src/main.ts", settings)).toEqual([expect.stringContaining("that does not say `effects`: add that, or run `pure-program generate gaps`")]);
@@ -164,7 +164,7 @@ describe("if nothing tells, a function could do anything", () => {
   ])("for %s", async (tag, effect) => {
     const lintTagged = async (code: string, entry: WrittenEffects) => {
       repo.write({ "src/main.ts": `import { act } from "dark"; ${code}` });
-      return repo.lint("src/main.ts", { effects: { dark: { import: { effects: [] }, functions: { act: entry } } } }, ".", { "pure-program/require-pure": "error" });
+      return repo.lint("src/main.ts", { effects: { packages: { dark: { import: { effects: [] }, functions: { act: entry } } } } }, ".", { "pure-program/require-pure": "error" });
     };
     for (const code of [`/** ${tag} */ export const f = (list: number[]) => { act(list); };`, `const use = (/** ${tag} */ f: (list: number[]) => void) => { f([]); }; use(act);`]) {
       expect(await lintTagged(code, {})).toHaveLength(1);

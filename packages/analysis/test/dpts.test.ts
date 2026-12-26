@@ -1,9 +1,9 @@
 /** A `.d.pts` file says what the JSON says about a library. */
 import { expect, test } from "vitest";
-import { mutates, param, thisObject, writeDpts, type Effects } from "../src/index.js";
+import { mutates, param, thisObject, writeDpts, type PackageEffects } from "../src/index.js";
 
 /** What a file has for a library with these functions. */
-const linesOf = (functions: object): string => writeDpts({ lib: { functions } } as Effects);
+const linesOf = (functions: object): string => writeDpts({ lib: { functions } } as PackageEffects);
 
 test.each<[string, object]>([
   [`add() ⊨ { effects: [] }`, { add: { effects: [] } }],
@@ -45,13 +45,12 @@ test.each<[string, object]>([
   expect(linesOf(functions)).toBe(`module "lib" {\n${text.replace(/^/gm, "  ")}\n}\n`);
 });
 
-test("writes modules, and the functions of JavaScript", () => {
-  const effects: Effects = {
+test("writes modules", () => {
+  const effects: PackageEffects = {
     "*.css": { import: { effects: [] } },
     old: false,
     empty: { functions: {} },
     twice: [{ version: "1.0.0", import: { effects: [] } }, { version: "2.0.0", functions: { f: { effects: [] } } }],
-    globals: { "Math.random": { effects: ["math:random"] }, "new Date": { effects: [] } },
   };
   expect(writeDpts(effects)).toBe(`module "*.css" ⊨ { import: { effects: [] } }
 
@@ -63,11 +62,6 @@ module "twice" ⊨ { version: "1.0.0", import: { effects: [] } }
 
 module "twice" ⊨ { version: "2.0.0" } {
   f() ⊨ { effects: [] }
-}
-
-globals {
-  Math.random() ⊨ { effects: ["math:random"] }
-  "new Date"() ⊨ { effects: [] }
 }
 `);
 });
@@ -83,7 +77,7 @@ test("a kind of fact that does not exist yet is written too", () => {
 
 test("how the declaration was made is left out", () => {
   const made = (version: string, dependencies: Record<string, string>) =>
-    ({ package: "lib", version, checker: "0.0.0", format: 10, productionOnly: true, environment: ["browser"], dependencies, files: { ".": { digest: "x", names: ["a.js"] } }, import: { effects: [] }, commonJs: true, functions: {} }) as const;
+    ({ package: "lib", version, checker: "0.0.0", format: 10, productionOnly: true, platform: ["browser"], dependencies, files: { ".": { digest: "x", names: ["a.js"] } }, import: { effects: [] }, commonJs: true, functions: {} }) as const;
   expect(writeDpts({ lib: made("1.0.0", { other: "2.0.0" }) })).toBe(`module "lib" ⊨ { version: "1.0.0", import: { effects: [] }, commonJs: true } {}\n`);
   // Unless nothing else tells two of them apart.
   const text = writeDpts({ lib: [made("1.0.0", { other: "2.0.0" }), made("1.0.0", { other: "3.0.0" }), made("2.0.0", {})] });

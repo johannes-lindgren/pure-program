@@ -7,7 +7,7 @@ The `react` preset supports components, hooks, and the callbacks passed to them.
 import { browser, componentsAndHooks, defineConfig, react } from "pure-program";
 
 export default defineConfig({
-  environment: browser,
+  effects: { platform: browser },
   extends: [react],
   check: [{ rules: { "allowed-effects": [componentsAndHooks] } }],
 });
@@ -71,28 +71,32 @@ For rendered components, change the description of `jsx`:
 
 ```ts
 effects: {
-  "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } },
+  packages: {
+    "react/jsx-runtime": { functions: { jsx: { params: { 0: { effects: ["react:hook", "readsReactive", "log"] } } } } },
+  },
 },
 ```
 
 ## JSX
 
-Compilers turn `<Profile name="Ada" />` into `jsx(Profile, { name: "Ada" })`. The `jsx` setting names the module that exports this function, and `effects` describes it like any other function. The `react` settings contain, in shortened form:
+Compilers turn `<Profile name="Ada" />` into `jsx(Profile, { name: "Ada" })`. The `jsx` setting names the module that exports this function, and `effects.packages` describes it like any other function. The `react` settings contain, in shortened form:
 
 ```ts
 jsx: "react/jsx-runtime",
 effects: {
-  "react/jsx-runtime": {
-    functions: {
-      jsx: {
-        effects: [],
-        params: {
-          0: {
-            runs: "later",
-            effects: ["react:hook", "readsReactive"],
-            returns: { runs: "later", inside: { render: { runs: "later", effects: ["react:hook", "readsReactive"] } } },
+  packages: {
+    "react/jsx-runtime": {
+      functions: {
+        jsx: {
+          effects: [],
+          params: {
+            0: {
+              runs: "later",
+              effects: ["react:hook", "readsReactive"],
+              returns: { runs: "later", inside: { render: { runs: "later", effects: ["react:hook", "readsReactive"] } } },
+            },
+            "*": { runs: "later" },
           },
-          "*": { runs: "later" },
         },
       },
     },
@@ -116,10 +120,12 @@ The [`react` settings](https://github.com/johannes-lindgren/pure-program/blob/ma
 
 ```ts
 export default defineConfig({
-  environment: browser,
   extends: [react],
   effects: {
-    "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
+    platform: browser,
+    packages: {
+      "my-library": { functions: { onIdle: { effects: ["react:hook"], params: { 0: { runs: "later" } } } } },
+    },
   },
   // Types of objects that can change at any time, such as refs
   mutable: { "my-library": ["Box"] },

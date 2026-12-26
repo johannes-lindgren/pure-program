@@ -241,12 +241,12 @@ describe("a parameter that needs a promise that is never rejected", () => {
 
 const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
 const imports = `declare const flag: boolean; import { run, memo } from "library"; const load = async (): Promise<number> => { throw 1; }; const fine = async (): Promise<number> => 1;\n`;
-const settings = (functions: object) => ({ "pure-program": { environment: browser, effects: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } });
+const settings = (functions: object) => ({ "pure-program": { effects: { platform: browser, packages: { library: { import: { effects: [] }, functions: fullFunctions(functions) } } } } });
 const never = settings({ run: { effects: [], params: { 0: { runs: "later", promise: { effects: [] } } } } });
 const returning = (callback: object) => settings({ run: { effects: [], params: { 0: { runs: "now", ...callback } } } });
 const any = settings({ run: { effects: [], params: { 0: { runs: "later", promise: { effects: ["throws"] } } } } });
 
-new RuleTester({ languageOptions, settings: { "pure-program": { environment: browser } } }).run("allowed-effects for promises", plugin.rules["allowed-effects"], {
+new RuleTester({ languageOptions, settings: { "pure-program": { effects: { platform: browser } } } }).run("allowed-effects for promises", plugin.rules["allowed-effects"], {
   valid: [
     { name: "never rejected", code: `${imports}run(fine());`, settings: never },
     { name: "caught", code: `${imports}run(load().catch(() => 1));`, settings: never },
@@ -266,7 +266,7 @@ new RuleTester({ languageOptions, settings: { "pure-program": { environment: bro
 } as never);
 
 describe("what a library returns", () => {
-  const reasons = (entry: object, code: string): string[] => reasonsFor(`import { remote } from "library"; need(${code});`, { effects: { library: { import: { effects: [] }, functions: { remote: entry } } } } as never);
+  const reasons = (entry: object, code: string): string[] => reasonsFor(`import { remote } from "library"; need(${code});`, { effects: { packages: { library: { import: { effects: [] }, functions: { remote: entry } } } } } as never);
   const rejects = { effects: [], returns: { promise: { effects: ["throws"] } } };
   const throws = { effects: ["throws"], returns: { promise: { effects: [] } } };
   const both = { effects: ["throws"] };

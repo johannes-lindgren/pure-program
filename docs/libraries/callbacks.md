@@ -1,13 +1,15 @@
 # Describe functions
 
-A description in [`effects`](./trust.md) states what a library function does, and how it uses the functions that it receives. For example, the `react` settings contain:
+A description in [`effects.packages`](./trust.md) states what a library function does, and how it uses the functions that it receives. For example, the `react` settings contain:
 
 ```ts
 effects: {
-  react: {
-    functions: {
-      useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", effects: [], returns: { runs: "later" } } } },
-      useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
+  packages: {
+    react: {
+      functions: {
+        useMemo: { effects: ["react:hook"], params: { 0: { runs: "now", effects: [], returns: { runs: "later" } } } },
+        useCallback: { effects: ["react:hook"], params: { "*": { runs: "later" } }, returns: { param: 0 } },
+      },
     },
   },
 },
