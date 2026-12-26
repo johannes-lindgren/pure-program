@@ -73,6 +73,7 @@ impl<'a> Search<'a, '_> {
             let left = context.hidden_in_import(specifier).into_iter();
             self.facts.hidden.extend(left.map(|name| HiddenEffects {
                 name: name.into(),
+                site: specifier,
                 callees: vec![],
                 effects: vec![Effect::Unknown],
             }));

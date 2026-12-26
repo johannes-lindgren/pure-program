@@ -14,7 +14,7 @@ use serde_json::Value;
 use typed_arena::Arena;
 
 use crate::builtins::BuiltinMemory;
-use crate::callees::{CalleeMemory, ProgramCallees};
+use crate::callees::{CalleeMemory, ImportRuns, ProgramCallees, Runs};
 use crate::checker::CheckerMemory;
 use crate::describe::Describer;
 use crate::effect_files::{EffectFiles, Problem, Written};
@@ -107,6 +107,8 @@ pub struct Shared<'a> {
     /// Which of the threads this is.
     pub worker: Worker,
     pub time_limit: TimeLimit,
+    /// For an analysis of nothing but what an import does.
+    pub import_runs: Option<ImportRuns<'a>>,
     contexts: Arena<ContextData<'a>>,
     main: OnceCell<Context<'a>>,
     library_contexts: RefCell<Vec<Context<'a>>>,
@@ -144,7 +146,7 @@ impl<'a> Room<'a> {
         settings: Settings,
         worker: Worker,
     ) -> Result<Context<'a>, String> {
-        self.create(store, session, program, settings, worker, false)
+        self.create(store, session, program, settings, worker, false, None)
     }
 
     /// For a program that reads the JavaScript of packages itself, so that all imports lead to files of its own.
@@ -155,9 +157,38 @@ impl<'a> Room<'a> {
         program: &'a Program<'a>,
         settings: Settings,
     ) -> Result<Context<'a>, String> {
-        self.create(store, session, program, settings, Worker::default(), true)
+        self.create(
+            store,
+            session,
+            program,
+            settings,
+            Worker::default(),
+            true,
+            None,
+        )
     }
 
+    /// The same, only to tell what importing its files does, if that runs no other functions than these.
+    pub fn imported_library(
+        &'a self,
+        store: &'a Store<'a>,
+        session: &Session,
+        program: &'a Program<'a>,
+        settings: Settings,
+        runs: Runs<'a>,
+    ) -> Result<Context<'a>, String> {
+        self.create(
+            store,
+            session,
+            program,
+            settings,
+            Worker::default(),
+            true,
+            Some(ImportRuns::assuming(runs)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn create(
         &'a self,
         store: &'a Store<'a>,
@@ -166,6 +197,7 @@ impl<'a> Room<'a> {
         settings: Settings,
         worker: Worker,
         is_library: bool,
+        import_runs: Option<ImportRuns<'a>>,
     ) -> Result<Context<'a>, String> {
         let target = settings.target();
         let library_options = library_options(target, program.options());
@@ -181,6 +213,7 @@ impl<'a> Room<'a> {
             packages: PackageNames::default(),
             worker,
             time_limit: TimeLimit::default(),
+            import_runs,
             contexts: Arena::new(),
             main: OnceCell::new(),
             library_contexts: RefCell::default(),

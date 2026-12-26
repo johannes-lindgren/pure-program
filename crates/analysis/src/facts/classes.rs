@@ -5,7 +5,7 @@ use pure_typescript::{Node, SyntaxKind as K};
 
 use super::Circumstances;
 use super::search::{Search, is_initialized_field};
-use crate::callees::extended_by;
+use crate::callees::{RunBy, extended_by};
 use crate::context::Context;
 use crate::errors::{ErrorUnit, Handled};
 
@@ -61,6 +61,7 @@ impl<'a> Search<'a, '_> {
                     ..Circumstances::default()
                 },
             );
+            context.note_run(constructor, RunBy::Other);
             return self.add_call(id, created.name().unwrap_or(created));
         }
         for member in members

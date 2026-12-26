@@ -8,7 +8,7 @@ use super::outside::Named;
 use super::search::Search;
 use super::targets::Use;
 use crate::builtins::objects_at;
-use crate::callees::{Environment, Target, Value, extended_by, list_changed_by, passed_at};
+use crate::callees::{Environment, RunBy, Target, Value, extended_by, list_changed_by, passed_at};
 use crate::context::Context;
 use crate::ownership::object_of_call;
 use crate::syntax::{
@@ -203,6 +203,13 @@ impl<'a> Search<'a, '_> {
             self.add_decorated(class);
         }
         if is_function_literal(literal) {
+            context.note_run(literal, RunBy::Call(node));
+            let used = Use {
+                call: node,
+                is_callback: false,
+                holders: None,
+            };
+            self.add_global_this(literal, Some(used), node);
             self.visit_function(literal);
         } else if let Some(fields) = fields {
             let is_caught = context.is_error_caught(node, self.errors);
@@ -231,7 +238,7 @@ impl<'a> Search<'a, '_> {
     }
 
     /// Adds one of the functions that a call can run.
-    fn add_called(&mut self, node: Node<'a>, callee: Node<'a>, target: &Target<'a>) {
+    pub fn add_called(&mut self, node: Node<'a>, callee: Node<'a>, target: &Target<'a>) {
         let context = self.context;
         if matches!(target, Target::Data) {
             let changed = list_changed_by(node);
@@ -370,9 +377,15 @@ impl<'a> Search<'a, '_> {
                 }
             }
         }
+        // Then the code of the function tells what it calls of the objects that it gets.
+        let is_followed = context.is_closed()
+            && value.targets.iter().all(|target| {
+                let declaration = target.declaration();
+                declaration.is_some_and(|called| called.body().is_some())
+            });
         for passed in context.passed_by(node, value, given) {
             let argument = passed.argument;
-            for method in &passed.methods {
+            for method in passed.methods.iter().filter(|_| !is_followed) {
                 let may_change = method
                     .object
                     .is_some_and(|object| self.is_changeable(object));
@@ -388,7 +401,8 @@ impl<'a> Search<'a, '_> {
                 };
                 self.add_target(&method.target, argument, &circumstances, Some(as_callback));
             }
-            for target in context.inside_run(node, value, &passed, given) {
+            let inside = context.inside_run(node, value, &passed, given);
+            for target in inside.into_iter().filter(|_| !is_followed) {
                 self.add_target(&target, argument, &plain, Some(as_callback));
             }
             if !passed.is_called {
@@ -398,6 +412,8 @@ impl<'a> Search<'a, '_> {
             let literal = unwrap(argument);
             let functions = context.functions_run(node, value, &passed, given);
             if is_function_literal(literal) {
+                self.note_run(literal, false, Some(as_callback));
+                self.add_global_this(literal, Some(as_callback), literal);
                 self.visit_function(literal);
             }
             for target in &functions {

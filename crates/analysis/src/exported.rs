@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use indexmap::IndexSet;
+use pure_core::Effect;
 use pure_typescript::{
     File, Node, Program, Session, Store, Symbol, SyntaxKind as K, symbol_flags, type_flags,
 };
@@ -12,11 +13,12 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::callees::Runs;
 use crate::context::{Context, Room};
 use crate::describe::{Describer, merge, without_empty};
 use crate::digest::{Digests, package_folder_of};
 use crate::effect_files::{Generator, Known};
-use crate::effects::{FunctionEffects, ImportEffects, ReadFiles};
+use crate::effects::{FunctionEffects, ImportEffects, ReadFiles, is_action};
 use crate::imports::Imports;
 use crate::load::{Loaded, Loader};
 use crate::paths::{folder_of, installed_at, relative};
@@ -47,6 +49,9 @@ static NAME: LazyLock<Regex> = LazyLock::new(|| {
 pub fn is_name(name: &str) -> bool {
     NAME.is_match(name)
 }
+
+/// How often to look again at what an import does, with the functions that turned out to run. Real packages need up to ten.
+const MOST_ROUNDS: usize = 20;
 
 /// The options for reading all JavaScript of a package.
 pub fn options_for(target: Target) -> Value {
@@ -195,13 +200,13 @@ struct Calls<'a> {
 /// `context` is for the program without the calls, and `modules` are what the files export there.
 fn describe_modules<'a>(
     context: Context<'a>,
+    imports: &Rc<Imports<'a>>,
     modules: &[Option<Symbol<'a>>],
     file_names: &[String],
     calls: &Calls<'a>,
 ) -> Vec<EntryPoint> {
     let files = file_names.iter().map(|name| context.program.file(name));
     let files: Vec<_> = files.collect();
-    let imports = Rc::new(Imports::new(context));
     let named = file_names.iter().cloned().zip(modules);
     let named = named.filter_map(|(name, module)| Some((name, (*module)?)));
     let calling = context.calling(calls.program, named.collect());
@@ -228,7 +233,7 @@ fn describe_modules<'a>(
     }
     let entry_points = files.into_iter().zip(functions).enumerate();
     let entry_points = entry_points.map(|(module, (file, functions))| {
-        let import = file.map_or_else(ImportEffects::unknown, |file| import_of(&imports, file));
+        let import = file.map_or_else(ImportEffects::unknown, |file| import_of(imports, file));
         let functions: Map<_, _> = functions
             .into_iter()
             .map(|(name, entry)| (name, without_empty(&entry).to_json()))
@@ -267,8 +272,35 @@ pub fn describe_library(
         entry,
         exported,
     };
-    let (entry_points, is_complete) =
-        describe_for(context, &library.modules, file_names, &calls, time_limit);
+    let imports = Rc::new(Imports::new(context));
+    let (mut entry_points, is_complete) = describe_for(
+        context,
+        &imports,
+        &library.modules,
+        file_names,
+        &calls,
+        time_limit,
+    );
+    if is_complete {
+        let library = Library {
+            store: &store,
+            session,
+            room: &room,
+            program: library.program,
+            target,
+            time_limit,
+        };
+        for (entry, name) in entry_points.iter_mut().zip(file_names) {
+            let file = library
+                .program
+                .file(name)
+                .filter(|file| is_unsettled(&imports.describe(file).effects));
+            let settled = file.map(|file| library.settled_import(&imports, file));
+            if let Some(import) = settled.transpose()?.flatten() {
+                entry.insert("import".to_owned(), import.to_json());
+            }
+        }
+    }
     library.program.release();
     calls.program.release();
     Ok(Described {
@@ -282,6 +314,7 @@ pub fn describe_library(
 /// The limit is in milliseconds. Also tells whether there was enough time.
 fn describe_for<'a>(
     context: Context<'a>,
+    imports: &Rc<Imports<'a>>,
     modules: &[Option<Symbol<'a>>],
     file_names: &[String],
     calls: &Calls<'a>,
@@ -289,7 +322,7 @@ fn describe_for<'a>(
 ) -> (Vec<EntryPoint>, bool) {
     let limit = &context.shared.time_limit;
     limit.run_alone(&calls.entry.file_name, time_limit, || {
-        let found = describe_modules(context, modules, file_names, calls);
+        let found = describe_modules(context, imports, modules, file_names, calls);
         (found, !limit.is_over())
     })
 }
@@ -430,8 +463,9 @@ pub fn describe_source(
         entry,
         exported,
     };
+    let imports = Rc::new(Imports::new(context));
     let (entry_points, is_complete) =
-        describe_for(context, &modules, file_names, &calls, time_limit);
+        describe_for(context, &imports, &modules, file_names, &calls, time_limit);
     let described = Described {
         entry_points,
         dependencies: BTreeMap::new(),
@@ -457,17 +491,87 @@ pub fn describe_import(
     let Some(file) = loaded.program.file(file_name) else {
         return Ok(ImportEffects::unknown().to_json());
     };
+    let library = Library {
+        store: &store,
+        session,
+        room: &room,
+        program: loaded.program,
+        target,
+        time_limit,
+    };
     let settings = Settings::for_libraries(target);
     let context = room.library(&store, session, loaded.program, settings)?;
     let limit = &context.shared.time_limit;
+    let imports = Imports::new(context);
     let import = limit.run_alone(file_name, time_limit, || {
-        let import = import_of(&Imports::new(context), file);
-        if limit.is_over() {
-            ImportEffects::unknown()
-        } else {
-            import
-        }
+        let import = import_of(&imports, file);
+        (!limit.is_over()).then_some(import)
     });
+    let import = match import {
+        None => ImportEffects::unknown(),
+        Some(import) if is_unsettled(&import.effects) => {
+            library.settled_import(&imports, file)?.unwrap_or(import)
+        }
+        Some(import) => import,
+    };
     loaded.program.release();
     Ok(import.to_json())
+}
+
+/// Whether only what is unknown is in the way of an import without effects. Finding out more takes
+/// longest for large libraries, of which most have a side effect anyway.
+fn is_unsettled(effects: &[Effect]) -> bool {
+    let mut actions = effects.iter().filter(|effect| is_action(effect)).peekable();
+    actions.peek().is_some() && actions.all(|effect| *effect == Effect::Unknown)
+}
+
+/// The JavaScript of a package from npm, with the packages that it uses.
+struct Library<'a, 's> {
+    store: &'a Store<'a>,
+    session: &'s Session,
+    room: &'a Room<'a>,
+    program: &'a Program<'a>,
+    target: Target,
+    time_limit: f64,
+}
+
+impl<'a> Library<'a, '_> {
+    /// What importing a file does, by following every value through the code that runs for that.
+    /// `None` if that does not tell either. `known` is what was found without doing that.
+    fn settled_import(
+        &self,
+        known: &Imports<'a>,
+        file: &'a File,
+    ) -> Result<Option<ImportEffects>, String> {
+        let mut runs = Runs::default();
+        for _ in 0..MOST_ROUNDS {
+            let settings = Settings::for_libraries(self.target);
+            let context = self.room.imported_library(
+                self.store,
+                self.session,
+                self.program,
+                settings,
+                runs,
+            )?;
+            let limit = &context.shared.time_limit;
+            let imports = Imports::new(context);
+            let is_clear = limit.run_alone(&file.file_name, self.time_limit, || {
+                let effects = &imports.describe(file).effects;
+                !limit.is_over() && !effects.contains(&Effect::Unknown)
+            });
+            if !is_clear {
+                return Ok(None);
+            }
+            match context.runs_to_add() {
+                Some(more) => runs = more,
+                None if context.has_empty_call() => return Ok(None),
+                None => {
+                    let hidden = known.hidden_left_by(&imports.describe(file), file);
+                    let import = import_of(&imports, file);
+                    return Ok(Some(ImportEffects { hidden, ..import }));
+                }
+            }
+        }
+        Ok(None)
+    }
 }

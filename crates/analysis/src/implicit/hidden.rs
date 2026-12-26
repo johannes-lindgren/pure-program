@@ -145,7 +145,11 @@ impl<'a> Context<'a> {
             return node
                 .members()
                 .iter()
-                .filter(|member| member.modifier_flags() & modifier_flags::STATIC != 0)
+                .filter(|member| {
+                    // Code can also put them in the prototype of another class.
+                    member.modifier_flags() & modifier_flags::STATIC != 0
+                        || self.shares_prototypes()
+                })
                 .filter_map(|member| self.hidden_function_of(member))
                 .collect();
         }
@@ -389,7 +393,10 @@ impl<'a> Context<'a> {
                 let trap_of = |property: Node<'a>| {
                     let (value, name) = (value_of_property(property)?, property.name()?);
                     // What it gives for a property can be another function than the type says.
-                    let is_safe = gives_no_property(name.code()) || self.gives_no_functions(value);
+                    let is_safe = gives_no_property(name.code())
+                        || self.gives_no_functions(value)
+                        // Then `closed.rs` counts what it gives for every name.
+                        || self.is_closed();
                     is_safe.then(|| HiddenFunction::new(name, Some(value)))
                 };
                 object.properties().iter().map(trap_of).collect()

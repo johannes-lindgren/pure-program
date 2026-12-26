@@ -16,6 +16,7 @@ mod arguments;
 mod behind;
 mod changed;
 mod changes;
+mod closed;
 mod common_js;
 mod contents;
 mod data;
@@ -28,6 +29,7 @@ mod methods;
 mod module_uses;
 mod namespaces;
 mod objects;
+mod outside;
 mod passed;
 mod program_types;
 mod replaced;
@@ -46,6 +48,7 @@ pub use arguments::*;
 pub use behind::*;
 pub use changed::*;
 pub use changes::*;
+pub use closed::*;
 pub use common_js::*;
 pub use contents::*;
 pub use data::*;
@@ -86,8 +89,12 @@ pub struct CalleeMemory<'a> {
 pub struct ProgramCallees<'a> {
     alike: AlikeMemory<'a>,
     changes: ChangeMemory<'a>,
+    closed: ClosedMemory<'a>,
+    outside: outside::OutsideMemory<'a>,
     contents: ContentMemory<'a>,
     evaluation: Evaluation<'a>,
+    /// Without looking for everything that a value can be while an import runs.
+    open_evaluation: Evaluation<'a>,
     /// Types that hold functions. The second part is what counts for a type that does not tell.
     function_holders: Memory<(Type<'a>, bool), bool>,
     function_types: Memory<Type<'a>, bool>,

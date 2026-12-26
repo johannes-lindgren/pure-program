@@ -26,7 +26,7 @@ pub struct Evaluation<'a> {
 
 impl<'a> Context<'a> {
     pub fn evaluate(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
-        let state = &self.callees.evaluation;
+        let state = self.evaluation();
         let node = unwrap(expression);
         let find = || {
             if env.is_some() {
@@ -48,7 +48,43 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// What is known about values. While looking for everything that a value can be, other answers count.
+    pub(super) fn evaluation(self) -> &'a Evaluation<'a> {
+        let callees = &self.data().callees;
+        if callees.closed.is_searching() {
+            &callees.open_evaluation
+        } else {
+            &callees.evaluation
+        }
+    }
+
     fn evaluate_node(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
+        let value = self.evaluate_open(node, env);
+        if !self.is_closed()
+            || self.is_searching()
+            || !value.targets.iter().any(Target::is_unresolved)
+        {
+            return value;
+        }
+        let Some(named) = self.followed(node) else {
+            return value;
+        };
+        // What is known is a part of that, unless it comes with what it keeps.
+        let is_known = |target: &&Target<'a>| !target.is_unresolved();
+        let known = Value::new(
+            value
+                .targets
+                .iter()
+                .filter(is_known)
+                .cloned()
+                .collect::<Vec<_>>(),
+            value.captured,
+        );
+        Value::merge([known, named])
+    }
+
+    /// The same, without following values through all code that runs.
+    pub fn evaluate_open(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
         self.written_value(node)
             .or_else(|| self.replaced_import(node, env))
             .unwrap_or_else(|| {

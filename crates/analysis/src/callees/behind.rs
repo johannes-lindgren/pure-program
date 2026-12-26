@@ -210,6 +210,10 @@ impl<'a> Context<'a> {
         call: Node<'a>,
         env: Option<&Environment<'a>>,
     ) -> Option<Vec<Target<'a>>> {
+        // While an import runs, everything that a list can hold is followed instead.
+        if self.is_closed() {
+            return None;
+        }
         let callee = self.evaluate_callee(call, env);
         let has_spread = || {
             call.arguments()

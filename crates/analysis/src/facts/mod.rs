@@ -112,15 +112,16 @@ pub struct Facts<'a> {
     /// Whether it was left out because of the time limit.
     pub is_out_of_time: bool,
     /// If those are kept apart, the hidden functions of what it creates.
-    pub hidden: Vec<HiddenEffects>,
+    pub hidden: Vec<HiddenEffects<'a>>,
     /// The names of the hidden functions that it can run, also only if those are kept apart.
     pub triggers: Triggers,
 }
 
 /// What a hidden function does, such as `toString`, if something runs it.
 #[derive(Clone, Debug)]
-pub struct HiddenEffects {
+pub struct HiddenEffects<'a> {
     pub name: HiddenName,
+    pub site: Node<'a>,
     pub callees: Vec<FunctionId>,
     pub effects: Vec<Effect>,
 }

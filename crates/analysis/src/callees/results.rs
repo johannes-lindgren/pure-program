@@ -152,7 +152,8 @@ impl<'a> Context<'a> {
         let is_plain = !declaration.is(K::Constructor)
             && declaration.asterisk_token().is_none()
             && declaration.combined_modifier_flags() & modifier_flags::ASYNC == 0;
-        if !is_plain {
+        // While an import runs, what all calls pass is followed instead, see `closed.rs`.
+        if !is_plain || self.is_closed() {
             return Value::unresolved();
         }
         let spread = if is_indirect(call) {
@@ -192,8 +193,8 @@ impl<'a> Context<'a> {
             && self.name_of(declaration).ends_with("Function.bind");
         if !is_bind {
             return match self.passed_on_by(call, declaration) {
-                Some(_) => self.inside(call, env),
-                None => Value::unresolved(),
+                Some(_) if !self.is_closed() => self.inside(call, env),
+                _ => Value::unresolved(),
             };
         }
         let arguments = arguments_of(call);
@@ -414,8 +415,7 @@ impl<'a> Context<'a> {
         if env.is_some() {
             return self.evaluate_callee(call, env);
         }
-        self.callees
-            .evaluation
+        self.evaluation()
             .callees
             .get(call, || self.evaluate_callee(call, None))
     }
