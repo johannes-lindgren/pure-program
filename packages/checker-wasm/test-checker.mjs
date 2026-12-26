@@ -14,6 +14,8 @@ symlinkSync(import.meta.dirname, join(folder, "@pure-program/checker-wasm"), "ju
 
 /** What starts other programs, which WebAssembly cannot do: the official TypeScript and content mappers. */
 const OTHER_PROGRAMS = ["official", "content-mappers", "vue"].flatMap((name) => ["--exclude", `test/${name}.test.ts`]);
+/** Single tests in other files that do the same. */
+const NOT_OFFICIAL = ["--testNamePattern", '"^(?!.*the official TypeScript)"'];
 
 const run = (name, ...args) => {
   // One text, because on Windows pnpm is a script, which only a shell can start.
@@ -22,7 +24,7 @@ const run = (name, ...args) => {
 };
 
 try {
-  const results = [run("checker"), run("pure-program", "--project", "check", ...OTHER_PROGRAMS)];
+  const results = [run("checker"), run("pure-program", "--project", "check", ...OTHER_PROGRAMS, ...NOT_OFFICIAL)];
   if (results.includes(false)) process.exitCode = 1;
 } finally {
   rmSync(folder, { recursive: true });
