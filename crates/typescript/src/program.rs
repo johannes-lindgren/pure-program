@@ -19,6 +19,7 @@ use typed_arena::Arena;
 
 use crate::ast::{File, Node};
 use crate::batches::Counts;
+use crate::by_node::ByNode;
 use crate::session::Session;
 use crate::short_numbers::{may_have_long_number, with_short_numbers};
 use crate::stack::check_depth;
@@ -106,14 +107,14 @@ pub struct Program<'a> {
     pub(crate) signatures: Memory<u32, Signature<'a>>,
     direct_signatures: Memory<P<RawSignature>, Signature<'a>>,
 
-    pub(crate) names_at: Memory<Node<'a>, Option<Symbol<'a>>>,
-    pub(crate) symbols_at: Memory<Node<'a>, Option<Symbol<'a>>>,
-    pub(crate) types_at: Memory<Node<'a>, Type<'a>>,
-    pub(crate) signatures_at: Memory<Node<'a>, Signature<'a>>,
-    pub(crate) declared_signatures: Memory<Node<'a>, Option<Signature<'a>>>,
-    pub(crate) contextual_types: Memory<Node<'a>, Option<Type<'a>>>,
+    pub(crate) names_at: ByNode<'a, Option<Symbol<'a>>>,
+    pub(crate) symbols_at: ByNode<'a, Option<Symbol<'a>>>,
+    pub(crate) types_at: ByNode<'a, Type<'a>>,
+    pub(crate) signatures_at: ByNode<'a, Signature<'a>>,
+    pub(crate) declared_signatures: ByNode<'a, Option<Signature<'a>>>,
+    pub(crate) contextual_types: ByNode<'a, Option<Type<'a>>>,
     contextual_types_of_arguments: Memory<(Node<'a>, usize), Option<Type<'a>>>,
-    pub(crate) shorthand_symbols: Memory<Node<'a>, Option<Symbol<'a>>>,
+    pub(crate) shorthand_symbols: ByNode<'a, Option<Symbol<'a>>>,
     pub(crate) types_of_symbols_at: Memory<(Symbol<'a>, Node<'a>), Type<'a>>,
     pub(crate) is_assignable: Memory<(Type<'a>, Type<'a>), bool>,
     pub(crate) properties: Memory<(Type<'a>, String), Option<Symbol<'a>>>,
@@ -421,14 +422,14 @@ impl<'a> Program<'a> {
             types: Memory::default(),
             signatures: Memory::default(),
             direct_signatures: Memory::default(),
-            names_at: Memory::default(),
-            symbols_at: Memory::default(),
-            types_at: Memory::default(),
-            signatures_at: Memory::default(),
-            declared_signatures: Memory::default(),
-            contextual_types: Memory::default(),
+            names_at: ByNode::default(),
+            symbols_at: ByNode::default(),
+            types_at: ByNode::default(),
+            signatures_at: ByNode::default(),
+            declared_signatures: ByNode::default(),
+            contextual_types: ByNode::default(),
             contextual_types_of_arguments: Memory::default(),
-            shorthand_symbols: Memory::default(),
+            shorthand_symbols: ByNode::default(),
             types_of_symbols_at: Memory::default(),
             is_assignable: Memory::default(),
             properties: Memory::default(),
@@ -553,7 +554,7 @@ impl<'a> Program<'a> {
     /// The place in the code for a node of tsrs.
     pub(crate) fn place_of(&self, raw: P<RawNode>) -> Option<Node<'a>> {
         let file = self.direct_file(get_source_file_of_node(raw)?)?;
-        let index = file.tree.as_ref()?.index(raw);
+        let index = file.tree.as_ref()?.index(raw, file);
         let found = file.node_of_kind(index, raw.kind() as u32);
         Some(found.unwrap_or_else(|| {
             panic!(

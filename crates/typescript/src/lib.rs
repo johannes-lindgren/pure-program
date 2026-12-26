@@ -6,6 +6,7 @@
 
 mod ast;
 mod batches;
+mod by_node;
 mod channel;
 mod comments;
 mod generated;

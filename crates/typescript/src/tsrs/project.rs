@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use tsrs_api_codec::{NodeIndexTable, encode_source_file, set_source_file_id};
-use tsrs_ast::{Node as RawNode, SourceFile, get_node_id};
+use tsrs_ast::{Kind as RawKind, Node as RawNode, SourceFile, get_node_id};
 use tsrs_checker::{Checker, new_checker};
 use tsrs_compiler::{CheckerHandle, Program as RawProgram, ProgramOptions, new_program};
 use tsrs_core::arena::Region;
@@ -25,15 +25,51 @@ const REGION: usize = 1 << 20;
 pub(crate) struct Tree {
     pub source: P<SourceFile>,
     nodes: NodeIndexTable,
+    /// How many nodes `index` looked at.
+    seen: AtomicUsize,
 }
+
+/// `NodeIndexTable::get_index` sorts all nodes of a file at the first question. That takes about as long
+/// as looking at each of them this many times.
+const SORTING: usize = 4;
 
 impl Tree {
     pub fn node(&self, index: u32) -> Option<P<RawNode>> {
         self.nodes.node(index)
     }
 
-    pub fn index(&self, node: P<RawNode>) -> u32 {
-        self.nodes.get_index(node)
+    /// The number of a node in ours.
+    pub fn index(&self, node: P<RawNode>, file: &File) -> u32 {
+        let known = if self.seen.load(Ordering::Relaxed) < SORTING * self.nodes.len() {
+            self.index_from_above(node, file)
+        } else {
+            None
+        };
+        known.unwrap_or_else(|| self.nodes.get_index(node))
+    }
+
+    /// Finds a node in the one around it, and that one in the same way. `None` if that does not work,
+    /// or if it is in a comment, which can belong to several nodes.
+    fn index_from_above(&self, node: P<RawNode>, file: &File) -> Option<u32> {
+        let mut around = vec![];
+        let mut next = node;
+        while next != self.source.as_node() {
+            if next.kind() == RawKind::JSDoc {
+                return None;
+            }
+            around.push(next);
+            next = next.parent()?;
+        }
+        let mut found = file.root().index();
+        let mut seen = 0;
+        for wanted in around.into_iter().rev() {
+            found = file.indexes_inside(found).find(|&index| {
+                seen += 1;
+                self.node(index) == Some(wanted)
+            })?;
+        }
+        self.seen.fetch_add(seen, Ordering::Relaxed);
+        Some(found)
     }
 }
 
@@ -83,7 +119,11 @@ fn read_file(source: P<SourceFile>) -> Result<File, String> {
         .map_err(|error| format!("{}: {error}", source.file_name()))?;
     set_source_file_id(&mut data, get_node_id(source.as_node()).0);
     let mut file = File::new(data)?;
-    file.tree = Some(Tree { source, nodes });
+    file.tree = Some(Tree {
+        source,
+        nodes,
+        seen: AtomicUsize::new(0),
+    });
     Ok(file)
 }
 
@@ -157,20 +197,6 @@ impl SharedProject {
     /// How many threads can use it at once.
     pub fn threads(&self) -> usize {
         self.0.groups.len()
-    }
-
-    /// The same names in another order: for each thread, the files that it knows best come together.
-    pub fn in_groups(&self, names: &[String]) -> Vec<String> {
-        let wanted: FxHashSet<&str> = names.iter().map(String::as_str).collect();
-        let sources = self.0.groups.iter().flatten();
-        let mut found: Vec<String> = sources
-            .map(|source| source.file_name())
-            .filter(|name| wanted.contains(name))
-            .map(str::to_owned)
-            .collect();
-        let known: FxHashSet<String> = found.iter().cloned().collect();
-        found.extend(names.iter().filter(|name| !known.contains(*name)).cloned());
-        found
     }
 
     pub(super) fn program(&self) -> &'static RawProgram {

@@ -1,6 +1,6 @@
 //! Checks all files of a TypeScript project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::rc::Rc;
@@ -475,13 +475,17 @@ pub fn check_project(
                 let finds_types = own.files.is_none() && !own.is_for_linter;
                 // The official TypeScript finds all type errors at once.
                 let with_types = match shared {
-                    Some(shared) if finds_types => {
-                        shared.in_groups(project.program.all_file_names())
+                    Some(_) if finds_types => {
+                        let known: HashSet<_> = names.iter().collect();
+                        let all = project.program.all_file_names().iter();
+                        let others = all.filter(|name| !known.contains(name));
+                        names.iter().chain(others).cloned().collect()
                     }
                     _ => vec![],
                 };
                 // Files that use each other are mostly in the same folder. If one thread gets those,
-                // there is less that two threads have to find out.
+                // there is less that two threads have to find out. For the same reason, each thread
+                // finds the type errors in about the same files that it checks later.
                 let (taken, taken_types) = (parts_of(&names), parts_of(&with_types));
                 let check = |project: &Project| {
                     let errors = if shared.is_some() && finds_types {

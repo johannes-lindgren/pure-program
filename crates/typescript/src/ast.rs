@@ -246,6 +246,22 @@ impl File {
         self.node(index)
     }
 
+    /// Everything directly inside of a node, also comments.
+    pub(crate) fn indexes_inside(&self, index: u32) -> impl Iterator<Item = u32> {
+        self.node(index).slots().flat_map(|slot| {
+            let (one, all) = match slot {
+                Slot::Node(node) => (Some(node), None),
+                Slot::List(list) => (None, Some(list)),
+            };
+            let all = all.into_iter().flat_map(List::iter);
+            one.into_iter().chain(all).map(Node::index)
+        })
+    }
+
+    pub(crate) fn count_of_nodes(&self) -> usize {
+        self.nodes.len()
+    }
+
     pub(crate) fn node(&self, index: u32) -> Node<'_> {
         Node { file: self, index }
     }
@@ -733,14 +749,9 @@ impl<'a> Node<'a> {
 
     /// The nodes directly inside of it, without comments, and without types that TypeScript took from comments.
     pub fn children(self) -> impl Iterator<Item = Node<'a>> {
-        self.slots()
-            .flat_map(|slot| {
-                let (one, all) = match slot {
-                    Slot::Node(node) => (Some(node), None),
-                    Slot::List(list) => (None, Some(list)),
-                };
-                one.into_iter().chain(all.into_iter().flat_map(List::iter))
-            })
+        let inside = self.file.indexes_inside(self.index);
+        inside
+            .map(|index| self.file.node(index))
             .filter(|node| !node.is(SyntaxKind::JSDoc) && !node.has_flags(node_flags::REPARSED))
     }
 
