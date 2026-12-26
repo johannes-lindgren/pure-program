@@ -259,7 +259,7 @@ impl<'a> Context<'a> {
     }
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     pub fn owners_of_node(&self, node: Node<'a>) -> Owners<'a> {
         let &Self { context, run, .. } = self;
         match node.kind() {

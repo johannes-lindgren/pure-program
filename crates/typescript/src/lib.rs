@@ -11,6 +11,7 @@ mod channel;
 mod comments;
 mod generated;
 mod javascript;
+mod memory;
 mod program;
 mod session;
 mod short_numbers;
@@ -30,9 +31,10 @@ pub use generated::{
     Part, SyntaxKind, VERSION, element_flags, modifier_flags, node_flags, object_flags,
     symbol_flags, type_flags,
 };
+pub use memory::{Memory, Once, apart, current_part, is_asking, leave_out};
 pub use program::{
-    Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,
-    ResolvedModule, Store,
+    Diagnostic, FileMetadata, PackageId, Program, Resolution, ResolutionResult, ResolvedModule,
+    Store,
 };
 pub use session::{Engine, IMPORT, Resolver, Session, import_mode};
 pub use stack::spawn_deep;

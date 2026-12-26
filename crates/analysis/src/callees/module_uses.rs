@@ -1,8 +1,6 @@
 //! Which code gets hold of what a CommonJS module exports.
 
-use std::cell::OnceCell;
-
-use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Visit, symbol_flags};
+use pure_typescript::{Memory, Node, Once, Symbol, SyntaxKind as K, Visit, symbol_flags};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::is_assigned_to;
@@ -27,10 +25,10 @@ struct Exports<'a> {
 
 #[derive(Default)]
 pub struct ModuleMemory<'a> {
-    exports: OnceCell<Exports<'a>>,
+    exports: Once<Exports<'a>>,
     replaced_exports: Memory<Node<'a>, bool>,
     /// The declarations in modules that some code uses as an object, other than in `utils.set`: `each(utils)`, or `utils[name]`.
-    escaped: OnceCell<FxHashSet<Node<'a>>>,
+    escaped: Once<FxHashSet<Node<'a>>>,
 }
 
 type Names<'a> = FxHashMap<&'a str, Vec<Node<'a>>>;
@@ -345,7 +343,7 @@ impl<'a> Context<'a> {
     }
 
     fn uses_of_modules(self) -> &'a Exports<'a> {
-        self.data().callees.modules.exports.get_or_init(|| {
+        self.data().callees.modules.exports.get(|| {
             let mut found = Exports::default();
             for file in self.program.code_files() {
                 let file = file.root();
@@ -466,7 +464,7 @@ impl<'a> Context<'a> {
 
     /// Whether a function is in a module that some code uses as an object.
     pub fn is_in_escaped_module(self, declaration: Node<'a>) -> bool {
-        let escaped = self.data().callees.modules.escaped.get_or_init(|| {
+        let escaped = self.data().callees.modules.escaped.get(|| {
             let mut exported = FxHashSet::default();
             for file in self.program.code_files() {
                 file.root().visit(&mut |node| {

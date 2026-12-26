@@ -1,6 +1,5 @@
 //! Writes down what a function of the project does in the way of an effect file.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use pure_core::Effect;
@@ -19,7 +18,6 @@ use crate::exported::is_name;
 use crate::facts::{Analyzer, Circumstances, Functions};
 use crate::imports::Imports;
 use crate::syntax::{arguments_of, function_around, is_async, is_call, is_indirect, is_within};
-use crate::time_limit::OnDrop;
 
 /// Leaves out what does not say anything.
 pub fn without_empty(entry: &FunctionEffects) -> FunctionEffects {
@@ -83,8 +81,8 @@ pub struct Describer<'a> {
     entries: Memory<Node<'a>, Rc<FunctionEffects>>,
     /// What was found about what functions pass to their parameters.
     given: Memory<Node<'a>, Positions<ValueEffects>>,
-    /// The functions of which the result is being described now.
-    active: RefCell<FxHashSet<Node<'a>>>,
+    /// For functions that return functions, what those do.
+    results: Memory<Node<'a>, Option<FunctionEffects>>,
     /// What the entry points create on import, which can come from any of their functions.
     left: Option<Left<'a>>,
 }
@@ -418,7 +416,7 @@ impl<'a> Describer<'a> {
             known: Memory::default(),
             entries: Memory::default(),
             given: Memory::default(),
-            active: RefCell::default(),
+            results: Memory::default(),
             left: None,
         }
     }
@@ -616,43 +614,43 @@ impl<'a> Describer<'a> {
         parameter: Node<'a>,
         is_any_passed_on: bool,
     ) -> Positions<ValueEffects> {
-        if let Some(known) = self.given.known(&parameter) {
-            return known;
-        }
         // A function can pass itself to its callback, or a function that gets the same callback.
-        let mut assumed = Positions::default();
-        assumed.0.insert(Place::Every, unknown_value());
-        self.given.know(parameter, assumed);
-        let mut found: Vec<(Place, Vec<ValueEffects>)> = vec![];
-        if let Some(body) = function.body() {
-            body.visit(&mut |node| {
-                if is_call(node) {
-                    let mut add = |place: Place, values: Vec<ValueEffects>| match found
-                        .iter_mut()
-                        .find(|(known, _)| *known == place)
-                    {
-                        Some((_, known)) => known.extend(values),
-                        None => found.push((place, values)),
-                    };
-                    self.add_given(function, parameter, is_any_passed_on, node, &mut add);
-                }
-                Visit::Continue
-            });
-        }
-        let everywhere = found
-            .iter()
-            .find(|(place, _)| *place == Place::Every)
-            .map(|(_, values)| values.clone())
-            .unwrap_or_default();
-        let merged = found.into_iter().map(|(place, mut values)| {
-            if place != Place::Every {
-                values.extend(everywhere.iter().cloned());
+        let assumed = || {
+            let mut assumed = Positions::default();
+            assumed.0.insert(Place::Every, unknown_value());
+            assumed
+        };
+        let find = || {
+            let mut found: Vec<(Place, Vec<ValueEffects>)> = vec![];
+            if let Some(body) = function.body() {
+                body.visit(&mut |node| {
+                    if is_call(node) {
+                        let mut add = |place: Place, values: Vec<ValueEffects>| match found
+                            .iter_mut()
+                            .find(|(known, _)| *known == place)
+                        {
+                            Some((_, known)) => known.extend(values),
+                            None => found.push((place, values)),
+                        };
+                        self.add_given(function, parameter, is_any_passed_on, node, &mut add);
+                    }
+                    Visit::Continue
+                });
             }
-            (place, merge_values(&values).unwrap_or_else(unknown_value))
-        });
-        let given = Positions(merged.collect());
-        self.given.know(parameter, given.clone());
-        given
+            let everywhere = found
+                .iter()
+                .find(|(place, _)| *place == Place::Every)
+                .map(|(_, values)| values.clone())
+                .unwrap_or_default();
+            let merged = found.into_iter().map(|(place, mut values)| {
+                if place != Place::Every {
+                    values.extend(everywhere.iter().cloned());
+                }
+                (place, merge_values(&values).unwrap_or_else(unknown_value))
+            });
+            Positions(merged.collect())
+        };
+        self.given.get_or(parameter, assumed, find)
     }
 
     /// Adds what one call in a function passes to a parameter.
@@ -792,12 +790,14 @@ impl<'a> Describer<'a> {
     /// For a function that returns functions, what those do. `None` if that is not known.
     fn result_of(&self, function: Node<'a>) -> Option<FunctionEffects> {
         // A function can return itself, or another one that returns it.
-        if !is_plain(function) || !self.active.borrow_mut().insert(function) {
+        if !is_plain(function) {
             return None;
         }
-        let _done = OnDrop(|| {
-            self.active.borrow_mut().remove(&function);
-        });
+        self.results
+            .get_or(function, || None, || self.find_result_of(function))
+    }
+
+    fn find_result_of(&self, function: Node<'a>) -> Option<FunctionEffects> {
         let context = self.context_for(function);
         let mut results = vec![];
         for &expression in context.returned_by(function).iter() {
@@ -931,25 +931,22 @@ impl<'a> Describer<'a> {
     }
 
     fn describe_function(&self, function: Node<'a>) -> Rc<FunctionEffects> {
-        if let Some(known) = self.known.known(&function) {
-            return known;
-        }
         // Functions can return each other.
-        self.known
-            .know(function, Rc::new(FunctionEffects::unknown()));
-        let found = if function.body().is_some() {
-            let effects = self.effects_of(function);
-            let returns = value_from(self.owner_of_result(function), self.result_of(function));
-            let entry = FunctionEffects {
-                returns,
-                ..self.places_of(function, effects)
-            };
-            Rc::new(self.with_promise(function, entry))
-        } else {
-            self.described(function)
+        let unknown = || Rc::new(FunctionEffects::unknown());
+        let find = || {
+            if function.body().is_some() {
+                let effects = self.effects_of(function);
+                let returns = value_from(self.owner_of_result(function), self.result_of(function));
+                let entry = FunctionEffects {
+                    returns,
+                    ..self.places_of(function, effects)
+                };
+                Rc::new(self.with_promise(function, entry))
+            } else {
+                self.described(function)
+            }
         };
-        self.known.know(function, found.clone());
-        found
+        self.known.get_or(function, unknown, find)
     }
 
     /// Someone who gets one of the objects that the import created could run the hidden functions in it.

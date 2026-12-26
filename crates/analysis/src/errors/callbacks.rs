@@ -3,16 +3,13 @@
 use pure_typescript::{Node, SyntaxKind as K, Visit, modifier_flags};
 use rustc_hash::FxHashSet;
 
-use super::{
-    ErrorUnit, Handled, MAX_DEPTH, Use, is_generator, is_passed_to, may_be_promise, user_of,
-};
+use super::{ErrorUnit, Handled, Use, is_generator, is_passed_to, may_be_promise, user_of};
 use crate::callees::Target;
 use crate::context::Context;
 use crate::syntax::{
     arguments_of, find_ancestor, is_call, is_class_like, is_function_literal, is_indirect,
     is_property_or_element, is_within, unwrap,
 };
-use crate::time_limit::OnDrop;
 
 /// Whether a name stands for a value here, and is not only the name of something.
 pub fn is_read(node: Node) -> bool {
@@ -272,46 +269,33 @@ impl<'a> Context<'a> {
             return Handled::NOTHING;
         }
         let memory = &self.shared.errors;
-        if let Some(answer) = memory.answers.known(&(parameter, state)) {
-            return answer;
-        }
-        let known = memory.active.borrow().get(&parameter).copied();
-        // Going around does not add an error. With other surroundings, it has to be looked at again.
-        if known == Some(state) {
-            return Handled::EVERYTHING;
-        }
-        if known.is_some() || memory.active.borrow().len() >= MAX_DEPTH {
-            return Handled::NOTHING;
-        }
-        memory.active.borrow_mut().insert(parameter, state);
-        let _done = OnDrop(|| {
-            memory.active.borrow_mut().remove(&parameter);
-        });
-        let mut names = FxHashSet::default();
-        if let Some(name) = parameter.name() {
-            add_names(name, &mut names);
-        }
-        let mut found = vec![];
-        unit.node.visit(&mut |node| {
-            if node.kind().is_type_node() {
-                return Visit::Skip;
+        let find = || {
+            let mut names = FxHashSet::default();
+            if let Some(name) = parameter.name() {
+                add_names(name, &mut names);
             }
-            let is_it = node.is(K::Identifier)
-                && is_read(node)
-                && self
-                    .symbol_of(node)
-                    .and_then(|symbol| symbol.value_declaration())
-                    .is_some_and(|declaration| names.contains(&declaration));
-            if is_it {
-                found.push(self.handled_for_use(node, unit));
-            }
-            Visit::Continue
-        });
-        let result = Handled::both(found);
-        if memory.active.borrow().len() == 1 {
-            memory.answers.know((parameter, state), result);
-        }
-        result
+            let mut found = vec![];
+            unit.node.visit(&mut |node| {
+                if node.kind().is_type_node() {
+                    return Visit::Skip;
+                }
+                let is_it = node.is(K::Identifier)
+                    && is_read(node)
+                    && self
+                        .symbol_of(node)
+                        .and_then(|symbol| symbol.value_declaration())
+                        .is_some_and(|declaration| names.contains(&declaration));
+                if is_it {
+                    found.push(self.handled_for_use(node, unit));
+                }
+                Visit::Continue
+            });
+            Handled::both(found)
+        };
+        // Going around does not add an error.
+        memory
+            .answers
+            .get_unless((parameter, state), || Handled::EVERYTHING, find)
     }
 
     /// For one place where a function is used that has this name, or that is inside of what has it.

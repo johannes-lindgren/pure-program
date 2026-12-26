@@ -497,17 +497,16 @@ impl<'a> Context<'a> {
             return None;
         }
         let known = &self.0.found.written;
-        known.known(&node).unwrap_or_else(|| {
+        // Its own code can call it. Nothing is known about it then.
+        let without_code = || self.complete_with(&self.all_written_for(node).0, None, None);
+        let find = || {
             let (all, specifier) = self.all_written_for(node);
-            // Its own code can call it. Nothing is known about it then.
-            known.know(node, self.complete_with(&all, None, None));
             if all.is_empty() {
                 return None;
             }
-            let written = self.complete_with(&all, self.made_for(node), specifier);
-            known.know(node, written.clone());
-            written
-        })
+            self.complete_with(&all, self.made_for(node), specifier)
+        };
+        known.get_or(node, without_code, find)
     }
 
     /// Everything that people wrote about a function, and the import path that it is from.

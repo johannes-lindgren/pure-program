@@ -41,7 +41,7 @@ impl<'a> Context<'a> {
     }
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     pub fn owners_of_result(&self, call: Node<'a>) -> Owners<'a> {
         let context = self.context;
         if let Some(callee) = context
@@ -101,7 +101,6 @@ impl<'a> Question<'a, '_> {
             context: context.context_of(declaration.file),
             run: if is_in_place { self.run } else { declaration },
             env: self.env.clone().filter(|_| is_in_place),
-            circles: self.circles,
         };
         let mut all = vec![];
         for &source in own.all_owners(returned.iter().copied())?.iter() {

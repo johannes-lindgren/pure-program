@@ -2,12 +2,9 @@
 
 use super::is_global_getter;
 use crate::ownership::is_deferred;
-use std::cell::{Cell, RefCell};
-use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use pure_typescript::{Memory, Node, SignatureKind, SyntaxKind as K, Type, type_flags};
-use rustc_hash::FxHashSet;
 
 use super::{Environment, FunctionTarget, Target, Value};
 use crate::builtins::Returns;
@@ -17,121 +14,33 @@ use crate::syntax::{
     is_property_or_element, unwrap,
 };
 
-use crate::time_limit::OnDrop;
-
-/// Far more than normal code needs. It keeps functions that return each other from taking forever.
-const MAX_STEPS: usize = 1_000;
-
 #[derive(Default)]
 pub struct Evaluation<'a> {
     values: Memory<Node<'a>, Value<'a>>,
     /// The same for one call, of which the arguments are known.
     values_for: Memory<(Environment<'a>, Node<'a>), Value<'a>>,
     pub callees: Memory<Node<'a>, Value<'a>>,
-    /// The answers that were cut short, although nothing else was being evaluated. Asking again gives the same.
-    cut_short: Memory<Node<'a>, Value<'a>>,
-    /// The expressions that are being evaluated now, to notice when that goes in circles.
-    active: RefCell<FxHashSet<Node<'a>>>,
-    pub active_inside: RefCell<FxHashSet<Node<'a>>>,
-    /// How often something was left out to end a circle.
-    pub cuts: Cell<usize>,
-    /// Number of expressions since the first of the active ones.
-    steps: Cell<usize>,
-}
-
-impl<'a> Evaluation<'a> {
-    /// Whether nothing is being evaluated.
-    pub fn is_idle(&self) -> bool {
-        self.active.borrow().is_empty() && self.active_inside.borrow().is_empty()
-    }
-
-    pub fn cut(&self) {
-        self.cuts.set(self.cuts.get() + 1);
-    }
-
-    /// Counts one more expression, and tells whether there are too many.
-    pub fn step(&self) -> bool {
-        self.steps.set(self.steps.get() + 1);
-        self.steps.get() > MAX_STEPS + 1
-    }
-
-    /// Runs something about an expression, unless it is being evaluated already.
-    pub fn during<T>(&self, node: Node<'a>, run: impl FnOnce() -> T) -> Option<T> {
-        if !self.active.borrow_mut().insert(node) {
-            self.cut();
-            return None;
-        }
-        let _done = OnDrop(|| {
-            self.active.borrow_mut().remove(&node);
-        });
-        Some(run())
-    }
-
-    pub fn start(&self) {
-        self.steps.set(0);
-    }
 }
 
 impl<'a> Context<'a> {
-    /// Finds an answer about code once. It is not kept if something was left out of
-    /// it, to end a circle or because of the time limit, as it can be better later.
-    pub fn answer_once<Key: Eq + Hash, Answer: Clone>(
-        self,
-        answers: &Memory<Key, Answer>,
-        key: Key,
-        find: impl FnOnce() -> Answer,
-    ) -> Answer {
-        if let Some(known) = answers.known(&key) {
-            return known;
-        }
-        let cuts = self.callees.evaluation.cuts.get();
-        let answer = find();
-        if self.callees.evaluation.cuts.get() == cuts && !self.is_out_of_time() {
-            answers.know(key, answer.clone());
-        }
-        answer
-    }
-
     pub fn evaluate(self, expression: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
         let state = &self.callees.evaluation;
         let node = unwrap(expression);
-        let known = match env {
-            Some(env) => state.values_for.known(&(env.clone(), node)),
-            None => state.values.known(&node),
-        };
-        if let Some(known) = known {
-            return known;
-        }
-        let is_first = state.is_idle();
-        if is_first {
-            if let Some(cut_short) = env.map_or_else(|| state.cut_short.known(&node), |_| None) {
-                state.cut();
-                return cut_short;
+        let find = || {
+            if self.is_out_of_time() {
+                return Value::unresolved();
             }
-            state.start();
-        }
-        if state.active.borrow().contains(&node) || state.step() || self.is_out_of_time() {
-            state.cut();
-            return Value::unresolved();
-        }
-        let cuts = state.cuts.get();
-        state.active.borrow_mut().insert(node);
-        let value = catch_unwind(AssertUnwindSafe(|| self.evaluate_node(node, env)));
-        state.active.borrow_mut().remove(&node);
-        let value = value.unwrap_or_else(|_| {
             // TypeScript can fail on the JavaScript of a package. Do not stop for that.
-            state.cut();
-            Value::unresolved()
-        });
-        if state.cuts.get() == cuts {
-            match env {
-                Some(env) => state.values_for.know((env.clone(), node), value.clone()),
-                None => state.values.know(node, value.clone()),
+            catch_unwind(AssertUnwindSafe(|| self.evaluate_node(node, env)))
+                .unwrap_or_else(|_| Value::unresolved())
+        };
+        match env {
+            Some(env) => {
+                let key = (env.clone(), node);
+                state.values_for.get_or(key, Value::unresolved, find)
             }
-        } else if is_first && env.is_none() && !self.is_out_of_time() {
-            state.cut_short.know(node, value.clone());
+            None => state.values.get_or(node, Value::unresolved, find),
         }
-        value
     }
 
     fn evaluate_node(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {

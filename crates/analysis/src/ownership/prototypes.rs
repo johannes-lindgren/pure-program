@@ -103,7 +103,7 @@ fn is_prototype_of(node: Node) -> bool {
         && node.name().is_some_and(|name| name.text() == "prototype")
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     /// The same for the prototype of a function or class, which is created together
     /// with it. A function can also be the result of a call around it, as in
     /// `const Box = (function () { function Box() {} return Box; })()`.
@@ -227,20 +227,18 @@ impl<'a> Context<'a> {
     /// With `by_any_name`, also those that it gives to a function under its own name.
     pub fn gives_new_prototypes(self, by_any_name: bool) -> bool {
         let known = &self.data().owners.new_prototypes;
-        if let Some(known) = known.known(&by_any_name) {
-            return known;
-        }
         // If this depends on itself, assume the worst.
-        known.know(by_any_name, false);
-        let mut is_new = true;
-        for file in self.program.code_files() {
-            file.root().visit(&mut |node| {
-                is_new = is_new && !self.gives_other_prototype(node, by_any_name);
-                if is_new { Visit::Continue } else { Visit::Skip }
-            });
-        }
-        known.know(by_any_name, is_new);
-        is_new
+        let find = || {
+            let mut is_new = true;
+            for file in self.program.code_files() {
+                file.root().visit(&mut |node| {
+                    is_new = is_new && !self.gives_other_prototype(node, by_any_name);
+                    if is_new { Visit::Continue } else { Visit::Skip }
+                });
+            }
+            is_new
+        };
+        known.get_or(by_any_name, || false, find)
     }
 
     fn gives_other_prototype(self, node: Node<'a>, by_any_name: bool) -> bool {

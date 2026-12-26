@@ -7,14 +7,14 @@ mod kept;
 mod search;
 mod targets;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_core::{Effect, FunctionFacts, FunctionId, Host};
-use pure_typescript::{Memory, Node, SyntaxKind as K};
+use pure_typescript::{Memory, Node, SyntaxKind as K, current_part, is_asking};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::callees::Environment;
@@ -23,7 +23,6 @@ use crate::effects::is_action;
 use crate::errors::{Handled, is_plain_async};
 use crate::implicit::{HiddenName, Triggers};
 use crate::syntax::is_class_like;
-use crate::time_limit::OnDrop;
 use search::Search;
 
 pub use imports::is_imported;
@@ -151,7 +150,6 @@ pub struct Functions<'a> {
     ids: RefCell<FxHashMap<Rc<Variant<'a>>, FunctionId>>,
     all: RefCell<Vec<Rc<Variant<'a>>>>,
     facts: Memory<FunctionId, Rc<Facts<'a>>>,
-    active: RefCell<FxHashSet<FunctionId>>,
     /// Where a promise is used that nothing is known about.
     foreign_promises: RefCell<FxHashSet<Node<'a>>>,
 }
@@ -164,7 +162,6 @@ impl<'a> Functions<'a> {
             ids: RefCell::default(),
             all: RefCell::default(),
             facts: Memory::default(),
-            active: RefCell::default(),
             foreign_promises: RefCell::default(),
         }
     }
@@ -221,17 +218,17 @@ impl<'a> Functions<'a> {
     }
 
     pub fn facts_of(&self, id: FunctionId) -> Rc<Facts<'a>> {
-        if let Some(known) = self.facts.known(&id) {
-            return known;
-        }
-        let variant = self.all.borrow()[id.0 as usize].clone();
-        self.active.borrow_mut().insert(id);
-        let _done = OnDrop(|| {
-            self.active.borrow_mut().remove(&id);
-        });
-        let facts = Rc::new(self.facts_or_unknown(&variant));
-        self.facts.know(id, facts.clone());
-        facts
+        let find = || {
+            let variant = self.all.borrow()[id.0 as usize].clone();
+            Rc::new(self.facts_or_unknown(&variant))
+        };
+        // `is_unclear` does not ask this while the facts are being looked for. What it says then
+        // only decides how closely a call is looked at.
+        self.facts.get_or(
+            id,
+            || Rc::new(Facts::unknown(self.unit_of(id), false)),
+            find,
+        )
     }
 
     /// TypeScript can fail on the JavaScript of a package. That should not stop the check, nor make a function pure.
@@ -267,7 +264,7 @@ impl<'a> Functions<'a> {
     /// Whether a function, or one that it calls itself, does something that is unknown
     /// or a side effect. While the facts are being looked for, nothing is known.
     fn is_unclear(&self, id: FunctionId) -> bool {
-        let is_active = |id: &FunctionId| self.active.borrow().contains(id);
+        let is_active = |id: &FunctionId| self.facts.is_asked(id);
         if is_active(&id) {
             return false;
         }
@@ -300,25 +297,55 @@ impl<'a> Functions<'a> {
 }
 
 /// Finds the effects of functions, and of everything that those call.
-pub struct Analyzer<'a>(RefCell<pure_core::Analyzer<Source<'a>>>);
+pub struct Analyzer<'a> {
+    analyzer: RefCell<pure_core::Analyzer<Source<'a>>>,
+    /// The part of the work that the answers are for that are not kept for good.
+    part: Cell<u64>,
+}
 
 struct Source<'a>(Rc<Functions<'a>>);
 
 impl<'a> Analyzer<'a> {
     pub fn new(functions: Rc<Functions<'a>>) -> Self {
-        Self(RefCell::new(pure_core::Analyzer::new(Source(functions))))
+        Self {
+            analyzer: RefCell::new(pure_core::Analyzer::new(Source(functions))),
+            part: Cell::default(),
+        }
+    }
+
+    fn ask<Answer>(
+        &self,
+        id: FunctionId,
+        ask: impl FnOnce(&mut pure_core::Analyzer<Source<'a>>) -> Answer,
+    ) -> Answer {
+        let mut analyzer = self.analyzer.borrow_mut();
+        let part = current_part();
+        // While another question is open, its answer depends on these facts too. So they are
+        // asked for again, and what comes out of them only counts for that question.
+        let is_inside = is_asking();
+        if self.part.replace(part) != part || is_inside {
+            analyzer.forget_others();
+        }
+        let answer = ask(&mut analyzer);
+        if is_inside && !analyzer.is_kept(id) {
+            analyzer.forget_others();
+        }
+        answer
     }
 
     pub fn effects_of(&self, id: FunctionId) -> Vec<Effect> {
-        let mut analyzer = self.0.borrow_mut();
-        let Ok(effects) = analyzer.effects_of(id);
-        effects.iter().cloned().collect()
+        self.ask(id, |analyzer| {
+            let Ok(effects) = analyzer.effects_of(id);
+            effects.iter().cloned().collect()
+        })
     }
 
     /// From a function to the one that has the effect by itself. Empty if it does not have the effect.
     pub fn explain(&self, id: FunctionId, effect: &Effect) -> Vec<FunctionId> {
-        let Ok(path) = self.0.borrow_mut().explain(id, effect);
-        path
+        self.ask(id, |analyzer| {
+            let Ok(path) = analyzer.explain(id, effect);
+            path
+        })
     }
 }
 
@@ -333,6 +360,10 @@ impl Host for Source<'_> {
             caught: facts.caught.iter().copied().collect(),
             effects: facts.effects.keys().cloned().collect(),
         })
+    }
+
+    fn is_kept(&self, id: FunctionId) -> bool {
+        self.0.facts.is_kept(&id)
     }
 }
 

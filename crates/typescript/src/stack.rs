@@ -35,7 +35,10 @@ pub fn spawn_deep<'scope, Answer: Send + 'scope>(
 /// here, and so does all that looks into a type, since those can contain themselves.
 #[inline]
 pub(crate) fn check_depth() {
-    assert!(here() > END.get(), "the code goes too deep");
+    if here() <= END.get() {
+        crate::memory::leave_out();
+        panic!("the code goes too deep");
+    }
 }
 
 #[cfg(test)]

@@ -243,9 +243,12 @@ impl<'a> Context<'a> {
     /// Whether a function uses the prototype of what it is passed, or passes it on to one that does.
     fn uses_prototype(self, parameter: Node<'a>) -> bool {
         let known = &self.shared.owners.uses_prototype;
-        if let Some(known) = known.known(&parameter) {
-            return known;
-        }
+        known.get_with_others(parameter, || self.finds_prototype_use(parameter))
+    }
+
+    /// Also answers it for the parameters of other functions that this depends on.
+    fn finds_prototype_use(self, parameter: Node<'a>) -> (bool, Vec<(Node<'a>, bool)>) {
+        let known = &self.shared.owners.uses_prototype;
         let mut reached: IndexMap<Node<'a>, Context<'a>, FxBuildHasher> = IndexMap::default();
         reached.insert(parameter, self);
         let mut answer = false;
@@ -271,14 +274,9 @@ impl<'a> Context<'a> {
                 break;
             }
         }
-        known.know(parameter, answer);
-        // None of the functions that this one reaches uses it either.
-        if !answer {
-            for &each in reached.keys() {
-                known.know(each, false);
-            }
-        }
-        answer
+        // If not, none of the functions that this one reaches uses it either.
+        let others = reached.into_keys().filter(|_| !answer);
+        (answer, others.map(|each| (each, false)).collect())
     }
 
     /// The parameters that get an argument of a call.

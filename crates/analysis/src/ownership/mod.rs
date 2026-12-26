@@ -6,17 +6,15 @@
 //! whoever keeps it for later has a side effect of its own.
 
 use std::cell::OnceCell;
-use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_typescript::{Memory, Node, Symbol};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxBuildHasher;
 
 use crate::callees::Environment;
 use crate::context::Context;
 use crate::syntax::unwrap;
-use crate::time_limit::OnDrop;
 
 mod contents;
 mod fields;
@@ -77,22 +75,13 @@ pub struct OwnerMemory<'a> {
     references: references::ReferenceMemory<'a>,
 }
 
-/// To end circles.
-struct Circles<'a> {
-    /// The expressions that are being looked at, and how deep each of them is.
-    active: RefCell<FxHashMap<Node<'a>, usize>>,
-    /// The least deep of these that an answer was assumed for.
-    assumed: Cell<usize>,
-}
-
 #[derive(Clone)]
-struct Question<'a, 'c> {
+struct Question<'a> {
     context: Context<'a>,
     /// The function that is called, or the module that is imported.
     run: Node<'a>,
     /// What the parameters of the run stand for, if this is about one call of it.
     env: Option<Environment<'a>>,
-    circles: &'c Circles<'a>,
 }
 
 impl<'a> Context<'a> {
@@ -107,15 +96,10 @@ impl<'a> Context<'a> {
         expression: Node<'a>,
         env: Option<&Environment<'a>>,
     ) -> Owners<'a> {
-        let circles = Circles {
-            active: RefCell::default(),
-            assumed: Cell::new(usize::MAX),
-        };
         let question = Question {
             context: self,
             run,
             env: env.cloned(),
-            circles: &circles,
         };
         question.owners(expression)
     }
@@ -127,7 +111,7 @@ impl<'a> Context<'a> {
     }
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     fn owners(&self, expression: Node<'a>) -> Owners<'a> {
         let node = unwrap(expression);
         self.answer_once(node, || self.owners_of_node(node))
@@ -135,12 +119,6 @@ impl<'a> Question<'a, '_> {
 
     /// Remembers the answer about a node, and ends circles.
     fn answer_once(&self, node: Node<'a>, find: impl FnOnce() -> Owners<'a>) -> Owners<'a> {
-        let Circles { active, assumed } = self.circles;
-        // A value that comes from itself adds nothing: `var Action = fill(Action || {})`.
-        if let Some(&known) = active.borrow().get(&node) {
-            assumed.set(assumed.get().min(known));
-            return created();
-        }
         // With an environment, there is only one run.
         let about = match &self.env {
             Some(env) => About::Call(env.clone()),
@@ -148,23 +126,8 @@ impl<'a> Question<'a, '_> {
         };
         let answers = &self.context.shared.owners.answers;
         let key = (about, node);
-        if let Some(known) = answers.known(&key) {
-            return known;
-        }
-        let before = assumed.get();
-        let depth = active.borrow().len();
-        assumed.set(usize::MAX);
-        active.borrow_mut().insert(node, depth);
-        let _done = OnDrop(|| {
-            active.borrow_mut().remove(&node);
-            assumed.set(assumed.get().min(before));
-        });
-        let answer = find();
-        if assumed.get() >= depth {
-            assumed.set(usize::MAX);
-            answers.know(key, answer.clone());
-        }
-        answer
+        // A value that comes from itself adds nothing: `var Action = fill(Action || {})`.
+        answers.get_unless(key, created, find)
     }
 
     fn all_owners(&self, expressions: impl IntoIterator<Item = Node<'a>>) -> Owners<'a> {

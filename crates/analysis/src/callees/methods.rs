@@ -1,11 +1,13 @@
 //! The methods that an object has through its class or type, and those that code adds to it.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Type, symbol_flags, type_flags};
-use rustc_hash::FxBuildHasher;
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
+use super::values::key_of;
 use super::writes::ReplacingWrite;
 use super::{DESCRIBED, Environment, Target, contents_of_type};
 use crate::context::Context;
@@ -19,6 +21,17 @@ use crate::trust::name_of_declaration;
 pub struct MethodMemory<'a> {
     /// Whether a function has properties that can be functions.
     has_functions: Memory<Node<'a>, bool>,
+    /// The methods in what has a type.
+    inside: Memory<Wanted<'a>, Rc<[PassedMethod<'a>]>>,
+}
+
+/// Which methods of a type are meant.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Wanted<'a> {
+    r#type: Type<'a>,
+    /// `None` for all.
+    names: Option<Vec<CalledName<'a>>>,
+    is_part: bool,
 }
 
 /// A method of an object that is passed, and that object, unless it is only inside of what is passed.
@@ -146,6 +159,8 @@ struct Search<'a, 'n> {
     /// Those names, without the ones that are only for a part.
     names: Option<Vec<&'a str>>,
     found: RefCell<Vec<PassedMethod<'a>>>,
+    /// The types that were looked at, with how deep inside they were. `true` for a part.
+    seen: RefCell<FxHashMap<(Type<'a>, bool), usize>>,
 }
 
 impl<'a> Search<'a, '_> {
@@ -211,23 +226,25 @@ impl<'a> Search<'a, '_> {
         }
     }
 
-    fn visit_type(
-        &self,
-        r#type: Type<'a>,
-        object: Option<Node<'a>>,
-        seen: &[Type<'a>],
-        is_part: bool,
-    ) {
+    fn visit_type(&self, r#type: Type<'a>, object: Option<Node<'a>>, depth: usize, is_part: bool) {
         let context = self.context;
         if r#type.is_union_or_intersection() {
             for &part in r#type.types() {
-                self.visit_type(part, object, seen, is_part);
+                self.visit_type(part, object, depth, is_part);
             }
             return;
         }
-        if !r#type.has_flags(type_flags::OBJECT) || seen.contains(&r#type) || seen.len() > 5 {
+        if !r#type.has_flags(type_flags::OBJECT) || depth > 5 {
             return;
         }
+        // From there, everything was found that can be found from here.
+        let mut seen = self.seen.borrow_mut();
+        let before = seen.entry((r#type, is_part)).or_insert(usize::MAX);
+        if *before <= depth {
+            return;
+        }
+        *before = depth;
+        drop(seen);
         let symbol = r#type.symbol();
         // `Record<string, Guard>` is written in the standard library too, but has only what is passed to it.
         let is_standard = symbol.is_some_and(|symbol| {
@@ -256,9 +273,8 @@ impl<'a> Search<'a, '_> {
                 }
             }
         }
-        let seen = [seen, &[r#type]].concat();
         for &part in contents_of_type(r#type) {
-            self.visit_type(part, None, &seen, true);
+            self.visit_type(part, None, depth + 1, true);
         }
         let is_function = context.is_function_type(r#type);
         if is_function {
@@ -276,11 +292,11 @@ impl<'a> Search<'a, '_> {
         }
         for &property in r#type.properties() {
             if !is_method(property) {
-                self.visit_type(property.r#type(), None, &seen, true);
+                self.visit_type(property.r#type(), None, depth + 1, true);
             }
         }
         for info in r#type.index_infos() {
-            self.visit_type(info.value, None, &seen, true);
+            self.visit_type(info.value, None, depth + 1, true);
         }
     }
 
@@ -350,6 +366,46 @@ impl<'a> Search<'a, '_> {
         }
     }
 
+    /// The methods in the type of an object. Many objects have the same type.
+    fn found_in_type(
+        &self,
+        r#type: Type<'a>,
+        object: Node<'a>,
+        is_part: bool,
+    ) -> Rc<[PassedMethod<'a>]> {
+        let names = match self.meant {
+            NamesCalled::Any => None,
+            NamesCalled::Some(names) => Some(names.iter().copied().collect()),
+        };
+        let wanted = Wanted {
+            r#type,
+            names,
+            is_part,
+        };
+        self.context.data().callees.methods.inside.get(wanted, || {
+            let search = Self {
+                names: self.names.clone(),
+                found: RefCell::default(),
+                seen: RefCell::default(),
+                ..*self
+            };
+            search.visit_type(r#type, Some(object), 0, is_part);
+            let mut found = search.found.into_inner();
+            // An environment is only equal to itself, so what is inside of it does not matter.
+            #[expect(clippy::mutable_key_type)]
+            let mut known = FxHashSet::default();
+            found.retain(|method| {
+                let function = method.target.function();
+                known.insert((
+                    key_of(&method.target),
+                    method.object.is_some(),
+                    function.map(|own| (own.is_created, own.is_bound, own.env.clone())),
+                ))
+            });
+            found.into()
+        })
+    }
+
     fn visit(&self, expression: Node<'a>, is_part: bool) {
         let node = unwrap(expression);
         match node.kind() {
@@ -382,7 +438,16 @@ impl<'a> Search<'a, '_> {
                     }
                 }
             }
-            _ => self.visit_type(self.context.type_at(node), Some(node), &[], is_part),
+            _ => {
+                let found = self.found_in_type(self.context.type_at(node), node, is_part);
+                self.found.borrow_mut().extend(found.iter().map(|method| {
+                    let object = method.object.and(Some(node));
+                    PassedMethod {
+                        object,
+                        ..method.clone()
+                    }
+                }));
+            }
         }
     }
 }
@@ -419,6 +484,7 @@ impl<'a> Context<'a> {
             meant,
             names,
             found: RefCell::default(),
+            seen: RefCell::default(),
         };
         if expression.is(K::SpreadElement) {
             search.visit(expression.expression(), true);
@@ -660,33 +726,30 @@ impl<'a> Context<'a> {
 
     /// Whether a function has properties that can be functions, as in `parse.strict = () => ...`.
     fn has_functions(self, declaration: Node<'a>) -> bool {
-        let known = &self.shared.callees.methods.has_functions;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
-        known.know(declaration, true);
+        let known = &self.data().callees.methods.has_functions;
         let writes = self.property_writes(declaration.file);
-        let has = writes.all.iter().any(|write| {
-            let node = unwrap(write.object);
-            if write
-                .value
-                .is_some_and(|value| !self.may_be_function(value))
-                || self.is_no_function(node)
-            {
-                return false;
-            }
-            if !matches!(node.kind(), K::Identifier | K::PropertyAccessExpression) {
-                return true;
-            }
-            !self.is_exports(node)
-                && !self.is_only_new_object(node)
-                && self.functions_of(node, None).iter().any(|target| {
-                    target
-                        .declaration()
-                        .is_none_or(|other| other == declaration)
-                })
-        });
-        known.know(declaration, has);
-        has
+        let find = || {
+            writes.all.iter().any(|write| {
+                let node = unwrap(write.object);
+                if write
+                    .value
+                    .is_some_and(|value| !self.may_be_function(value))
+                    || self.is_no_function(node)
+                {
+                    return false;
+                }
+                if !matches!(node.kind(), K::Identifier | K::PropertyAccessExpression) {
+                    return true;
+                }
+                !self.is_exports(node)
+                    && !self.is_only_new_object(node)
+                    && self.functions_of(node, None).iter().any(|target| {
+                        target
+                            .declaration()
+                            .is_none_or(|other| other == declaration)
+                    })
+            })
+        };
+        known.get_or(declaration, || true, find)
     }
 }

@@ -36,4 +36,9 @@ pub trait Host {
     type Error;
 
     fn facts(&self, function: FunctionId) -> Result<FunctionFacts, Self::Error>;
+
+    /// Whether the facts that it just gave stay the same for as long as the analyzer lives.
+    fn is_kept(&self, _function: FunctionId) -> bool {
+        true
+    }
 }

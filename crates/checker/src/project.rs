@@ -13,7 +13,7 @@ use pure_analysis::{
 };
 use pure_correctness::Correctness;
 use pure_typescript::{
-    Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, Written,
+    Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, Written, apart,
     find_executable, spawn_deep,
 };
 use regex::Regex;
@@ -220,13 +220,17 @@ impl<'a> Project<'a> {
             let without_types = rules.iter().filter(|rule| rule.name() != CORRECTNESS);
             rules = without_types.cloned().collect();
         }
-        let mut problems = check_file(
-            file,
-            &self.purity,
-            &self.correctness,
-            &rules,
-            self.can_ignore,
-        )?;
+        // So that it does not matter which files this thread checked before.
+        let check = || {
+            check_file(
+                file,
+                &self.purity,
+                &self.correctness,
+                &rules,
+                self.can_ignore,
+            )
+        };
+        let mut problems = apart(check)?;
         problems.extend(self.unread_imports(file));
         if let Some(written) = &file.written {
             for problem in &mut problems {

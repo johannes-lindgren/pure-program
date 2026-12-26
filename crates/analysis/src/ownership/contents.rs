@@ -84,7 +84,7 @@ impl<'a> Context<'a> {
     }
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     /// The object in `const create = () => ({ names: [], values: {} })`, for `create()`.
     pub fn record_made_by(&self, call: Node<'a>) -> Option<Node<'a>> {
         let callee = self.context.callee_of(call, self.env.as_ref());
@@ -108,7 +108,6 @@ impl<'a> Question<'a, '_> {
                 context: self.context.context_of(record.file),
                 run,
                 env: None,
-                circles: self.circles,
             };
             question
                 .owners(content)

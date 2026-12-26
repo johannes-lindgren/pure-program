@@ -3,7 +3,8 @@
 use std::cell::OnceCell;
 
 use pure_typescript::{
-    Memory, Node, Program, SyntaxKind as K, Type, element_flags, symbol_flags, type_flags,
+    Memory, Node, Program, SyntaxKind as K, Type, element_flags, leave_out, symbol_flags,
+    type_flags,
 };
 use rustc_hash::FxHashSet;
 
@@ -248,23 +249,21 @@ impl<'a> Check<'_, 'a> {
 
     /// Also `true` for a type that never ends.
     fn is_generic(&self, r#type: Type<'a>, depth: usize) -> bool {
-        let known = &self.enums.are_generic;
-        if let Some(found) = known.known(&r#type) {
-            return found;
-        }
         if depth > MOST_INSIDE {
+            // It would not be if the search had started closer to it.
+            leave_out();
             return true;
         }
-        known.know(r#type, false);
-        let found = r#type.has_flags(type_flags::INSTANTIABLE)
-            || r#type
-                .types()
-                .iter()
-                .chain(r#type.alias_arguments())
-                .chain(arguments_of(r#type))
-                .any(|&part| self.is_generic(part, depth + 1));
-        known.know(r#type, found);
-        found
+        let find = || {
+            r#type.has_flags(type_flags::INSTANTIABLE)
+                || r#type
+                    .types()
+                    .iter()
+                    .chain(r#type.alias_arguments())
+                    .chain(arguments_of(r#type))
+                    .any(|&part| self.is_generic(part, depth + 1))
+        };
+        self.enums.are_generic.get_unless(r#type, || false, find)
     }
 
     /// Whether a value of the type `from` is a number or a text where `to` has an enum.

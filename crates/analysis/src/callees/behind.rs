@@ -206,10 +206,7 @@ impl<'a> Context<'a> {
         let Some(initializer) = declaration.initializer().filter(|_| is_fixed) else {
             return unresolved();
         };
-        self.callees
-            .evaluation
-            .during(initializer, || self.functions_inside(initializer, env))
-            .map_or_else(unresolved, |targets| targets.to_vec())
+        self.functions_inside(initializer, env).to_vec()
     }
 
     /// What is inside of what a function returns, if it can be read, and if that is
@@ -232,7 +229,7 @@ impl<'a> Context<'a> {
         {
             return None;
         }
-        self.callees.evaluation.during(call, || {
+        let find = || {
             let found: Vec<_> = callee
                 .targets
                 .iter()
@@ -247,8 +244,12 @@ impl<'a> Context<'a> {
                         .into_iter()
                         .filter(|target| !matches!(target, Target::Data)),
                 )
+                .into()
             })
-        })?
+        };
+        let memory = &self.data().callees.contents.returned;
+        let found = memory.get_or((env.cloned(), call), || None, find)?;
+        Some(found.to_vec())
     }
 
     fn functions_returned(
@@ -291,7 +292,9 @@ impl<'a> Context<'a> {
         {
             return unresolved();
         }
-        let inner = called.environment_in(function, &passed, None);
+        let Some(inner) = called.environment_in(function, &passed, None, env) else {
+            return unresolved();
+        };
         self.returned_by(declaration)
             .iter()
             .flat_map(|&value| {

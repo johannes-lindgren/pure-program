@@ -1,12 +1,10 @@
 //! A program: the files that a `tsconfig.json` names, all that they import, and what TypeScript knows about them.
 
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::hash::Hash;
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
 use tsrs_ast::{
@@ -20,9 +18,9 @@ use typed_arena::Arena;
 use crate::ast::{File, Node};
 use crate::batches::Counts;
 use crate::by_node::ByNode;
+use crate::memory::Memory;
 use crate::session::Session;
 use crate::short_numbers::{may_have_long_number, with_short_numbers};
-use crate::stack::check_depth;
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
 use crate::tsrs::{Direct, SharedProject};
@@ -40,40 +38,6 @@ pub struct Store<'a> {
     pub(crate) signatures: Arena<SignatureData<'a>>,
     pub(crate) references: Arena<FileReference<'static>>,
     programs: Arena<Program<'a>>,
-}
-
-/// Answers that are remembered.
-pub struct Memory<Key, Answer>(RefCell<FxHashMap<Key, Answer>>);
-
-impl<Key, Answer> Default for Memory<Key, Answer> {
-    fn default() -> Self {
-        Self(RefCell::default())
-    }
-}
-
-impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
-    pub fn known(&self, key: &Key) -> Option<Answer> {
-        check_depth();
-        self.0.borrow().get(key).cloned()
-    }
-
-    pub fn is_known(&self, key: &Key) -> bool {
-        self.0.borrow().contains_key(key)
-    }
-
-    pub fn know(&self, key: Key, answer: Answer) {
-        self.0.borrow_mut().insert(key, answer);
-    }
-
-    /// `ask` can ask other questions of the same kind.
-    pub fn get(&self, key: Key, ask: impl FnOnce() -> Answer) -> Answer {
-        if let Some(known) = self.known(&key) {
-            return known;
-        }
-        let answer = ask();
-        self.know(key, answer.clone());
-        answer
-    }
 }
 
 /// Who answers the questions about a program.

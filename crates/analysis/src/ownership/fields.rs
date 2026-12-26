@@ -21,7 +21,7 @@ fn is_shared(value: Node) -> bool {
     ) && !node.kind().is_literal_expression()
 }
 
-impl<'a> Question<'a, '_> {
+impl<'a> Question<'a> {
     pub fn owners_of_property(&self, node: Node<'a>) -> Owners<'a> {
         if let Some(given) = self.owners_of_given(node) {
             return Some(given);

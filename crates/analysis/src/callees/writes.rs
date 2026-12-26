@@ -699,7 +699,7 @@ impl<'a> Context<'a> {
     /// Everything in the program that can give an object another method.
     pub fn unclear_writes(self) -> &'a UnclearWrites<'a> {
         let known = &self.data().callees.whole.writes;
-        known.get_or_init(|| self.find_unclear_writes())
+        known.get(|| self.find_unclear_writes())
     }
 
     fn find_unclear_writes(self) -> UnclearWrites<'a> {

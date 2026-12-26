@@ -3,13 +3,12 @@
 use pure_typescript::{Node, SyntaxKind as K};
 
 use super::callbacks::is_parameter_property;
-use super::{ErrorUnit, MAX_DEPTH, is_plain_async, may_be_promise};
+use super::{ErrorUnit, is_plain_async, may_be_promise};
 use crate::context::Context;
 use crate::syntax::{
     find_ancestor, is_assignment_operator, is_class_like, is_const, is_property_or_element,
     is_within, unwrap,
 };
-use crate::time_limit::OnDrop;
 
 /// Whether both sides of an operator run, from left to right.
 fn runs_both(operator: K) -> bool {
@@ -47,25 +46,22 @@ impl<'a> Context<'a> {
             return false;
         };
         let followed = &self.shared.errors.followed;
-        if followed.borrow().contains(&declaration) || followed.borrow().len() >= MAX_DEPTH {
-            return false;
-        }
-        let references = self.references_to(declaration);
-        let is_use = |reference: &Node<'a>| {
-            *reference != name
-                && find_ancestor(*reference, |node| node.kind().is_type_node()).is_none()
+        let find = || {
+            let references = self.references_to(declaration);
+            let is_use = |reference: &Node<'a>| {
+                *reference != name
+                    && find_ancestor(*reference, |node| node.kind().is_type_node()).is_none()
+            };
+            let uses: Vec<_> = references.iter().copied().filter(is_use).collect();
+            let first = uses.iter().copied().min_by_key(|node| node.pos());
+            if !first.is_some_and(|first| self.is_reached_from(declaration, first)) {
+                return false;
+            }
+            uses.into_iter()
+                .all(|reference| self.is_rejection_caught(reference, unit, false))
         };
-        let uses: Vec<_> = references.iter().copied().filter(is_use).collect();
-        let first = uses.iter().copied().min_by_key(|node| node.pos());
-        if !first.is_some_and(|first| self.is_reached_from(declaration, first)) {
-            return false;
-        }
-        followed.borrow_mut().insert(declaration);
-        let _done = OnDrop(|| {
-            followed.borrow_mut().remove(&declaration);
-        });
-        uses.into_iter()
-            .all(|reference| self.is_rejection_caught(reference, unit, false))
+        let key = (declaration, unit.node, unit.handled);
+        followed.get_or(key, || false, find)
     }
 
     /// Whether the first use surely runs after the promise got its name, with nothing in between that waits, leaves or throws.

@@ -1,10 +1,8 @@
 //! Finds out what code reads that can change over time.
 
-use std::cell::OnceCell;
-
 use indexmap::IndexMap;
 use pure_typescript::{
-    Memory, Node, SyntaxKind as K, Type, modifier_flags, node_flags, type_flags,
+    Memory, Node, Once, SyntaxKind as K, Type, modifier_flags, node_flags, type_flags,
 };
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
@@ -25,7 +23,7 @@ pub struct ReadMemory<'a> {
 
 /// What files do with the variables of other files.
 #[derive(Default)]
-pub struct OtherFiles<'a>(OnceCell<UsesInOtherFiles<'a>>);
+pub struct OtherFiles<'a>(Once<UsesInOtherFiles<'a>>);
 
 #[derive(Default)]
 struct UsesInOtherFiles<'a> {
@@ -188,7 +186,7 @@ impl<'a> Context<'a> {
     }
 
     fn uses_in_other_files(self) -> &'a UsesInOtherFiles<'a> {
-        self.data().other_files.0.get_or_init(|| {
+        self.data().other_files.0.get(|| {
             let parts: Vec<_> = self.own_files().chunks(PART).collect();
             let uses_in =
                 |part: usize| -> Vec<_> { parts[part].iter().map(|&f| self.uses_in(f)).collect() };
@@ -227,14 +225,8 @@ impl<'a> Context<'a> {
     /// Whether code that runs later than the declaration changes a variable, or the object in it.
     fn is_changed_outside(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.reads.changed;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
         // The answer can lead to itself, through a function that uses this variable. Then the rest of its uses decide.
-        known.know(declaration, false);
-        let result = self.finds_change(declaration);
-        known.know(declaration, result);
-        result
+        known.get_unless(declaration, || false, || self.finds_change(declaration))
     }
 
     fn finds_change(self, declaration: Node<'a>) -> bool {

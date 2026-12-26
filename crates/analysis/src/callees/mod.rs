@@ -75,7 +75,6 @@ pub struct CalleeMemory<'a> {
     common_js: CommonJsMemory<'a>,
     described: DescribedMemory<'a>,
     environments: EnvironmentMemory<'a>,
-    methods: MethodMemory<'a>,
     names: Memory<Node<'a>, Rc<str>>,
     namespaces: NamespaceMemory<'a>,
     passed: PassedMemory<'a>,
@@ -91,6 +90,7 @@ pub struct ProgramCallees<'a> {
     evaluation: Evaluation<'a>,
     function_types: Memory<Type<'a>, bool>,
     held: HeldMemory,
+    methods: MethodMemory<'a>,
     modules: ModuleMemory<'a>,
     uses: UseMemory<'a>,
     whole: ProgramMemory<'a>,
@@ -104,6 +104,16 @@ impl<'a> Context<'a> {
         env: Option<&Environment<'a>>,
     ) -> Option<Environment<'a>> {
         self.shared.callees.environments.scoped_to(declaration, env)
+    }
+
+    /// What parameters stand for in one call.
+    pub fn environment(
+        self,
+        bindings: Bindings<'a>,
+        depth: usize,
+        runs: Rc<[Node<'a>]>,
+    ) -> Environment<'a> {
+        self.shared.callees.environments.of(bindings, depth, runs)
     }
 
     /// The functions that an expression can be, with those that they keep.

@@ -93,9 +93,11 @@ impl<'a> Round<'a> {
 impl<'a> Context<'a> {
     pub(super) fn flow_of(self, declaration: Node<'a>) -> Rc<Flow<'a>> {
         let flows = &self.shared.escapes.flows;
-        if let Some(known) = flows.known(&declaration) {
-            return known;
-        }
+        flows.get_with_others(declaration, || self.find_flow(declaration))
+    }
+
+    /// Also gives those of the functions that it calls.
+    fn find_flow(self, declaration: Node<'a>) -> (Rc<Flow<'a>>, Vec<(Node<'a>, Rc<Flow<'a>>)>) {
         let round = Round {
             found: RefCell::default(),
             seen: RefCell::default(),
@@ -110,12 +112,12 @@ impl<'a> Context<'a> {
             }
         };
         // Without enough time, the function is unknown, which includes this.
-        if !self.is_out_of_time() {
-            for (&function, flow) in round.found.borrow().iter() {
-                flows.know(function, flow.clone());
-            }
-        }
-        flow
+        let others = if self.is_out_of_time() {
+            vec![]
+        } else {
+            round.found.into_inner().into_iter().collect()
+        };
+        (flow, others)
     }
 }
 

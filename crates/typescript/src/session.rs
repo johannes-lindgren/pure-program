@@ -13,7 +13,8 @@ use tsrs_vfs::bundled;
 use crate::ast::{File, Node};
 use crate::channel::{Channel, Files};
 use crate::generated::SyntaxKind;
-use crate::program::{Diagnostic, Memory, ResolvedModule, Store};
+use crate::memory::Memory;
+use crate::program::{Diagnostic, ResolvedModule, Store};
 use crate::short_numbers::with_short_numbers;
 use crate::tsrs::files_over;
 

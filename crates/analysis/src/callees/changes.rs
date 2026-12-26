@@ -2,11 +2,10 @@
 //! get other functions after it was created.
 
 use crate::ownership::Written;
-use std::cell::OnceCell;
 use std::rc::Rc;
 
-use pure_typescript::{Memory, Node, SyntaxKind as K, Visit, modifier_flags};
-use rustc_hash::{FxHashMap, FxHashSet};
+use pure_typescript::{Memory, Node, Once, SyntaxKind as K, Visit, modifier_flags};
+use rustc_hash::FxHashSet;
 
 use super::writes::ByName;
 use super::{added_by, is_only_asked};
@@ -52,10 +51,10 @@ impl<'a> PropertyWrites<'a> {
 pub struct ChangeMemory<'a> {
     writes: Memory<Node<'a>, Rc<PropertyWrites<'a>>>,
     /// The names of properties that get another function somewhere in the project.
-    rewritten: OnceCell<FxHashSet<&'a str>>,
+    rewritten: Once<FxHashSet<&'a str>>,
     untouched: Memory<Node<'a>, bool>,
     /// Whether functions can be added to a variable. `None` as long as that is being asked.
-    gets_functions: std::cell::RefCell<FxHashMap<Node<'a>, Option<bool>>>,
+    gets_functions: Memory<Node<'a>, bool>,
 }
 
 impl<'a> Context<'a> {
@@ -136,7 +135,7 @@ impl<'a> Context<'a> {
             let values = writes.by_name.get(name);
             values.is_some_and(|values| values.iter().any(|value| is_other(name, value)))
         } else {
-            let rewritten = self.data().callees.changes.rewritten.get_or_init(|| {
+            let rewritten = self.data().callees.changes.rewritten.get(|| {
                 let mut found = FxHashSet::default();
                 for file in self.own_files() {
                     for (&name, values) in &self.property_writes(file.file).by_name {
@@ -174,13 +173,7 @@ impl<'a> Context<'a> {
             return false;
         };
         let known = &self.data().callees.changes.untouched;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
-        known.know(declaration, false);
-        let is_untouched = self.finds_no_touch(declaration);
-        known.know(declaration, is_untouched);
-        is_untouched
+        known.get_or(declaration, || false, || self.finds_no_touch(declaration))
     }
 
     fn finds_no_touch(self, declaration: Node<'a>) -> bool {
@@ -242,20 +235,9 @@ impl<'a> Context<'a> {
     /// Whether functions can be added to the object or list in a variable after it was created.
     pub fn gets_functions(self, declaration: Node<'a>) -> bool {
         let known = &self.data().callees.changes.gets_functions;
-        let answer = known.borrow().get(&declaration).copied();
-        match answer {
-            Some(Some(answer)) => return answer,
-            Some(None) => {
-                self.callees.evaluation.cut();
-                return true;
-            }
-            None => {}
-        }
         // If the answer depends on itself, assume that they can be.
-        known.borrow_mut().insert(declaration, None);
-        let answer = self.finds_added_functions(declaration);
-        known.borrow_mut().insert(declaration, Some(answer));
-        answer
+        let find = || self.finds_added_functions(declaration);
+        known.get_or(declaration, || true, find)
     }
 
     fn finds_added_functions(self, declaration: Node<'a>) -> bool {

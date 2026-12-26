@@ -315,9 +315,6 @@ impl<'a> Context<'a> {
     /// Whether a function can give an object a property with a name that it gets.
     fn gives_names(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.implicit.gives_names;
-        if let Some(known) = known.known(&declaration) {
-            return known;
-        }
         let Some(body) = declaration.body() else {
             return matches!(
                 &*self.name_of(declaration),
@@ -328,26 +325,27 @@ impl<'a> Context<'a> {
             );
         };
         // A function that calls itself is judged by what else it does.
-        known.know(declaration, false);
-        let mut answer = false;
-        body.visit(&mut |node| {
-            answer = answer
-                || assignment_targets(node)
-                    .into_iter()
-                    .map(unwrap)
-                    .any(|target| {
-                        target.is(K::ElementAccessExpression)
-                            && self.constant_name(target.argument_expression()).is_none()
-                    })
-                || (node.is(K::ComputedPropertyName)
-                    && self.constant_name(node.expression()).is_none())
-                || (node.is(K::CallExpression)
-                    && node.arguments().len() > 1
-                    && self.calls_naming(node));
-            if answer { Visit::Skip } else { Visit::Continue }
-        });
-        known.know(declaration, answer);
-        answer
+        let find = || {
+            let mut answer = false;
+            body.visit(&mut |node| {
+                answer = answer
+                    || assignment_targets(node)
+                        .into_iter()
+                        .map(unwrap)
+                        .any(|target| {
+                            target.is(K::ElementAccessExpression)
+                                && self.constant_name(target.argument_expression()).is_none()
+                        })
+                    || (node.is(K::ComputedPropertyName)
+                        && self.constant_name(node.expression()).is_none())
+                    || (node.is(K::CallExpression)
+                        && node.arguments().len() > 1
+                        && self.calls_naming(node));
+                if answer { Visit::Skip } else { Visit::Continue }
+            });
+            answer
+        };
+        known.get_unless(declaration, || false, find)
     }
 
     /// The functions in the handler of a proxy, which any use of the proxy can run.
