@@ -22,7 +22,12 @@ fn problems_in(folder: &str, only: Option<&str>, workers: usize) -> Vec<(String,
     }
     let args = ["--format", "sarif", "--workers", &workers.to_string()].map(str::to_owned);
     let mut output = String::new();
-    pure_checker::run(&args, &input.to_string(), &mut |line| output.push_str(line));
+    pure_checker::run(
+        &args,
+        &input.to_string(),
+        pure_checker::Terminal::default(),
+        &mut |line| output.push_str(line),
+    );
     let output: Value = serde_json::from_str(&output).expect("it is JSON");
     let problems = output["runs"][0]["results"]
         .as_array()

@@ -28,7 +28,7 @@ const RENDERED = "is used in JSX here, which needs a function with no other effe
 
 test("reports each mistake, and nothing else", async () => {
   assert.deepEqual(await lint(), [
-    "Banner.tsx:1: Importing this module must not have side effects, but this imports the styles in `./Banner.css` (src/Banner.tsx:1). The config does not accept `sideEffect` here.",
+    "Banner.tsx:1: Importing this file also imports the styles in `./Banner.css` (src/Banner.tsx:1). Import it in the file that starts the program instead, or accept it in the config: add `{ path: \"./Banner.css\", effects: [\"sideEffect\"] }` to `allow` of `pure-modules`.",
     `Clock.tsx:36: \`FrozenClock\` calls \`timeNow\` → \`Date\` (src/Clock.tsx:5). ${ONLY_HOOKS}`,
     `Clock.tsx:39: \`OpenedCount\` reads \`opened\`, which can change (src/Clock.tsx:45). ${ONLY_HOOKS}`,
     `Clock.tsx:50: \`RefCount\` reads \`count.current\`, which can change (src/Clock.tsx:52). ${ONLY_HOOKS}`,
@@ -44,7 +44,7 @@ test("reports each mistake, and nothing else", async () => {
     "Mistakes.tsx:26: `setNames` needs a pure function, but this calls `old.push` (src/Mistakes.tsx:27).",
     `People.tsx:4: \`People\` calls \`parseLoggedPeople\` → \`console.log\` (src/parsePeople.ts:13). ${ONLY_HOOKS}`,
     "People.tsx:6: `useMemo` needs a pure function, but this calls `parseLoggedPeople` → `console.log` (src/parsePeople.ts:13).",
-    "Visit.tsx:2: Importing this module must not have side effects, but this imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7). The config does not accept `dom`, `log`, `time` here.",
+    "Visit.tsx:2: Importing this file also imports `./visits.js`, which calls `listen` → `window.addEventListener` (src/visits.ts:7). Importing a file should only define things. Move that code into a function, and call it where it is needed.",
     `Visit.tsx:11: ${UNSAFE}`,
     // The components with mistakes are also reported where they are rendered.
     `main.tsx:12: ${UNSAFE}`,
@@ -53,8 +53,8 @@ test("reports each mistake, and nothing else", async () => {
     `main.tsx:21: \`FrozenClock\` ${RENDERED} calls \`timeNow\` → \`Date\` (src/Clock.tsx:5).`,
     `main.tsx:22: \`OpenedCount\` ${RENDERED} reads \`opened\`, which can change (src/Clock.tsx:45).`,
     `main.tsx:23: \`RefCount\` ${RENDERED} reads \`count.current\`, which can change (src/Clock.tsx:52).`,
-    "visits.ts:4: Importing this module must not have side effects, but this calls `Date.now` (src/visits.ts:4). The config does not accept `time` here.",
-    "visits.ts:9: Importing this module must not have side effects, but this calls `listen` → `window.addEventListener` (src/visits.ts:7). The config does not accept `dom`, `log`, `time` here.",
+    "visits.ts:4: `Date.now` runs as soon as this file is imported, and it reads the clock (src/visits.ts:4). Importing a file should only define things. Move this into a function, and call it where it is needed.",
+    "visits.ts:9: `listen` runs as soon as this file is imported, and it calls `window.addEventListener` (src/visits.ts:7). Importing a file should only define things. Move this into a function, and call it where it is needed.",
   ]);
 });
 

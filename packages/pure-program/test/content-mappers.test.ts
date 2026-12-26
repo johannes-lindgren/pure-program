@@ -3,6 +3,7 @@ import { correctnessOf } from "@pure-program/checker";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { cards } from "./mapper.js";
+import { shortened } from "../../checker/test/shortened.js";
 import { createRepo, library, OPTIONS, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
@@ -22,7 +23,7 @@ const project: Files = {
 const checkIn = (root: string, args: string[]): { code: number; lines: string[] } => {
   const lines: string[] = [];
   const code = check!(args, root, (text) => lines.push(...text.split("\n")));
-  return { code, lines: lines.map((line) => withoutRoot(line, root).replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, "")) };
+  return { code, lines: lines.map((line) => shortened(withoutRoot(line, root)).replace(/ \([\d.]+ s\)$/, "")) };
 };
 
 const run = (files: Files, ...args: string[]) => checkIn(createRepo({ ...project, ...files }).root, args);
@@ -84,13 +85,13 @@ test.runIf(isChecker)("checks type guards, also those that need a copy of the co
 test.runIf(isChecker)("all code runs on import, unless the settings say otherwise", () => {
   const files = { "src/a.card": `---\nconsole.log(1);\nexport const later = () => console.log(2);\n---\n{Math.random()} {() => Math.random()}\n`, "src/b.ts": `import Card from "./a.card";\nexport { Card };\n` };
   expect(problemsIn(files)).toEqual([
-    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/a.card:2:1 `console.log` writes to the console (src/a.card:2). [pure-modules]",
     "src/a.card:5:2 calls `Math.random` (src/a.card:5). [pure-modules]",
     "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
   ]);
   const later = (expression: string) => ({ ...files, "pure-program.config.ts": configWith(`{ extensions: [".card"], notOnImport: ${expression} }`) });
   expect(problemsIn(later(String.raw`/^---\n[^]*?\n---\n([^]*)/`))).toEqual([
-    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/a.card:2:1 `console.log` writes to the console (src/a.card:2). [pure-modules]",
     "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
   ]);
   expect(problemsIn(later("/[^]*/"))).toEqual([]);
@@ -130,7 +131,7 @@ test.runIf(isChecker)("gives places in the file that somebody wrote as SARIF", (
 
 test.runIf(isChecker)("code without types only has effects", () => {
   expect(problemsIn({ "src/a.card": `---\n// untyped\nconst data = JSON.parse("");\nconsole.log(data.name);\n---\n` })).toEqual([
-    "src/a.card:4:1 calls `console.log` (src/a.card:4). [pure-modules]",
+    "src/a.card:4:1 `console.log` writes to the console (src/a.card:4). [pure-modules]",
   ]);
 }, 60_000);
 
@@ -167,7 +168,7 @@ test.runIf(isChecker).each<[name: string, files: Files, args: string[], messages
 
 test.runIf(isChecker)("checks files that the project does not include, but imports", () => {
   expect(problemsIn({ ...importing, "tsconfig.json": { ...tsconfig, include: ["src/*.ts"] } })).toEqual([
-    "src/a.card:2:1 calls `console.log` (src/a.card:2). [pure-modules]",
+    "src/a.card:2:1 `console.log` writes to the console (src/a.card:2). [pure-modules]",
     "src/b.ts:1:1 imports `./a.card`, which calls `console.log` (src/a.card:2). [pure-modules]",
   ]);
 }, 60_000);

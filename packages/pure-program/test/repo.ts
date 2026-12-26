@@ -7,6 +7,7 @@ import * as parser from "@typescript-eslint/parser";
 import { ESLint, type Linter } from "eslint";
 import ts from "typescript";
 import { afterAll, expect } from "vitest";
+import { shortened } from "../../checker/test/shortened.js";
 import { main } from "../src/cli.js";
 
 /** The checker of `pure-program check` runs in the place of ESLint. */
@@ -90,7 +91,7 @@ export const createRepo = (files: Files) => {
         } as unknown as Linter.Config,
       });
       const [result] = await eslint.lintFiles(path);
-      return result!.messages.map(({ line, message }) => `${line}: ${message.replace("Importing this module must not have side effects, but this ", "")}`);
+      return result!.messages.map(({ line, message }) => `${line}: ${shortened(message)}`);
     },
   };
 };

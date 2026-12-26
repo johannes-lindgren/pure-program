@@ -62,7 +62,7 @@ This project compiles without errors. Check it:
 pnpm pure-program check
 ```
 
-It reports four problems:
+It reports four problems. In a terminal, it also shows the code of each one. The messages are:
 
 ```
 src/cart.ts:9:22 This function must be `@pure`, but it calls `discount` → `Date` (src/discount.ts:1). [require-pure]

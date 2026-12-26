@@ -32,8 +32,24 @@ Side effects on import cause several problems:
 The `pure-modules` rule reports modules that have side effects when they are imported. It follows calls and imports, including those into libraries, and shows the path to the effect:
 
 ```
-src/analytics.ts:2:1 Importing this module must not have side effects, but this calls `setInterval` (src/analytics.ts:2). [pure-modules]
-src/price.ts:1:1 Importing this module must not have side effects, but this imports `./analytics`, which calls `setInterval` (src/analytics.ts:2). [pure-modules]
+src/analytics.ts:2:1 - error pure-modules: `setInterval` runs as soon as this file is imported, and it starts or stops a timer.
+
+2 setInterval(() => queue.splice(0), 5000);
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  Importing a file should only define things. Move this into a function, and call it where it is needed.
+
+src/price.ts:1:1 - error pure-modules: Importing this file also imports `./analytics`, which calls `setInterval`.
+
+1 import { track } from "./analytics";
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  src/analytics.ts:2:1
+    2 setInterval(() => queue.splice(0), 5000);
+      ~~~~~~~~~~~
+    This starts or stops a timer.
+
+  Importing a file should only define things. Move that code into a function, and call it where it is needed.
 ```
 
 Definitions and pure calls are allowed:
@@ -46,6 +62,7 @@ export const log = () => console.log("Hi"); // OK: only defines a function
 const start = Date.now(); // Error
 window.addEventListener("resize", onResize); // Error
 import { user } from "./session"; // Error if importing `./session` has side effects
+const page = import("./page"); // Error: loads a module. `() => import("./page")` is OK
 ```
 
 Reading mutable state and throwing are also allowed here, unlike in pure functions. For example, es-toolkit looks for `window` on import and passes.
@@ -128,7 +145,7 @@ In ESLint, use `"pure-program/pure-modules": ["error", { allow: [...], scripts: 
 | `allow` | Libraries, and the [effects](./effects.md) that importing them may have. `path` is the import path, in which `*` matches any text. `effects` is required |
 | `scripts` | Files that are run instead of imported. `path` is a file, directory, or pattern, relative to the config file, or to the working directory in ESLint. `effects` lists what the top-level code may do, including its imports. If it is omitted, any effect is permitted |
 
-- Effects that are not listed remain errors. If a new version of a library also uses the network on import, the rule reports it. To find the effects of a library, start with an empty list: the error names them.
+- Effects that are not listed remain errors. If a new version of a library also uses the network on import, the rule reports it. To find the effects of a library, start with an empty list: the error contains the entry to add.
 - `allow` covers only the import. Calls to functions of the library are checked as usual.
 - `allow` applies to indirect imports too, so you can import a file that imports `axios`.
 - Permitted effects remain visible to importers. A file that imports a script gets an error, and a package of yours that imports `axios` still has the effect `random`.

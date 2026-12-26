@@ -18,23 +18,24 @@ const lint = async (overrideConfig = {}) => {
   return results.flatMap(({ filePath, messages }) => messages.map(({ message }) => `${basename(filePath)}: ${message}`));
 };
 
-const importing = "Importing this module must not have side effects, but this";
+const move = (code) => `Importing a file should only define things. Move ${code} into a function, and call it where it is needed.`;
+const accept = "Import it in the file that starts the program instead, or accept it in the config: add `{ path: \"./Banner.css\", effects: [\"sideEffect\"] }` to `allow` of `pure-modules`.";
 const page = [
-  `App.vue: ${importing} imports \`./Page.vue\`, which uses a function that cannot be traced: \`const loadedAt = new Date();\` (src/Page.vue:3). The config does not accept \`unknown\` here.`,
+  `App.vue: Importing this file also imports \`./Page.vue\`, which uses a function that cannot be traced: \`const loadedAt = new Date();\` (src/Page.vue:3). ${move("that code")}`,
 ];
 
 test("reports each mistake, and nothing else", async () => {
   const start = "Mistakes.vue: A computed property may only read reactive values, but this";
   assert.deepEqual(await lint(), [
-    `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2). The config does not accept \`sideEffect\` here.`,
+    `App.vue: Importing this file also imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2). ${accept}`,
     ...page,
-    `Banner.vue: ${importing} imports the styles in \`./Banner.css\` (src/Banner.vue:2). The config does not accept \`sideEffect\` here.`,
+    `Banner.vue: Importing this file also imports the styles in \`./Banner.css\` (src/Banner.vue:2). ${accept}`,
     `${start} reads \`clicks\`, which can change (src/Mistakes.vue:17).`,
     `${start} calls \`isEven\`, which reads \`clicks\`, which can change (src/Mistakes.vue:20).`,
     `${start} calls \`Date\` (src/Mistakes.vue:24).`,
     `${start} calls \`props.names.sort\` (src/Mistakes.vue:27).`,
     `${start} assigns to \`clicks\` (src/Mistakes.vue:31).`,
-    `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3). The config does not accept \`time\` here.`,
+    `Page.vue: \`Date\` runs as soon as this file is imported, and it reads the clock (src/Page.vue:3). ${move("this")}`,
     "WrongTemplate.vue: Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`.",
     "WrongTemplate.vue: `letter.toUppercase` has the type `any`, so nothing checks that calling it works.",
   ]);
@@ -42,9 +43,9 @@ test("reports each mistake, and nothing else", async () => {
 
 test("accepts styles in components with an option", async () => {
   const problems = await lint({ rules: { "pure-program/pure-modules": ["error", { allow: [...vueImports, { path: "*.css", effects: ["sideEffect"] }], scripts: [{ path: "src/main.ts" }] }] } });
-  assert.deepEqual(problems.filter((problem) => problem.includes(importing)), [
+  assert.deepEqual(problems.filter((problem) => problem.includes("imported, and it") || problem.includes("Importing this file")), [
     ...page,
-    `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3). The config does not accept \`time\` here.`,
+    `Page.vue: \`Date\` runs as soon as this file is imported, and it reads the clock (src/Page.vue:3). ${move("this")}`,
   ]);
 });
 
@@ -76,10 +77,10 @@ test("`pure-program check` finds the same in modules, and mistakes in templates"
   assert.deepEqual(
     problems.filter(({ ruleId }) => ruleId === "pure-modules").map((problem) => `${placeOf(problem).split(":")[0]}: ${problem.message.text}`),
     [
-      `App.vue: ${importing} imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2). The config does not accept \`sideEffect\` here.`,
-      `App.vue: ${importing} imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3). The config does not accept \`time\` here.`,
-      `Banner.vue: ${importing} imports the styles in \`./Banner.css\` (src/Banner.vue:2). The config does not accept \`sideEffect\` here.`,
-      `Page.vue: ${importing} calls \`Date\` (src/Page.vue:3). The config does not accept \`time\` here.`,
+      `App.vue: Importing this file also imports \`./Banner.vue\`, which imports the styles in \`./Banner.css\` (src/Banner.vue:2). ${accept}`,
+      `App.vue: Importing this file also imports \`./Page.vue\`, which calls \`Date\` (src/Page.vue:3). ${move("that code")}`,
+      `Banner.vue: Importing this file also imports the styles in \`./Banner.css\` (src/Banner.vue:2). ${accept}`,
+      `Page.vue: \`Date\` runs as soon as this file is imported, and it reads the clock (src/Page.vue:3). ${move("this")}`,
     ],
   );
   assert.deepEqual(
