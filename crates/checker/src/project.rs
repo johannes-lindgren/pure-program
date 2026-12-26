@@ -12,7 +12,7 @@ use pure_analysis::{
     Analysis, Context, Generator, Location, Room, Settings, Worker, folder_of, has_other_extension,
     join,
 };
-use pure_correctness::Correctness;
+use pure_correctness::{Correctness, WRONG_DECLARATION};
 use pure_typescript::{
     Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, Written, apart,
     find_executable, spawn_deep,
@@ -24,6 +24,7 @@ use serde_json::Value;
 use crate::cache::{Cache, CacheOptions};
 use crate::check::check_file;
 use crate::config::Selector;
+use crate::declarations::Declarations;
 use crate::ignores::{IGNORES, NO_TS_COMMENT};
 use crate::options::{OPTIONS, mistake_in};
 use crate::purity::Purity;
@@ -224,7 +225,7 @@ impl<'a> Project<'a> {
             .collect()
     }
 
-    fn check(&self, file_name: &str) -> Result<Vec<Problem>, String> {
+    fn check(&self, file_name: &str, declarations: &Declarations) -> Result<Vec<Problem>, String> {
         let Some(file) = self.program.file(file_name) else {
             return Ok(vec![]);
         };
@@ -242,8 +243,10 @@ impl<'a> Project<'a> {
         let check = || {
             check_file(
                 file,
+                self.program,
                 &self.purity,
                 &self.correctness,
+                declarations,
                 &rules,
                 self.can_ignore,
             )
@@ -257,6 +260,14 @@ impl<'a> Project<'a> {
             problems.extend(self.hidden_errors(file, written, &rules));
         }
         Ok(problems)
+    }
+
+    /// Whether a file must not use anything whose declaration is wrong.
+    fn compares_declarations(&self, file_name: &str) -> bool {
+        let rules = self.selector.rules_for(file_name);
+        rules
+            .iter()
+            .any(|rule| rule.errors().contains(&WRONG_DECLARATION))
     }
 
     /// Comments that a content mapper reads itself, and that turn off type errors.
@@ -318,11 +329,16 @@ impl<'a> Project<'a> {
     }
 
     /// Takes files until there are none left. `taken` is about each part of them.
-    fn take_files(&self, taken: &[AtomicBool], names: &[String]) -> Result<Vec<Problem>, String> {
+    fn take_files(
+        &self,
+        taken: &[AtomicBool],
+        names: &[String],
+        declarations: &Declarations,
+    ) -> Result<Vec<Problem>, String> {
         let mut problems = vec![];
         self.take_parts(taken, names, |names| {
             for name in names {
-                problems.extend(self.check(name)?);
+                problems.extend(self.check(name, declarations)?);
             }
             Ok(())
         })?;
@@ -456,6 +472,10 @@ impl<'a> Project<'a> {
     }
 }
 
+fn session_of(input: &str) -> Result<Session, String> {
+    read_input(input)?.start_typescript()
+}
+
 fn is_code(file_name: &str) -> bool {
     static CODE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\.[cm]?tsx?$").expect("it is valid"));
@@ -576,6 +596,19 @@ fn check_once(
             is_last,
             |project| {
                 let mut names = project.files_to_check();
+                let declarations = match cache {
+                    Some(cache) if names.iter().any(|name| project.compares_declarations(name)) => {
+                        let at_once = workers.map_or_else(processors, |workers| workers + 1);
+                        Declarations::of(
+                            project.program,
+                            &session_of(input)?,
+                            cache,
+                            &names,
+                            at_once,
+                        )
+                    }
+                    _ => Declarations::default(),
+                };
                 if let Some(files) = &own.files {
                     names.retain(|name| files.contains(name));
                 }
@@ -605,7 +638,7 @@ fn check_once(
                     } else {
                         vec![]
                     };
-                    Ok((errors, project.take_files(&taken, &names)?))
+                    Ok((errors, project.take_files(&taken, &names, &declarations)?))
                 };
                 let mut problems = thread::scope(|scope| {
                     let work = |index: usize| {
