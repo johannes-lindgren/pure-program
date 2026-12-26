@@ -4,20 +4,22 @@
 //! everything that this uses, are the same. Only what the check has to know gets one.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
+use indexmap::IndexMap;
 use pure_analysis::{
-    EffectFiles, Generator, LibraryEffects, NotGenerated, Target, join, package_id_of,
-    parse_library_effects,
+    EffectFiles, Generator, LibraryEffects, NotGenerated, Settings, Target, join, options_for,
+    package_id_of, parse_library_effects,
 };
-use pure_typescript::{ResolvedModule, System};
+use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::effect_index::write_lines;
-use crate::generate::{content_of, read_apart};
-use crate::project::Input;
+use crate::generate::{content_of, read_apart, workers_for};
+use crate::project::{Input, read_input};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +44,16 @@ pub struct Cache {
     /// What the processes get that read libraries.
     input: Value,
     known: Mutex<Known>,
+    /// If there is one, what is missing goes in there, and is not read yet.
+    plan: Mutex<Option<Plan>>,
+}
+
+/// Import paths, with the JavaScript that they lead to. The order does not depend on threads.
+pub type Plan = IndexMap<(String, String), ResolvedModule>;
+
+/// What a thread leaves behind if it stops still counts, since each change is complete.
+fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Such as `react-dom+client.json`. No name can lead out of the folder.
@@ -94,7 +106,74 @@ impl Cache {
             is_frozen: input.is_frozen,
             input: own,
             known: Mutex::default(),
+            plan: Mutex::default(),
         })
+    }
+
+    /// From now on, libraries that are missing are only remembered. For the check, they are unknown.
+    pub fn start_plan(&self) {
+        if !self.is_frozen {
+            *lock(&self.plan) = Some(Plan::new());
+        }
+    }
+
+    /// Ends the plan, and returns what was missing.
+    pub fn take_plan(&self) -> Plan {
+        lock(&self.plan).take().unwrap_or_default()
+    }
+
+    /// Reads the code of these libraries, so many at once at the most. Each thread reads the `input` itself.
+    pub fn read_all(&self, input: &str, plan: &Plan, at_once: usize) -> Result<(), String> {
+        let memory = read_input(input)?.memory;
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let session = read_input(input)?.start_typescript()?;
+            let settings = Settings::for_libraries(self.target);
+            let options = options_for(self.target);
+            let files = EffectFiles::new(&session, &options, &settings, self.target);
+            while let Some(((specifier, _), library)) =
+                plan.get_index(next.fetch_add(1, Ordering::Relaxed))
+            {
+                // If that fails, the check asks again, and tells why.
+                let _ = self.answer_for(&files, specifier, library);
+            }
+            Ok(())
+        };
+        std::thread::scope(|scope| {
+            let count = workers_for(memory, plan.len()).min(at_once);
+            let threads = (0..count).map(|_| spawn_deep(scope, work));
+            let threads: Vec<_> = threads
+                .collect::<Result<_, _>>()
+                .map_err(|error| format!("a thread did not start: {error}"))?;
+            threads
+                .into_iter()
+                .try_for_each(|thread| thread.join().map_err(|_| "a thread stopped")?)
+        })
+    }
+
+    fn answer_for(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> Answer {
+        let key = (specifier.to_owned(), library.resolved_file_name.clone());
+        let cell = lock(&self.known).entry(key).or_default().clone();
+        // Other threads that need the same library wait here, and the rest goes on.
+        cell.get_or_init(|| self.find(files, specifier, library))
+            .clone()
+    }
+
+    /// Whether the plan has this library now, so that nothing is known about it yet.
+    fn is_planned(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> bool {
+        let mut plan = lock(&self.plan);
+        let Some(plan) = plan.as_mut() else {
+            return false;
+        };
+        let key = (specifier.to_owned(), library.resolved_file_name.clone());
+        let is_known = lock(&self.known).contains_key(&key)
+            || self
+                .read(files, &file_name_of(specifier), library)
+                .is_some();
+        if !is_known {
+            plan.insert(key, library.clone());
+        }
+        !is_known
     }
 
     fn read(&self, files: &EffectFiles, name: &str, library: &ResolvedModule) -> Option<Value> {
@@ -163,19 +242,15 @@ impl Generator for Cache {
         specifier: &str,
         library: &ResolvedModule,
     ) -> Result<LibraryEffects, NotGenerated> {
-        let key = (specifier.to_owned(), library.resolved_file_name.clone());
-        let known = self.known.lock();
-        let cell = known
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key)
-            .or_default()
-            .clone();
-        // Other threads that need the same library wait here, and the rest goes on.
-        let answer = cell.get_or_init(|| self.find(files, specifier, library));
-        let made = match answer {
-            Ok(content) => parse_library_effects(content.clone(), specifier).map_err(Some),
-            Err(reason) => Err(reason.clone()),
-        };
+        if self.is_planned(files, specifier, library) {
+            return Err(NotGenerated {
+                reason: None,
+                todo: None,
+            });
+        }
+        let made = self
+            .answer_for(files, specifier, library)
+            .and_then(|content| parse_library_effects(content, specifier).map_err(Some));
         let is_committed = self.is_frozen && self.options.is_chosen;
         made.map_err(|reason| NotGenerated {
             reason,

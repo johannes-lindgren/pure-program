@@ -96,6 +96,28 @@ test.runIf(isChecker)("reads the code of libraries, and keeps what it found unti
   expect(checkIn()).toEqual([RANDOM]);
 }, 60_000);
 
+test.runIf(isChecker)("the effects are the same, however many libraries are read at once", () => {
+  const names = Array.from({ length: 12 }, (_, index) => `library${index}`);
+  const files = {
+    "package.json": { name: "app", dependencies: Object.fromEntries(names.map((name) => [name, "1.0.0"])) },
+    // Each one uses the one before it.
+    ...Object.assign({}, ...names.map((name, index) => library(name, "1.0.0", {
+      "index.js": index === 0 ? `export const run = (f) => f(Math.random());` : `import { run as first } from "library${index - 1}"; export const run = (f) => ${index % 3 === 0 ? 1 : "first(f)"};`,
+      "index.d.ts": `export declare const run: (f: (n: number) => number) => number;`,
+    }))),
+    ...Object.fromEntries(names.map((name) => [`src/${name}.ts`, `import { run } from "${name}";\n/** @pure */\nexport const f = () => run((n) => n);\n`])),
+    "pure-program.config.ts": `export default { effectsFolder: "./effects" };`,
+  };
+  const results = ["0", "1", "3", undefined].map((workers) => {
+    const { checkIn, read, root } = start(files);
+    const lines = checkIn(".", ...(workers === undefined ? [] : ["--workers", workers]));
+    return { lines, effects: readdirSync(join(root, "effects")).sort().map((name) => [name, read(`effects/${name}`)]) };
+  });
+  expect(results[0]!.effects).toHaveLength(names.length);
+  expect(results[0]!.lines).toHaveLength(3);
+  for (const result of results) expect(result).toEqual(results[0]);
+}, 60_000);
+
 test.runIf(isChecker)("does not trust what a library says about itself", () => {
   const says = { ".": { types: "./index.d.ts", effects: "./index.effects.json", default: "./index.js" } };
   const { checkIn } = start({

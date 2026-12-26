@@ -432,7 +432,7 @@ impl Describer<'_> {
 }
 
 /// How many libraries to read at once.
-fn workers_for(memory: u64, libraries: usize) -> usize {
+pub fn workers_for(memory: u64, libraries: usize) -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let most = usize::try_from(memory / MEMORY).unwrap_or(cores);
     cores.min(most).min(libraries).max(1)
