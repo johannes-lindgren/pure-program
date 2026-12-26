@@ -6,6 +6,7 @@ use indexmap::IndexMap;
 use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use rustc_hash::FxBuildHasher;
 
+use crate::callees::Target;
 use crate::context::Context;
 use crate::syntax::{assignment_targets, function_around, is_function_literal, unwrap};
 
@@ -263,6 +264,11 @@ impl<'a> Context<'a> {
                             && parent.name().is_some_and(|name| name.text() == "prototype");
                     }
                     if parent.is(K::CallExpression) {
+                        let targets = own.callee_of(parent, None).targets;
+                        let mut called = targets.iter().filter_map(Target::declaration);
+                        if called.any(|called| own.is_inherits(called)) {
+                            return true;
+                        }
                         for to in own.parameters_with(parent, reference) {
                             reached.entry(to).or_insert_with(|| own.context_of(to.file));
                         }

@@ -104,6 +104,22 @@ impl<'a> Context<'a> {
         question.owners(expression)
     }
 
+    /// Whether whoever owns a class or function also owns its prototype. Something else can be assigned to that, such as `Array.prototype`.
+    pub fn has_prototype_of_owner(self, run: Node<'a>, class: Node<'a>, at: Node<'a>) -> bool {
+        let question = Question {
+            context: self,
+            run,
+            env: None,
+        };
+        let prototype = question.owners_inside(class, at, Some(Key::Name("prototype")));
+        prototype.is_some_and(|prototype| {
+            prototype.is_empty()
+                || question
+                    .owners(class)
+                    .is_some_and(|class| prototype.is_subset(&class))
+        })
+    }
+
     /// Whether a run created an object.
     pub fn is_created_by(self, run: Node<'a>, expression: Node<'a>) -> bool {
         self.owners_of(run, expression)

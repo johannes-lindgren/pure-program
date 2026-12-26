@@ -241,6 +241,34 @@ import {d} from "../other/index.js"; d.write("x")
 import {A} from "../other/index.js"; import {inherits} from "util"; inherits(A,class{})
 import {e} from "../other/index.js"; const l=e.listeners("x"); l[0].x=1
 import {f} from "../other/index.js"; import {deprecate} from "util"; deprecate(f,"x")()
+import {inherits} from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} inherits(C,S); new C().size
+import {inherits} from "util"; ${bad} class S{get size(){bad();return 1}} class T extends S{} function C(){} inherits(C,T); new C().size
+import {inherits} from "util"; ${bad} class S{set size(v){bad()}} function C(){} inherits(C,S); C.prototype.size=1
+import {inherits as f} from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} f(C,S); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} util["inherits"](C,S); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} const f=util.inherits; f(C,S); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} util.inherits.call(null,C,S); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} util.inherits.apply(null,[C,S]); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} util.inherits(...[C,S]); new C().size
+import util from "util"; ${bad} class S{get size(){bad();return 1}} function C(){} ({...util}).inherits(C,S); new C().size
+import {inherits} from "util"; ${bad} function S(){} S.prototype.go=bad; function C(){} inherits(C,S); new C().go()
+import {inherits} from "util"; ${bad} function S(){} S.prototype.toString=function(){bad();return ""}; function C(){} inherits(C,S); new C()+""
+import {inherits} from "util"; ${bad} function S(){this.go()} S.prototype.go=function(){}; function C(){S.call(this)} inherits(C,S); C.prototype.go=bad; new C()
+import {inherits} from "util"; ${bad} function S(){bad()} function C(){C.super_.call(this)} inherits(C,S); new C()
+import {inherits} from "util"; import {EventEmitter} from "events"; function C(){} C.prototype=Array.prototype; inherits(C,EventEmitter)
+import {inherits} from "util"; import {EventEmitter} from "events"; const f=(p)=>{function C(){} C.prototype=p; inherits(C,EventEmitter)}; f(Array.prototype)
+import {inherits} from "util"; import {EventEmitter} from "events"; const f=(C)=>inherits(C,EventEmitter); f(Object.create(Array))
+import {inherits} from "util"; import {EventEmitter} from "events"; inherits({prototype:Array.prototype},EventEmitter)
+import {inherits} from "util"; import {EventEmitter} from "events"; function C(){} inherits(C,EventEmitter); C.super_.prototype.x=1
+import {inherits} from "util"; import {EventEmitter} from "events"; function C(){} inherits(C,EventEmitter); Object.getPrototypeOf(C.prototype).x=1
+import {tracingChannel} from "diagnostics_channel"; tracingChannel("x").start.x=1
+import {tracingChannel} from "diagnostics_channel"; tracingChannel("x").start.subscribe(()=>{})
+import {tracingChannel} from "diagnostics_channel"; ${bad} tracingChannel({get start(){bad()}})
+Error.captureStackTrace(globalThis.a)
+Error.captureStackTrace(Array.prototype)
+Error.captureStackTrace=null
+${bad} Error.captureStackTrace({get name(){bad()}})
+${bad} Error.captureStackTrace({message:{toString(){bad()}}})
 `.trim().split("\n");
 
 /** Nothing of this can be seen outside. */
@@ -277,4 +305,9 @@ import {types} from "util"; export const d=types.isDate(1), e=types.isRegExp(/a/
 import {inherits} from "util"; class A{} class B{} inherits(A,B); export {A}
 import {randomBytes,randomUUID} from "crypto"; export const b=randomBytes(3).toString("hex"), u=randomUUID()
 import {performance} from "perf_hooks"; export const n=performance.now()
+import {inherits} from "util"; import {EventEmitter} from "events"; function A(){EventEmitter.call(this)} inherits(A,EventEmitter); A.prototype.go=function(){return 1}; export {A}
+import util from "util"; import s from "stream"; function A(){} util.inherits(A,s.Stream); A.prototype.a=1; A.prototype.b=function(){}; export {A}
+import {inherits} from "util"; function A(){} function B(){} B.prototype.b=function(){}; inherits(A,B); A.prototype.a=function(){}; export {A}
+import {tracingChannel} from "diagnostics_channel"; export const c=tracingChannel("x")
+class E{constructor(){if(Error.captureStackTrace)Error.captureStackTrace(this,E)}} export const e=new E()
 `.trim().split("\n");

@@ -1,7 +1,7 @@
 /** Finds functions that run without a call in the code: getters, setters and conversions such as `toString`. */
 import ts from "@pure-program/typescript";
-import { builtinIn, objectsAt } from "./builtins.js";
-import { accessorsInside, calleeOf, classGivenBy, declarationsCalled, functionOfSymbol, functionsInside, functionsOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
+import { builtinIn, isInherits, objectsAt } from "./builtins.js";
+import { accessorsInside, calleeOf, classGivenBy, declarationsCalled, functionOfSymbol, functionsInside, functionsOf, homeOf, isCallable, mayBeFunction, nameOf, objectLiteralOf, type AccessorKind, type Target } from "./callees.js";
 import type { Context } from "./context.js";
 import { isPatternTarget } from "./ownership.js";
 import { ANY, getterOf, hiddenNameOf, setterOf, symbolNameOf } from "./hidden-names.js";
@@ -84,7 +84,16 @@ const hiddenIn = (context: Context, node: ts.Node): HiddenFunction[] => {
     if (name && isPropertyOrElement(target) && replacesExec(context, target.expression, name)) return [{ site: node.right, value: node.right, isAccessor: true, name: "exec" }];
     return name && isHiddenName(context, name) ? [{ site: node.right, value: node.right, name: hiddenNameOf(context.checker, name) ?? ANY }] : [];
   }
-  return [...descriptorsIn(context, node), ...namedInCall(context, node)];
+  return [...descriptorsIn(context, node), ...namedInCall(context, node), ...inheritedIn(context, node)];
+};
+
+/** Those of the parent in `util.inherits(Child, Parent)`. */
+const inheritedIn = (context: Context, node: ts.Node): HiddenFunction[] => {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return [];
+  if (!calleeOf(context, node).targets.some((target) => target.kind === "function" && isInherits(context, target.declaration))) return [];
+  const { checker } = context;
+  const homes = node.arguments.map((argument) => homeOf(checker, ts.isSpreadElement(argument) ? argument.expression : argument));
+  return homes.flatMap((home) => (home && ts.isClassLike(home) && !home.getSourceFile().isDeclarationFile ? membersOf(context, checker.getTypeAtLocation(home)) : []));
 };
 
 /** Methods such as `test` and `replace` call the `exec` of a regular expression, also if that was replaced. */

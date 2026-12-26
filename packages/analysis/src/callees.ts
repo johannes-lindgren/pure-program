@@ -11,7 +11,7 @@ import ts from "@pure-program/typescript";
 import { codeFilesOf } from "./program-files.js";
 import { isOfFile } from "./scopes.js";
 import { isOutdated, startsEmpty } from "./checker.js";
-import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isStatelessRegExp, objectsAt } from "./builtins.js";
+import { builtinIn, builtinOf, declarationFor, effectsIn, isAt, isCallbackAt, isInherits, isStatelessRegExp, objectsAt } from "./builtins.js";
 import type { Place } from "./catalog.js";
 import type { Context } from "./context.js";
 import { givenAt, hasLimitIn, insideAt, isFunctionValue, isInsideRun as isInsideRunOf, isInsideRunAt, isRunAt, parameterAt, resultOf, returnedOf, UNDESCRIBED, type FunctionEffects, type ParameterEffects, type PromiseEffects, type ValueEffects } from "./effects.js";
@@ -1660,7 +1660,7 @@ export const classGivenBy = (checker: ts.TypeChecker, node: ts.Node): ts.ClassLi
 };
 
 /** The class, function or object that the methods of an object are written in, if that is clear. */
-const homeOf = (checker: ts.TypeChecker, node: ts.Node, depth = 0): ts.Node | undefined => {
+export const homeOf = (checker: ts.TypeChecker, node: ts.Node, depth = 0): ts.Node | undefined => {
   if (depth > 10) return undefined;
   if (ts.isClassLike(node) || ts.isFunctionLike(node)) return node;
   if (ts.isObjectLiteralExpression(node)) {
@@ -1868,7 +1868,14 @@ const isOfObject = (checker: ts.TypeChecker, node: ts.Expression): boolean => {
   return symbol?.name === "ObjectConstructor" || symbol?.name === "Reflect";
 };
 
-const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
+/** Whether a value can be `util.inherits` of Node.js, also because it is not known what it is. */
+const mayBeInherits = (context: Context, value: ts.Expression): boolean => {
+  const declared = declarationsOf(context.checker, context.checker.getTypeAtLocation(value), ts.SignatureKind.Call);
+  return declared.length === 0 || declared.some((declaration) => !declaration || isInherits(context, declaration));
+};
+
+const unclearWritesIn = (context: Context): UnclearWrites => {
+  const { program, checker } = context;
   const known = unclearWrites.get(program);
   if (known) return known;
   const byName = new Map<string, ReplacingWrite[]>();
@@ -1899,8 +1906,21 @@ const unclearWritesIn = ({ program, checker }: Context): UnclearWrites => {
     // `for (const key in box) box[key].call(other)`
     if (use && ts.isElementAccessExpression(node) && name === undefined && !(use.receiver && isThis(checker, use.receiver)) && !isPlaceInList(checker, node.argumentExpression)) lists.push(node.expression);
   };
+  /** `util.inherits(Child, Parent)`, by which instances of the child get all methods of the parent. */
+  const addInherits = (node: ts.Node): void => {
+    if (!ts.isIdentifier(node) && !isPropertyOrElement(node)) return;
+    const isMentioned = ts.isIdentifier(node) ? node.text === "inherits" && !isNameOfProperty(node) : accessedName(checker, node) === "inherits";
+    if (!isMentioned || !mayBeInherits(context, node)) return;
+    let callee: ts.Expression = node;
+    while (ts.isExpression(callee.parent) && unwrap(callee.parent) === node) callee = callee.parent;
+    const call = ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.arguments.some(ts.isSpreadElement) ? callee.parent : undefined;
+    // Under another name, it is not known what it gets.
+    bases.push(call?.arguments[1] ?? node);
+    copies.push({ target: undefined });
+  };
   const visit = (node: ts.Node): void => {
     addTaken(node);
+    addInherits(node);
     if (ts.isIdentifier(node)) {
       const same = names.get(node.text);
       if (same) same.push(node);

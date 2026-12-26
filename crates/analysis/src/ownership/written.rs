@@ -303,6 +303,18 @@ impl<'a> Context<'a> {
 
     /// The same for a function that gets the object as an argument.
     fn written_by_call(self, call: Node<'a>, index: usize) -> Written<'a> {
+        let called = self.direct_callee(call).filter(|_| !is_indirect(call));
+        // The child keeps its own prototype, which gets another parent.
+        if index == 0
+            && called.is_some_and(|called| self.is_inherits(called))
+            && let Some(parent) = call.arguments().get(1)
+            && !parent.is(K::SpreadElement)
+        {
+            return Written::These(vec![Write {
+                name: Some("super_"),
+                ..Write::of(parent)
+            }]);
+        }
         let builtin = self
             .direct_callee(call)
             .and_then(|callee| self.builtin_in(call, callee))

@@ -54,11 +54,11 @@ import {
   passedAt,
   usesWhatItGets,
 } from "./callees.js";
-import { builtinIn, builtinOf, effectsIn, isStatelessRegExp, objectsAt } from "./builtins.js";
+import { builtinIn, builtinOf, effectsIn, isInherits, isStatelessRegExp, objectsAt } from "./builtins.js";
 import type { Place } from "./catalog.js";
 import { createContext, type Context } from "./context.js";
 import { effectsOfEntry, isInsideRunAt, isRunAt, mutatedBy } from "./effects.js";
-import { mayReplaceThis, givesNewPrototypes, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
+import { mayReplaceThis, givesNewPrototypes, hasPrototypeOfOwner, mayChangeSharedPrototype, isDeferred, isModuleExports, isPrimitive, objectOfCall, ownersOf, referencesTo, type Run } from "./ownership.js";
 import { assetEffect, importOf, isInert, topLevelStatement } from "./modules.js";
 import { hiddenFunctionsIn, implicitCallsIn, iteratorsUsedIn, usesUpIterator } from "./implicit.js";
 import { outerPromiseOf, isForeignPromise, cannotRun, handledForCallback, handledForCallee, handledForKept, isPlainAsync, isErrorCaught, isHandledFor, isRejectionCaught, mayBePromise, mayReject, type ErrorUnit } from "./errors.js";
@@ -1047,7 +1047,9 @@ const factsOf = (
         for (const target of value.targets) {
           const mayChange =
             target.kind === "function" && bodyOf(target.declaration) !== undefined && passesOwn(node, target.declaration, target.isBound);
-          const isAllowed = (places: readonly Place[] = [], rest?: number): boolean => objectsAt(node, places, rest).every((object) => object && isChangeable(object));
+          const isGivingParent = target.kind === "function" && isInherits(context, target.declaration);
+          const isAllowed = (places: readonly Place[] = [], rest?: number): boolean =>
+            objectsAt(node, places, rest).every((object) => object && isChangeable(object) && (!isGivingParent || hasPrototypeOfOwner(context, run, object, node)));
           const changedList = target.kind === "data" ? listChangedBy(node as Call) : undefined;
           if (changedList && !isChangeable(changedList)) addEffect("sideEffect", callee);
           const builtin = target.kind === "function" && !target.isBound ? builtinIn(context, node, target.declaration) : undefined;
