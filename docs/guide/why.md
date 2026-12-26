@@ -40,6 +40,12 @@ const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.
 
 You can test a [pure function](./pure-functions.md) without mocks, and call it anywhere without changing the rest of the program.
 
+## Predictable dependencies
+
+A tag or a rule is a contract about effects, and the check verifies it on every run. This also covers the code that your code calls. If a new version of a library starts to use the network, and a function of yours that calls it must be pure, the check reports the path to the change. The same applies when a colleague changes a function deep in the call tree.
+
+This also adds a layer of security, because a dependency cannot hide an effect by declaring itself pure. It is not a guarantee: see [Untrusted code](./limits.md#untrusted-code).
+
 ## No change to your stack
 
 pure-program reads your code and reports errors. It does not compile anything, so your framework, bundler, test runner, and editor stay as they are.
