@@ -1254,4 +1254,13 @@ export const impure: Record<string, OwnModule> = {
   "untyped: list that grows": {"box.js": "const fx = () => { console.log(1); }; const l = [1]; l.unshift(fx); const run = (p) => p[0](); run(l); export {};", "main.ts": "import \"./box.js\"; export {};"},
   "untyped: replaced parameter": {"box.js": "const fx = () => { console.log(1); }; function run(f) { f = fx; f(); } run(() => {}); export {};", "main.ts": "import \"./box.js\"; export {};"},
   "replaced parameter": "const log = () => { console.log(1); }; const f = (g: () => void) => { g = log; g(); }; f(() => {}); export {};",
+  "untyped: pattern in a list of numbers": {"box.js": "const fx = () => { console.log(1); }; const s = [1, 2]; [s[0]] = [fx]; [1].some(s[0]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list of numbers passed on": {"box.js": "const fx = () => { console.log(1); }; const s = [1, 2]; const put = (o, k, v) => { o[k] = v; }; put(s, 0, fx); [1].some(s[0]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: alias of a list of numbers": {"box.js": "const fx = () => { console.log(1); }; const s = [1, 2]; const b = s; b[0] = fx; [1].some(s[0]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: apply of push": {"box.js": "const fx = () => { console.log(1); }; const s = [1, 2]; [].push.apply(s, [fx]); [1].some(s.pop()); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: longer list of numbers": {"box.js": "const fx = () => { console.log(1); }; let s = [1, 2]; s = [...s, fx]; [1].some(s[2]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: list in a list of numbers": {"box.js": "const fx = () => { console.log(1); }; const s = [[1], [2]]; s[0][0] = fx; [1].some(s[0][0]); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: reduce that starts with a number": {"box.js": "const fx = () => { console.log(1); }; const s = [1].reduce(() => fx, 0); [1].some(s); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: map of numbers with a function": {"box.js": "const fx = () => { console.log(1); }; const m = new Map([[1, 1]]); m.set(1, fx); [1].some(m.get(1)); export {};", "main.ts": "import \"./box.js\"; export {};"},
+  "untyped: set of numbers with a function": {"box.js": "const fx = () => { console.log(1); }; const s = new Set([1]).add(fx); [1].some([...s][1]); export {};", "main.ts": "import \"./box.js\"; export {};"},
 };
