@@ -229,7 +229,7 @@ pub fn is_this_parameter(parameter: Node<'_>) -> bool {
 
 /// A value for a message, or "This" if it is long.
 pub fn shown(node: Node<'_>) -> String {
-    let code = node.code();
+    let code = node.written_code();
     if code.chars().count() > 40 || code.contains('\n') {
         "This".into()
     } else {

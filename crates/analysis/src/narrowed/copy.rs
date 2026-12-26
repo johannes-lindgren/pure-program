@@ -4,6 +4,7 @@
 //! So TypeScript itself finds out what that means for the code that follows. Nobody sees or runs the copy.
 
 use std::cmp::Reverse;
+use std::ops::Range;
 
 use pure_typescript::{File, Node, SyntaxKind as K, node_flags};
 use rustc_hash::FxHashMap;
@@ -153,6 +154,18 @@ impl Copy {
     }
 }
 
+/// The kind of what a content mapper made of a name: `user.value` or `read(user)[0]`.
+fn made_kind(node: Node<'_>) -> K {
+    let range = node.made_range();
+    if range == node.range() {
+        node.kind()
+    } else if node.file.text.slice(range.start, range.end).ends_with(']') {
+        K::ElementAccessExpression
+    } else {
+        K::PropertyAccessExpression
+    }
+}
+
 struct Shift {
     /// Where it is added, in the file and in the copy.
     position: u32,
@@ -195,15 +208,16 @@ impl Places {
     pub fn find<'a>(&self, nodes: &[Node<'_>], copy: &'a File) -> Vec<Option<Node<'a>>> {
         let mut wanted: FxHashMap<(u32, u32, K), Vec<usize>> = FxHashMap::default();
         for (index, node) in nodes.iter().enumerate() {
+            let Range { start, end } = node.made_range();
             let place = (
-                self.start_in_copy(node.start()),
-                self.end_in_copy(node.end()),
-                node.kind(),
+                self.start_in_copy(start),
+                self.end_in_copy(end),
+                made_kind(*node),
             );
             wanted.entry(place).or_default().push(index);
         }
         let mut found = vec![None; nodes.len()];
-        let kinds: Vec<K> = nodes.iter().map(|node| node.kind()).collect();
+        let kinds: Vec<K> = nodes.iter().map(|node| made_kind(*node)).collect();
         for node in copy.root().walk(|_| true) {
             if !kinds.contains(&node.kind()) {
                 continue;

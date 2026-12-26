@@ -128,7 +128,7 @@ pub fn code_of(node: Node) -> String {
     if node.kind().is_function_like() {
         return "callback".to_owned();
     }
-    let words: Vec<_> = node.code().split_whitespace().collect();
+    let words: Vec<_> = node.written_code().split_whitespace().collect();
     let code = words.join(" ");
     if code.encode_utf16().count() > 40 {
         let units: Vec<u16> = code.encode_utf16().take(39).collect();
