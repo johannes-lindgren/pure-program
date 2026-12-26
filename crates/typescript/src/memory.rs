@@ -11,8 +11,9 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::hash::Hash;
+use std::rc::Rc;
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::stack::check_depth;
 
@@ -22,8 +23,9 @@ struct Open {
     since: u64,
     /// Whether the answer depends on an assumption, or on an answer that does.
     is_passing: bool,
-    /// Whether its own answer was assumed somewhere.
-    is_assumed: bool,
+    /// The questions that are open around it, or are the same, for which the best answer was
+    /// assumed. They are known by the moment at which they were asked, and in order.
+    relies_on: Vec<u64>,
 }
 
 /// Work that starts without the answers that depend on where a search started.
@@ -31,20 +33,32 @@ struct Open {
 struct Part {
     id: u64,
     open: Vec<Open>,
-    /// What was found between these moments relied on an assumption that turned out to be
-    /// wrong. They are in order, and do not overlap.
-    refuted: Vec<(u64, u64)>,
+    /// The questions for which an assumption turned out to be wrong.
+    refuted: FxHashSet<u64>,
 }
 
 impl Part {
-    fn is_refuted(&self, moment: u64) -> bool {
-        let next = self.refuted.partition_point(|&(from, _)| from < moment);
-        next > 0 && moment < self.refuted[next - 1].1
+    fn is_open(&self, question: u64) -> bool {
+        let found = self.open.binary_search_by_key(&question, |open| open.since);
+        found.is_ok()
     }
 
     fn mark(&mut self) {
         if let Some(last) = self.open.last_mut() {
             last.is_passing = true;
+        }
+    }
+
+    /// Adds what the last question relies on, as far as that is not certain by now.
+    fn rely_on(&mut self, questions: &[u64]) {
+        for &question in questions {
+            if !self.is_open(question) {
+                continue;
+            }
+            let last = self.open.last_mut().expect("that one is open");
+            if let Err(place) = last.relies_on.binary_search(&question) {
+                last.relies_on.insert(place, question);
+            }
         }
     }
 }
@@ -119,24 +133,28 @@ impl Asked {
             work.part.open.push(Open {
                 since,
                 is_passing: false,
-                is_assumed: false,
+                relies_on: vec![],
             });
         });
         Self
     }
 
-    /// Whether the answer is only kept for this part.
-    fn is_passing(&self) -> bool {
-        WORK.with_borrow(|work| work.part.open.last().is_some_and(|last| last.is_passing))
+    /// What the answer relies on. `None` if it can be kept for good.
+    fn relies_on(&self) -> Option<Rc<[u64]>> {
+        WORK.with_borrow(|work| {
+            let last = work.part.open.last().expect("this one is open");
+            last.is_passing.then(|| last.relies_on.as_slice().into())
+        })
     }
 }
 
 impl Drop for Asked {
     fn drop(&mut self) {
         WORK.with_borrow_mut(|work| {
-            let ended = work.part.open.pop();
-            if ended.is_some_and(|ended| ended.is_passing) {
+            let ended = work.part.open.pop().expect("this one is open");
+            if ended.is_passing {
                 work.part.mark();
+                work.part.rely_on(&ended.relies_on);
             }
         });
     }
@@ -144,7 +162,7 @@ impl Drop for Asked {
 
 struct Passing<Answer> {
     answer: Answer,
-    found_at: u64,
+    relies_on: Rc<[u64]>,
 }
 
 /// What a memory only keeps for one part of the work.
@@ -184,10 +202,12 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
                 return None;
             }
             let known = in_part.answers.get(key)?;
-            if work.part.is_refuted(known.found_at) {
+            let is_refuted = |question| work.part.refuted.contains(question);
+            if known.relies_on.iter().any(is_refuted) {
                 return None;
             }
             work.part.mark();
+            work.part.rely_on(&known.relies_on);
             Some(known.answer.clone())
         })
     }
@@ -223,10 +243,9 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         change(in_parts.last_mut().expect("it was just added"))
     }
 
-    fn keep(&self, is_passing: bool, key: Key, answer: Answer) {
-        if is_passing {
-            let found_at = WORK.with_borrow_mut(Work::tick);
-            self.with_part(|part| part.answers.insert(key, Passing { answer, found_at }));
+    fn keep(&self, relies_on: Option<Rc<[u64]>>, key: Key, answer: Answer) {
+        if let Some(relies_on) = relies_on {
+            self.with_part(|part| part.answers.insert(key, Passing { answer, relies_on }));
         } else {
             self.know(key, answer);
         }
@@ -248,16 +267,22 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         }
         let asked = Asked::new();
         let (answer, others) = ask();
-        let is_passing = asked.is_passing();
+        let relies_on = asked.relies_on();
         for (other, answer) in others {
-            self.keep(is_passing, other, answer);
+            self.keep(relies_on.clone(), other, answer);
         }
-        self.keep(is_passing, key, answer.clone());
+        self.keep(relies_on, key, answer.clone());
         answer
     }
 
-    /// Whether a question is open. What is found by that is not kept for good.
-    pub fn is_open(&self, key: &Key) -> bool {
+    /// Whether the answer to a question is being looked for. What is found by that is not kept for good.
+    pub fn is_asked(&self, key: &Key) -> bool {
+        self.is_open(key, false)
+    }
+
+    /// Whether a question is open. What is found by that is not kept for good, and with
+    /// `can_be_refuted` not at all if the answer is not what was assumed.
+    fn is_open(&self, key: &Key, can_be_refuted: bool) -> bool {
         let in_parts = self.in_parts.borrow();
         let Some(in_part) = in_parts.last() else {
             return false;
@@ -269,8 +294,10 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             let Some(&place) = in_part.open.get(key) else {
                 return false;
             };
-            work.part.open[place].is_assumed = true;
             work.part.mark();
+            if can_be_refuted {
+                work.part.rely_on(&[work.part.open[place].since]);
+            }
             true
         })
     }
@@ -286,7 +313,10 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     where
         Key: Clone,
     {
-        self.get_assuming(key, worst, ask, |_| false)
+        if self.is_open(&key, false) {
+            return worst();
+        }
+        self.find(key, ask, |_| false)
     }
 
     /// The same, but where the question leads to itself, that adds nothing to `best`. If
@@ -301,24 +331,21 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         Key: Clone,
         Answer: PartialEq,
     {
-        self.get_assuming(key, &best, ask, |answer| *answer != best())
+        if self.is_open(&key, true) {
+            return best();
+        }
+        self.find(key, ask, |answer| *answer != best())
     }
 
-    /// Assumes something where the question leads to itself. `is_refuted` tells whether
-    /// what was found with that is wrong.
-    pub fn get_assuming(
+    fn find(
         &self,
         key: Key,
-        assumed: impl FnOnce() -> Answer,
         ask: impl FnOnce() -> Answer,
         is_refuted: impl FnOnce(&Answer) -> bool,
     ) -> Answer
     where
         Key: Clone,
     {
-        if self.is_open(&key) {
-            return assumed();
-        }
         if let Some(known) = self.known(&key) {
             return known;
         }
@@ -333,19 +360,16 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             ask()
         };
         WORK.with_borrow_mut(|work| {
-            let Open {
-                since, is_assumed, ..
-            } = work.part.open[place];
-            if is_assumed && is_refuted(&answer) {
-                let now = work.tick();
-                let refuted = &mut work.part.refuted;
-                while refuted.last().is_some_and(|&(from, _)| from > since) {
-                    refuted.pop();
+            let own = &mut work.part.open[place];
+            // Its own answer is right either way.
+            if own.relies_on.last() == Some(&own.since) {
+                own.relies_on.pop();
+                if is_refuted(&answer) {
+                    work.part.refuted.insert(own.since);
                 }
-                refuted.push((since, now));
             }
         });
-        self.keep(asked.is_passing(), key, answer.clone());
+        self.keep(asked.relies_on(), key, answer.clone());
         answer
     }
 }

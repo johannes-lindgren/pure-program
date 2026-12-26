@@ -222,12 +222,12 @@ impl<'a> Functions<'a> {
             let variant = self.all.borrow()[id.0 as usize].clone();
             Rc::new(self.facts_or_unknown(&variant))
         };
-        // Only `is_unclear` asks about a function while its facts are being looked for.
-        self.facts.get_assuming(
+        // `is_unclear` does not ask this while the facts are being looked for. What it says then
+        // only decides how closely a call is looked at.
+        self.facts.get_or(
             id,
             || Rc::new(Facts::unknown(self.unit_of(id), false)),
             find,
-            |_| true,
         )
     }
 
@@ -264,7 +264,7 @@ impl<'a> Functions<'a> {
     /// Whether a function, or one that it calls itself, does something that is unknown
     /// or a side effect. While the facts are being looked for, nothing is known.
     fn is_unclear(&self, id: FunctionId) -> bool {
-        let is_active = |id: &FunctionId| self.facts.is_open(id);
+        let is_active = |id: &FunctionId| self.facts.is_asked(id);
         if is_active(&id) {
             return false;
         }
