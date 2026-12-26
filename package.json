@@ -28,6 +28,8 @@
     "docs:build": "pnpm --filter docs build",
     "e2e": "node e2e/run.mjs",
     "e2e:basic": "node e2e/basic.mjs",
+    "e2e:wasm": "node e2e/wasm.mjs",
+    "build:wasm": "pnpm --filter @pure-program/checker-wasm build:wasm",
     "generate": "pnpm --filter @repo/effects generate"
   },
   "devDependencies": {

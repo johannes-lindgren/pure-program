@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  // Only the types of the browser have those of WebAssembly.
+  "compilerOptions": { "rootDir": "src", "outDir": "dist", "lib": ["ES2023", "DOM"] },
+  "include": ["src"]
+}

@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
+#[cfg(target_os = "wasi")]
+use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,10 +17,14 @@ use tsrs_core::context::Context;
 use tsrs_core::{Locale, P, tspath};
 use tsrs_diagnostics::Message;
 use tsrs_tsoptions::{ParseConfigHost, ParsedCommandLine};
+#[cfg(target_os = "wasi")]
+use tsrs_vfs::wrapvfs::WrappedFS;
 use tsrs_vfs::wrapvfs::{Replacements, wrap};
 use tsrs_vfs::{FS, FileInfo, FileMode, bundled, cachedvfs, osvfs};
 
 use crate::channel::Files;
+#[cfg(target_os = "wasi")]
+use crate::system::System;
 
 pub(super) type Texts = BTreeMap<String, String>;
 
@@ -26,9 +32,27 @@ fn folder_with_slash(path: &str) -> String {
     format!("{}/", tspath::normalize_path(path).trim_end_matches('/'))
 }
 
+fn disk() -> &'static dyn FS {
+    #[cfg(target_os = "wasi")]
+    {
+        // WebAssembly does not know what system it is on.
+        static DISK: LazyLock<WrappedFS> = LazyLock::new(|| {
+            let replacements = Replacements {
+                use_case_sensitive_file_names: Some(Box::new(System::is_case_sensitive)),
+                realpath: Some(Box::new(System::real_path)),
+                ..Replacements::default()
+            };
+            wrap(osvfs::fs(), replacements)
+        });
+        &*DISK
+    }
+    #[cfg(not(target_os = "wasi"))]
+    osvfs::fs()
+}
+
 /// The files on the disk, except that `texts` count instead, and the types of JavaScript itself.
 pub(super) fn files_with(texts: &Arc<Texts>) -> Arc<dyn FS> {
-    let disk = osvfs::fs();
+    let disk = disk();
     if texts.is_empty() {
         return Arc::new(bundled::wrap_fs(cachedvfs::from(Arc::new(wrap(
             disk,
@@ -89,7 +113,7 @@ pub(super) fn files_with(texts: &Arc<Texts>) -> Arc<dyn FS> {
 /// The files on the disk as `files` gives them.
 pub(crate) fn files_over(files: Option<Box<dyn Files>>) -> Arc<dyn FS> {
     let Some(files) = files else {
-        return Arc::new(bundled::wrap_fs(osvfs::fs()));
+        return Arc::new(bundled::wrap_fs(disk()));
     };
     let files: Arc<dyn Files> = files.into();
     let reader = Arc::clone(&files);
@@ -98,7 +122,7 @@ pub(crate) fn files_over(files: Option<Box<dyn Files>>) -> Arc<dyn FS> {
         read_file: Some(Box::new(move |path| reader.read(path))),
         ..Replacements::default()
     };
-    Arc::new(bundled::wrap_fs(wrap(osvfs::fs(), replacements)))
+    Arc::new(bundled::wrap_fs(wrap(disk(), replacements)))
 }
 
 /// Reads a `tsconfig.json`.

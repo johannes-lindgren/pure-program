@@ -35,8 +35,21 @@ export const systemOf = ({ name }) => {
   return os && { os: [os], cpu: [cpu], ...(os === "linux" && { libc: ["glibc"] }) };
 };
 
-/** Whether this is the checker for another system, which only the release workflow builds. */
-export const isWithoutProgram = ({ folder, manifest }) => systemOf(manifest) !== undefined && !manifest.files.every((name) => existsSync(join(folder, name)));
+const WASM = "@pure-program/checker-wasm";
+
+/**
+ * The checker as WebAssembly is only used if someone installs it, and needs the same version. pnpm lets a package find it
+ * only if everything between that package and the project names it too. It is not in the package.json itself, because pnpm
+ * would then install it here, and all tests would use it.
+ */
+export const peersOf = ({ name, peerDependencies, peerDependenciesMeta }, version) =>
+  ["@pure-program/checker", "@pure-program/eslint-plugin", "pure-program"].includes(name) && {
+    peerDependencies: { ...peerDependencies, [WASM]: version },
+    peerDependenciesMeta: { ...peerDependenciesMeta, [WASM]: { optional: true } },
+  };
+
+/** Whether this is the checker for another system or as WebAssembly, which only the release workflow builds. */
+export const isWithoutProgram = ({ folder, manifest }) => manifest.name.startsWith("@pure-program/checker-") && !manifest.files.every((name) => existsSync(join(folder, name)));
 
 /** The versions of a package on npm. None when the package does not exist. */
 export const publishedVersions = async (name) => {

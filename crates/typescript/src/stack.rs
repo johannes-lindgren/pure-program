@@ -5,10 +5,15 @@ use std::cell::Cell;
 use std::io;
 use std::thread::{Builder, Scope, ScopedJoinHandle};
 
-/// Bytes. Code can have long chains of calls. Only what is used takes memory.
-const SIZE: usize = 1 << 29;
+/// Bytes. Code can have long chains of calls. Only what is used takes memory. In WebAssembly, all threads
+/// share 4 GB, and another part of each stack is outside of them: see `STACK_MB` in `packages/checker-wasm`.
+const SIZE: usize = if cfg!(target_os = "wasi") {
+    1 << 26
+} else {
+    1 << 29
+};
 /// What is left for the last step.
-const RESERVE: usize = 1 << 24;
+const RESERVE: usize = SIZE / 32;
 
 thread_local! {
     /// The lowest address that may be used. Stacks grow down.

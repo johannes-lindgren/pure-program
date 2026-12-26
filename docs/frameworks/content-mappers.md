@@ -52,5 +52,6 @@ Content mappers have these limitations:
 - A mapper that is missing, fails, or is not permitted is an error. So is a declaration such as `declare module "*.card"` that hides an unread file.
 - The mapper is trusted to translate everything. Code that it generates is not checked.
 - Suppression comments work in scripts, but not in HTML.
+- The [WebAssembly version](../guide/webassembly.md) of the checker cannot start mappers, and reports an error.
 - With `--tsc`, `no-unsafe-type-guard` and `no-unsafe-narrowing` do not check these files.
 - In ESLint, the effect rules do not use the mapper. They need a parser for the file.

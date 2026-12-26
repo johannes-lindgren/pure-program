@@ -14,7 +14,7 @@ use pure_analysis::{
 };
 use pure_correctness::{Correctness, WRONG_DECLARATION};
 use pure_typescript::{
-    Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, Written, apart,
+    Diagnostic, Engine, File, Node, Program, Session, SharedProject, Store, System, Written, apart,
     find_executable, spawn_deep,
 };
 use regex::Regex;
@@ -92,6 +92,9 @@ pub fn read_input(input: &str) -> Result<Input, String> {
 
 impl Input {
     pub fn start_typescript(&self) -> Result<Session, String> {
+        if self.uses_official && cfg!(target_os = "wasi") {
+            return Err("--tsc starts the official TypeScript, and the WebAssembly version of the checker cannot start other programs".to_owned());
+        }
         let engine = if self.uses_official {
             let executable = find_executable(Path::new(&self.typescript));
             Engine::Official(executable.ok_or("TypeScript 7 is not installed for this computer")?)
@@ -520,7 +523,7 @@ pub fn check_project(
     cache: Option<&Arc<Cache>>,
     is_last: bool,
 ) -> Result<ProjectResult, String> {
-    let at_once = workers.map_or_else(processors, |workers| workers + 1);
+    let at_once = workers.map_or_else(System::processors, |workers| workers + 1);
     let check = |plans| {
         // After a plan, everything can be checked once more.
         let is_last = is_last && !(plans && cache.is_some());
@@ -545,10 +548,6 @@ pub fn check_project(
     }
 }
 
-fn processors() -> usize {
-    thread::available_parallelism().map_or(1, usize::from)
-}
-
 /// With `plans`, one thread leaves libraries that are missing for later.
 fn check_once(
     input: &str,
@@ -568,7 +567,7 @@ fn check_once(
         let own = read_input(input)?;
         let others_for = |files: usize| {
             workers.unwrap_or_else(|| {
-                let fitting = processors().min((own.memory / MEMORY) as usize);
+                let fitting = System::processors().min((own.memory / MEMORY) as usize);
                 if files < WORTH_IT {
                     0
                 } else {
@@ -599,7 +598,8 @@ fn check_once(
                 let mut names = project.files_to_check();
                 let declarations = match cache {
                     Some(cache) if names.iter().any(|name| project.compares_declarations(name)) => {
-                        let at_once = workers.map_or_else(processors, |workers| workers + 1);
+                        let at_once =
+                            workers.map_or_else(System::processors, |workers| workers + 1);
                         Declarations::of(
                             project.program,
                             &session_of(input)?,

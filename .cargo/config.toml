@@ -1,0 +1,10 @@
+# The checker as WebAssembly: see packages/checker-wasm/build-wasm.mjs.
+[target.wasm32-wasip1-threads]
+rustflags = [
+  # Panics are caught, which this target does not do otherwise.
+  "-Cpanic=unwind",
+  # All of the 4 GB at once, except for the last 64 KB, so that addresses fit into 32 bits. The system only gives what is used.
+  # If the memory grows, V8 tells the other threads a moment too late, and filling or copying new memory there fails.
+  "-Clink-arg=--initial-memory=4294901760",
+  "-Clink-arg=--max-memory=4294901760",
+]

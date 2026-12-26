@@ -13,6 +13,8 @@ mod generated;
 mod javascript;
 mod memory;
 mod program;
+#[cfg(target_os = "wasi")]
+mod sandbox;
 mod session;
 mod short_numbers;
 mod stack;
@@ -36,6 +38,8 @@ pub use program::{
     Diagnostic, FileMetadata, PackageId, Program, Resolution, ResolutionResult, ResolvedModule,
     Store,
 };
+#[cfg(target_os = "wasi")]
+pub use sandbox::generate_apart;
 pub use session::{Engine, IMPORT, Resolver, Session, import_mode};
 pub use stack::spawn_deep;
 pub use symbols::{Symbol, SymbolTable};

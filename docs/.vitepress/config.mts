@@ -37,6 +37,7 @@ export default defineConfig({
           { text: "Environments", link: "/guide/environments" },
           { text: "Gradual adoption", link: "/guide/adopting" },
           { text: "ESLint", link: "/guide/eslint" },
+          { text: "WebAssembly", link: "/guide/webassembly" },
         ],
       },
       {

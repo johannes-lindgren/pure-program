@@ -1,8 +1,9 @@
 /** Works out what the functions of packages do, for `pure-program generate`. */
-import { spawnSync } from "node:child_process";
 import { totalmem } from "node:os";
+import { dirname, resolve } from "node:path";
 import type { EntryPoint, ImportEffects, Target } from "@pure-program/analysis";
-import { findProgram } from "./program.js";
+import { accessTo } from "./access.js";
+import { startChecker, type Access } from "./program.js";
 import { typescriptFolder, withExpressions, type Config, type Input } from "./run.js";
 
 /** Libraries from npm, for which there is one file with everything. */
@@ -59,11 +60,16 @@ export interface Outcome {
   failed: readonly string[];
 }
 
+const accessFor = (task: Task, folder: string, cache: Input["cache"]): Access => {
+  if ("libraries" in task) return accessTo(folder, [task.libraries.root, ...task.libraries.folders], [task.libraries.out]);
+  if ("own" in task) return accessTo(folder, [task.own.package, task.own.configFile], [...task.own.files.map(({ effects }) => dirname(resolve(task.own.package, effects))), ...(cache ? [cache.folder] : [])]);
+  return accessTo(folder, "describe" in task ? task.describe : task.imports, []);
+};
+
 /** Without `print`, what it says goes to the terminal while it runs. */
 export const runGenerator = (task: Task, { folder, config, cache, target, version = "", usesOfficial = false }: GeneratorOptions, print?: (line: string) => void): Outcome => {
   const input = JSON.stringify({ folder, typescript: typescriptFolder, memory: totalmem(), config, cache, usesOfficial, generate: { task, version, target } }, withExpressions);
-  const { status, signal, error, stdout, stderr } = spawnSync(findProgram(), ["--generate"], { input, stdio: ["pipe", print ? "pipe" : "inherit", "pipe"], encoding: "utf8", maxBuffer: 2 ** 30 });
-  if (error) throw error;
+  const { status, signal, stdout, stderr } = startChecker(["--generate"], input, accessFor(task, folder, cache), ["pipe", print ? "pipe" : "inherit", "pipe"]);
   if (print) for (const line of stdout.split("\n").slice(0, -1)) print(line);
   if (status === null) throw new Error(`The program was stopped by ${signal ?? "the system"}`);
   // Messages of the system can come before it.
