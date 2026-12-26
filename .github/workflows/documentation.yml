@@ -42,8 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      pages: write
-      id-token: write
+      pages: write # To deploy
+      id-token: write # GitHub Pages checks where a deployment comes from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
