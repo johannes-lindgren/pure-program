@@ -8,7 +8,7 @@ use serde_json::value::RawValue;
 
 use crate::ast::{File, Node};
 use crate::by_node::ByNode;
-use crate::generated::{SyntaxKind, type_flags};
+use crate::generated::{SyntaxKind, node_flags, type_flags};
 use crate::program::{Program, at, location, parse, raw_node};
 use crate::symbols::Symbol;
 use crate::types::{Signature, Type};
@@ -168,6 +168,30 @@ impl<'a> Program<'a> {
         )
     }
 
+    /// The type of `a === b` and `a * b`, if that needs no question. TypeScript does not remember it, and
+    /// would look at everything in the two values again.
+    fn type_of_operation(&'a self, node: Node<'a>) -> Option<Type<'a>> {
+        use SyntaxKind as K;
+        if !node.is(K::BinaryExpression) || node.flags() & node_flags::IN_WITH_STATEMENT != 0 {
+            return None;
+        }
+        match node.operator() {
+            K::EqualsEqualsEqualsToken
+            | K::ExclamationEqualsEqualsToken
+            | K::EqualsEqualsToken
+            | K::ExclamationEqualsToken
+            | K::LessThanToken
+            | K::LessThanEqualsToken
+            | K::GreaterThanToken
+            | K::GreaterThanEqualsToken => Some(self.boolean_type()),
+            K::PlusToken | K::MinusToken | K::AsteriskToken | K::SlashToken | K::PercentToken => {
+                let is_number = |value| self.type_at(value).has_flags(type_flags::NUMBER_LIKE);
+                (is_number(node.left()) && is_number(node.right())).then(|| self.number_type())
+            }
+            _ => None,
+        }
+    }
+
     /// The type of an expression, a name or a declaration.
     pub fn type_at(&'a self, node: Node<'a>) -> Type<'a> {
         if node.is_made() {
@@ -182,8 +206,10 @@ impl<'a> Program<'a> {
             |nodes| self.ask_types_at(nodes),
             || {
                 if self.is_direct() {
-                    let raw = raw_node(node);
-                    return self.direct_type(|checker| checker.get_type_at_location(raw));
+                    return self.type_of_operation(node).unwrap_or_else(|| {
+                        let raw = raw_node(node);
+                        self.direct_type(|checker| checker.get_type_at_location(raw))
+                    });
                 }
                 self.ask_some_type("getTypeAtLocation", &at(node))
             },
