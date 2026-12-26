@@ -98,7 +98,7 @@ When the check needs the effects of a library function, it analyses the JavaScri
 
 The command has its own TypeScript implementation: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of TypeScript 7.1 by the developers of Oxlint. Your project can therefore stay on TypeScript 6, for example for typescript-eslint.
 
-tsrs produced the same results as the official compiler in all tests of this project, and is [several times faster](../reference/performance.md#tsrs-and-the-official-compiler). To compare the two on your code, run `pure-program check --tsc`, which uses the official TypeScript 7.1.
+tsrs produced the same results as the official compiler in all tests of this project, and is [several times faster](../reference/performance.md#type-aware-linting). To compare the two on your code, run `pure-program check --tsc`, which uses the official TypeScript 7.1.
 
 ## Platforms
 
