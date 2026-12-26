@@ -34,10 +34,11 @@ The effect rules need `projectService` to follow calls into other files. The cor
 
 ## Differences from the command
 
-The plugin differs from `pure-program check` in three ways:
+The plugin differs from `pure-program check` in four ways:
 
 - Rules are enabled in the ESLint config. The `check` option of [`pure-program.config.ts`](../reference/config.md) has no effect, but the other settings apply.
 - Libraries are not analysed. The plugin needs [effect files](../libraries/index.md#generate-effect-files).
+- [`no-wrong-declaration`](../correctness/wrong-declarations.md) is missing, because it reads the code of libraries.
 - `allowed-effects` selects functions with an ESLint selector instead of a name.
 
 ## Configs

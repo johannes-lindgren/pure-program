@@ -14,11 +14,12 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, Environments, FORMAT, Generator, LibraryEffects, Settings, Target,
-    describe_import, describe_library, describe_source, folder_of, join, package_id_of,
-    package_name_of, relative,
+    Described, EffectFiles, Environments, FORMAT, Generator, Import, LibraryEffects, Settings,
+    Target, compare_declarations, describe_import, describe_library, describe_source, folder_of,
+    join, package_id_of, package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -42,6 +43,8 @@ enum Task {
     Describe(Vec<String>),
     /// Only what importing each of these files does.
     Imports(Vec<String>),
+    /// What a check asks: whether the declarations for an import path are true.
+    Compare(Import),
 }
 
 #[derive(Debug, Deserialize)]
@@ -231,8 +234,13 @@ pub fn content_of(
 
 /// Lets another process read these files of a library.
 pub fn read_apart(input: &Value, files: &[&String]) -> Result<Described, String> {
+    ask_apart(input, json!({ "describe": files }))
+}
+
+/// Lets another process do a task, which answers in JSON.
+pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result<Answer, String> {
     let mut input = input.clone();
-    input["generate"]["task"] = json!({ "describe": files });
+    input["generate"]["task"] = task;
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut process = Command::new(program)
         .arg("--generate")
@@ -685,6 +693,18 @@ fn answer(input: &str, print: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
             generate_libraries(&own, &question.version, target, task, &input, print)
         }
         Task::Own(task) => generate_own(&own, &question.version, target, task, print),
+        Task::Compare(import) => {
+            let compared = own
+                .start_typescript()
+                .and_then(|session| compare_declarations(&session, import, target));
+            let answer = compared.map(|compared| json!(compared));
+            print(
+                &answer
+                    .unwrap_or_else(|error| json!({ "error": error }))
+                    .to_string(),
+            );
+            Ok(Outcome::default())
+        }
         Task::Describe(files) | Task::Imports(files) => {
             let answer = if matches!(question.task, Task::Describe(_)) {
                 describe(&own, target, files)

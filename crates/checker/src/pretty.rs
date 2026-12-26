@@ -18,6 +18,9 @@ const RESET: &str = "\u{1b}[0m";
 /// From this many lines on, only the first two and the last two are shown.
 const MANY_LINES: usize = 5;
 
+/// Longer lines are left out. They are mostly minified code of libraries, and would fill the screen.
+const LONG_LINE: usize = 500;
+
 pub struct Pretty<'a> {
     /// Paths start from there.
     folder: &'a str,
@@ -106,6 +109,10 @@ impl<'a> Pretty<'a> {
             return vec![];
         }
         let shown = shown_lines(place.line, place.end_line);
+        let is_long = |number: usize| length(&lines[number - 1]) > LONG_LINE;
+        if shown.iter().flatten().any(|&number| is_long(number)) {
+            return vec![];
+        }
         let has_gap = shown.contains(&None);
         let width = place.end_line.to_string().len();
         let width = if has_gap { width.max(3) } else { width };
@@ -273,6 +280,12 @@ mod tests {
                 "  5 );", "    ~"
             ]
         );
+    }
+
+    #[test]
+    fn leaves_out_minified_code() {
+        let code = "f();".repeat(200);
+        assert!(code_at(&code, [1, 5, 1, 7]).is_empty());
     }
 
     #[test]

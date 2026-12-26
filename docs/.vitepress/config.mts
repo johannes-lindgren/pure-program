@@ -66,6 +66,7 @@ export default defineConfig({
           { text: "declare", link: "/correctness/declare" },
           { text: "Type guards", link: "/correctness/type-guards" },
           { text: "Unchecked type arguments", link: "/correctness/claimed-types" },
+          { text: "Wrong declarations", link: "/correctness/wrong-declarations" },
           { text: "Misleading types", link: "/correctness/misleading-types" },
           { text: "Promises and thrown errors", link: "/correctness/promises" },
           { text: "Ineffective code", link: "/correctness/ineffective-code" },

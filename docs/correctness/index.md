@@ -39,6 +39,7 @@ These rules report places where TypeScript trusts a type without checking it.
 | [`no-declare`](./declare.md) | `declare` outside `.d.ts` files |
 | [`no-unsafe-type-guard`](./type-guards.md) | Type guards that do not prove their type |
 | [`no-unsafe-type-argument`](./claimed-types.md) | Type arguments that nothing checks, as in `get<User>(url)` |
+| [`no-wrong-declaration`](./wrong-declarations.md) | Use of something from a library that its `.d.ts` file declares incorrectly |
 
 ## Misleading types
 
