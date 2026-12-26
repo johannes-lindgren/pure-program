@@ -99,7 +99,7 @@ export interface ProgramAnalysis {
    * functions that are passed to it.
    */
   purityOfCall(call: Call): Purity;
-  /** Why a function does not do what a tag such as `@noThrow` says, or undefined if it does. */
+  /** Why a function does not do what a tag such as `@pure` says, or undefined if it does. */
   explainTag(node: FunctionNode, required: Requirement): Explanation | undefined;
   /** Why this promise can be rejected, or undefined if it never is. */
   explainPromise(expression: ts.Expression): Explanation | undefined;
@@ -272,6 +272,8 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
     if (problem !== undefined && target && !(target.kind === "function" && bodyOf(target.declaration))) {
       return { effect, calls: [codeOf(node)], problem: problem.text, ...(problem.missing && { missing: problem.missing }), location: locationOf(node) };
     }
+    // The code of a function that is passed is not known, so its tag tells.
+    if (target?.kind === "parameter" && effect !== "unknown") return about(target.declaration, `may have the effect \`${effect}\`, according to the tag of \`${target.declaration.name.getText()}\``, effect);
     if (target?.kind !== "function") return target && { effect, calls: [], cause: { effect, code: codeOf(node), ...(isOutOfTime() && { isOutOfTime: true }) } };
     const explanation = explain(targetId(target, mayChangeArguments), effect);
     // For `arrayOf(isText)`, tell which of the two it is about.
@@ -343,28 +345,29 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
       if (callback) return { ...about(callback, "may do more than that, according to its own tag"), calls: [callback.name.getText()] };
     }
     // A constructor does change `this`, but that is new.
-    if (tag === "pure" && ts.isConstructorDeclaration(node)) return explainForbidden(node, targets, tag, true) ?? explainTag(node, { tag: "noMutation" });
-    if (tag === "effects") return explainList(node, targets, list!);
-    if (tag === "noMutation") {
-      for (const target of targets) {
-        if (target.kind !== "function") continue;
-        if (!bodyOf(target.declaration) && builtinOf(context, target.declaration)?.mutates?.length) return about(node, `may change an argument with \`${codeOf(node)}\``, "unknown");
-        const effects = effectsOf(target);
-        const isHarmless = !effects.includes("sideEffect") && !effects.includes("unknown");
-        const change = isHarmless ? undefined : changeOfArgument(context, target.declaration, () => reachedFrom(idOf(target.declaration, target)));
-        if (change) return changeAt(change);
-      }
-    }
-    return explainForbidden(node, targets, tag, false);
+    if (ts.isConstructorDeclaration(node) && !list) return explainForbidden(node, targets, true) ?? explainChange(node, targets);
+    return list ? explainList(node, targets, list) : explainForbidden(node, targets, false);
   };
 
-  const explainForbidden = (node: FunctionNode, targets: readonly Target[], tag: Exclude<Tag, "effects">, mayChange: MayChange): Explanation | undefined => {
-    const forbidden = FORBIDDEN[tag];
+  /** How a function changes an argument. */
+  const explainChange = (node: FunctionNode, targets: readonly Target[]): Explanation | undefined => {
+    for (const target of targets) {
+      if (target.kind !== "function") continue;
+      if (!bodyOf(target.declaration) && builtinOf(context, target.declaration)?.mutates?.length) return about(node, `may change an argument with \`${codeOf(node)}\``, "unknown");
+      const effects = effectsOf(target);
+      const isHarmless = !effects.includes("sideEffect") && !effects.includes("unknown");
+      const change = isHarmless ? undefined : changeOfArgument(context, target.declaration, () => reachedFrom(idOf(target.declaration, target)));
+      if (change) return changeAt(change);
+    }
+    // Without objects, there is nothing to change.
+    return targets.every((target) => target.kind === "function" && !takesObjects(context, target.declaration)) ? undefined : explainFunction(node, "unknown", false);
+  };
+
+  /** What makes a function not pure, with what says most about it first. */
+  const explainForbidden = (node: FunctionNode, targets: readonly Target[], mayChange: MayChange): Explanation | undefined => {
     // An effect with a name is a side effect, whatever it stands for.
-    const named = forbidden.includes("sideEffect") ? targets.flatMap((target) => effectsOf(target, mayChange)).filter(isNamed) : [];
-    for (const effect of new Set(forbidden.flatMap((effect) => (effect === "sideEffect" ? [effect, ...named] : [effect])))) {
-      // Without objects, there is nothing to change.
-      if (tag === "noMutation" && targets.every((target) => target.kind === "function" && !takesObjects(context, target.declaration))) continue;
+    const named = targets.flatMap((target) => effectsOf(target, mayChange)).filter(isNamed);
+    for (const effect of new Set(EFFECTS.flatMap((effect) => (effect === "sideEffect" ? [effect, ...named] : [effect])))) {
       const explanation = explainFunction(node, effect, mayChange);
       if (explanation) return explanation;
     }
@@ -480,13 +483,6 @@ const createAnalysis = (context: Context): ProgramAnalysis => {
 const withEffect = (explanation: Explanation): { effect: Effect; explanation: Explanation } => {
   const { effect } = explanation;
   return { effect, explanation };
-};
-
-/** What makes a function not fit its tag, with what says most about it first. Changes of arguments are apart from this. */
-const FORBIDDEN: Record<Exclude<Tag, "effects">, readonly Effect[]> = {
-  pure: EFFECTS,
-  noThrow: ["throws", "unknown"],
-  noMutation: ["unknown"],
 };
 
 /** Whether changing what was passed to a function is fine, and changing `this`. */

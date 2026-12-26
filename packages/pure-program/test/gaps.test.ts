@@ -158,8 +158,8 @@ describe("if nothing tells, a function could do anything", () => {
   }, 60_000);
 
   test.each<[tag: string, effect: DeclaredEffect]>([
-    ["@noThrow", "throws"],
-    ["@noMutation", mutates(param(0))],
+    ["@effects log, sideEffect", "throws"],
+    ["@effects log, throws", mutates(param(0))],
     ["@effects throws, mutates(0)", "log"],
   ])("for %s", async (tag, effect) => {
     const lintTagged = async (code: string, entry: WrittenEffects) => {

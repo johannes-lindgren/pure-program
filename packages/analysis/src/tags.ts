@@ -35,7 +35,7 @@ export interface RequiredTag extends Requirement {
 
 /**
  * Tags stand at the start of a line, and there can be more on one line:
- * `@noThrow @noMutation`. After `@effects`, the rest of the line is its list,
+ * `@internal @pure`. After `@effects`, the rest of the line is its list,
  * which goes on after a line that ends with a comma.
  */
 const readTags = (comment: string): { name: string; text?: string }[] => {
@@ -137,7 +137,7 @@ export const taggedIn = (program: ts.Program, file: ts.SourceFile): Tagged[] => 
   const visit = (node: ts.Node): void => {
     const isFunction = ts.isParameter(node) && mayTakeFunction(checker, node);
     const isCallback = isFunction || (ts.isParameter(node) && takesPromise(checker, node));
-    const tags = isCallback || ts.isStatement(node) || ts.isClassElement(node) || ts.isObjectLiteralElement(node) || isFunctionLiteral(node) ? tagsBefore(node).filter(({ comment, tag }) => !seen.has(comment) && (!isCallback || isFunction || isAboutPromise(tag))) : [];
+    const tags = isCallback || ts.isStatement(node) || ts.isClassElement(node) || ts.isObjectLiteralElement(node) || isFunctionLiteral(node) ? tagsBefore(node).filter(({ comment }) => !seen.has(comment)) : [];
     const checked = tags.length > 0 && !isCallback ? functionAt(checker, node) : undefined;
     if (isCallback || checked) {
       for (const tag of tags) found.push({ ...resolved(tag, () => parametersFor(checker, checked ?? node)), before: node, ...(checked && { checked }) });
@@ -156,9 +156,6 @@ const mayTakeFunction = (checker: ts.TypeChecker, parameter: ts.ParameterDeclara
 
 /** A tag on it asks for a promise that is never rejected. */
 const takesPromise = (checker: ts.TypeChecker, parameter: ts.ParameterDeclaration): boolean => isCertainlyPromise(checker, passedTo(checker, parameter));
-
-/** The other tags say nothing about whether a promise can be rejected. */
-const isAboutPromise = (tag: Tag): boolean => tag !== "noMutation";
 
 /** The type of a value. For `...fs: Run[]`, it is that of each of them. */
 const passedTo = (checker: ts.TypeChecker, node: ts.Node): ts.Type => {

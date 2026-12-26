@@ -11,7 +11,7 @@ use super::places::{Step, is_list, is_map, is_set, needs, parts_of, types_at};
 use crate::builtins::Returns;
 use crate::callees::Target;
 use crate::context::Context;
-use crate::effect_list::Tag;
+use crate::effect_list::leaves_arguments;
 use crate::effects::Place;
 use crate::facts::is_jsx;
 use crate::ownership::is_pattern_target;
@@ -975,8 +975,7 @@ impl<'a> Search<'a> {
                 }
                 Target::Parameter(parameter) => {
                     let tags = context.tags_of(parameter.declaration);
-                    let is_safe = |tag: Tag| matches!(tag, Tag::Pure | Tag::NoMutation);
-                    let is_tagged = !parameter.is_inside && tags.iter().any(|tag| is_safe(tag.tag));
+                    let is_tagged = !parameter.is_inside && leaves_arguments(&tags);
                     if !is_tagged {
                         self.add_unknown(&state, r#as(), call);
                     }

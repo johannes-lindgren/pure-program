@@ -12,18 +12,16 @@ Tags need no import, do not change the compiled code, and also work in JavaScrip
 | Tag | Meaning, including all calls |
 | --- | --- |
 | `@pure` | The function is [pure](./pure-functions.md): it has no effects at all |
-| `@noThrow` | It does not [throw](./errors.md), or return a promise that can reject |
-| `@noMutation` | It does not mutate its arguments, or anything inside them |
 | `@effects log, throws` | It has [no effects other than those listed](#list-effects) |
 
-Use the other tags for functions that cannot be pure:
+Use `@effects` for a function that cannot be pure. This one may write to the console, but it must not [throw](./errors.md) or mutate its argument:
 
 ```ts
-/** @noThrow @noMutation */
+/** @effects log */
 const report = (items: Item[]) => console.log(items);
 ```
 
-A tag is an assertion to be checked, never a declaration to be trusted. Code that cannot be followed is an error. For `@noMutation`, this includes mutating an object that may have come from an argument.
+A tag is an assertion to be checked, never a declaration to be trusted. Code that cannot be followed is an error.
 
 `require-pure` also reports misspelt tags, tags outside a `/** */` comment, tags that are not attached to anything, and invalid effect lists.
 
@@ -38,7 +36,7 @@ computed(() => total(items)); // OK
 computed(() => Date.now()); // Error
 ```
 
-If the parameter takes a [promise](./errors.md#promises), `@pure` and `@noThrow` require one that never rejects.
+If the parameter takes a [promise](./errors.md#promises), `@pure` requires one that never rejects, and so does `@effects` without `throws`.
 
 A tag has no effect on a function type or on a property of a type, so it must be repeated for each parameter.
 

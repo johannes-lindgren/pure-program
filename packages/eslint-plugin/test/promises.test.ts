@@ -36,10 +36,10 @@ const waitsDefault = async (p: Promise<number>, n = fail()) => { try { return aw
 const safe = async (/** @pure */ p: Promise<number>) => await p;
 `;
 
-/** What `@noThrow` says about these functions. */
+/** What `@effects` says without `throws` about these functions. */
 const check = (name: string, { pure = [], throws = [] }: { pure?: string[]; throws?: string[] }): void => {
   describe(name, () => {
-    const isReported = (code: string): boolean => reasonsFor(`${setup} const mustNotThrow = (/** @noThrow */ f: Function) => 1; mustNotThrow(${code});`).length > 0;
+    const isReported = (code: string): boolean => reasonsFor(`${setup} const mustNotThrow = (/** @effects sideEffect, log, readsMutable */ f: Function) => 1; mustNotThrow(${code});`).length > 0;
     test.each(pure)("fine: %s", (code) => expect(isReported(code)).toBe(false));
     test.each(throws)("throws: %s", (code) => expect(isReported(code)).toBe(true));
   });
@@ -60,7 +60,7 @@ check("a promise that comes from elsewhere", {
     `async <T>(value: T) => await value`,
     `async (n: number | string) => { return n; }`,
     `async (/** @pure */ p: Promise<number>) => await p`,
-    `async (/** @noThrow */ p: Promise<number>) => await p`,
+    `async (/** @effects sideEffect, log, readsMutable */ p: Promise<number>) => await p`,
     `(/** @effects network */ p: Promise<number>) => p.then((n) => n + 1)`,
     `async (/** @pure */ p: Promise<number>) => { const q = p; return await q; }`,
     `async () => await new Box().q`,
@@ -186,13 +186,13 @@ describe("a parameter that needs a promise that is never rejected", () => {
     `const p = load().catch(() => 1); safe(p);`,
     `const p = fine(); const q = p; safe(q);`,
     `const f = (/** @pure */ p: Promise<number>) => safe(p); f(fine());`,
-    `const f = (/** @noThrow */ p: Promise<number>) => safe(p.then((n) => n + 1)); f(fine());`,
+    `const f = (/** @effects sideEffect, log, readsMutable */ p: Promise<number>) => safe(p.then((n) => n + 1)); f(fine());`,
     `const f = (p: Promise<number>) => safe(p.catch(() => 1)); f(load());`,
     `const f = (/** @pure */ g: () => Promise<number>) => safe(g()); f(fine);`,
-    `const f = (/** @noThrow */ g: () => Promise<number>) => safe(g()); f(fine);`,
+    `const f = (/** @effects sideEffect, log, readsMutable */ g: () => Promise<number>) => safe(g()); f(fine);`,
     `const f = (g: () => Promise<number>) => safe(g().catch(() => 1)); f(load);`,
-    `const f = async (/** @noThrow */ p?: Promise<number>) => await p; f(); f(undefined); f(fine());`,
-    `const f = async (/** @noThrow */ p: Promise<number> | number) => await p; f(1); f(fine());`,
+    `const f = async (/** @effects sideEffect, log, readsMutable */ p?: Promise<number>) => await p; f(); f(undefined); f(fine());`,
+    `const f = async (/** @effects sideEffect, log, readsMutable */ p: Promise<number> | number) => await p; f(1); f(fine());`,
     `safe(flag ? fine() : load().catch(() => 1));`,
     `const f = async (/** @effects network */ p: Promise<number>) => await p; f(fine());`,
     `const f = async (/** @effects throws */ p: Promise<number>) => p; f(load());`,
@@ -228,15 +228,15 @@ describe("a parameter that needs a promise that is never rejected", () => {
     `safe(...([load()] as const));`,
     `const all = async (/** @pure */ ...ps: Promise<number>[]) => 1; all(fine(), load());`,
     `const f = async (/** @effects network */ p: Promise<number>) => await p; f(load());`,
-    `class Reader { read(/** @noThrow */ p: Promise<number>) { return p; } } new Reader().read(load());`,
-    `class Reader { constructor(/** @noThrow */ p: Promise<number>) {} } new Reader(load());`,
+    `class Reader { read(/** @effects sideEffect, log, readsMutable */ p: Promise<number>) { return p; } } new Reader().read(load());`,
+    `class Reader { constructor(/** @effects sideEffect, log, readsMutable */ p: Promise<number>) {} } new Reader(load());`,
   ])("reported: %s", (code) => expect(isReported(code)).toBe(true));
 
   test("says why", () => {
     expect(reasonsFor(`${setup} safe(load());`)[0]).toMatch(/calls `load`, which throws/);
     expect(reasonsFor(`${setup} need(async (p: Promise<number>) => await p);`)[0]).toMatch(/uses `p`, a promise that can be rejected/);
   });
-  test("once, also with two tags", () => expect(reasonsFor(`${setup} const f = (/** @noThrow @pure */ p: Promise<number>) => 1; f(load());`)).toHaveLength(1));
+  test("once, also with two tags", () => expect(reasonsFor(`${setup} const f = (/** @effects log\n * @pure */ p: Promise<number>) => 1; f(load());`)).toHaveLength(1));
 });
 
 const languageOptions = { parserOptions: { project: "./tsconfig.cases.json", tsconfigRootDir: import.meta.dirname } };
