@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_core::{Effect, FunctionFacts, FunctionId, Host};
-use pure_typescript::{Memory, Node, SyntaxKind as K, current_part, leave_out};
+use pure_typescript::{Memory, Node, SyntaxKind as K, current_part, is_asking};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::callees::Environment;
