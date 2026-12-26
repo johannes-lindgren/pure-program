@@ -52,7 +52,7 @@ The plugin contains three configs:
 
 Disable the typescript-eslint rules that have the same names, or each error appears twice.
 
-The correctness rules run in the native checker, with its own TypeScript. They do not support Alpine Linux or Yarn Plug'n'Play, and report an error in each file there.
+The correctness rules run in the native checker, with its own TypeScript. On Alpine Linux, they need the [WebAssembly version](./webassembly.md). They do not support Yarn Plug'n'Play, and report an error in each file there.
 
 ## Restrict effects
 

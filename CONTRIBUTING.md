@@ -14,6 +14,8 @@ pnpm turbo run format:rust lint:rust
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
 pnpm e2e:basic        # the same for a small project, with npm. Before a release, it also runs on Windows and macOS
+pnpm build:wasm       # the checker as WebAssembly, which pnpm build leaves out
+pnpm e2e:wasm         # installs that, and checks a small project
 pnpm docs:dev         # the documentation, in `docs`
 pnpm benchmark        # `pure-program check`, `tsc`, Oxlint and ESLint on 1,000 files. Takes 6 minutes, or 15 with ESLint (`--eslint`). Run nothing else meanwhile
 pnpm generate         # the effect files for the example apps
@@ -43,7 +45,7 @@ The documentation is in `docs`, with one Markdown file for each page. `pnpm docs
 
 ### Releases
 
-Pull requests are checked when they are ready for review, not while they are drafts. The tests run on several machines at the same time, and there is a dry run of publishing. Only the job `Code Inspection`, which needs all others, is required for a merge. The heavy tests only run before a release, and for updates by Dependabot. They include `pnpm e2e:basic` on Windows and macOS, which installs the packages and checks a small project. All other tests run on Linux.
+Pull requests are checked when they are ready for review, not while they are drafts. The tests run on several machines at the same time, and there is a dry run of publishing. Only the job `Code Inspection`, which needs all others, is required for a merge. The heavy tests only run before a release, and for updates by Dependabot. They include `pnpm e2e:basic` on Windows and macOS, which installs the packages and checks a small project, and the tests of the checker as WebAssembly. All other tests run on Linux.
 
 Each merge to `main` is published to npm by [release.yml](.github/workflows/release.yml) as the next beta, such as `0.1.0-beta.3`, under the tag `next`. The version before `-beta` is the one in the `package.json` of this folder. If a release fails, start it again with "Run workflow" on the Actions tab.
 
@@ -65,6 +67,7 @@ The analysis is written in Rust, in `crates`. The npm packages are in `packages`
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
 | `packages/pure-program` | `pure-program`: the command that [checks a project](docs/guide/checking.md) and makes [effect files](docs/libraries/index.md), and `defineConfig` |
 | `packages/checker` | `@pure-program/checker`: reads the config, and runs the program from `crates/checker`. The packages `checker-linux-x64` and so on have that program, one for each system |
+| `packages/checker-wasm` | `@pure-program/checker-wasm`: the same program as [WebAssembly](docs/guide/webassembly.md), and the functions that it may call. `pnpm build:wasm` builds it |
 | `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
 | `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does, for the ESLint plugin. The command only reads its config with it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |

@@ -1,12 +1,12 @@
 /** Runs the checker, which is a program of its own, written in Rust. */
-import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { totalmem } from "node:os";
 import { dirname, join } from "node:path";
 import type { Settings } from "@pure-program/analysis";
+import { accessTo } from "./access.js";
 import { DESCRIPTIONS } from "./correctness.js";
-import { findProgram } from "./program.js";
+import { startChecker } from "./program.js";
 
 export interface Config {
   settings: Settings;
@@ -80,8 +80,9 @@ export const runChecker = (args: readonly string[], { folder, config, files, tex
     texts: texts && Object.fromEntries(Object.entries(texts).map(([name, text]) => [slashed(name), text])),
   };
   const text = JSON.stringify({ ...input, ...paths, typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
-  const { status, signal, error, stdout } = spawnSync(findProgram(), args, { input: text, stdio: ["pipe", output, "inherit"], encoding: "utf8", maxBuffer: 2 ** 30 });
-  if (error) throw error;
+  const named = args.filter((arg) => !arg.startsWith("-"));
+  const access = accessTo(folder, "error" in config ? named : [config.folder, ...named], input.cache ? [input.cache.folder] : []);
+  const { status, signal, stdout } = startChecker(args, text, access, ["pipe", output, "inherit"]);
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
   return { code: status, output: stdout ?? "" };
 };

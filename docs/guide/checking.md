@@ -82,6 +82,6 @@ tsrs produced the same results as the official compiler in all tests of this pro
 
 ## Platforms
 
-The checker is a native program for macOS, Windows (x64), and Linux with glibc (x64 and arm64). Alpine Linux is not supported.
+The checker is a native program for macOS, Windows (x64), and Linux with glibc (x64 and arm64). On other systems, such as Alpine Linux, install the [WebAssembly version](./webassembly.md).
 
 There is no editor integration. To see errors while editing, use the [ESLint plugin](./eslint.md).

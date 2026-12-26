@@ -164,6 +164,11 @@ impl SharedProject {
                 reason.unwrap_or_default()
             )
         })?;
+        if cfg!(target_os = "wasi") && !config.content_mappers().is_empty() {
+            return Err(format!(
+                "{config_file} has `contentMappers`, which are programs. The WebAssembly version of the checker cannot start any, so remove @pure-program/checker-wasm to check this project"
+            ));
+        }
         let options = config
             .compiler_options()
             .ok_or_else(|| format!("{config_file} has no options"))?;

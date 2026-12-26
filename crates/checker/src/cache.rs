@@ -73,7 +73,7 @@ fn file_name_of(specifier: &str) -> String {
 /// Two checks can run at once, and none may read a part of a file.
 fn write(folder: &str, name: &str, text: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    let part = join(folder, &format!("{name}.{}.part", std::process::id()));
+    let part = join(folder, &format!("{name}.{}.part", System::process_id()));
     std::fs::write(&part, text)
         .and_then(|()| std::fs::rename(&part, join(folder, name)))
         .inspect_err(|_| {

@@ -133,9 +133,40 @@ jobs:
           path: .turbo/cache
           key: ${{ steps.set-up.outputs.key }}
 
+  # The checker as WebAssembly, with the tests that the program for Linux passes too.
+  webassembly:
+    name: WebAssembly
+    needs: build
+    if: ${{ inputs.heavy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: webassembly
+          needs-build: true
+      - run: pnpm build
+      - run: pnpm build:wasm
+      - run: pnpm --filter @pure-program/checker-wasm test:checker
+      - run: pnpm e2e:wasm
+      # There is no other checker for Alpine Linux.
+      - name: Alpine Linux
+        run: docker run --rm --volume "$PWD:/repository" --workdir /repository node:24-alpine sh -c 'npm install --global "$(node --print "require(\"./package.json\").packageManager")" && node e2e/wasm.mjs'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-webassembly
+          path: packages/checker-wasm/pure-program.wasm
+          if-no-files-found: error
+          retention-days: 1
+
   # Whether the packages can be installed and used there. All other tests run on Linux. Heavy, because it rarely fails.
   other-systems:
     name: ${{ matrix.system }}
+    needs: webassembly
     if: ${{ inputs.heavy }}
     strategy:
       fail-fast: false
@@ -164,6 +195,11 @@ jobs:
           path: .turbo/cache
           key: ${{ steps.set-up.outputs.key }}
       - run: pnpm e2e:basic
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-webassembly
+          path: packages/checker-wasm
+      - run: pnpm e2e:wasm
 
   heavy:
     name: Heavy tests
@@ -185,7 +221,7 @@ jobs:
   # GitHub counts a check that was skipped as passed, so this always runs.
   integration-checks:
     name: Code Inspection
-    needs: [build, rust, test, other-systems, heavy]
+    needs: [build, rust, test, webassembly, other-systems, heavy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -198,4 +234,4 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           # Only the heavy tests may be skipped, when nobody asked for them.
           jq --exit-status --argjson heavy "$IS_HEAVY" \
-            'to_entries | all(.value.result == "success" or ((.key | IN("heavy", "other-systems")) and ($heavy | not) and .value.result == "skipped"))' <<< "$JOBS"
+            'to_entries | all(.value.result == "success" or ((.key | IN("heavy", "other-systems", "webassembly")) and ($heavy | not) and .value.result == "skipped"))' <<< "$JOBS"
