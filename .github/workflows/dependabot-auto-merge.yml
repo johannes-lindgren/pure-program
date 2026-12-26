@@ -1,0 +1,50 @@
+# OFF, like all workflows since 2026-12-25: DO NOT TURN IT ON without a yes from Johannes. See the other workflows for why.
+#
+# Turns on auto-merge for small updates by Dependabot, so that GitHub merges them once the required checks pass.
+#
+# Before turning it on: the repository has to be public (or on GitHub Pro), "Allow auto-merge" has to be on in the
+# settings, and a rule for main has to require the checks. Without such a rule, nothing would hold a merge back, so this
+# fails then.
+name: Dependabot auto-merge
+
+on:
+  # Only by hand, which does nothing. To turn it on:
+  #   pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    name: Turn on auto-merge
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # To merge
+      pull-requests: write # To turn on auto-merge
+    steps:
+      # Fails if someone other than Dependabot has added a commit.
+      - id: update
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      # Not `production` and `tsrs`, see dependabot.yml. Not `actions` either: those run where packages are published.
+      - name: Turn on auto-merge
+        if: >-
+          ${{ contains(fromJSON('["development", "typescript-eslint", "cargo"]'), steps.update.outputs.dependency-group)
+          && contains(fromJSON('["version-update:semver-minor", "version-update:semver-patch"]'), steps.update.outputs.update-type) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event.pull_request.html_url }}
+        run: |
+          # `gh pr merge --auto` merges at once when nothing is required.
+          required=$(gh api "repos/$REPOSITORY/rules/branches/main" --jq 'any(.[]; .type == "required_status_checks")')
+          if [ "$required" != true ]; then
+            echo "::error::No rule requires checks before a merge to main, so auto-merge stays off."
+            exit 1
+          fi
+          gh pr merge --auto --squash "$PULL_REQUEST"
