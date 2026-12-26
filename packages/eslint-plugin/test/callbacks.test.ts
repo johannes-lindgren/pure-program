@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
 import { fullFunctions } from "./full.js";
+import { mutates, param } from "@pure-program/analysis";
 
 RuleTester.afterAll = afterAll;
 RuleTester.describe = describe;
@@ -114,7 +115,7 @@ it.each([
   [{ 0: { runs: "now", allowed: [] } }, "params.0.allowed is missing or not valid"],
   [{ 0: { runs: "now", allow: [] } }, "params.0.allow is missing or not valid in the entry for memo. What a function that is passed may do is in `effects` too"],
   [{ 0: { runs: "now", returns: { allow: [] } } }, "What a function that is passed may do is in `effects` too"],
-  [{ 0: { effects: [{ mutates: 0 }] } }, "params.0.effects is missing or not valid in the entry for memo. For a function that is passed, it is a list of names"],
+  [{ 0: { effects: [mutates(param(0))] } }, "params.0.effects is missing or not valid in the entry for memo. For a function that is passed, it is a list of names"],
   [{ 0: { effects: "log" } }, "params.0.effects is missing or not valid"],
   [{ first: { runs: "now" } }, "params.first is missing or not valid"],
   [{ "-1": { runs: "now" } }, "params.-1 is missing or not valid"],
@@ -142,7 +143,7 @@ it.each([
   [0, "returns is missing or not valid"],
   [{}, "returns is missing or not valid"],
   [{ inside: { stop: { effects: ["sideeffect"] } } }, "returns.inside.stop.effects is missing or not valid"],
-  [{ inside: { stop: { effects: [{ mutates: -1 }] } } }, "returns.inside.stop.effects is missing or not valid"],
+  [{ inside: { stop: { effects: [mutates(param(-1))] } } }, "returns.inside.stop.effects is missing or not valid"],
   [{ effects: [], returns: { effects: [], returns: { new: false } } }, "returns.returns.returns.new is missing or not valid"],
 ])("reports a result of %j as a mistake in the config", (returns, message) => {
   expect(() => verify({ memo: { effects: [], returns } })).toThrow(message);

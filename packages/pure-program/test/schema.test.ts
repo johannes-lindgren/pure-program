@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { checkEffects, type Effects } from "@pure-program/analysis";
 import { Ajv } from "ajv";
 import { expect, test } from "vitest";
+import { escapes, global, mutates, param, thisObject, variable } from "../src/index.js";
 
 const read = (path: string) => JSON.parse(readFileSync(join(import.meta.dirname, path), "utf8"));
 const isValid = new Ajv({ allowUnionTypes: true }).compile(read("../effects.schema.json"));
@@ -28,7 +29,15 @@ const { package: _, ...withoutPackage } = generated.clsx;
 
 test.each<[boolean, object]>([
   [true, entry({ effects: [] })],
-  [true, entry({ effects: ["network", "react:hook", { mutates: 0 }, { escapes: "this" }] })],
+  [true, entry({ effects: ["network", "react:hook", mutates(param(0)), escapes(thisObject)] })],
+  [true, entry({ effects: [mutates(global("fetch")), mutates(variable("cache", "math/index.js"))] })],
+  [true, { math: { import: { effects: [mutates(global("fetch"))] } } }],
+  [true, entry({ params: { 0: { effects: [mutates(global("fetch"))] } } })],
+  [false, { math: { import: { effects: [mutates(param(0))] } } }],
+  [false, entry({ params: { 0: { effects: [mutates(param(0))] } } })],
+  [false, entry({ effects: [{ kind: "escapes", target: global("fetch") }] })],
+  [false, entry({ effects: [{ kind: "mutates", target: { kind: "global" } }] })],
+  [false, entry({ effects: [{ mutates: 0 }] })],
   [true, entry({ params: { 0: { runs: "later", effects: ["log"], inside: { done: { runs: "now", params: { "*": "new" } } } }, "*": { returns: { runs: "now" } } } })],
   [true, entry({ effects: [], passesOn: [0], passesOnInside: ["this"], rest: 1, optional: true, reviewed: "*", generated: { effects: [] } })],
   [true, entry({ returns: { effects: [], keeps: ["*", 0], inside: { stop: { effects: ["timer"] }, id: "primitive" }, promise: { effects: ["throws"] } } })],
@@ -40,8 +49,8 @@ test.each<[boolean, object]>([
   [false, entry({ effects: "log" })],
   [false, entry({ effects: ["mutates"] })],
   [false, entry({ effects: ["a name"] })],
-  [false, entry({ effects: [{ mutates: -1 }] })],
-  [false, entry({ effects: [{ mutates: 0, escapes: 0 }] })],
+  [false, entry({ effects: [mutates(param(-1))] })],
+  [false, entry({ effects: [{ ...mutates(param(0)), index: 0 }] })],
   [false, entry({ params: { first: { runs: "now" } } })],
   [false, entry({ params: { 0: { runs: "soon" } } })],
   [false, entry({ returns: "old" })],

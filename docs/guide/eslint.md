@@ -40,6 +40,7 @@ The plugin differs from `pure-program check` in four ways:
 - Libraries are not analysed. The plugin needs [effect files](../libraries/index.md#generate-effect-files).
 - [`no-wrong-declaration`](../correctness/wrong-declarations.md) is missing, because it reads the code of libraries.
 - `allowed-effects` selects functions with an ESLint selector instead of a name.
+- Mutations of outer state are reported as `sideEffect`, without [their target](./effects.md#mutations). To permit them, permit `sideEffect`. The [`forbidden-effects`](./globals.md) rule is not available.
 
 ## Configs
 
@@ -57,13 +58,13 @@ The correctness rules run in the native checker, with its own TypeScript. On Alp
 
 ## Restrict effects
 
-The `allowed-effects` rule limits the effects of the functions that a selector matches:
+The `allowed-effects` rule limits the effects of the functions that a selector matches. `mutates` and `thisObject` are exported by `pure-program`:
 
 ```js
 "pure-program/allowed-effects": ["error",
   { selector: "FunctionDeclaration[id.name=/^load/]", allow: ["network", "throws"] },
   { selector: "Property[key.name='reducer'] > :function", allow: [], message: "Reducers run more than once." },
-  { selector: "MethodDefinition > :function", allow: [{ mutates: "this" }] },
+  { selector: "MethodDefinition > :function", allow: [mutates(thisObject)] },
 ],
 ```
 

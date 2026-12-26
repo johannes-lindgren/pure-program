@@ -5,10 +5,10 @@ use std::rc::Rc;
 use indexmap::IndexSet;
 use pure_analysis::{
     AcceptedImport, Analysis, EFFECTS, Explanation, Location, Missing, NarrowedFile, PromiseFrom,
-    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, meaning_of,
-    mistake_in,
+    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, is_allowed,
+    meaning_of, mistake_in,
 };
-use pure_core::Effect;
+use pure_core::{Effect, Outside};
 use pure_typescript::{File, Node, SyntaxKind as K};
 
 use crate::rule::Related;
@@ -46,6 +46,10 @@ impl Doubt {
     pub fn related(&self) -> Option<Related> {
         let message = match &self.effect {
             Effect::SideEffect => "The side effect happens here.".to_owned(),
+            Effect::Mutates(target) => code_for(target).map_or_else(
+                || "The side effect happens here.".to_owned(),
+                |code| format!("`{code}` is changed here."),
+            ),
             Effect::Unknown => "This cannot be traced.".to_owned(),
             Effect::ReadsReactive => "The reactive value is read here.".to_owned(),
             Effect::ReadsMutable => "The value that can change is read here.".to_owned(),
@@ -58,6 +62,15 @@ impl Doubt {
         self.location
             .clone()
             .map(|place| Related { place, message })
+    }
+}
+
+/// How something is written in code. `None` if only a part of its name is known.
+pub fn code_for(target: &Outside) -> Option<String> {
+    match target {
+        Outside::Global { name } if name.contains('*') => None,
+        Outside::Global { name } if !name.contains('.') => Some(format!("window.{name}")),
+        Outside::Global { name } | Outside::Variable { name, .. } => Some(name.to_string()),
     }
 }
 
@@ -76,6 +89,9 @@ fn in_order(effects: &[Effect]) -> Vec<&Effect> {
     let mut sorted: Vec<_> = effects.iter().collect();
     // The names that settings give come right after side effects.
     sorted.sort_by_key(|&effect| {
+        if matches!(effect, Effect::Mutates(_)) {
+            return 0;
+        }
         EFFECTS
             .iter()
             .position(|known| known == effect)
@@ -188,7 +204,7 @@ impl<'a> Purity<'a> {
         } else {
             vec![Effect::Unknown]
         };
-        effects.retain(|effect| !allowed.contains(effect));
+        effects.retain(|effect| !is_allowed(allowed, effect));
         in_order(&effects)
             .into_iter()
             .map(|effect| {
@@ -320,6 +336,11 @@ impl<'a> Purity<'a> {
     pub fn code_at(&self, site: Node<'a>) -> String {
         let place = self.analysis.place_of(site, &self.folder);
         format!("`{}` ({place})", code_of(site))
+    }
+
+    /// The global variables that a node changes, or what is inside of them, with where it does that.
+    pub fn global_changes_at(&self, node: Node<'a>) -> Vec<(Node<'a>, Outside)> {
+        self.analysis.global_changes_at(node)
     }
 
     /// Whether a statement of a module runs when it is imported. Some code of a component runs later.

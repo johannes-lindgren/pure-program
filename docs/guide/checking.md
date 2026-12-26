@@ -54,6 +54,7 @@ All rules except `pure-modules` are enabled by default:
 | --- | --- | --- |
 | `types` | Always on | Type errors, as in `tsc` |
 | `require-pure` | On | Functions that do not match their [tag](./tags.md) |
+| `forbidden-effects` | On | [Changes to global objects](./globals.md), such as `window.fetch = send` |
 | `allowed-effects` | On | [Effects that a function may not have](./effects.md#restrict-effects-by-name) |
 | `pure-modules` | Off | Modules with [side effects on import](./pure-modules.md) |
 | `typescript-options` | On | Missing [compiler options](../correctness/typescript-options.md) |

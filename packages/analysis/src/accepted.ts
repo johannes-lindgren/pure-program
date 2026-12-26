@@ -2,12 +2,13 @@
 import { EFFECTS, isAction, type Effect } from "@pure-program/core/effects";
 import type ts from "@pure-program/typescript";
 import { fits } from "./effect-files.js";
+import { nameOfEffect, type EffectOutside } from "./effects.js";
 
 /** The only effects that importing something may have. */
 export interface AcceptedImport {
   /** As written in the import, where `*` stands for any text. */
   path: string;
-  effects: readonly Effect[];
+  effects: readonly EffectOutside[];
 }
 
 /** Where in the code that runs an effect was found. */
@@ -56,7 +57,7 @@ export const createAcceptedSearch = ({ effectsOf, factsOf, importedBy, isMissing
     allClean.set(listKey, clean);
     const acceptedFor = (outer: Accepted, specifier: ts.StringLiteral): Accepted => {
       const entries = imports.filter(({ path }) => fits(path, specifier.text));
-      return entries.length === 0 ? outer : accept([...outer.effects, ...entries.flatMap(({ effects }) => effects)]);
+      return entries.length === 0 ? outer : accept([...outer.effects, ...entries.flatMap(({ effects }) => effects.map(nameOfEffect))]);
     };
     const keyOf = (id: number, { key }: Accepted): string => `${id}\n${key}`;
 

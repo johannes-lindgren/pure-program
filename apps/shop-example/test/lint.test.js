@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { basename } from "node:path";
 import { test } from "node:test";
 import { ESLint } from "eslint";
+import { escapes, mutates, param, thisObject } from "pure-program";
 
 const lint = async (overrideConfig = {}, files = "src") => {
   const results = await new ESLint({ cwd: `${import.meta.dirname}/..`, overrideConfig }).lintFiles(files);
@@ -28,8 +29,8 @@ test("reports each mistake, and nothing else", async () => {
 
 test("the config can say the same for many functions at once", async () => {
   const lintMethods = (allow) => lint({ rules: { "pure-program/allowed-effects": ["error", { selector: "MethodDefinition > FunctionExpression", allow }] } }, "src/cart.ts");
-  assert.deepEqual(await lintMethods([{ mutates: "this" }, { escapes: 0 }]), []);
-  assert.deepEqual(await lintMethods([{ mutates: "this" }]), ["cart.ts:9: `add` keeps `line` after the call (src/cart.ts:10). Only `mutates(this)` is allowed here."]);
+  assert.deepEqual(await lintMethods([mutates(thisObject), escapes(param(0))]), []);
+  assert.deepEqual(await lintMethods([mutates(thisObject)]), ["cart.ts:9: `add` keeps `line` after the call (src/cart.ts:10). Only `mutates(thisObject)` is allowed here."]);
   assert.equal((await lintMethods([])).length, 2);
 });
 

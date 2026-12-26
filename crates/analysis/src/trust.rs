@@ -105,6 +105,9 @@ pub struct GlobalEffects {
 pub struct Settings {
     /// The folder of the repository.
     pub root: String,
+    /// The folder of the config, where the names of files start.
+    #[serde(skip)]
+    pub folder: String,
     /// Those of each source, with the ones that count most last.
     pub effects: Vec<Libraries>,
     pub globals: IndexMap<String, GlobalEffects>,

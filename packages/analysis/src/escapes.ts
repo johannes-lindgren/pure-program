@@ -13,7 +13,7 @@ import { builtinIn, builtinOf, isAt, objectsAt } from "./builtins.js";
 import type { Builtin, Place } from "./catalog.js";
 import { calleeOf, evaluate, isRunInPlace, listChangedBy, mayBeFunction, passedAt } from "./callees.js";
 import type { Context } from "./context.js";
-import { keepsOutside } from "./effects.js";
+import { argumentAt, keepsOutside, mutates as changing } from "./effects.js";
 import { isDeferred, isPrimitive, objectOfCall, ownersOf, type Source } from "./ownership.js";
 import { argumentsOf, assignmentTargets, bodyOf, isIndirect, isPropertyOrElement, isWithin, returnedBy, rootOf, symbolOf, unwrap, type Call } from "./syntax.js";
 import { isThisOf, parameterAround } from "./tags.js";
@@ -245,7 +245,7 @@ const findFlow = (context: Context, declaration: ts.SignatureDeclaration, visit:
     const isClear = !isBound && !isIndirect(call) && !argumentsOf(call).some(ts.isSpreadElement);
     const held = isClear ? union([...stores.length > 0 ? argumentsOf(call).filter((_, index) => isAt(builtin, index, stores)) : [], ...objectsAt(call, escapes, rest).flatMap((object) => object ?? [])].map(heldBy)) : union([passedTo(call), heldBy(calleeIn(call))]);
     if (held.size === 0) return;
-    if (escapes.length > 0 && keepsOutside(builtin.described ?? { effects: [...builtin.effects, ...mutates.map((place) => ({ mutates: place }))] })) keep(held, "outside", call);
+    if (escapes.length > 0 && keepsOutside(builtin.described ?? { effects: [...builtin.effects, ...mutates.map((place) => changing(argumentAt(place)))] })) keep(held, "outside", call);
     for (const object of isBound ? [undefined] : objectsAt(call, mutates, rest)) store(held, object, call);
   };
 

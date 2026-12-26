@@ -11,6 +11,7 @@ export const shared = defineConfig({
     {
       rules: {
         "allowed-effects": false,
+        "forbidden-effects": false,
         "require-pure": false,
         "no-assertion": false,
         "no-declare": false,

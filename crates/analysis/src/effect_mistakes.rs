@@ -1,9 +1,10 @@
 //! Finds mistakes in effect files. A typing error must not make a function pure.
 
+use pure_core::Effect;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::effects::{EFFECTS, FORMAT, LibraryEffects, effect_name};
+use crate::effects::{DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, effect_name};
 use crate::environment::Environments;
 use crate::spelling::distance;
 
@@ -71,7 +72,7 @@ fn is_name(value: &Value) -> bool {
             && EFFECTS
                 .iter()
                 .map(effect_name)
-                .all(|effect| effect == name || !is_similar(name, effect))
+                .all(|effect| effect == name || !is_similar(name, &effect))
             && !["mutates", "escapes"]
                 .iter()
                 .any(|effect| is_similar(name, effect))
@@ -79,14 +80,19 @@ fn is_name(value: &Value) -> bool {
 }
 
 fn is_effect(value: &Value) -> bool {
-    match value {
-        Value::Object(fields) => {
-            fields.len() == 1
-                && ["mutates", "escapes"]
-                    .iter()
-                    .any(|&effect| fields.get(effect).is_some_and(is_place))
-        }
-        _ => is_name(value),
+    if value.is_object() {
+        DeclaredEffect::deserialize(value).is_ok()
+    } else {
+        is_name(value)
+    }
+}
+
+/// One that is not about an argument.
+fn is_other_effect(value: &Value) -> bool {
+    if value.is_object() {
+        Effect::deserialize(value).is_ok()
+    } else {
+        is_name(value)
     }
 }
 
@@ -150,7 +156,9 @@ fn is_parameter(value: &Value) -> Found {
     is_shape(value, |key, field| {
         Some(match key {
             "runs" => (field == "now" || field == "later").into(),
-            "effects" => is_list(field, is_text),
+            "effects" => is_list(field, |effect| {
+                effect.is_string() || is_other_effect(effect)
+            }),
             "promise" => is_promise(field),
             "params" => is_record(field, is_position_key, is_value),
             "returns" => is_parameter(field),
@@ -229,7 +237,7 @@ fn is_library_field(key: &str, field: &Value) -> Option<Found> {
         )),
         "import" => is_flat(is_shape(field, |key, field| {
             Some(match key {
-                "effects" => is_list(field, is_name),
+                "effects" => is_list(field, is_other_effect),
                 "hidden" => is_list(field, is_text),
                 "reviewed" => is_text(field).into(),
                 _ => return None,
@@ -306,10 +314,10 @@ fn hint_for(mistake: &str) -> &'static str {
             r#". What a function that is passed may do is in `effects` too: { runs: "now", effects: [] }"#
         }
         "throws" | "mutates" | "escapes" => {
-            r#". It goes in the list of effects: ["throws", { mutates: 0 }, { escapes: "this" }]"#
+            r#". It goes in the list of effects: ["throws", mutates(param(0)), escapes(thisObject)]"#
         }
         "effects" => {
-            r#". It is a list such as ["network", "throws", { mutates: 0 }], which is empty for a function that only depends on what it gets"#
+            r#". It is a list such as ["network", "throws", mutates(param(0))], which is empty for a function that only depends on what it gets"#
         }
         _ if mistake.starts_with("params") => {
             r#". For each position, or "*" for all others, it says what happens to a function that is passed: { 0: { runs: "now" } } or { 0: { runs: "later" } }"#
@@ -408,11 +416,14 @@ mod tests {
 
     #[test]
     fn finds_typing_errors() {
-        assert!(parse(r#"{ "effects": ["log", { "mutates": 0 }] }"#).is_ok());
+        assert!(parse(r#"{ "effects": ["log", { "kind": "mutates", "target": { "kind": "param", "index": 0 } }] }"#).is_ok());
         for wrong in [
             r#"{ "effects": ["unknow"] }"#,
             r#"{ "effect": [] }"#,
             r#"{ "effects": ["mutates"] }"#,
+            r#"{ "effects": [{ "mutates": 0 }] }"#,
+            r#"{ "effects": [{ "kind": "mutates", "target": { "kind": "global" } }] }"#,
+            r#"{ "effects": [{ "kind": "escapes", "target": { "kind": "global", "name": "a" } }] }"#,
             r#"{ "effects": [], "params": { "x": {} } }"#,
             r#"{ "effects": [], "returns": {} }"#,
             r#"{ "generated": { "params": {} } }"#,
