@@ -15,7 +15,7 @@ use crate::effects::{
 };
 use crate::mapped::ContentMappers;
 use crate::paths::{find_package_file, folder_of, installed_at, package_part, relative};
-use crate::platform::{Platforms, Setting};
+use crate::platform::Platforms;
 use crate::resolve::Target;
 use crate::syntax::{is_javascript, is_string_literal_like};
 
@@ -99,6 +99,37 @@ pub struct GlobalEffects {
     pub effects: Vec<DeclaredEffect>,
 }
 
+/// A platform, as what differs from the lists of the built-ins.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ParsedPlatform {
+    /// Which of those lists count.
+    pub names: Platforms,
+    /// Like those of the settings, which go before these.
+    #[serde(default)]
+    pub globals: IndexMap<String, GlobalEffects>,
+    #[serde(default)]
+    pub effects: Vec<Libraries>,
+}
+
+impl From<Platforms> for ParsedPlatform {
+    fn from(names: Platforms) -> Self {
+        Self {
+            names,
+            globals: IndexMap::new(),
+            effects: vec![],
+        }
+    }
+}
+
+/// The setting `platform`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum PlatformSetting {
+    All(ParsedPlatform),
+    /// By the full path of the `tsconfig.json`.
+    Each(IndexMap<String, ParsedPlatform>),
+}
+
 /// The settings of `pure-program.config.ts` with full paths, after they were checked.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -123,7 +154,7 @@ pub struct Settings {
     pub time_limit: Option<f64>,
     pub production_only: Option<bool>,
     /// Without it, all of them count. The command does not accept a config that leaves it out.
-    pub platform: Option<Setting>,
+    pub platform: Option<PlatformSetting>,
     /// What the packages that make TypeScript from other files do not tell.
     pub content_mappers: ContentMappers,
 }
@@ -143,27 +174,40 @@ impl Settings {
     pub fn for_libraries(target: Target) -> Self {
         Self {
             production_only: Some(target.production_only),
-            platform: Some(Setting::All(target.platforms)),
+            platform: Some(PlatformSetting::All(target.platforms.into())),
             ..Self::default()
         }
     }
 
-    /// The settings for the project of a `tsconfig.json`, which can have platforms of its own.
+    /// The settings for the project of a `tsconfig.json`, which can have a platform of its own.
+    /// What the rest of the settings says goes before what the platform says.
     pub fn for_project(mut self, config_file: &str) -> Result<Self, String> {
-        if let Some(Setting::Each(each)) = &self.platform {
-            let own = each.get(config_file).copied().ok_or_else(|| {
-                let name = relative(&self.root, config_file);
-                format!("`effects.platform` in the config says nothing about {name}")
-            })?;
-            self.platform = Some(Setting::All(own));
-        }
+        let platform = match self.platform.take() {
+            None => return Ok(self),
+            Some(PlatformSetting::All(platform)) => platform,
+            Some(PlatformSetting::Each(mut each)) => {
+                each.swap_remove(config_file).ok_or_else(|| {
+                    let name = relative(&self.root, config_file);
+                    format!("`effects.platform` in the config says nothing about {name}")
+                })?
+            }
+        };
+        let ParsedPlatform {
+            names,
+            mut globals,
+            mut effects,
+        } = platform;
+        globals.extend(self.globals);
+        effects.extend(self.effects);
+        (self.globals, self.effects) = (globals, effects);
+        self.platform = Some(PlatformSetting::All(names.into()));
         Ok(self)
     }
 
     /// What the code runs on. If each project has its own, that is only known for one of them.
     pub fn platforms(&self) -> Platforms {
-        match self.platform {
-            Some(Setting::All(platforms)) => platforms,
+        match &self.platform {
+            Some(PlatformSetting::All(ParsedPlatform { names, .. })) => *names,
             _ => Platforms::default(),
         }
     }

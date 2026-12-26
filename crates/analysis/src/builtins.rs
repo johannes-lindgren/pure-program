@@ -272,12 +272,15 @@ fn without_module(declaration: Node<'_>, name: &str) -> String {
 }
 
 /// What code calls an object, by what the start of the name is in the types.
-const OBJECTS: [(&str, &str); 7] = [
+const OBJECTS: [(&str, &str); 10] = [
     ("Console.", "console."),
     ("Performance.", "performance."),
     ("BufferConstructor.", "Buffer."),
     ("NodeJS.EventEmitter.", "events.EventEmitter."),
     ("NodeJS.Process.", "process."),
+    ("NodeJS.HRTime.", "process.hrtime."),
+    ("HRTime", "process.hrtime"),
+    ("ErrorConstructor.", "Error."),
     (
         "events.EventEmitter.InternalEventEmitter.",
         "events.EventEmitter.",
@@ -323,6 +326,10 @@ impl Builtin {
             (self.throws, self.throws_unless) = (None, None);
         } else if !self.may_throw() {
             (self.throws, self.throws_unless) = (Some("always".to_owned()), None);
+        }
+        // The arguments for which it does less are no longer known either, if nothing is known.
+        if names.contains(&Effect::Unknown) {
+            self.unless.clear();
         }
         self.effects = names
             .into_iter()

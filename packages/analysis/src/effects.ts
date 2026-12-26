@@ -7,7 +7,7 @@ import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
 import { distance } from "./spelling.js";
-import { isPlatformNames, type PlatformNames } from "./platforms.js";
+import { isPlatformNames, type PlatformNames } from "./platform-names.js";
 
 /**
  * What a function does with an argument from its caller. This is about functions,

@@ -619,6 +619,11 @@ fn generate_own(
 ) -> Result<Outcome, String> {
     let session = own.start_typescript()?;
     let settings: Settings = own.config.settings.clone();
+    // A project that the setting `platform` says nothing about gets the default.
+    let settings = settings
+        .clone()
+        .for_project(&task.config_file)
+        .unwrap_or(settings);
     let mut sources = vec![];
     let find_files = |root: Option<&str>| {
         let files = task.files.iter();

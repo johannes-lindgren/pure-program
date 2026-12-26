@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import type catalog from "@pure-program/builtins/catalog.json";
 import type { Effect } from "@pure-program/core/effects";
 import type { FunctionEffects } from "./effects.js";
-import type { PlatformName } from "./platforms.js";
+import type { PlatformName } from "./platform-names.js";
 
 type Entry = Omit<Builtin, "name">;
 
@@ -106,6 +106,9 @@ const OBJECTS = [
   ["BufferConstructor.", "Buffer."],
   ["NodeJS.EventEmitter.", "events.EventEmitter."],
   ["NodeJS.Process.", "process."],
+  ["NodeJS.HRTime.", "process.hrtime."],
+  ["HRTime", "process.hrtime"],
+  ["ErrorConstructor.", "Error."],
   ["events.EventEmitter.InternalEventEmitter.", "events.EventEmitter."],
   ["path.PlatformPath.", "path."],
 ] as const;

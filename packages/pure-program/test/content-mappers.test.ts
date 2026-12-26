@@ -11,7 +11,7 @@ const { check } = isChecker ? await import("../src/check.js") : { check: undefin
 
 const compilerOptions = { module: "ESNext", moduleResolution: "Bundler", target: "ES2023", lib: ["ES2023", "DOM"], strict: true, ...OPTIONS, types: [] };
 const tsconfig = { compilerOptions, include: ["src"], contentMappers: [{ package: "cards" }] };
-const configWith = (cards: string): string => `export default { effects: { platform: { name: "browser" } }, contentMappers: { cards: ${cards} }, check: [{ rules: { "pure-modules": true } }] };`;
+const configWith = (cards: string): string => `import { browser } from "pure-program"; export default { effects: { platform: browser }, contentMappers: { cards: ${cards} }, check: [{ rules: { "pure-modules": true } }] };`;
 
 const project: Files = {
   ...cards,
@@ -154,7 +154,7 @@ test.runIf(isChecker).each<[name: string, files: Files, args: string[], messages
   ],
   [
     "with a declaration that hides it, and no settings",
-    without("contentMappers", { ...importing, "pure-program.config.ts": `export default { effects: { platform: { name: "browser" } } };`, "src/cards.d.ts": `declare module "*.card" { const card: string; export default card; }` }),
+    without("contentMappers", { ...importing, "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser } };`, "src/cards.d.ts": `declare module "*.card" { const card: string; export default card; }` }),
     ["--runExternalCode"],
     [/^src\/b\.ts:1:18 Nothing reads `\.\/a\.card`, so nothing checks it/],
   ],
@@ -194,7 +194,7 @@ test.runIf(isChecker).each([
 
 test.runIf(isChecker)("the config can allow to run mappers", () => {
   const expected = run(files, "--runExternalCode");
-  const withConfig = (config: string) => run({ ...files, "pure-program.config.ts": `export default { effects: { platform: { name: "browser" } }, ...${config} };` });
+  const withConfig = (config: string) => run({ ...files, "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser }, ...${config} };` });
   expect(withConfig("{ runExternalCode: true }")).toEqual(expected);
   expect(withConfig("{ extends: [{ runExternalCode: true }] }")).toEqual(expected);
   expect(withConfig("{ extends: [{ runExternalCode: true }], runExternalCode: false }").lines.join("\n")).toContain("require the '--runExternalCode'");

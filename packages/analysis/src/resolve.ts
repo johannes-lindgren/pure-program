@@ -6,7 +6,7 @@
 import { dirname } from "node:path";
 import ts from "@pure-program/typescript";
 import { isRecord } from "./effects.js";
-import type { PlatformName, PlatformNames } from "./platforms.js";
+import type { PlatformName, PlatformNames } from "./platform-names.js";
 
 /** What the code runs on, and in which mode. */
 export interface Target {
