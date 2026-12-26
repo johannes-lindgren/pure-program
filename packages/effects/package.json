@@ -7,6 +7,9 @@
     "types": "./index.d.ts",
     "default": "./index.json"
   },
+  "scripts": {
+    "generate": "pure-program generate clsx pure-parse react react-dom/client vue"
+  },
   "devDependencies": {
     "pure-program": "workspace:*"
   }

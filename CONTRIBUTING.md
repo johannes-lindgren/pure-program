@@ -7,7 +7,8 @@ Requires [Rust](https://rustup.rs), Node.js 22.13 or later, and pnpm.
 ```sh
 pnpm install
 pnpm build            # The programs in Rust, then the TypeScript packages
-pnpm test             # after a build
+pnpm test             # builds what is needed first
+pnpm turbo run format:rust lint:rust
 pnpm test:heavy       # the slow tests, including the next one
 pnpm e2e              # installs the packed packages elsewhere, with pnpm, npm and Yarn
 pnpm docs:dev         # the documentation, in `docs`
@@ -16,6 +17,14 @@ pnpm generate         # the effect files for the example apps
 pnpm playground:lint  # reports the deliberate mistakes
 pnpm playground:dev   # the other apps have the same commands, such as vue-example:dev
 ```
+
+### Turborepo
+
+These commands run with [Turborepo](https://turborepo.dev), which skips each task for which nothing changed since it last passed, and shows its old output. To run it anyway, add `--force`, such as `pnpm test --force`. For one package, use `pnpm turbo run test --filter pure-program`. A command such as `pnpm --filter pure-program test` does without Turborepo, and needs a build first.
+
+[`turbo.json`](turbo.json) says what each task reads. By default, that is its own package and what the packages it depends on have built. When a test or a build starts to read something else, add it to `inputs`, or the task is not run again when that changes. For the same reason, the root `package.json` must not depend on packages of this repository: Turborepo runs every task again when one of those changes.
+
+On GitHub, the results are kept in the cache of GitHub Actions. Pull requests start with those of `main`.
 
 ### Documentation
 

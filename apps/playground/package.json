@@ -13,9 +13,11 @@
     "@pure-program/eslint-plugin": "workspace:*",
     "@pure-program/example-rules": "workspace:*",
     "@pure-program/oxlint-plugin": "workspace:*",
+    "@repo/effects": "workspace:*",
     "@typescript-eslint/parser": "catalog:",
     "eslint": "catalog:",
     "oxlint": "catalog:",
+    "pure-program": "workspace:*",
     "typescript": "catalog:",
     "vite": "^8.4.5"
   },

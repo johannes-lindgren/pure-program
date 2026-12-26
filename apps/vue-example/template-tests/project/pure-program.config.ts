@@ -1,8 +1,8 @@
+import effects from "@repo/effects";
 import { defineConfig, vue, vueImports } from "pure-program";
-import shared from "../../../pure-program.config";
 
 export default defineConfig({
-  extends: [shared, vue],
+  extends: [{ effects }, vue],
   effects: {
     "./src/effects.ts": { functions: { onIdle: { effects: ["timer"], params: { 0: { runs: "later", effects: ["readsReactive"] } } } } },
   },
