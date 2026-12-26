@@ -15,15 +15,15 @@ const run = (files: Files): { lines: string[]; status: number | null } => {
 
 const code = `import { roll } from "dice";\n/** @pure */\nexport const f = () => roll();\nexport const a = 1 as unknown as string;\n`;
 
-test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.d.pts` files", () => {
+test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.json` files", () => {
   const files = {
     ...library("dice", "1.0.0", { "index.d.ts": "export declare const roll: () => number;", "index.js": "export const roll = () => Math.random();" }),
     "package.json": { name: "app", type: "module", dependencies: { dice: "1.0.0" } },
     "src/a.ts": code,
     "names.ts": `export enum Name { Assertion = "no-assertion" }`,
     "shared.ts": `import { Name } from "./names.js";\nimport { more } from "./more";\ninterface Shared { check: readonly object[] }\nexport const shared = { check: [{ rules: { [Name.Assertion]: false } }], ...more } satisfies Shared;`,
-    "more/index.ts": `export const more: object = { effects: ["dice.d.pts"] };`,
-    "dice.d.pts": `module "dice" ⊨ { import: { effects: [] } } {\nroll() ⊨ { effects: ["random"] }\n}\n`,
+    "more/index.ts": `export const more: object = { effects: ["dice.json"] };`,
+    "dice.json": { dice: { import: { effects: [] }, functions: { roll: { effects: ["random"] } } } },
     "pure-program.config.ts": `import { shared } from "./shared";\nexport default { extends: [shared] };`,
   };
   const { lines, status } = run(files);

@@ -221,6 +221,9 @@ struct Group {
     has_failed: bool,
 }
 
+/// An entry, and what it says.
+type Made = (Entry, LibraryEffects);
+
 /// An import path for which there is no entry that fits.
 struct Outdated<'l> {
     specifier: &'l str,
@@ -310,7 +313,7 @@ impl Describer<'_> {
         library: &Library,
         outdated: &[Outdated<'l>],
         lines: &mut Vec<String>,
-    ) -> Result<Vec<(&'l str, (Entry, LibraryEffects))>, String> {
+    ) -> Result<Vec<(&'l str, Made)>, String> {
         let start = Instant::now();
         let files = outdated.iter().map(|each| &each.module.resolved_file_name);
         let answer = self.read_apart(files.collect())?;

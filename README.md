@@ -120,7 +120,7 @@ TypeScript, ESLint and your bundler only see that file, so nothing else has to k
 | `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
 | The same, for the type of a parameter that takes a function | The same tag in front of the parameter |
 
-As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. The notation is the same as in [`.d.pts` files](#dpts-files), which are about the code of others. For a parameter that takes a promise, use a tag here too. Editors do not know these files, and there is no `.pts` file with JSX.
+As with tags, this only asks for a check. Facts that nothing could check are an error, such as those in an `interface`, in the type of a variable, or for a callback of a callback. After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org). A mistake in it is an error with the line that it is on. [`.d.pts` files](#dpts-files) have the same notation. For a parameter that takes a promise, use a tag here too. Editors do not know these files, and there is no `.pts` file with JSX.
 
 ### Functions of others
 
@@ -1178,15 +1178,15 @@ Anyone who can write code can also write `// eslint-disable`. If the checker has
 | `crates/core` | The analyzer, in Rust: the lazily filled purity map, and the inference |
 | `crates/correctness` | The rules about [correctness](#correctness), in Rust, on the types of TypeScript 7.1 |
 | `crates/typescript` | Syntax, types and symbols: from tsrs, a port of TypeScript 7.1 that is built in, or from the official TypeScript, which then runs next to it |
-| `crates/analysis` | Finds out what TypeScript code does, as `packages/analysis` does for ESLint |
-| `crates/checker` | The program behind `pure-program check`: its rules, comments and config |
+| `crates/analysis` | Finds out what TypeScript code and the JavaScript of libraries does. `packages/analysis` does the first for ESLint |
+| `crates/checker` | The program behind `pure-program check`, with its rules, comments and config, and behind `pure-program generate` |
 | `crates/wasm` | Makes `crates/core` callable from JavaScript |
 | `packages/core` | `@pure-program/core`: the WebAssembly build with TypeScript types |
 | `packages/builtins` | `@pure-program/builtins`: what each function of standard JavaScript does |
 | `packages/pure-program` | `pure-program`: the command that [checks a project](#checking-without-eslint) and makes [effect files](#effect-files), and `defineConfig` |
 | `packages/checker` | `@pure-program/checker`: reads the config, and runs the program from `crates/checker`. The packages `checker-linux-x64` and so on have that program, one for each system |
 | `packages/typescript` | `@pure-program/typescript`: the parts of TypeScript that the analysis uses, from version 6, or from the API of version 7.1 |
-| `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does. The command and the ESLint plugin share it |
+| `packages/analysis` | `@pure-program/analysis`: finds out what TypeScript code does, for the ESLint plugin. The command only reads its config with it |
 | `packages/presets` | `@pure-program/presets`: settings for React and Vue. The only place that knows about a library |
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
 | `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](#tags), `allowed-effects`, `pure-modules`, and those about [correctness](#correctness) |
@@ -1347,7 +1347,7 @@ Commit the files. The JSON names a [JSON Schema](https://json-schema.org), which
 
 In the config of ESLint itself, which Node.js runs, the import needs `import effects from "@repo/effects" with { type: "json" }`.
 
-**Old JavaScript.** The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as below or in a [`.d.pts` file](#dpts-files).
+**Old JavaScript.** The command runs on TypeScript 7, which has no types for classes in the style from before `class`: `function Box() {}` with `Box.prototype.open = ...`. What uses them is unknown in the file. Write the effects of such a library by hand, as below.
 
 **Yarn Plug'n'Play.** TypeScript 7 cannot find packages in it [yet](https://github.com/microsoft/TypeScript/issues/63769), so `generate` and `check` need `nodeLinker: node-modules`. The ESLint plugin works with both, also with files that were made with the other setting.
 
@@ -1365,10 +1365,10 @@ The command keeps those entries, and writes what it found next to them, under `g
 
 ### `.d.pts` files
 
-The same declarations can also be written as signatures, which are easier to read and to review. A `.d.pts` file is to effects what a `.d.ts` file is to types. Name it in the config, from the folder that the config is in:
+JSON is hard to read. This writes the same declarations as signatures, with the names that the parameters have in the types of the library:
 
-```ts
-export default defineConfig({ effects: [effects, "./effects/my-library.d.pts"] });
+```sh
+pnpm pure-program convert packages/effects/index.json   # Writes packages/effects/index.d.pts
 ```
 
 ```
@@ -1379,11 +1379,13 @@ module "my-library" ⊨ { import: { effects: [] } } {
 }
 ```
 
-After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org) with the [same fields](#what-you-take-on-trust) as in the config. Only what the signature shows is not in the block:
+The file is only for you to read, so it leaves out what `generate` needs for itself, such as the digests of files. The JSON is what counts, so a config that names a `.d.pts` file is an error, and changes go in the JSON or in the config. Do not commit the file, and add `*.d.pts` to your `.gitignore`. The next time, the command writes over it.
+
+After `⊨`, which means "satisfies", come the [same fields](#what-you-take-on-trust) as in the JSON. Only what the signature shows is not in the block:
 
 | Notation | Field |
 | --- | --- |
-| `f(a, b ⊨ { runs: "later" })` | `params: { 1: { runs: "later" } }`. The names are only there to read, and to use after `=>` |
+| `f(a, b ⊨ { runs: "later" })` | `params: { 1: { runs: "later" } }`. The names are only there to read |
 | `f(* ⊨ { ... })` | `params: { "*": ... }`, for all other parameters |
 | `f(a, ...others)` | `rest: 1` |
 | `f() => () ⊨ { ... }` | `returns`, for a function that is returned |
@@ -1396,19 +1398,6 @@ After `⊨`, which means "satisfies", comes a block of [JSON5](https://json5.org
 | `generated f() ⊨ { ... }` | `generated`, next to an entry for `f` that a person wrote |
 | `globals { Math.random() ⊨ { ... } }` | [`globals`](#effects) |
 | `module "x" ⊨ false` | `false` for a library |
-
-A name with other characters goes between quotes: `"new Date"() ⊨ { ... }`. Comments are allowed. TypeScript's types cannot be written in it yet. They come from the library, which the declarations [have to fit](#functions-of-others).
-
-A mistake is an error with the line that it is on. That includes a field that does not exist, one that is there twice, and a character that only looks like `⊨` (U+22A8).
-
-A file only counts if your config names it. One that is inside of a library is ignored, so that a library cannot vouch for itself.
-
-To convert existing files, which gives parameters the names that they have in the types of the library, or to convert them back:
-
-```sh
-pnpm pure-program convert packages/effects/index.json   # Writes packages/effects/index.d.pts
-pnpm pure-program convert my-library.d.pts              # Writes my-library.json
-```
 
 Several versions of a library are blocks with the same path, each with its own `version`: `module "x" ⊨ { version: "1.0.0" } { ... }`.
 
@@ -1575,7 +1564,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a [`.d.pts` file](#dpts-files), or a list of paths and objects, of which the last one counts most |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](#libraries-from-npm), and [what you take on trust](#what-you-take-on-trust): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](#effects). It can also be the path of a `.json` file, from the folder of the config, or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](#popular-packages) is checked |
 | `timeLimit` | `10_000` | How many [milliseconds](#time-limit) ESLint may spend on each file. After that, the rest is unknown. For `pure-program check`, the default is `300_000` |
@@ -1618,7 +1607,7 @@ The command `pure-program check` takes folders and `tsconfig.json` files, and:
 | `--format sarif` | Prints the problems in the standard format [SARIF](https://sarifweb.azurewebsites.net), which GitHub and other tools can show |
 | `--help` | Explains this |
 
-The command `pure-program convert` takes files, and changes them to and from [`.d.pts`](#dpts-files). With `--out <file>`, you choose where one goes.
+The command `pure-program convert` takes effect files, and writes them as [`.d.pts` files](#dpts-files), which are easier to read. With `--out <file>`, you choose where one goes.
 
 The command `pure-program strip` takes files or folders with [`.pts` files](#pts-files), and writes TypeScript. Without one, it looks in the folder that it runs in.
 
@@ -1630,6 +1619,7 @@ The command `pure-program generate` needs to know what to describe:
 | Names, such as `dayjs react-dom/client` | Writes an entry for each of these [libraries](#libraries-from-npm) |
 | `--all` | Writes one for each library that your code uses, and renews what is out of date |
 | `--out <folder>` | Where the file for libraries goes, if the config does not use it yet |
+| `--tsc` | Uses the official TypeScript 7.1 in the place of [tsrs](#checking-without-eslint), which is slower |
 | `--help` | Explains this |
 
 ## Writing your own rules

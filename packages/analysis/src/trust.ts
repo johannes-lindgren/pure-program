@@ -4,7 +4,6 @@ import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effec
 import ts from "@pure-program/typescript";
 import { mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
 import { changesOf, readConfigFile, readRunOptions, rootOf } from "./config.js";
-import { readDpts } from "./dpts.js";
 import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type Effects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type Libraries } from "./effects.js";
 import type { Platform } from "./resolve.js";
 import { bodyOf } from "./syntax.js";
@@ -28,9 +27,9 @@ export interface PuritySettings {
    * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`. Under
    * `globals`, it has what JavaScript itself does.
    *
-   * It can also be the path of a `.json` or `.d.pts` file, from the folder of the
-   * config, or a list of paths and objects, in which a later one goes before those
-   * that come before it: `[effects, "./effects/react.d.pts"]`.
+   * It can also be the path of a `.json` file, from the folder of the config,
+   * or a list of paths and objects, in which a later one goes before those
+   * that come before it: `[effects, "./effects/react.json"]`.
    */
   effects?: Effects | string | readonly (Effects | string)[];
   /** How to recognize values of which changes are tracked. */
@@ -261,12 +260,11 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
       }),
     );
   const readFile = (path: string): Effects => {
-    const isJson = path.endsWith(".json");
-    if (!isJson && !path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but only a .json or .d.pts file can be named. Import another one instead`);
+    if (path.endsWith(".d.pts")) fail(`.effects names the file "${path}", but a .d.pts file is only for people to read. Name the .json file that it was made from`);
+    if (!path.endsWith(".json")) fail(`.effects names the file "${path}", but only a .json file can be named. Import another one instead`);
     const fileName = resolve(folder, path);
     if (!existsSync(fileName)) fail(`.effects names the file "${path}", which does not exist`);
     const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
-    if (!isJson) return readDpts(text, fileName);
     try {
       return JSON.parse(text) as Effects;
     } catch (error) {
@@ -303,7 +301,7 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   const layers = listOfEffects(effects).map((item, index) => {
     const own = `${source}.effects${Array.isArray(effects) ? `[${index}]` : ""}`;
     const all = typeof item === "string" ? readFile(item) : item;
-    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .json or .d.pts file");
+    if (!isRecord(all)) return fail(".effects must give a declaration for each import path, or name a .json file");
     // An editor uses `$schema` in a JSON file.
     const { globals, $schema: _, ...libraries } = all;
     const where = typeof item === "string" ? item : own;

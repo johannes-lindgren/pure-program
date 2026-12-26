@@ -584,11 +584,8 @@ mod tests {
 
     #[test]
     fn matches_names() {
-        let triggers = Triggers(
-            ["toString", "get size", "set *"]
-                .map(HiddenName::from)
-                .into(),
-        );
+        let names = ["toString", "get size", "set *"].map(HiddenName::from);
+        let triggers = Triggers(names.into_iter().collect());
         for name in ["toString", "get toString", "get size", "set size", "*"] {
             assert!(triggers.can_run(name), "{name}");
         }
