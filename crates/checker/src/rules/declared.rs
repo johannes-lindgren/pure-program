@@ -35,7 +35,8 @@ pub fn check(context: &FileContext) {
         if let Some(mistake) = mistake_in(symbol, context) {
             // One is enough to find the others.
             if reported.insert(mistake.index) {
-                context.report_error(WRONG_DECLARATION, node, mistake.message.clone());
+                let (message, details) = (mistake.message.clone(), mistake.details.clone());
+                context.report_details(WRONG_DECLARATION, node, message, details);
             }
         }
     }

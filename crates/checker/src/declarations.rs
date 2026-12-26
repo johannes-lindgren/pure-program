@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pure_analysis::{
-    Import, Location, Mismatch, ScriptResolver, folder_of, installed_at, options_for, relative,
+    CodePlace, Import, Location, Mismatch, ScriptResolver, folder_of, installed_at, options_for,
+    relative,
 };
 use pure_typescript::{Node, Program, Session, SyntaxKind as K};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::cache::{Cache, DeclaredImport, NotCompared};
+use crate::rule::{Details, Related};
 
 /// The same for all threads.
 #[derive(Default)]
@@ -26,6 +28,7 @@ pub struct Mistake {
     /// In the order in which they were found, to report each once in a file.
     pub index: usize,
     pub message: String,
+    pub details: Details,
 }
 
 /// Whether an import only gives types, so that nothing of it is there at run time.
@@ -41,8 +44,10 @@ fn is_only_type(specifier: Node) -> bool {
 }
 
 /// A place, from the folder of the package.
-fn place(location: &Location) -> String {
-    let Location { file, line, column } = location;
+fn short(place: &CodePlace) -> String {
+    let CodePlace {
+        file, line, column, ..
+    } = place;
     let folder = installed_at(file).unwrap_or("/");
     let name = folder
         .rsplit_once("/node_modules/")
@@ -50,18 +55,46 @@ fn place(location: &Location) -> String {
     format!("{name}/{}:{line}:{column}", relative(folder, file))
 }
 
-fn message_of(mismatch: &Mismatch, specifier: &str, build: &str) -> String {
-    let places: Vec<_> = [&mismatch.declared, &mismatch.code]
-        .into_iter()
-        .flatten()
-        .map(place)
-        .collect();
-    format!(
-        "The declarations of {specifier} are wrong: `{}` {}. This is about {build}. See {}.",
-        mismatch.name,
-        mismatch.problem,
-        places.join(" and ")
-    )
+fn related(place: &CodePlace, message: &str) -> Related {
+    Related {
+        place: Location {
+            file_name: place.file.clone(),
+            line: place.line,
+            column: place.column,
+            end_line: place.line,
+            end_column: place.end_column,
+        },
+        message: message.to_owned(),
+    }
+}
+
+impl Mistake {
+    fn new(index: usize, mismatch: &Mismatch, specifier: &str, build: &str) -> Self {
+        let Mismatch {
+            name,
+            problem,
+            declared,
+            code,
+        } = mismatch;
+        let text = format!("The declarations of {specifier} are wrong: `{name}` {problem}.");
+        let places: Vec<_> = [declared, code].into_iter().flatten().map(short).collect();
+        let declared = declared.as_ref();
+        let code = code.as_ref();
+        Self {
+            index,
+            message: format!("{text} {build} See {}.", places.join(" and ")),
+            details: Details {
+                label: None,
+                text,
+                related: declared
+                    .map(|place| related(place, "The declaration is here."))
+                    .into_iter()
+                    .chain(code.map(|place| related(place, "The code is here.")))
+                    .collect(),
+                help: Some(build.to_owned()),
+            },
+        }
+    }
 }
 
 fn words(name: &str) -> impl Iterator<Item = &str> {
@@ -115,7 +148,7 @@ impl Declarations {
         }
         let imports: Vec<_> = imports.into_values().flatten().collect();
         let build = format!(
-            "the {}build for the environment {}",
+            "This is about the {}build for the environment {}.",
             if target.production_only {
                 "production "
             } else {
@@ -136,19 +169,20 @@ impl Declarations {
                 Err(NotCompared::Failed) => continue,
             };
             for mismatch in mismatches.iter() {
-                let Some(Location { file, line, column }) = &mismatch.declared else {
+                let Some(CodePlace {
+                    file, line, column, ..
+                }) = &mismatch.declared
+                else {
                     continue;
                 };
                 found.names.extend(words(&mismatch.name).map(str::to_owned));
                 let index = found.mistakes.len();
                 let key = (file.clone(), *line, *column);
                 // The first is the outermost, and an import path can lead to the same declarations as another one.
-                found.mistakes.entry(key).or_insert_with(|| {
-                    Arc::new(Mistake {
-                        index,
-                        message: message_of(mismatch, specifier, &build),
-                    })
-                });
+                found
+                    .mistakes
+                    .entry(key)
+                    .or_insert_with(|| Arc::new(Mistake::new(index, mismatch, specifier, &build)));
             }
         }
         found

@@ -25,25 +25,30 @@ use crate::resolve::{ScriptResolver, Target};
 use crate::syntax::without_alias;
 use compare::Comparison;
 
-/// A place in a file.
+/// A place in a file, on one line.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Location {
+pub struct CodePlace {
     pub file: String,
     pub line: usize,
     pub column: usize,
+    pub end_column: usize,
 }
 
-impl Location {
+impl CodePlace {
     fn of(node: Node) -> Self {
         let (line, column) = node.file.line_and_column(node.start());
         let start = node.start() - (u32::try_from(column).unwrap_or(1) - 1);
         // What the loader wrote into this line is not in the file.
         let added = node.file.text.slice(start, node.start());
         let column = column - added.matches(ANY_TYPE).count() * ANY_TYPE.len();
+        let text = node.file.text.slice(node.start(), node.end());
+        let first_line = text.lines().next().unwrap_or_default().trim_end();
+        let length = first_line.replace(ANY_TYPE, "").encode_utf16().count();
         Self {
             file: node.file.file_name.clone(),
             line,
             column,
+            end_column: column + length,
         }
     }
 }
@@ -54,9 +59,9 @@ pub struct Mismatch {
     /// What it is about, such as `Store.open()`.
     pub name: String,
     pub problem: String,
-    pub declared: Option<Location>,
+    pub declared: Option<CodePlace>,
     /// Where the code shows it.
-    pub code: Option<Location>,
+    pub code: Option<CodePlace>,
 }
 
 /// What was found about one import path.

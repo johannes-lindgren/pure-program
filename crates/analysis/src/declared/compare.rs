@@ -9,7 +9,7 @@ use pure_typescript::{
 
 use super::complete::{Completeness, has_plain_exports, whole_of};
 use super::kinds::{Kinds, is_callable, of_code, of_declared, text_of, values_of};
-use super::{Location, Mismatch, is_value};
+use super::{CodePlace, Mismatch, is_value};
 use crate::exported::is_name;
 use crate::paths::installed_at;
 use crate::syntax::{file_name_in, is_async, is_empty, unwrap, without_alias};
@@ -198,7 +198,7 @@ impl<'c, 'd> Comparison<'c, 'd> {
         if !declared.is_some_and(|node| self.is_own(node)) {
             return;
         }
-        let declared = declared.map(Location::of);
+        let declared = declared.map(CodePlace::of);
         let is_known = self
             .mismatches
             .iter()
@@ -208,7 +208,7 @@ impl<'c, 'd> Comparison<'c, 'd> {
                 name: name.to_owned(),
                 problem,
                 declared,
-                code: code.map(Location::of),
+                code: code.map(CodePlace::of),
             });
         }
     }

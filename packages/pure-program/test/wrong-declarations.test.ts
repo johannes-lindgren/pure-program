@@ -181,6 +181,15 @@ test("compares a library again when its files change", () => {
   expect(check()).toBe(0);
 });
 
+test("shows the declaration and the code of the library", () => {
+  const repo = createRepo({ ...only, "src/index.ts": use, ...wrong });
+  const { output } = repo.check("--pretty");
+  const plain = output.replace(/\x1b\[\d+m/g, "");
+  expect(plain).toContain("error no-wrong-declaration: The declarations of lib are wrong: `size` is declared as `number`, but the code gives a string.\n");
+  expect(plain).toMatch(/node_modules\/lib\/index\.d\.ts:2:22\n.*size.*\n +~+\n +The declaration is here\./);
+  expect(plain).toMatch(/node_modules\/lib\/index\.js:1:34\n.*\n +~+\n +The code is here\./);
+});
+
 test("with a folder in the config and `--frozen`, someone has to commit the results", () => {
   const config = { "pure-program.config.ts": only["pure-program.config.ts"].replace("{ environment", `{ effectsFolder: "./effects", environment`) };
   const repo = createRepo({ ...config, "src/index.ts": use, ...wrong });

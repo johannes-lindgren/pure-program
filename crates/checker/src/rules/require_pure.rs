@@ -42,7 +42,7 @@ impl Rule for RequirePure {
 
 /// How sure it is that something is wrong, to go before "it".
 fn doubt_words(doubt: &Doubt) -> &'static str {
-    if doubt.is_certain {
+    if doubt.is_certain() {
         ""
     } else {
         "that cannot be determined: "
@@ -62,24 +62,19 @@ impl RequirePure {
 
     fn check_tag<'a>(&self, node: Node<'a>, required: &Requirement, context: &FileContext<'_, 'a>) {
         if let Some(doubt) = context.purity.tag_problem(node, required) {
-            let message = format!(
-                "This function must be `@{}`, but {}it {}.",
-                required.label(),
-                doubt_words(&doubt),
-                doubt.reason
-            );
-            context.report_unless_missing(self, node, message, doubt.missing.as_ref());
+            let (label, words) = (required.label(), doubt_words(&doubt));
+            context.report_doubt(self, node, &doubt, None, |reason| {
+                format!("This function must be `@{label}`, but {words}it {reason}.")
+            });
         }
     }
 
     fn check_promise<'a>(&self, node: Node<'a>, context: &FileContext<'_, 'a>) {
         if let Some(doubt) = context.purity.promise_problem(node) {
-            let message = format!(
-                "This must be a promise that is never rejected, but {}it {}.",
-                doubt_words(&doubt),
-                doubt.reason
-            );
-            context.report_unless_missing(self, node, message, doubt.missing.as_ref());
+            let words = doubt_words(&doubt);
+            context.report_doubt(self, node, &doubt, None, |reason| {
+                format!("This must be a promise that is never rejected, but {words}it {reason}.")
+            });
         }
     }
 

@@ -13,6 +13,7 @@ The package installs one program, `pure-program`, with four commands.
 | `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#analysis-during-a-check) as errors, and writes nothing |
 | `--runExternalCode` | Permits [content mappers](../frameworks/content-mappers.md), which run code from packages |
 | `--tsc` | Uses the [official TypeScript 7.1](../guide/checking.md#typescript-version), which is slower |
+| `--pretty` | Shows the [code of each error](../guide/checking.md#output), in colour. The default in a terminal. `--pretty false` prints one line for each error |
 | `--format sarif` | Prints the errors as [SARIF](https://sarifweb.azurewebsites.net), a format that GitHub and other tools can display |
 | `--help` | Prints the usage |
 

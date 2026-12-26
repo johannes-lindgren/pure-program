@@ -48,7 +48,7 @@ mod trust;
 mod widened;
 
 pub use context::{Context, Room};
-pub use declared::{Compared, Import, Location, Mismatch, compare_declarations};
+pub use declared::{CodePlace, Compared, Import, Mismatch, compare_declarations};
 pub use digest::digest_of;
 pub use effect_files::{
     EffectFiles, Generator, Missing, NotGenerated, fits, is_in_repo, package_name_of,
@@ -59,7 +59,9 @@ pub use effects::{
     DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, effect_name, effect_named, is_action,
 };
 pub use environment::{Environment, Environments};
-pub use explain::{AcceptedImport, Analysis, Exceeded, Explanation, PromiseFrom, code_of};
+pub use explain::{
+    AcceptedImport, Analysis, Exceeded, Explanation, Location, PromiseFrom, code_of, meaning_of,
+};
 pub use exported::{
     Described, EntryPoint, describe_import, describe_library, describe_source, options_for,
 };

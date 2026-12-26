@@ -4,6 +4,7 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
+import { shortened } from "../../checker/test/shortened.js";
 import { createRepo, library, OPTIONS, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
@@ -29,7 +30,7 @@ const run = (files: Files, ...args: string[]): string[] => {
   }
   const lines: string[] = [];
   check!(["--runExternalCode", ...args], root, (text) => lines.push(...text.split("\n")));
-  return lines.map((line) => withoutRoot(line, root).replace("Importing this module must not have side effects, but this ", "").replace(/ \([\d.]+ s\)$/, ""));
+  return lines.map((line) => shortened(withoutRoot(line, root)).replace(/ \([\d.]+ s\)$/, ""));
 };
 
 test.runIf(isChecker)("checks scripts and templates", () => {
@@ -50,9 +51,9 @@ test.runIf(isChecker)("checks scripts and templates", () => {
     "src/App.vue:9:13 Nothing checks that this is not `null` or `undefined`. Check it in code instead of with `!`. [no-non-null]",
     "src/App.vue:10:7 Type 'string' is not assignable to type 'number'. (TS2322) [types]",
     "src/App.vue:12:13 This function must be `@pure`, but it calls `Date.now` (src/App.vue:12). [require-pure]",
-    "src/Both.vue:3:1 calls `console.log` (src/Both.vue:3). [pure-modules]",
+    "src/Both.vue:3:1 `console.log` writes to the console (src/Both.vue:3). [pure-modules]",
     "src/Script.vue:2:1 imports `./main` → `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
-    "src/Script.vue:4:1 calls `console.log` (src/Script.vue:4). [pure-modules]",
+    "src/Script.vue:4:1 `console.log` writes to the console (src/Script.vue:4). [pure-modules]",
     "src/main.ts:1:1 imports `./App.vue` → `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
     "src/main.ts:2:1 imports `./Both.vue`, which calls `console.log` (src/Both.vue:3). [pure-modules]",
     "src/main.ts:5:14 Type 'number' is not assignable to type 'string'. (TS2322) [types]",
