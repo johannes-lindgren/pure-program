@@ -429,12 +429,41 @@ fn parts_of(names: &[String]) -> Vec<AtomicBool> {
 }
 
 /// `workers` is how many threads to use, besides this one.
+///
+/// More than one thread already reads several libraries at once. With one, this first finds out
+/// which ones are missing, reads those together, and then checks the project again.
 pub fn check_project(
     input: &str,
     config_file: &str,
     workers: Option<usize>,
     can_ignore: bool,
     cache: Option<&Arc<Cache>>,
+) -> Result<ProjectResult, String> {
+    let at_once = workers.map_or_else(processors, |workers| workers + 1);
+    let check = |plans| check_once(input, config_file, workers, can_ignore, cache, plans);
+    let result = check(at_once > 1);
+    let missing = cache.map(|cache| cache.take_plan()).unwrap_or_default();
+    match cache {
+        Some(cache) if !missing.is_empty() => {
+            cache.read_all(input, &missing, at_once)?;
+            check(false)
+        }
+        _ => result,
+    }
+}
+
+fn processors() -> usize {
+    thread::available_parallelism().map_or(1, usize::from)
+}
+
+/// With `plans`, one thread leaves libraries that are missing for later.
+fn check_once(
+    input: &str,
+    config_file: &str,
+    workers: Option<usize>,
+    can_ignore: bool,
+    cache: Option<&Arc<Cache>>,
+    plans: bool,
 ) -> Result<ProjectResult, String> {
     let worker = Worker {
         count: 1,
@@ -445,8 +474,7 @@ pub fn check_project(
         let own = read_input(input)?;
         let others_for = |files: usize| {
             workers.unwrap_or_else(|| {
-                let processors = thread::available_parallelism().map_or(1, usize::from);
-                let fitting = processors.min((own.memory / MEMORY) as usize);
+                let fitting = processors().min((own.memory / MEMORY) as usize);
                 if files < WORTH_IT {
                     0
                 } else {
@@ -479,6 +507,9 @@ pub fn check_project(
                 }
                 let others =
                     shared.map_or_else(|| others_for(names.len()), |shared| shared.threads() - 1);
+                if let Some(cache) = cache.filter(|_| plans && others == 0) {
+                    cache.start_plan();
+                }
                 let finds_types = own.files.is_none() && !own.is_for_linter;
                 // The official TypeScript finds all type errors at once.
                 let with_types = match shared {
