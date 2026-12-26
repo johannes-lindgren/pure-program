@@ -38,7 +38,21 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # What each task has built or tested, so that Turborepo skips the tasks for which nothing changed: see turbo.json.
+      # A pull request reads the cache of main and its own, but can't write to that of main, also not from a fork.
+      # The key has what Turborepo does not look at.
+      - name: Versions of the tools
+        id: tools
+        run: echo "versions=$ImageOS-$RUNNER_ARCH-node$(node --version)-rust$(rustc --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ steps.tools.outputs.versions }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: turbo-${{ steps.tools.outputs.versions }}-
       # The strictest settings. The online audits ask GitHub about each action: whether it has known vulnerabilities, and
       # whether its digest belongs to the version in the comment. No SARIF upload, because then findings would not fail.
       - name: Audit workflows
@@ -49,16 +63,19 @@ jobs:
           online-audits: true
           strict-collection: true
           advanced-security: false
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-      # Vitest leaves one processor free, which is half of a small runner.
+      - run: pnpm turbo run format:rust lint:rust
+      # Builds everything first, the example apps too. Vitest leaves one processor free, which is half of a small runner.
       - run: VITEST_MAX_WORKERS="$(nproc)" pnpm test
-      - run: pnpm --filter "./apps/*" build
       - name: Heavy tests
         if: ${{ inputs.heavy }}
         run: pnpm test:heavy
+      # Also after a failure, so that the next run only repeats what failed.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && steps.tools.outputs.versions }}
+        with:
+          path: .turbo/cache
+          key: turbo-${{ steps.tools.outputs.versions }}-${{ github.run_id }}-${{ github.run_attempt }}
       # Last, because it changes every package.json.
       - name: Dry run of publishing
         run: |
