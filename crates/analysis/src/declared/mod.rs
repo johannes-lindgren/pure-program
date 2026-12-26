@@ -8,10 +8,10 @@ mod compare;
 mod complete;
 mod kinds;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pure_typescript::{
-    Node, Program, Session, Store, Symbol, SyntaxKind as K, symbol_flags, type_flags,
+    Node, Program, Session, Store, Symbol, SyntaxKind as K, System, symbol_flags, type_flags,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use crate::effect_files::package_name_of;
 use crate::exported::options_for;
 use crate::library_source::is_script_name;
 use crate::load::{ANY_TYPE, Loader};
+use crate::paths::installed_at;
 use crate::resolve::{ScriptResolver, Target};
 use crate::syntax::without_alias;
 use compare::Comparison;
@@ -59,18 +60,12 @@ pub struct Mismatch {
 }
 
 /// What was found about one import path.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "state")]
-pub enum Comparable {
-    /// There are no declarations, or what is there is no JavaScript with exports.
-    Nothing { reason: String },
-    Compared {
-        /// How many values are declared.
-        declared: usize,
-        /// Of how many of those the code tells what they are.
-        known: usize,
-        mismatches: Vec<Mismatch>,
-    },
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Compared {
+    /// None if there is nothing to compare, such as for a library without declarations.
+    pub mismatches: Vec<Mismatch>,
+    /// All files that were read, with their full paths. The answer is the same as long as these are.
+    pub files: BTreeSet<String>,
 }
 
 /// An import path as code in `folder` uses it, and the JavaScript that it leads to.
@@ -129,19 +124,24 @@ pub fn compare_declarations(
     session: &Session,
     import: &Import,
     target: Target,
-) -> Result<Comparable, String> {
-    let nothing = |reason: &str| {
-        Ok(Comparable::Nothing {
-            reason: reason.to_owned(),
-        })
-    };
+) -> Result<Compared, String> {
+    let mut compared = Compared::default();
     if !is_script_name(&import.script) {
-        return nothing("it leads to no JavaScript");
+        return Ok(compared);
     }
-    let declared_store = Store::default();
-    let Some((_, declared)) = declared_module(&declared_store, session, import, target)? else {
-        return nothing("it has no declarations");
+    let mut read = |program: &Program| {
+        let names = program.own_file_names().map(str::to_owned);
+        // Without those that only the loader made.
+        let names = names.filter(|name| installed_at(name).is_some() && System::file_exists(name));
+        compared.files.extend(names);
     };
+    let declared_store = Store::default();
+    let Some((declared_program, declared)) =
+        declared_module(&declared_store, session, import, target)?
+    else {
+        return Ok(compared);
+    };
+    read(declared_program);
 
     let store = Store::default();
     let options = options_for(target);
@@ -149,17 +149,19 @@ pub fn compare_declarations(
     let loader = Loader::of_installed(&store, session, &scripts, &options, target.production_only)
         .without_unchecked_types();
     let loaded = loader.load(std::slice::from_ref(&import.script))?;
+    read(loaded.program);
     let Some(code) = loaded.modules.first().copied().flatten() else {
-        return nothing("its JavaScript has no exports");
+        return Ok(compared);
     };
     let file = code.declarations().first().map(|node| node.file.root());
     if file.is_some_and(|file| file.statements().iter().any(always_throws)) {
-        return nothing("importing it always throws an error");
+        return Ok(compared);
     }
     let package = package_name_of(&import.specifier).unwrap_or(&import.specifier);
     let mut comparison = Comparison::new(loaded.program, package.to_owned());
     comparison.compare_modules(code, declared);
-    Ok(comparison.finish())
+    compared.mismatches = comparison.finish();
+    Ok(compared)
 }
 
 /// Whether a statement of a file throws an error, also in a function around the whole file.

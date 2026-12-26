@@ -15,8 +15,8 @@ use std::time::Instant;
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
     Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platform, Settings, Target,
-    describe_import, describe_library, describe_source, folder_of, join, package_id_of,
-    package_name_of, relative,
+    compare_declarations, describe_import, describe_library, describe_source, folder_of, join,
+    package_id_of, package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::de::DeserializeOwned;
@@ -27,7 +27,6 @@ use crate::cache::Cache;
 use crate::effect_index::{Entry, INDEX, Index, write_lines};
 use crate::installed::{Finder, Libraries, Library};
 use crate::project::{Input, read_input};
-use crate::validate::{Validate, compare, validate};
 
 /// Milliseconds for each library. This runs once, so it can take longer than a check.
 const TIME_LIMIT: f64 = 120_000.0;
@@ -44,9 +43,7 @@ enum Task {
     Describe(Vec<String>),
     /// Only what importing each of these files does.
     Imports(Vec<String>),
-    /// Whether the declarations of libraries are true.
-    Validate(Validate),
-    /// The same for one import path, which this command asks itself.
+    /// What a check asks: whether the declarations for an import path are true.
     Compare(Import),
 }
 
@@ -692,17 +689,11 @@ fn answer(input: &str, print: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
             generate_libraries(&own, &question.version, target, task, &input, print)
         }
         Task::Own(task) => generate_own(&own, &question.version, target, task, print),
-        Task::Validate(task) => {
-            let mut input = content.clone();
-            input["config"] = json!({});
-            let failed = validate(&own, target, task, &input, print)?;
-            Ok(Outcome {
-                failed,
-                ..Outcome::default()
-            })
-        }
         Task::Compare(import) => {
-            let answer = compare(&own, target, import);
+            let compared = own
+                .start_typescript()
+                .and_then(|session| compare_declarations(&session, import, target));
+            let answer = compared.map(|compared| json!(compared));
             print(
                 &answer
                     .unwrap_or_else(|error| json!({ "error": error }))

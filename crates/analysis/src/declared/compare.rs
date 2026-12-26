@@ -9,7 +9,7 @@ use pure_typescript::{
 
 use super::complete::{Completeness, has_plain_exports, whole_of};
 use super::kinds::{Kinds, is_callable, of_code, of_declared, text_of, values_of};
-use super::{Comparable, Location, Mismatch, is_value};
+use super::{Location, Mismatch, is_value};
 use crate::exported::is_name;
 use crate::paths::installed_at;
 use crate::syntax::{file_name_in, is_async, is_empty, unwrap, without_alias};
@@ -19,8 +19,6 @@ const MAX_DEPTH: usize = 4;
 
 pub struct Comparison<'c, 'd> {
     completeness: Completeness<'c>,
-    declared: usize,
-    known: usize,
     mismatches: Vec<Mismatch>,
     /// Types that were compared, by their texts and where they are. The same class can be reached in many ways.
     seen: BTreeSet<(usize, usize)>,
@@ -176,8 +174,6 @@ impl<'c, 'd> Comparison<'c, 'd> {
         Self {
             package,
             completeness: Completeness::new(program),
-            declared: 0,
-            known: 0,
             mismatches: vec![],
             seen: BTreeSet::new(),
             types: (vec![], vec![]),
@@ -193,12 +189,8 @@ impl<'c, 'd> Comparison<'c, 'd> {
             || folder.ends_with(&format!("/node_modules/@types/{types}"))
     }
 
-    pub fn finish(self) -> Comparable {
-        Comparable::Compared {
-            declared: self.declared,
-            known: self.known,
-            mismatches: self.mismatches,
-        }
+    pub fn finish(self) -> Vec<Mismatch> {
+        self.mismatches
     }
 
     fn report(&mut self, name: &str, problem: String, declared: Option<Node>, code: Option<Node>) {
@@ -262,13 +254,10 @@ impl<'c, 'd> Comparison<'c, 'd> {
             }
             match given(name) {
                 Some(found) => self.compare_symbols(found, value, name.to_owned()),
-                // As in `module.exports = open; module.exports.close = ...`.
-                None if whole.is_some() && self.completeness.is_set_somewhere(name) => {
-                    self.declared += 1;
-                }
-                None if is_known => {
-                    self.declared += 1;
-                    self.known += 1;
+                // An export can come later, as in `module.exports = open; module.exports.close = ...`.
+                None if is_known
+                    && !(whole.is_some() && self.completeness.is_set_somewhere(name)) =>
+                {
                     let place = code.declarations().first().copied();
                     let problem = "is declared, but the code does not export it".to_owned();
                     // Where it is exported belongs to this package, even if another one declares it.
@@ -278,7 +267,7 @@ impl<'c, 'd> Comparison<'c, 'd> {
                         .or_else(|| declaration_of(export));
                     self.report(name, problem, at, place);
                 }
-                None => self.declared += 1,
+                None => {}
             }
         }
     }
@@ -293,8 +282,6 @@ impl<'c, 'd> Comparison<'c, 'd> {
             declared_at: declaration_of(declared),
             depth: 0,
         };
-        self.declared += 1;
-        self.known += usize::from(of_code(pair.code) != Kinds::ALL);
         self.compare(&pair);
     }
 

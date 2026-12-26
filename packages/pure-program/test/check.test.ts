@@ -129,9 +129,11 @@ test.runIf(isChecker)("the effects are the same, however many libraries are read
   const results = ["0", "1", "3", undefined].map((workers) => {
     const { checkIn, read, root } = start(files);
     const lines = checkIn(".", ...(workers === undefined ? [] : ["--workers", workers]));
-    return { lines, effects: readdirSync(join(root, "effects")).sort().map((name) => [name, read(`effects/${name}`)]) };
+    const filesIn = (folder: string) => readdirSync(join(root, folder)).filter((name) => name.endsWith(".json")).sort().map((name) => [name, read(`${folder}/${name}`)]);
+    return { lines, effects: filesIn("effects"), declarations: filesIn("effects/declarations") };
   });
   expect(results[0]!.effects).toHaveLength(names.length);
+  expect(results[0]!.declarations).toHaveLength(names.length);
   expect(results[0]!.lines).toHaveLength(3);
   for (const result of results) expect(result).toEqual(results[0]);
 }, 60_000);
@@ -148,7 +150,7 @@ test.runIf(isChecker)("does not trust what a library says about itself", () => {
 test.runIf(isChecker)("only reads libraries whose effects matter", () => {
   const { checkIn, root } = start({ ...withLibraries, "src/a.ts": `import { add } from "math";\nexport const f = () => add();\n`, "src/b.ts": "" });
   expect(checkIn()).toEqual([]);
-  expect(existsSync(join(root, CACHE))).toBe(false);
+  expect(existsSync(join(root, CACHE, "math.json"))).toBe(false);
 }, 60_000);
 
 test.runIf(isChecker)("what the config says about a library counts first", () => {
@@ -168,16 +170,19 @@ test.runIf(isChecker)("keeps the effects in the package where it runs, and not i
 test.runIf(isChecker)("with a folder in the config and --frozen, someone has to commit the effects", () => {
   const { checkIn, root, write } = start({ ...withLibraries, "pure-program.config.ts": `export default { effectsFolder: "./effects" };` });
   const advice = "Run `pure-program check` without `--frozen`, and commit what it writes.";
+  const notCompared = (name: string) => `The declarations of \`${name}\` were not compared with its code. ${advice}`;
   expect(checkIn(".", "--frozen")).toEqual([
+    `src/a.ts:1:21 ${notCompared("math")} So does code at 1 other place. [no-wrong-declaration]`,
     `src/a.ts:3:18 No effects are known for \`math\` 1.0.0. ${advice} The code here calls \`add\` (src/a.ts:3). So does code at 2 other places. [require-pure]`,
+    `src/b.ts:2:21 ${notCompared("tools/one")} [no-wrong-declaration]`,
     `src/b.ts:6:18 No effects are known for \`tools/one\` 2.0.0. ${advice} The code here calls \`one\` (src/b.ts:6). [require-pure]`,
   ]);
   expect(existsSync(join(root, "effects"))).toBe(false);
   expect(checkIn()).toEqual([RANDOM]);
-  expect(readdirSync(join(root, "effects")).sort()).toEqual(["math.json", "tools+one.json"]);
+  expect(readdirSync(join(root, "effects")).sort()).toEqual(["declarations", "math.json", "tools+one.json"]);
   expect(checkIn(".", "--frozen")).toEqual([RANDOM]);
   write({ "node_modules/math/index.js": `export const add = () => 2;` });
-  expect(checkIn(".", "--frozen")).toEqual([expect.stringContaining(advice), RANDOM]);
+  expect(checkIn(".", "--frozen")).toEqual([expect.stringContaining(notCompared("math")), expect.stringContaining("No effects are known for `math`"), RANDOM]);
 }, 60_000);
 
 test.runIf(isChecker)("without a folder, --frozen names the command that makes an effect file", () => {

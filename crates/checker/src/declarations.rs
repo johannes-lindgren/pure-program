@@ -1,0 +1,177 @@
+//! What the declarations of the libraries that a project uses say, although it is not true.
+
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use pure_analysis::{
+    Import, Location, Mismatch, ScriptResolver, folder_of, installed_at, options_for, relative,
+};
+use pure_typescript::{Node, Program, Session, SyntaxKind as K};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::cache::{Cache, DeclaredImport, NotCompared};
+
+/// The same for all threads.
+#[derive(Default)]
+pub struct Declarations {
+    /// By the file, line and column of what is declared.
+    mistakes: FxHashMap<(String, usize, usize), Arc<Mistake>>,
+    /// The names that code can use to get to one of them.
+    names: FxHashSet<String>,
+    /// Import paths that were not compared because of `--frozen`.
+    missing: FxHashSet<String>,
+}
+
+pub struct Mistake {
+    /// In the order in which they were found, to report each once in a file.
+    pub index: usize,
+    pub message: String,
+}
+
+/// Whether an import only gives types, so that nothing of it is there at run time.
+fn is_only_type(specifier: Node) -> bool {
+    let outer = specifier.outer();
+    outer.is(K::LiteralType)
+        || outer.is(K::ImportType)
+        || (outer.is(K::ExportDeclaration) && outer.is_type_only())
+        || (outer.is(K::ImportDeclaration)
+            && outer
+                .import_clause()
+                .is_some_and(|clause| clause.is_type_only()))
+}
+
+/// A place, from the folder of the package.
+fn place(location: &Location) -> String {
+    let Location { file, line, column } = location;
+    let folder = installed_at(file).unwrap_or("/");
+    let name = folder
+        .rsplit_once("/node_modules/")
+        .map_or("", |(_, name)| name);
+    format!("{name}/{}:{line}:{column}", relative(folder, file))
+}
+
+fn message_of(mismatch: &Mismatch, specifier: &str, build: &str) -> String {
+    let places: Vec<_> = [&mismatch.declared, &mismatch.code]
+        .into_iter()
+        .flatten()
+        .map(place)
+        .collect();
+    format!(
+        "The declarations of {specifier} are wrong: `{}` {}. This is about {build}. See {}.",
+        mismatch.name,
+        mismatch.problem,
+        places.join(" and ")
+    )
+}
+
+fn words(name: &str) -> impl Iterator<Item = &str> {
+    let is_part = |character: char| character.is_alphanumeric() || "_$".contains(character);
+    name.split(move |character| !is_part(character))
+        .filter(|word| !word.is_empty())
+}
+
+impl Declarations {
+    /// Compares the libraries that these files import.
+    pub fn of(
+        program: &Program,
+        session: &Session,
+        cache: &Cache,
+        files: &[String],
+        at_once: usize,
+    ) -> Self {
+        let target = cache.target();
+        let scripts = ScriptResolver::new(session, options_for(target));
+        let mut imports = IndexMap::new();
+        for file in files.iter().filter_map(|name| program.file(name)) {
+            for specifier in file.imports().filter(|&specifier| !is_only_type(specifier)) {
+                let path = specifier.text();
+                if path.starts_with('.') {
+                    continue;
+                }
+                let Some(declared) = program.resolved_module(specifier) else {
+                    continue;
+                };
+                let declared = declared.resolved_file_name;
+                if installed_at(&declared).is_none() || !declared.ends_with("ts") {
+                    continue;
+                }
+                let key = (path.to_owned(), declared);
+                if imports.contains_key(&key) {
+                    continue;
+                }
+                let script = scripts.resolve(path, &file.file_name, None);
+                imports.insert(
+                    key.clone(),
+                    script.map(|script| DeclaredImport {
+                        import: Import {
+                            folder: folder_of(&file.file_name).to_owned(),
+                            specifier: key.0,
+                            script: script.resolved_file_name,
+                        },
+                        declared: key.1,
+                    }),
+                );
+            }
+        }
+        let imports: Vec<_> = imports.into_values().flatten().collect();
+        let build = format!(
+            "the {}build for the platform `{}`",
+            if target.production_only {
+                "production "
+            } else {
+                ""
+            },
+            target.platform.name()
+        );
+        let mut found = Self::default();
+        let verdicts = cache.verdicts(&imports, at_once);
+        for (each, verdict) in imports.iter().zip(verdicts) {
+            let specifier = &each.import.specifier;
+            let mismatches = match verdict {
+                Ok(mismatches) => mismatches,
+                Err(NotCompared::Frozen) => {
+                    found.missing.insert(specifier.clone());
+                    continue;
+                }
+                Err(NotCompared::Failed) => continue,
+            };
+            for mismatch in mismatches.iter() {
+                let Some(Location { file, line, column }) = &mismatch.declared else {
+                    continue;
+                };
+                found.names.extend(words(&mismatch.name).map(str::to_owned));
+                let index = found.mistakes.len();
+                let key = (file.clone(), *line, *column);
+                // The first is the outermost, and an import path can lead to the same declarations as another one.
+                found.mistakes.entry(key).or_insert_with(|| {
+                    Arc::new(Mistake {
+                        index,
+                        message: message_of(mismatch, specifier, &build),
+                    })
+                });
+            }
+        }
+        found
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mistakes.is_empty()
+    }
+
+    pub fn is_missing(&self, specifier: &str) -> bool {
+        self.missing.contains(specifier)
+    }
+
+    pub fn has_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// What is wrong about something that is declared here.
+    pub fn mistake_at(&self, declaration: Node) -> Option<&Mistake> {
+        let file = declaration.file;
+        installed_at(&file.file_name)?;
+        let (line, column) = file.line_and_column(declaration.start());
+        let key = (file.file_name.clone(), line, column);
+        self.mistakes.get(&key).map(Arc::as_ref)
+    }
+}

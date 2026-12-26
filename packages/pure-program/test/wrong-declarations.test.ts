@@ -1,19 +1,40 @@
-/** What `pure-program validate` says about the declarations of libraries. */
-import { expect, test } from "vitest";
-import { createRepo, library, type Files } from "./repo.js";
+/** Finds what the `.d.ts` files of libraries say and that is not true, where code uses it. */
+import { expect, test as testAlways } from "vitest";
+import { createRepo as create, library, type Files } from "./repo.js";
 
-/** Validates a library with this code and these declarations, and returns what is wrong. */
+// TypeScript 7 is needed for this, which the other half of the tests does not have.
+const isChecker = process.env["CHECKER"] !== undefined;
+const { check: checkFolder } = isChecker ? await import("../src/check.js") : { check: undefined };
+const test = testAlways.runIf(isChecker);
+
+const createRepo = (files: Files) => {
+  const repo = create(files);
+  const check = (...args: string[]): { code: number; output: string } => {
+    let output = "";
+    const code = checkFolder!(args, repo.root, (text) => (output += text));
+    return { code, output };
+  };
+  return { ...repo, check };
+};
+
+const RULE = "no-wrong-declaration";
+const FOUND = "node_modules/.cache/pure-program/declarations/lib.json";
+const only = { "pure-program.config.ts": `export default { check: [{ rules: { correctness: false, "${RULE}": true } }] };` };
+
+interface Mistake {
+  name: string;
+  problem: string;
+}
+
+/** Everything that is wrong in a library with this code and these declarations. */
 const mistakesIn = (code: string, declarations: string, files: Files = {}, extra: object = {}): string[] => {
   const repo = createRepo({
-    "package.json": { name: "app", dependencies: { lib: "1.0.0" } },
-    "src/index.ts": `import * as lib from "lib"; console.log(lib);`,
+    ...only,
+    "src/index.ts": `import * as lib from "lib"; export const all = "no use of it";`,
     ...library("lib", "1.0.0", { "index.js": code, "index.d.ts": declarations, ...files }, extra),
   });
-  const { code: exit, output } = repo.run(["validate"]);
-  const mistakes = output.split("\n").filter((line) => line.startsWith("  `"));
-  expect(output).toMatch(/^lib 1\.0\.0: \d+ mistake/);
-  expect(exit, output).toBe(mistakes.length > 0 ? 1 : 0);
-  return mistakes.map((line) => line.trim());
+  repo.check();
+  return (repo.json(FOUND).mistakes as Mistake[]).map(({ name, problem }) => `\`${name}\` ${problem}`);
 };
 const commonJs = { type: "commonjs" };
 
@@ -74,35 +95,108 @@ test.each<[name: string, code: string, declarations: string, files?: Files, extr
   expect(mistakesIn(code, declarations, files, extra)).toEqual([]);
 });
 
-const wrong = library("lib", "1.0.0", { "index.js": "export const a = 1;\nexport const size = '1';", "index.d.ts": "export declare const a: number;\nexport declare const size: number;" });
+/** What a check reports about code. */
+const errorsIn = (code: string, files: Files, args: string[] = []): string[] => {
+  const { output } = createRepo({ ...only, "src/index.ts": code, ...files }).check(...args);
+  return output.split("\n").filter((line) => line.startsWith("src/"));
+};
+/** The names and places of those errors. */
+const usesIn = (code: string, files: Files): string[] =>
+  errorsIn(code, files).map((line) => line.replace(/^src\/index\.ts:(\S+) The declarations of \S+ are wrong: `(.*?)` .*/, "$1 $2"));
 
-test("tells where the mistake is", () => {
-  const repo = createRepo({ "package.json": { name: "app" }, ...wrong });
-  expect(repo.run(["validate", "lib"])).toEqual({
-    code: 1,
-    output: ["lib 1.0.0: 1 mistake, and the code says what 2 of 2 exports are", "  `size` is declared as `number`, but the code gives a string", "    declared: lib/index.d.ts:2:22", "    code: lib/index.js:2:14"].join("\n"),
-  });
+const wrong = library("lib", "1.0.0", {
+  "index.js": `export const a = 1; export const size = "1"; export class Box { open() {} } export const make = () => ({ x: 1 }); export default () => "1";`,
+  "index.d.ts": `export declare const a: number;
+export declare const size: number;
+export declare class Box { open(): void; close(): void }
+export declare const make: () => { x: number; y: number };
+export declare class Gone { a: 1 }
+export default function count(): number;`,
+});
+
+test.each<[name: string, code: string, uses: string[]]>([
+  ["a named import", `import { a, size } from "lib"; export const all = [a, size];`, ["1:55 size"]],
+  ["another name", `import { size as width } from "lib"; export const all = [width];`, ["1:58 size"]],
+  ["a default import", `import number from "lib"; export const all = number();`, ["1:46 default()"]],
+  ["a namespace", `import * as lib from "lib"; export const all = lib.size;`, ["1:52 size"]],
+  ["a destructured namespace", `import * as lib from "lib"; export const { size: width } = lib;`, ["1:44 size"]],
+  ["a dynamic import", `export const load = async () => (await import("lib")).size;`, ["1:55 size"]],
+  ["a method", `import { Box } from "lib"; const box = new Box(); box.open(); box.close();`, ["1:67 new Box().close"]],
+  ["a member of a result", `import { make } from "lib"; export const all = [make().x, make().y];`, ["1:66 make().y"]],
+  ["a class", `import { Gone } from "lib"; export class Own extends Gone {}`, ["1:54 Gone"]],
+  ["the first of several uses", `import { size } from "lib"; export const all = [size, size];`, ["1:49 size"]],
+])("reports the use of %s", (_, code, uses) => {
+  expect(usesIn(code, wrong)).toEqual(uses);
+});
+
+test("reports a use in a file that does not import the library", () => {
+  const files = { ...wrong, "src/box.ts": `import { Box } from "lib"; export const box = new Box();` };
+  expect(usesIn(`import { box } from "./box"; box.close();`, files)).toEqual(["1:34 new Box().close"]);
+});
+
+test.each([
+  ["what is right", `import { a, Box, make } from "lib"; new Box().open(); export const all = [a, make().x];`],
+  ["an import that nothing uses", `import { size } from "lib"; export {};`],
+  ["a type", `import { Gone } from "lib"; export type Own = Gone; export const read = (gone: Gone): 1 => gone.a;`],
+  ["an import of types", `import type { Gone } from "lib"; export interface Own extends Gone { b: 1 }`],
+  ["something else with the same name", `import { a } from "lib"; const size = 1; export const all = { a, size, close: size };`],
+])("does not report %s", (_, code) => {
+  expect(usesIn(code, wrong)).toEqual([]);
+});
+
+const use = `import { size } from "lib"; export const all = size;`;
+const message = "The declarations of lib are wrong: `size` is declared as `number`, but the code gives a string. This is about the production build for the platform `browser`. See lib/index.d.ts:2:22 and lib/index.js:1:34.";
+
+test("says what is wrong, and where", () => {
+  expect(errorsIn(use, wrong)).toEqual([`src/index.ts:1:48 ${message} [${RULE}]`]);
 });
 
 test("gives the same answer with the official TypeScript", () => {
-  const repo = createRepo({ "package.json": { name: "app" }, ...wrong });
-  expect(repo.run(["validate", "lib", "--tsc"])).toEqual(repo.run(["validate", "lib"]));
+  expect(errorsIn(use, wrong, ["--tsc"])).toEqual(errorsIn(use, wrong));
+});
+
+test("can be turned off", () => {
+  const off = { "pure-program.config.ts": `export default { check: [{ rules: { "${RULE}": false } }] };` };
+  const repo = createRepo({ "src/index.ts": use, ...wrong, ...off });
+  expect(repo.check()).toMatchObject({ code: 0 });
+  expect(() => repo.read(FOUND)).toThrow();
 });
 
 test("reads types from DefinitelyTyped", () => {
-  const files = library("@scope/lib", "1.0.0", { "index.js": "export const a = 1;" }, { types: undefined });
-  const types = library("@types/scope__lib", "1.0.0", { "index.d.ts": "export declare const a: string;" });
-  const { output } = createRepo({ "package.json": { name: "app" }, ...files, ...types }).run(["validate", "@scope/lib"]);
-  expect(output).toContain("declared: @types/scope__lib/index.d.ts:1:22");
+  const files = library("@scope/lib", "1.0.0", { "index.js": "export const size = 1;" }, { types: undefined });
+  const types = library("@types/scope__lib", "1.0.0", { "index.d.ts": "export declare const size: string;" });
+  expect(errorsIn(use.replace("lib", "@scope/lib"), { ...files, ...types })).toEqual([expect.stringContaining("See @types/scope__lib/index.d.ts:1:22 and @scope/lib/index.js:1:14.")]);
+});
+
+test("compares a library again when its files change", () => {
+  const repo = createRepo({ ...only, "src/index.ts": use, ...wrong });
+  const check = (): number => repo.check().code;
+  expect(check()).toBe(1);
+  // With another answer in the file, one can see that it counts.
+  repo.write({ [FOUND]: { ...repo.json(FOUND), mistakes: [] } });
+  expect(check()).toBe(0);
+  repo.write({ "node_modules/lib/index.d.ts": "\nexport declare const size: number;" });
+  expect(check()).toBe(1);
+  repo.write({ "node_modules/lib/index.d.ts": "export declare const size: string;" });
+  expect(check()).toBe(0);
+});
+
+test("with a folder in the config and `--frozen`, someone has to commit the results", () => {
+  const config = { "pure-program.config.ts": only["pure-program.config.ts"].replace("{ check", `{ effectsFolder: "./effects", check`) };
+  const repo = createRepo({ ...config, "src/index.ts": use, ...wrong });
+  const advice = "The declarations of `lib` were not compared with its code. Run `pure-program check` without `--frozen`, and commit what it writes.";
+  expect(repo.check("--frozen").output).toContain(`src/index.ts:1:22 ${advice} [${RULE}]`);
+  repo.check();
+  expect(repo.json("effects/declarations/lib.json").files).toEqual(["index.d.ts", "index.js"]);
+  expect(repo.check("--frozen").output).toContain(message);
+});
+
+test("without a folder, `--frozen` compares but writes nothing", () => {
+  const repo = createRepo({ ...only, "src/index.ts": use, ...wrong });
+  expect(repo.check("--frozen").output).toContain(message);
+  expect(() => repo.read(FOUND)).toThrow();
 });
 
 test.each([`throw new Error("only for tests"); export const a = 1;`, `(() => { throw new Error("only for tests"); module.exports = { a: 1 }; })();`])("skips a library that cannot be imported: %s", (code) => {
-  const repo = createRepo({ "package.json": { name: "app" }, ...library("lib", "1.0.0", { "index.js": code, "index.d.ts": "export declare const b: number;" }, code.startsWith("(") ? commonJs : {}) });
-  expect(repo.run(["validate", "lib"])).toEqual({ code: 0, output: "lib 1.0.0: not compared, because importing it always throws an error" });
-});
-
-test("says what it cannot compare", () => {
-  const repo = createRepo({ "package.json": { name: "app" }, ...library("lib", "1.0.0", { "index.js": "export const a = 1;" }, { types: undefined }) });
-  expect(repo.run(["validate", "lib"])).toEqual({ code: 0, output: "lib 1.0.0: not compared, because it has no declarations" });
-  expect(repo.run(["validate", "other"])).toEqual({ code: 1, output: "Error: The JavaScript of other was not found. Is it installed?" });
+  expect(mistakesIn(code, "export declare const b: number;", {}, code.startsWith("(") ? commonJs : {})).toEqual([]);
 });

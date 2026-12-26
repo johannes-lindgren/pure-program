@@ -47,7 +47,8 @@ mod trust;
 mod widened;
 
 pub use context::{Context, Room};
-pub use declared::{Comparable, Import, Location, Mismatch, compare_declarations};
+pub use declared::{Compared, Import, Location, Mismatch, compare_declarations};
+pub use digest::digest_of;
 pub use effect_files::{
     EffectFiles, Generator, Missing, NotGenerated, fits, is_in_repo, package_name_of,
 };

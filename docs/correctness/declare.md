@@ -13,4 +13,4 @@ Import the value, or move the declaration to a `.d.ts` file. The rule also cover
 - **Types.** `declare` has no effect on `declare type`, or on a namespace that contains only types. Remove it.
 - **Branded types.** Replace `declare const brand: unique symbol` with a property: `type UserId = string & { readonly __brand: "UserId" }`.
 
-A check does not verify the contents of `.d.ts` files. For libraries, [`pure-program validate`](../libraries/validate.md) compares them with the code.
+The contents of your own `.d.ts` files are not verified. Those of libraries are [compared with the code](./wrong-declarations.md).

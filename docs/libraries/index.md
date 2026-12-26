@@ -8,7 +8,7 @@ An effect file describes the effects of a package, as a `.d.ts` file describes i
 
 Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such a file, name it [in the config](./trust.md).
 
-The files are cached in the `node_modules` directory of the package that is checked. Each contains a digest of the analysed code, so a changed or patched library is analysed again.
+The files are cached in the `node_modules` directory of the package that is checked. Each contains a digest of the analysed code, so a changed or patched library is analysed again. The results of [`no-wrong-declaration`](../correctness/wrong-declarations.md) are stored in the same directory.
 
 To commit the files instead, set a directory in [`pure-program.config.ts`](../reference/config.md):
 

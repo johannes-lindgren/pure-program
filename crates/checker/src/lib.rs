@@ -7,6 +7,7 @@ mod cache;
 mod check;
 mod command;
 mod config;
+mod declarations;
 mod effect_index;
 mod effect_names;
 mod generate;
@@ -20,7 +21,6 @@ mod purity;
 mod rule;
 mod rules;
 mod sarif;
-mod validate;
 
 pub use command::run;
 pub use generate::generate;

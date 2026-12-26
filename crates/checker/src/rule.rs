@@ -4,9 +4,10 @@ use std::cell::RefCell;
 
 use pure_analysis::Missing;
 use pure_correctness::Correctness;
-use pure_typescript::{File, Node};
+use pure_typescript::{File, Node, Program};
 use serde::Serialize;
 
+use crate::declarations::Declarations;
 use crate::purity::Purity;
 
 /// Part of a file, as TypeScript counts.
@@ -65,19 +66,30 @@ impl Problem {
 /// What a rule can use while it looks at a file.
 pub struct FileContext<'c, 'a> {
     pub file: &'a File,
+    pub program: &'a Program<'a>,
     /// Answers questions about effects.
     pub purity: &'c Purity<'a>,
     /// Finds what is probably a mistake.
     pub correctness: &'c Correctness<'a>,
+    /// What libraries say about themselves that is not true.
+    pub declarations: &'c Declarations,
     problems: RefCell<Vec<Problem>>,
 }
 
 impl<'c, 'a> FileContext<'c, 'a> {
-    pub fn new(file: &'a File, purity: &'c Purity<'a>, correctness: &'c Correctness<'a>) -> Self {
+    pub fn new(
+        file: &'a File,
+        program: &'a Program<'a>,
+        purity: &'c Purity<'a>,
+        correctness: &'c Correctness<'a>,
+        declarations: &'c Declarations,
+    ) -> Self {
         Self {
             file,
+            program,
             purity,
             correctness,
+            declarations,
             problems: RefCell::default(),
         }
     }
@@ -93,6 +105,13 @@ impl<'c, 'a> FileContext<'c, 'a> {
     /// For a rule whose errors have names of their own.
     pub fn report_error(&self, name: &str, place: impl Into<Range>, message: String) {
         let problem = Problem::new(name, message, self.file, place.into());
+        self.problems.borrow_mut().push(problem);
+    }
+
+    /// For a library that a check with `--frozen` may not read.
+    pub fn report_library(&self, name: &str, place: Node, message: String, library: &str) {
+        let mut problem = Problem::new(name, message, self.file, place.into());
+        problem.library = Some(library.to_owned());
         self.problems.borrow_mut().push(problem);
     }
 

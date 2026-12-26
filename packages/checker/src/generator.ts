@@ -34,16 +34,7 @@ export interface OwnTask {
   }[];
 }
 
-/** Libraries of which the declarations are compared with the code. */
-export interface ValidateTask {
-  root: string;
-  /** The folders of the packages to look in. */
-  folders: readonly string[];
-  /** Import paths. Without any, those that the code imports. */
-  names: readonly string[];
-}
-
-type Task = { libraries: LibraryTask } | { validate: ValidateTask } | { own: OwnTask } | { describe: readonly string[] } | { imports: readonly string[] };
+type Task = { libraries: LibraryTask } | { own: OwnTask } | { describe: readonly string[] } | { imports: readonly string[] };
 
 export interface GeneratorOptions {
   /** Where the command runs. */

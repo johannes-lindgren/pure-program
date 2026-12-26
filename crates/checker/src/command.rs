@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{ContentMappers, folder_of, join, relative};
+use pure_correctness::WRONG_DECLARATION;
 use serde_json::{Value, json};
 
 use crate::cache::Cache;
@@ -138,18 +139,20 @@ fn add_projects(input: &Input, path: String, found: &mut IndexSet<String>) -> Re
 
 /// Keeps one problem for each library without effects, since one command solves all of them.
 fn once_per_library(mut problems: Vec<Problem>) -> Vec<Problem> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for library in problems
-        .iter()
-        .filter_map(|problem| problem.library.as_ref())
-    {
-        *counts.entry(library.clone()).or_default() += 1;
+    // Whether its declarations are true is another question.
+    let key = |problem: &Problem| {
+        let library = problem.library.clone()?;
+        Some((library, problem.rule == WRONG_DECLARATION))
+    };
+    let mut counts: HashMap<_, usize> = HashMap::new();
+    for library in problems.iter().filter_map(key) {
+        *counts.entry(library).or_default() += 1;
     }
     problems.retain_mut(|problem| {
-        let Some(library) = &problem.library else {
+        let Some(library) = key(problem) else {
             return true;
         };
-        match counts.remove(library) {
+        match counts.remove(&library) {
             None => false,
             Some(1) => true,
             Some(count) => {

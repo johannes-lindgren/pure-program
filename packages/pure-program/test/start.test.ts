@@ -29,7 +29,7 @@ test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.js
   const { lines, errors, status } = run(files);
   expect(lines.slice(0, -1)).toEqual(["src/a.ts:3:18 This function must be `@pure`, but it calls `roll` (src/a.ts:3). [require-pure]", ""]);
   // What it does with libraries is not in the list of problems.
-  expect(errors).toMatch(/^Read the code of dice 1\.0\.0 \([\d.]+ s\)\n$/);
+  expect(errors).toMatch(/^Compared the declarations of 1 library with the code \([\d.]+ s\)\nRead the code of dice 1\.0\.0 \([\d.]+ s\)\n$/);
   expect(status).toBe(1);
 }, 60_000);
 

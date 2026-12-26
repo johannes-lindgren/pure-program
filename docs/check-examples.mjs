@@ -8,7 +8,7 @@ import { CORRECTNESS_ERRORS } from "@pure-program/checker";
 
 const DOCS = import.meta.dirname;
 const COMMAND = join(DOCS, "../packages/pure-program/bin/pure-program.js");
-const HAS_OWN_PAGE = ["no-declare", "no-unsafe-method", "no-unsafe-mutation", "no-unsafe-narrowing", "no-unsafe-property-value", "no-unsafe-spread", "no-unsafe-type-argument", "no-unsafe-type-guard"];
+const HAS_OWN_PAGE = ["no-declare", "no-unsafe-method", "no-unsafe-mutation", "no-unsafe-narrowing", "no-unsafe-property-value", "no-unsafe-spread", "no-unsafe-type-argument", "no-unsafe-type-guard", "no-wrong-declaration"];
 const COMPILER_OPTIONS = {
   target: "ES2023",
   module: "ESNext",
