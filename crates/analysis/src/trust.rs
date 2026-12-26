@@ -411,6 +411,13 @@ impl<'a> Context<'a> {
         self.place_if(symbol, |_, _| true)
     }
 
+    /// The same if the config can say something about the file or its package.
+    pub fn place_if_described(self, symbol: Symbol<'a>) -> Option<Location<'a>> {
+        self.place_if(symbol, |file_name, package_name| {
+            self.shared.effect_files.describes(file_name, package_name)
+        })
+    }
+
     /// The same if the file or its package is wanted. Most symbols are from another package, and this saves finding their full name.
     fn place_if(
         self,

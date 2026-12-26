@@ -525,8 +525,6 @@ pub fn check_project(
 ) -> Result<ProjectResult, String> {
     let at_once = workers.map_or_else(System::processors, |workers| workers + 1);
     let check = |plans| {
-        // After a plan, everything can be checked once more.
-        let is_last = is_last && !(plans && cache.is_some());
         check_once(
             input,
             config_file,
@@ -587,6 +585,15 @@ fn check_once(
             )?)
         };
         let shared = shared.as_ref();
+        if let Some(shared) = shared {
+            shared
+                .read_ahead()
+                .map_err(|error| format!("a thread did not start: {error}"))?;
+        }
+        // After a plan, everything can be checked once more. Only a single thread makes one.
+        let can_plan =
+            plans && cache.is_some() && shared.is_none_or(|shared| shared.threads() == 1);
+        let is_last = is_last && !can_plan;
         with_project(
             input,
             config_file,

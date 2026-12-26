@@ -82,10 +82,35 @@ impl<'a> Context<'a> {
 
     /// Finds out which import an expression comes from. It can be in a file of the project or of a package.
     pub fn reference_to(self, expression: Node<'a>) -> Option<Reference> {
+        // Most names are from the same file. Finding that out is faster than remembering it.
+        if !self.starts_with_alias(expression) {
+            return None;
+        }
         self.shared
             .libraries
             .references
             .get(expression, || self.find_reference(expression))
+    }
+
+    /// Whether an expression is an import or another alias, or something inside of one.
+    fn starts_with_alias(self, expression: Node<'a>) -> bool {
+        let mut first = expression;
+        while first.is(K::PropertyAccessExpression) {
+            first = first.expression();
+        }
+        first.is(K::Identifier)
+            && self
+                .symbol_before_alias(first)
+                .is_some_and(|symbol| symbol.is_alias())
+    }
+
+    fn symbol_before_alias(self, name: Node<'a>) -> Option<Symbol<'a>> {
+        let outer = name.outer();
+        if outer.is(K::ShorthandPropertyAssignment) {
+            self.program.shorthand_value_symbol(outer)
+        } else {
+            self.symbol_at(name)
+        }
     }
 
     fn find_reference(self, expression: Node<'a>) -> Option<Reference> {
@@ -97,12 +122,7 @@ impl<'a> Context<'a> {
         if !expression.is(K::Identifier) {
             return None;
         }
-        let outer = expression.outer();
-        let mut symbol = if outer.is(K::ShorthandPropertyAssignment) {
-            self.program.shorthand_value_symbol(outer)
-        } else {
-            self.symbol_at(expression)
-        };
+        let mut symbol = self.symbol_before_alias(expression);
         // The name can pass through other files of the project: `export { x } from "library"`.
         // In JavaScript, it can lead back to itself: `module.exports = f; module.exports.default = f`.
         let mut seen = vec![];

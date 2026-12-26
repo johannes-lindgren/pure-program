@@ -532,15 +532,17 @@ impl<'a> Context<'a> {
             return None;
         }
         let known = &self.0.found.written;
+        if let Some(known) = known.settled(&node) {
+            return known;
+        }
+        // For most names, there is nothing. Finding that out is faster than remembering it.
+        let (all, specifier) = self.all_written_for(node);
+        if all.is_empty() {
+            return None;
+        }
         // Its own code can call it. Nothing is known about it then.
-        let without_code = || self.complete_with(&self.all_written_for(node).0, None, None);
-        let find = || {
-            let (all, specifier) = self.all_written_for(node);
-            if all.is_empty() {
-                return None;
-            }
-            self.complete_with(&all, self.made_for(node), specifier)
-        };
+        let without_code = || self.complete_with(&all, None, None);
+        let find = || self.complete_with(&all, self.made_for(node), specifier);
         known.get_or(node, without_code, find)
     }
 
@@ -589,9 +591,13 @@ impl<'a> Context<'a> {
                 return (found, None);
             }
         }
-        let place = self
-            .symbol_of(node)
-            .and_then(|symbol| self.place_of(symbol));
+        let place = self.symbol_of(node).and_then(|symbol| {
+            if self.settings().has_other_globals() {
+                self.place_of(symbol)
+            } else {
+                self.place_if_described(symbol)
+            }
+        });
         let Some(place) = place else {
             return (vec![], None);
         };

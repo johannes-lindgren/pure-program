@@ -161,6 +161,8 @@ struct Declarations {
     /// With the ones that count most first.
     layers: Vec<Libraries>,
     listed: Memory<String, Rc<[Versions]>>,
+    /// The files of the project and of packages, with whether there is something about them.
+    has: Memory<String, bool>,
 }
 
 impl Declarations {
@@ -206,6 +208,16 @@ impl Declarations {
     /// Those for a file of the project.
     fn of_file(&self, file_name: &str) -> Rc<[Versions]> {
         self.find(|layer| layer.0.get(file_name).into_iter().collect())
+    }
+
+    /// Whether there are any for a file or its package.
+    fn has(&self, file_name: &str, package_name: Option<&str>) -> bool {
+        self.has.get(file_name.to_owned(), || {
+            !self.of_file(file_name).is_empty()
+                || package_name.is_some_and(|package_name| {
+                    !self.of(package_name).is_empty() || !self.paths_of(package_name).is_empty()
+                })
+        })
     }
 
     /// The other import paths of a package that have one.
@@ -268,6 +280,7 @@ impl EffectFiles {
             declarations: Declarations {
                 layers: settings.effects.iter().rev().cloned().collect(),
                 listed: Memory::default(),
+                has: Memory::default(),
             },
             with_effects: scripts.with_options(with_effects),
             scripts,
@@ -675,6 +688,11 @@ impl EffectFiles {
         } = reference;
         let libraries = self.declarations.of(specifier);
         self.written_function(&libraries, names, specifier, from_file)
+    }
+
+    /// Whether people wrote anything about a file of the project, or about a package.
+    pub fn describes(&self, file_name: &str, package_name: Option<&str>) -> bool {
+        self.declarations.has(file_name, package_name)
     }
 
     /// The same by where a function is declared: in a file of the project, or in a

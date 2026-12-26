@@ -6,8 +6,11 @@ mod iterators;
 mod names;
 mod triggers;
 
-use pure_typescript::{Memory, Node};
+use std::rc::Rc;
 
+use pure_typescript::{Memory, Node, Symbol, Type};
+
+use calls::Conversion;
 pub use calls::ImplicitCall;
 pub use hidden::HiddenFunction;
 pub use triggers::{HiddenName, Triggers, is_followed};
@@ -18,6 +21,10 @@ use crate::context::Context;
 #[derive(Default)]
 pub struct ImplicitMemory<'a> {
     gives_names: Memory<Node<'a>, bool>,
+    /// Whether an object of a type is an iterator.
+    iterators: Memory<Type<'a>, bool>,
+    /// The properties of a type with names that stand for a conversion.
+    conversions: Memory<(Type<'a>, Conversion), Rc<[Symbol<'a>]>>,
 }
 
 impl<'a> Context<'a> {
