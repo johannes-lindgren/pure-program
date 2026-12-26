@@ -591,8 +591,12 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         let asked = Asked::new(None);
         let (answer, others) = ask();
         let ended = asked.end();
-        for (other, answer) in others {
-            self.keep(&ended, other, answer);
+        // In a circle, the others may not depend on the same questions as this one. If they
+        // counted as if they do, what is in the circle would depend on what was known before.
+        if ended.kept.is_none() {
+            for (other, answer) in others {
+                self.keep(&ended, other, answer);
+            }
         }
         self.keep(&ended, key, answer.clone());
         answer
