@@ -173,17 +173,19 @@ impl Session {
     }
 }
 
+/// The resolution mode of `import`.
+pub const IMPORT: u32 = 99;
+
 /// The resolution mode of an import: `import` and `require` can lead to different files.
 pub fn import_mode(specifier: Node) -> u32 {
     const COMMON_JS: u32 = 1;
-    const ES_NEXT: u32 = 99;
     let parent = specifier.outer();
     let is_require = match parent.kind() {
         SyntaxKind::CallExpression => !parent.expression().is(SyntaxKind::ImportKeyword),
         SyntaxKind::ExternalModuleReference => true,
         _ => false,
     };
-    if is_require { COMMON_JS } else { ES_NEXT }
+    if is_require { COMMON_JS } else { IMPORT }
 }
 
 /// Finds the files that imports lead to.

@@ -4,7 +4,7 @@
 //! need an effect file. But for a linked package of the repository, this creates a
 //! second program that reads the JavaScript.
 
-use pure_typescript::{File, Memory, Node, Program, Symbol, SyntaxKind as K};
+use pure_typescript::{File, Memory, Node, Program, Symbol, SyntaxKind as K, import_mode};
 
 use crate::context::Context;
 use crate::load::Loader;
@@ -16,6 +16,8 @@ use crate::syntax::without_alias;
 pub struct Reference {
     pub specifier: String,
     pub from_file: String,
+    /// Whether it is `import` or `require`, which can lead to different files.
+    pub mode: u32,
     pub path: Vec<String>,
 }
 
@@ -110,10 +112,11 @@ impl<'a> Context<'a> {
             let declaration = alias.declarations().first().copied();
             if let Some((specifier, path)) = declaration.and_then(imported_by) {
                 let from_file = &declaration?.file.file_name;
-                if self.is_library(specifier, from_file) {
+                if self.is_library(specifier.text(), from_file) {
                     return Some(Reference {
-                        specifier: specifier.to_owned(),
+                        specifier: specifier.text().to_owned(),
                         from_file: from_file.clone(),
+                        mode: import_mode(specifier),
                         path,
                     });
                 }
@@ -124,20 +127,17 @@ impl<'a> Context<'a> {
     }
 
     /// The JavaScript that an import leads to.
-    pub fn script_of(self, specifier: &str, from_file: &str) -> Option<String> {
+    pub fn script_of(self, specifier: &str, from_file: &str, mode: u32) -> Option<String> {
         let scripts = &self.shared.effect_files.scripts;
-        let found = scripts.resolve(specifier, from_file, None)?;
+        let found = scripts.resolve(specifier, from_file, Some(mode))?;
         Some(found.resolved_file_name)
     }
 
     /// The JavaScript that runs when a file of the project imports a package.
-    pub fn library_module(
-        self,
-        specifier: &str,
-        from_file: &str,
-    ) -> Option<(&'a Program<'a>, &'a File)> {
+    pub fn library_module(self, specifier: Node<'a>) -> Option<(&'a Program<'a>, &'a File)> {
+        let from_file = &specifier.file.file_name;
         let file_name = self
-            .script_of(specifier, from_file)
+            .script_of(specifier.text(), from_file, import_mode(specifier))
             .filter(|name| is_script_name(name))?;
         let program = self.load(&file_name)?.program;
         Some((program, program.file(&file_name)?))
@@ -160,14 +160,15 @@ impl<'a> Context<'a> {
             .first()
             .copied()?;
         let (specifier, path) = imported_by(import)?;
-        let (_, module) = modules.iter().find(|(name, _)| name == specifier)?;
+        let (_, module) = modules.iter().find(|(name, _)| name == specifier.text())?;
         member_at(*module, &path)
     }
 
     /// The value that an import refers to, in a program that has the files of all imports itself.
     pub fn imported_value(self, expression: Node<'a>) -> Option<Symbol<'a>> {
         let reference = self.reference_to(expression)?;
-        let file_name = self.script_of(&reference.specifier, &reference.from_file)?;
+        let file_name =
+            self.script_of(&reference.specifier, &reference.from_file, reference.mode)?;
         let file = self.program.file(&file_name)?;
         member_at(self.symbol_at(file.root())?, &reference.path)
     }
@@ -175,7 +176,7 @@ impl<'a> Context<'a> {
     /// The value in the package's JavaScript that an import refers to.
     pub fn library_value(self, reference: &Reference) -> Option<(&'a Program<'a>, Symbol<'a>)> {
         let file_name = self
-            .script_of(&reference.specifier, &reference.from_file)
+            .script_of(&reference.specifier, &reference.from_file, reference.mode)
             .filter(|name| is_script_name(name))?;
         let library = self.load(&file_name)?;
         let symbol = member_at(library.module, &reference.path)?;
@@ -184,7 +185,7 @@ impl<'a> Context<'a> {
 }
 
 /// The import that a declaration is in, and the name that it takes from there.
-fn imported_by(declaration: Node<'_>) -> Option<(&str, Vec<String>)> {
+fn imported_by(declaration: Node<'_>) -> Option<(Node<'_>, Vec<String>)> {
     let statement = declaration.ancestors().find(|node| {
         matches!(
             node.kind(),
@@ -199,9 +200,7 @@ fn imported_by(declaration: Node<'_>) -> Option<(&str, Vec<String>)> {
     } else {
         statement.module_specifier()
     };
-    let specifier = specifier
-        .filter(|specifier| specifier.is(K::StringLiteral))?
-        .text();
+    let specifier = specifier.filter(|specifier| specifier.is(K::StringLiteral))?;
     let path = match declaration.kind() {
         K::ImportClause => vec!["default".to_owned()],
         K::ImportSpecifier | K::ExportSpecifier => {

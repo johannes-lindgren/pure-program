@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use pure_core::Effect;
 use pure_typescript::{
-    File, Memory, Node, Program, Resolver, Session, Store, Symbol, SyntaxKind as K,
+    File, IMPORT, Memory, Node, Program, Resolver, Session, Store, Symbol, SyntaxKind as K,
+    import_mode,
 };
 use rustc_hash::FxHashSet;
 use serde_json::Value;
@@ -355,7 +356,9 @@ impl<'a> Context<'a> {
         let from_file = specifier.file.file_name.as_str();
         let text = specifier.text();
         if self.is_library {
-            return self.program.file(&self.script_of(text, from_file)?);
+            return self
+                .program
+                .file(&self.script_of(text, from_file, import_mode(specifier))?);
         }
         if let Some(file) = self.find_mapped(specifier) {
             return Some(file);
@@ -371,7 +374,7 @@ impl<'a> Context<'a> {
         {
             return None;
         }
-        let (program, file) = self.library_module(text, from_file)?;
+        let (program, file) = self.library_module(specifier)?;
         self.shared.library_context(program);
         Some(file)
     }
@@ -519,6 +522,7 @@ impl<'a> Context<'a> {
                 specifier,
                 path,
                 from_file,
+                ..
             } = reference;
             let name = if path.is_empty() {
                 "default".to_owned()
@@ -621,6 +625,7 @@ impl<'a> Context<'a> {
         let reference = Reference {
             specifier: specifier.to_owned(),
             from_file: from_file.to_owned(),
+            mode: IMPORT,
             path: vec![name.to_owned()],
         };
         let all = files.written_for(&reference, &[name]);
@@ -640,6 +645,7 @@ impl<'a> Context<'a> {
                 self.shared.effect_files.find_function(&Reference {
                     specifier: jsx.to_owned(),
                     from_file: from_file.clone(),
+                    mode: IMPORT,
                     path: vec![JSX.to_owned()],
                 })
             })
@@ -713,6 +719,7 @@ impl<'a> Context<'a> {
                 specifier,
                 from_file,
                 path,
+                ..
             } = &reference;
             return files.problem_of(specifier, from_file, Some(path));
         }

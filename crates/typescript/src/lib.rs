@@ -34,7 +34,7 @@ pub use program::{
     Diagnostic, FileMetadata, Memory, PackageId, Program, Resolution, ResolutionResult,
     ResolvedModule, Store,
 };
-pub use session::{Engine, Resolver, Session, import_mode};
+pub use session::{Engine, IMPORT, Resolver, Session, import_mode};
 pub use stack::spawn_deep;
 pub use symbols::{Symbol, SymbolTable};
 pub use system::System;
