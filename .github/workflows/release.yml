@@ -73,6 +73,7 @@ jobs:
           retention-days: 1
 
   pack:
+    name: Pack
     needs: checker
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -105,11 +106,12 @@ jobs:
 
   # Its own job, so that no dependency's code runs where publishing is allowed.
   publish:
+    name: Publish
     needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      id-token: write
+      id-token: write # npm trusts this workflow by its identity, instead of a secret
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
