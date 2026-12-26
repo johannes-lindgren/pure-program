@@ -49,6 +49,8 @@ pub struct Claim<'a> {
     others: Vec<usize>,
     /// In `R extends None ? Response<T> : R`, a `Response` after so many steps is not an `R`.
     not: Vec<(usize, Type<'a>)>,
+    /// In `Store<S> & T`, a value of the whole type is also a `Store`, and nobody claims that part.
+    beside: Vec<Type<'a>>,
     /// Whether the function can also return something else, depending on the other types that it
     /// is called with. Then this is only claimed where the call has exactly the chosen type.
     has_alternative: bool,
@@ -163,10 +165,23 @@ fn is_same_kind_as_any<'a>(r#type: Type<'a>, position: usize, not: &[(usize, Typ
     let r#type = r#type.non_nullable();
     not.iter()
         .filter(|(place, _)| *place == position)
-        .any(|(_, other)| {
-            other.is_reference() && r#type.target() == other.target()
-                || other.alias_symbol().is_some() && r#type.alias_symbol() == other.alias_symbol()
-        })
+        .any(|(_, other)| is_same_kind(r#type, *other))
+}
+
+fn is_same_kind<'a>(r#type: Type<'a>, other: Type<'a>) -> bool {
+    other.is_reference() && r#type.target() == other.target()
+        || other.alias_symbol().is_some() && r#type.alias_symbol() == other.alias_symbol()
+}
+
+fn has_same_properties<'a>(r#type: Type<'a>, other: Type<'a>) -> bool {
+    let names = |r#type: Type<'a>| {
+        let properties = r#type.properties().iter();
+        let mut names: Vec<_> = properties.map(|property| property.name()).collect();
+        names.sort_unstable();
+        names
+    };
+    let own = names(r#type);
+    !own.is_empty() && own == names(other)
 }
 
 /// Some libraries have properties that are not there, and only keep a type: `_output: T`.
@@ -413,6 +428,14 @@ impl<'a> Check<'_, 'a> {
         if claim.has_alternative && chosen != Some(claimed) {
             return None;
         }
+        let is_chosen = !written.is_empty() && around.is_none();
+        if !is_chosen && !claim.beside.is_empty() {
+            let own = self.not_beside(&call.own, claimed, &claim.beside);
+            let mut own = own.into_iter();
+            if own.all(|part| self.is_said_by_library(&call.own, claim.parameter, part)) {
+                return None;
+            }
+        }
         // Nothing is inferred if some type arguments are written.
         let place = if written.is_empty() {
             call.node
@@ -448,6 +471,34 @@ impl<'a> Check<'_, 'a> {
         Some((place, claimed))
     }
 
+    /// The parts of an intersection that are left without those that the function always gives.
+    /// In `Store<number> & { extra: string }` for `Store<S> & T`, that is `{ extra: string }`.
+    fn not_beside(&self, own: &Own<'a>, whole: Type<'a>, beside: &[Type<'a>]) -> Vec<Type<'a>> {
+        let mut left = if whole.is_intersection() {
+            whole.types().to_vec()
+        } else {
+            vec![whole]
+        };
+        let is_assignable =
+            |from: Type<'a>, to: Type<'a>| self.types.program.is_assignable(from, to);
+        for &given in beside {
+            let is_given = |part: &Type<'a>| {
+                is_same_kind(*part, given)
+                    || is_assignable(given, *part)
+                    // In `{ value: S } & T`, it is another type for each `S`.
+                    || own.is_in(given, &|_| true, 0) && has_same_properties(*part, given)
+            };
+            let parts: Vec<_> = left.iter().copied().filter(is_given).collect();
+            // Of `{ value: string } & { value: "a" }`, the function gives the first.
+            let is_widest =
+                |part: &&Type<'a>| parts.iter().all(|&other| is_assignable(other, **part));
+            if let Some(&found) = parts.iter().find(is_widest).or(parts.first()) {
+                left.retain(|&part| part != found && !is_assignable(found, part));
+            }
+        }
+        left
+    }
+
     /// Whether the default of a type parameter, or what it extends, says as much already.
     fn is_said_by_library(&self, own: &Own<'a>, position: usize, claimed: Type<'a>) -> bool {
         let Some(declaration) = own.declaration(position) else {
@@ -475,6 +526,7 @@ impl<'a> Check<'_, 'a> {
                 path: path.to_vec(),
                 others: vec![],
                 not: vec![],
+                beside: vec![],
                 has_alternative: false,
             }];
             let is_new = !path.contains(&Step::Default(parameter));
@@ -524,10 +576,21 @@ impl<'a> Check<'_, 'a> {
             return claims;
         }
         if r#type.is_intersection() {
-            let parts = r#type.types().iter();
-            return parts
-                .flat_map(|&part| self.claims_in(own, part, path))
-                .collect();
+            let parts = r#type.types();
+            let claims_of = |(position, &part)| {
+                let mut claims = self.claims_in(own, part, path);
+                for claim in &mut claims {
+                    // Not for something further inside, such as a property.
+                    let mut inside = claim.path[path.len()..].iter();
+                    if inside.all(|step| matches!(step, Step::Default(_))) {
+                        let others = parts.iter().enumerate();
+                        let others = others.filter(|(other, _)| *other != position);
+                        claim.beside.extend(others.map(|(_, &other)| other));
+                    }
+                }
+                claims
+            };
+            return parts.iter().enumerate().flat_map(claims_of).collect();
         }
         if r#type.is_tuple() {
             let parts = r#type.arguments().iter().zip(r#type.element_flags());

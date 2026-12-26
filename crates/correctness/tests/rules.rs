@@ -1284,6 +1284,10 @@ export declare function keyed<T>(key: keyof T): T;
 export declare function many<T>(name: string, ...schemas: Schema<T>[]): T;
 export declare function awaited<T>(name: string): Promise<Awaited<T>>;
 export declare function branded<T>(name: string): T & { id: string };
+export interface Store<S> { getState(): S }
+export declare function createStore<S, T extends {} = {}>(reducer: (state?: S) => S, more?: Schema<T>): Store<S> & T;
+export declare function extended<S, T = {}>(value: S): { value: S } & T;
+export declare function doubled<S, T = { id: string }>(value: S): Store<S> & { value: S } & T;
 export declare function over(name: "a"): string;
 export declare function over<T>(name: string): T;
 export declare function sql<T = unknown>(texts: TemplateStringsArray, ...values: unknown[]): Promise<T>;
@@ -1338,6 +1342,35 @@ const CLAIMS: &[(&str, &[Case])] = &[(
         (
             r#"const a: { b?: typeof lib } = {}; a.b?.get<User>("/a");"#,
             &["User"],
+        ),
+        // In an intersection, only one part is claimed.
+        (
+            r#"export const a = lib.createStore((n: number = 0) => n), b = lib.extended(1), c = lib.doubled(1);"#,
+            &[],
+        ),
+        (
+            r#"const a: lib.Store<number> = lib.createStore((n: number = 0) => n); const b: { value: number } = lib.extended(1);"#,
+            &[],
+        ),
+        (
+            r#"lib.createStore<number, User>((n = 0) => n); lib.extended<number, User>(1); lib.extended<number, {}>(1);"#,
+            &["User", "User"],
+        ),
+        (
+            r#"const a: lib.Store<number> & User = lib.createStore((n: number = 0) => n);"#,
+            &["lib.createStore((n: number = 0) => n)"],
+        ),
+        (
+            r#"const a: { value: number } & User = lib.extended(1);"#,
+            &["lib.extended(1)"],
+        ),
+        (
+            r#"const a: { value: string } & { value: "a" } = lib.extended("b" as string);"#,
+            &[r#"lib.extended("b" as string)"#],
+        ),
+        (
+            r#"const a: User & { id: string } = lib.branded("a");"#,
+            &[r#"lib.branded("a")"#],
         ),
         // The type is the one that is expected.
         (r#"const a: User = lib.get("/a");"#, &[r#"lib.get("/a")"#]),
