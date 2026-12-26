@@ -31,6 +31,7 @@ export default defineConfig({
         text: "Introduction",
         items: [
           { text: "Why pure-program", link: "/guide/why" },
+          { text: "How it works", link: "/guide/how-it-works" },
           { text: "Getting started", link: "/guide/getting-started" },
           { text: "Check a project", link: "/guide/checking" },
           { text: "Gradual adoption", link: "/guide/adopting" },

@@ -17,7 +17,7 @@ If the data has another structure, the error appears later, in code that relied 
 
 ## Visible side effects
 
-The type `(items: Item[]) => number` does not show whether a function also sends a request, reads the clock, or changes `items`. pure-program finds this out by following the calls, including those into libraries. You state what a function may do in a comment, and the check compares it with the code:
+The type `(items: Item[]) => number` does not show whether a function also sends a request, reads the clock, or changes `items`. pure-program [infers this](./how-it-works.md) by following the calls, including those into libraries. You state what a function may do in a comment, and the check compares it with the code:
 
 ```ts
 /** @pure */
@@ -34,7 +34,7 @@ pure-program reads your code and reports errors. It does not compile anything, s
 - [Tags](./tags.md) are comments. There is nothing to import, and nothing is added to your bundle.
 - The rules are also available as an [ESLint plugin](./eslint.md).
 - You can [adopt the rules gradually](./adopting.md), one rule or one directory at a time.
-- If you stop using pure-program, your code still compiles and runs without it.
+- You can [remove it again](./how-it-works.md#removal), and your code still compiles and runs.
 
 ## Use with PureParse
 
