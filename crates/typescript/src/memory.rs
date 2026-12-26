@@ -7,8 +7,8 @@
 //!
 //! - An answer without a circle is kept for good. It is always the same.
 //! - So is the answer to the question where a circle was entered and left again. It counts
-//!   where no other question of that circle is open. For those, a new search starts, so
-//!   that each has the answer that it would have as the first question.
+//!   where no question of that circle is open, or has another answer. For those, a new
+//!   search starts, so that each has the answer that it would have as the first question.
 //! - In a large circle, that would take too long. All of its answers are kept, but only
 //!   for one part of the work, such as the check of one file. Each part starts without
 //!   them, and asks its questions in the same order each time.
@@ -24,11 +24,11 @@ use crate::stack::check_depth;
 /// How many other questions a circle can have to start a new search for each of them.
 const MAX_SMALL: usize = 10;
 
-/// Questions that lead to each other are in the same group.
-type Group = u32;
-
 /// The same each time that a question is asked, unlike its id.
 type Number = u32;
+
+/// A small circle of questions that lead to each other.
+type Circle = u32;
 
 /// A question that is being answered.
 struct Open {
@@ -38,7 +38,6 @@ struct Open {
     leads_to: usize,
     /// Whether the answer depends on something that is only kept for this part.
     is_for_part: bool,
-    group: Option<Group>,
     /// `None` if its answer is never assumed.
     number: Option<Number>,
     /// The questions inside of this one that lead to one that is open. There is no need to
@@ -48,7 +47,9 @@ struct Open {
     /// assumed, in order.
     relies_on: Vec<u64>,
     /// The circles that were needed to find the answer.
-    circles: Vec<Group>,
+    circles: Vec<Circle>,
+    /// How many questions were in [`Part::closed`] when it was asked.
+    closed_before: usize,
 }
 
 /// Work that starts without the answers that depend on where a search started.
@@ -64,9 +65,13 @@ struct Part {
     led_to: FxHashMap<u64, u64>,
     /// The questions where a large circle was entered.
     large: FxHashSet<u64>,
-    large_groups: FxHashSet<Group>,
-    /// How many groups were joined when those were last looked up.
-    joins: usize,
+    /// The questions that led to one that is still open.
+    closed: Vec<Number>,
+    /// The questions that are open, or have an answer that is only for this part, with how
+    /// often that is so.
+    busy: FxHashMap<Number, usize>,
+    /// For each circle that has some of those, how many.
+    blocked: FxHashMap<Circle, usize>,
 }
 
 impl Part {
@@ -141,47 +146,49 @@ impl Part {
     }
 }
 
-/// Which questions lead to each other, as far as that was found.
+/// The small circles that were found.
 #[derive(Default)]
-struct Groups {
-    /// For each group, the one that it was joined with, or itself.
-    joined: Vec<Group>,
-    /// For each group, how many of its questions are open.
-    open: Vec<usize>,
-    /// How often groups were joined.
-    joins: usize,
+struct Circles {
+    /// By their questions, in order.
+    known: FxHashMap<Rc<[Number]>, Circle>,
+    /// The circles that each question is in.
+    with: FxHashMap<Number, Vec<Circle>>,
 }
 
-impl Groups {
-    fn add(&mut self) -> Group {
-        let group = Group::try_from(self.joined.len()).expect("there are not that many");
-        self.joined.push(group);
-        self.open.push(0);
-        group
-    }
-
-    fn root_of(&mut self, mut group: Group) -> usize {
-        while self.joined[group as usize] != group {
-            let next = self.joined[group as usize];
-            self.joined[group as usize] = self.joined[next as usize];
-            group = next;
+impl Part {
+    fn add_busy(&mut self, question: Number, circles: &Circles) {
+        let times = self.busy.entry(question).or_default();
+        *times += 1;
+        if *times == 1 {
+            for &circle in circles.with.get(&question).into_iter().flatten() {
+                *self.blocked.entry(circle).or_default() += 1;
+            }
         }
-        group as usize
     }
 
-    /// The same for all groups that were joined.
-    fn name_of(&mut self, group: Group) -> Group {
-        let root = self.root_of(group);
-        self.joined[root]
-    }
-
-    fn join(&mut self, one: Group, other: Group) {
-        let (one, other) = (self.root_of(one), self.root_of(other));
-        if one != other {
-            self.joined[one] = self.joined[other];
-            self.open[other] += self.open[one];
-            self.joins += 1;
+    fn remove_busy(&mut self, question: Number, circles: &Circles) {
+        let times = self.busy.get_mut(&question).expect("it was added");
+        *times -= 1;
+        if *times > 0 {
+            return;
         }
+        self.busy.remove(&question);
+        for circle in circles.with.get(&question).into_iter().flatten() {
+            let blocking = self.blocked.get_mut(circle).expect("it was added too");
+            *blocking -= 1;
+            if *blocking == 0 {
+                self.blocked.remove(circle);
+            }
+        }
+    }
+
+    /// Whether an answer that needed these circles can be different now, because one of their
+    /// questions is open, or has another answer in this part.
+    fn is_any_blocked(&self, circles: &[Circle]) -> bool {
+        !self.blocked.is_empty()
+            && circles
+                .iter()
+                .any(|circle| self.blocked.contains_key(circle))
     }
 }
 
@@ -191,7 +198,7 @@ struct Work {
     part: Part,
     /// The parts in which this one started, from the first to the last.
     outer: Vec<Part>,
-    groups: Groups,
+    circles: Circles,
     /// How many questions have a number.
     numbers: Number,
 }
@@ -206,80 +213,73 @@ impl Work {
         self.part.id == id || self.outer.iter().any(|part| part.id == id)
     }
 
-    /// Whether an answer that needed these circles can be different now, because one of their
-    /// questions is open, or has another answer in this part.
-    fn is_any_different(&mut self, circles: &[Group]) -> bool {
-        let Self { groups, part, .. } = self;
-        if part.joins != groups.joins && !part.large_groups.is_empty() {
-            let before = std::mem::take(&mut part.large_groups).into_iter();
-            part.large_groups = before.map(|each| groups.name_of(each)).collect();
-        }
-        part.joins = groups.joins;
-        circles.iter().any(|&circle| {
-            let name = groups.name_of(circle);
-            groups.open[name as usize] > 0 || part.large_groups.contains(&name)
-        })
-    }
-
     /// Adds circles to those of the last question.
-    fn need(&mut self, circles: &[Group]) {
+    fn need(&mut self, circles: &[Circle]) {
         let Some(last) = self.part.open.last_mut() else {
             return;
         };
-        for &circle in circles {
-            let circle = self.groups.name_of(circle);
-            if let Err(place) = last.circles.binary_search(&circle) {
-                last.circles.insert(place, circle);
+        for circle in circles {
+            if let Err(place) = last.circles.binary_search(circle) {
+                last.circles.insert(place, *circle);
             }
         }
     }
 
-    fn start(&mut self, group: Option<Group>, number: Option<Number>) {
-        if let Some(group) = group {
-            let root = self.groups.root_of(group);
-            self.groups.open[root] += 1;
+    fn start(&mut self, number: Option<Number>) {
+        if let Some(number) = number {
+            self.part.add_busy(number, &self.circles);
         }
         let id = self.tick();
         self.part.open.push(Open {
             id,
             leads_to: usize::MAX,
             is_for_part: false,
-            group,
             number,
             in_circle: vec![],
             relies_on: vec![],
             circles: vec![],
+            closed_before: self.part.closed.len(),
         });
     }
 
-    fn group_at(&mut self, place: usize) -> Group {
-        let open = &mut self.part.open[place];
-        *open.group.get_or_insert_with(|| {
-            let group = self.groups.add();
-            self.groups.open[group as usize] = 1;
-            group
-        })
+    fn circle_of(&mut self, mut questions: Vec<Number>) -> Circle {
+        questions.sort_unstable();
+        let Self {
+            circles,
+            part,
+            outer,
+            ..
+        } = self;
+        let questions: Rc<[Number]> = questions.into();
+        if let Some(&known) = circles.known.get(&questions) {
+            return known;
+        }
+        let circle = Circle::try_from(circles.known.len()).expect("there are not that many");
+        for &question in &*questions {
+            circles.with.entry(question).or_default().push(circle);
+        }
+        for part in outer.iter_mut().chain([part]) {
+            let busy = questions
+                .iter()
+                .filter(|question| part.busy.contains_key(question))
+                .count();
+            if busy > 0 {
+                part.blocked.insert(circle, busy);
+            }
+        }
+        circles.known.insert(questions, circle);
+        circle
     }
 
     /// Ends the last question.
     fn end(&mut self) -> Ended {
         let place = self.part.open.len() - 1;
-        let is_in_circle = self.part.open[place].leads_to < place;
-        if is_in_circle {
-            // Everything in between is in the same circle.
-            let (own, outer) = (self.group_at(place), self.group_at(place - 1));
-            self.groups.join(own, outer);
-        }
-        let ended = self.part.open.pop().expect("this one is open");
-        if let Some(group) = ended.group {
-            let root = self.groups.root_of(group);
-            self.groups.open[root] -= 1;
-        }
-        let circles: Vec<_> = ended.circles.iter().copied().chain(ended.group).collect();
-        self.need(&circles);
-        let circles: Rc<[Group]> = circles.into();
-        let relies_on = || ended.relies_on.as_slice().into();
-        if is_in_circle {
+        let mut ended = self.part.open.pop().expect("this one is open");
+        let relies_on: Rc<[u64]> = ended.relies_on.as_slice().into();
+        if ended.leads_to < place {
+            self.need(&ended.circles);
+            // It stays busy until the circle is left.
+            self.part.closed.extend(ended.number);
             let first = self.part.open[ended.leads_to].id;
             self.part.led_to.insert(ended.id, first);
             self.part.lead_to(ended.leads_to);
@@ -292,31 +292,45 @@ impl Work {
             }
             outer.is_for_part |= ended.is_for_part;
             return Ended {
-                kept: Some((relies_on(), Until::Closed(first))),
-                group: ended.group,
-                circles,
+                kept: Some((relies_on, Until::Closed(first))),
+                circles: ended.circles.into(),
             };
         }
         let is_entry = ended.leads_to == place;
-        if ended.is_for_part || (is_entry && ended.in_circle.len() > MAX_SMALL) {
-            if is_entry {
+        let is_large = is_entry && ended.in_circle.len() > MAX_SMALL;
+        let closed = self.part.closed.split_off(ended.closed_before);
+        if !is_large {
+            for question in closed {
+                self.part.remove_busy(question, &self.circles);
+            }
+        }
+        if ended.is_for_part || is_large {
+            // It stays busy, because it has an answer that is only for this part.
+            self.need(&ended.circles);
+            if is_large {
                 self.part.large.insert(ended.id);
-                self.part.large_groups.extend(ended.group);
-                // So that they are looked up again.
-                self.part.joins = usize::MAX;
             }
             self.part.mark();
             self.part.rely_on(&ended.relies_on);
             return Ended {
-                kept: Some((relies_on(), Until::EndOfPart)),
-                group: ended.group,
-                circles,
+                kept: Some((relies_on, Until::EndOfPart)),
+                circles: ended.circles.into(),
             };
         }
+        if let Some(number) = ended.number {
+            self.part.remove_busy(number, &self.circles);
+        }
+        if is_entry {
+            let questions = ended.in_circle.iter().copied().chain(ended.number);
+            let circle = self.circle_of(questions.collect());
+            if let Err(place) = ended.circles.binary_search(&circle) {
+                ended.circles.insert(place, circle);
+            }
+        }
+        self.need(&ended.circles);
         Ended {
             kept: None,
-            group: ended.group,
-            circles,
+            circles: ended.circles.into(),
         }
     }
 }
@@ -334,8 +348,7 @@ type ForPart = (Rc<[u64]>, Until);
 struct Ended {
     /// `None` if the answer is kept for good.
     kept: Option<ForPart>,
-    group: Option<Group>,
-    circles: Rc<[Group]>,
+    circles: Rc<[Circle]>,
 }
 
 thread_local! {
@@ -343,7 +356,7 @@ thread_local! {
         now: 0,
         part: Part::default(),
         outer: vec![],
-        groups: Groups::default(),
+        circles: Circles::default(),
         numbers: 0,
     });
 }
@@ -392,8 +405,8 @@ struct Asked {
 }
 
 impl Asked {
-    fn new(group: Option<Group>, number: Option<Number>) -> Self {
-        WORK.with_borrow_mut(|work| work.start(group, number));
+    fn new(number: Option<Number>) -> Self {
+        WORK.with_borrow_mut(|work| work.start(number));
         Self { is_ended: false }
     }
 
@@ -415,7 +428,7 @@ struct Passing<Answer> {
     answer: Answer,
     relies_on: Rc<[u64]>,
     until: Until,
-    circles: Rc<[Group]>,
+    circles: Rc<[Circle]>,
 }
 
 /// What a memory only keeps for one part of the work.
@@ -431,12 +444,10 @@ pub struct Memory<Key, Answer> {
     answers: RefCell<FxHashMap<Key, Answer>>,
     /// The last one is for the current part, if that has any.
     in_parts: RefCell<Vec<InPart<Key, Answer>>>,
-    /// For the questions that were in a circle.
-    groups: RefCell<FxHashMap<Key, Group>>,
     numbers: RefCell<FxHashMap<Key, Number>>,
     /// For the answers that are kept for good, the circles that were needed to find them. A
     /// question of those could lead to this one, and has to find that itself.
-    circles: RefCell<FxHashMap<Key, Rc<[Group]>>>,
+    circles: RefCell<FxHashMap<Key, Rc<[Circle]>>>,
 }
 
 impl<Key, Answer> Default for Memory<Key, Answer> {
@@ -444,7 +455,6 @@ impl<Key, Answer> Default for Memory<Key, Answer> {
         Self {
             answers: RefCell::default(),
             in_parts: RefCell::default(),
-            groups: RefCell::default(),
             numbers: RefCell::default(),
             circles: RefCell::default(),
         }
@@ -459,7 +469,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
                 return Some(answer.clone());
             };
             let does_count = WORK.with_borrow_mut(|work| {
-                let does_count = !work.is_any_different(&circles);
+                let does_count = !work.part.is_any_blocked(&circles);
                 if does_count {
                     work.need(&circles);
                 }
@@ -481,20 +491,12 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         })
     }
 
-    fn circles_of(&self, key: &Key) -> Option<Rc<[Group]>> {
+    fn circles_of(&self, key: &Key) -> Option<Rc<[Circle]>> {
         let circles = self.circles.borrow();
         if circles.is_empty() {
             return None;
         }
         circles.get(key).cloned()
-    }
-
-    fn group_of(&self, key: &Key) -> Option<Group> {
-        let groups = self.groups.borrow();
-        if groups.is_empty() {
-            return None;
-        }
-        groups.get(key).copied()
     }
 
     fn number_of(&self, key: &Key) -> Number
@@ -516,7 +518,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
     /// Whether an answer is known that is kept for good, and counts now.
     pub fn is_kept(&self, key: &Key) -> bool {
         let is_open =
-            |circles: Rc<[Group]>| WORK.with_borrow_mut(|work| work.is_any_different(&circles));
+            |circles: Rc<[Circle]>| WORK.with_borrow_mut(|work| work.part.is_any_blocked(&circles));
         self.answers.borrow().contains_key(key) && !self.circles_of(key).is_some_and(is_open)
     }
 
@@ -586,7 +588,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         if let Some(known) = self.known(&key) {
             return known;
         }
-        let asked = Asked::new(None, None);
+        let asked = Asked::new(None);
         let (answer, others) = ask();
         let ended = asked.end();
         for (other, answer) in others {
@@ -671,7 +673,7 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
         if let Some(known) = self.known(&key) {
             return known;
         }
-        let asked = Asked::new(self.group_of(&key), Some(self.number_of(&key)));
+        let asked = Asked::new(Some(self.number_of(&key)));
         let place = WORK.with_borrow(|work| work.part.open.len() - 1);
         self.with_part(|part| part.open.insert(key.clone(), place));
         let answer = {
@@ -695,12 +697,6 @@ impl<Key: Eq + Hash, Answer: Clone> Memory<Key, Answer> {
             }
         });
         let ended = asked.end();
-        if let Some(group) = ended.group {
-            let before = self.groups.borrow_mut().insert(key.clone(), group);
-            if let Some(before) = before {
-                WORK.with_borrow_mut(|work| work.groups.join(before, group));
-            }
-        }
         self.keep(&ended, key, answer.clone());
         answer
     }
