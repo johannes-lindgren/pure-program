@@ -5,7 +5,7 @@ import { builtinOf, effectsIn } from "./builtins.js";
 import type { Place } from "./catalog.js";
 import { calleeOf, calls, changes, evaluate, functionsInside, isCallable, keyOf, mayBeFunction, passesOn, resultKeyOf, type Target } from "./callees.js";
 import type { Context } from "./context.js";
-import { givenAt, insideAt, parameterAt, toEntry, unite, type DeclaredEffect, type FunctionEffects, type FunctionValue, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
+import { argumentAt, escapes, givenAt, insideAt, mutates as changing, parameterAt, toEntry, unite, type DeclaredEffect, type FunctionEffects, type FunctionValue, type ObjectEffects, type ParameterEffects, type Positions, type ValueEffects } from "./effects.js";
 import { escapingFrom } from "./escapes.js";
 import { isPrimitive, ownersOf } from "./ownership.js";
 import { isAsync, argumentsOf, bodyOf, isIndirect, isWithin, returnedBy, type Call, addTo } from "./syntax.js";
@@ -70,7 +70,7 @@ export const createDescriber = (context: Context) => {
     const insidePassedOn = at((parameter) => isPassedOn(parameter, true));
     const rest = declaration.parameters.findIndex(({ dotDotDotToken }) => dotDotDotToken);
     return {
-      effects: unite(names, mutates.map((place) => ({ mutates: place })), escapingFrom(context, declaration, reachedFrom(idOf(declaration, { isCreated: true, isCalled: true, mayChange: true })), names.filter((name) => typeof name === "string")).map((place) => ({ escapes: place }))),
+      effects: unite(names, mutates.map((place) => changing(argumentAt(place))), escapingFrom(context, declaration, reachedFrom(idOf(declaration, { isCreated: true, isCalled: true, mayChange: true })), names.filter((name) => typeof name === "string")).map((place) => escapes(argumentAt(place)))),
       params: paramsOf(called, calledInside, declaration.parameters.length, (place) => givenBy(declaration, declaration.parameters[place]!, passedOn.length + insidePassedOn.length > 0)),
       ...(passedOn.length > 0 && { passesOn: passedOn }),
       ...(insidePassedOn.length > 0 && { passesOnInside: insidePassedOn }),
@@ -228,7 +228,7 @@ export const createDescriber = (context: Context) => {
     if (!builtin || builtin.implicit) return isUnknown;
     const { effects, mutates = [], stores = [], calls = [], later = [], rest, returns } = builtin;
     return {
-      effects: unite(effects, canThrow(context, builtin) ? ["throws"] : [], mutates.map((place) => ({ mutates: place })), (mutates.length > 0 ? stores : []).map((place) => ({ escapes: place }))),
+      effects: unite(effects, canThrow(context, builtin) ? ["throws"] : [], mutates.map((place) => changing(argumentAt(place))), (mutates.length > 0 ? stores : []).map((place) => escapes(argumentAt(place)))),
       params: paramsOf([...calls, ...later]),
       ...(rest !== undefined && { rest }),
       ...(returns !== undefined && returns !== "inside" && returns !== "callback" && { returns: valueFrom(returns)! }),

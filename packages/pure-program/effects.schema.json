@@ -100,6 +100,96 @@
         }
       ]
     },
+    "argument": {
+      "description": "An argument by its position, starting with 0, or what is `this` in the function.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "param"
+            },
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "index"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "this"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "changeOutside": {
+      "description": "It changes something outside the function.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "mutates"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "description": "Something on `window`, such as `fetch` or `document.title`. A `*` stands for one name.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "global"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "name"
+              ]
+            },
+            {
+              "description": "A variable outside the function, with its file.",
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "variable"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "name",
+                "file"
+              ]
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ]
+    },
     "effects": {
       "description": "Everything that it does besides returning a value. The list is complete, so it is empty for a pure function.",
       "type": "array",
@@ -109,29 +199,40 @@
             "$ref": "#/definitions/name"
           },
           {
+            "$ref": "#/definitions/changeOutside"
+          },
+          {
             "description": "It changes this argument.",
             "type": "object",
             "properties": {
-              "mutates": {
-                "$ref": "#/definitions/place"
+              "kind": {
+                "const": "mutates"
+              },
+              "target": {
+                "$ref": "#/definitions/argument"
               }
             },
             "additionalProperties": false,
             "required": [
-              "mutates"
+              "kind",
+              "target"
             ]
           },
           {
             "description": "Something keeps this argument after the call.",
             "type": "object",
             "properties": {
-              "escapes": {
-                "$ref": "#/definitions/place"
+              "kind": {
+                "const": "escapes"
+              },
+              "target": {
+                "$ref": "#/definitions/argument"
               }
             },
             "additionalProperties": false,
             "required": [
-              "escapes"
+              "kind",
+              "target"
             ]
           }
         ]
@@ -168,7 +269,14 @@
           "description": "The only effects that it may have. With an empty list, it has to be pure.",
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/changeOutside"
+              }
+            ]
           }
         },
         "promise": {
@@ -455,7 +563,14 @@
             "effects": {
               "type": "array",
               "items": {
-                "$ref": "#/definitions/name"
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/name"
+                  },
+                  {
+                    "$ref": "#/definitions/changeOutside"
+                  }
+                ]
               }
             },
             "hidden": {

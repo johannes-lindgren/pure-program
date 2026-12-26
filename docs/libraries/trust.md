@@ -26,7 +26,7 @@ The declaration of a function has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", { mutates: 0 }]`. Empty for a pure function |
+| `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", mutates(param(0))]`. Empty for a pure function |
 | `params` | [How the function uses callbacks](./callbacks.md#parameters) |
 | `returns` | [What it returns](./callbacks.md#returned-values), if that is a function, a promise, an object with functions, or an argument |
 | `reviewed` | The version that you reviewed |
@@ -60,10 +60,10 @@ effects: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], 
 
 ## Mutated arguments
 
-If a function only mutates an argument, name its position, or `"this"`:
+If a function only mutates an argument, name its position, or use `thisObject`:
 
 ```ts
-"gl-matrix": { functions: { "vec3.add": { effects: [{ mutates: 0 }] } } },
+"gl-matrix": { functions: { "vec3.add": { effects: [mutates(param(0))] } } },
 ```
 
 `vec3.add(result, a, b)` is then pure if the calling code created `result`.

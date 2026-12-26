@@ -43,7 +43,7 @@ In the second table, each tool applies its own set of rules. `pure-program check
 <BenchmarkTable :headings="['Types', 'Unsafe code', 'Effects']" :rows="tools" />
 
 - **Rules.** "Without types" means the {{ data.rules.untyped }} rules of typescript-eslint's `recommended` config, and "type-aware" the {{ data.rules.typed }} rules of `recommendedTypeChecked`. ESLint and Oxlint ran the same rules. `pure-program check` ran its own [correctness rules](../correctness/index.md).
-- **Effect rules.** `allowed-effects`, `require-pure`, and `pure-modules`.
+- **Effect rules.** `allowed-effects`, `forbidden-effects`, `require-pure`, and `pure-modules`.
 - **Threads.** On four cores, ESLint ran with `--concurrency 4`, Oxlint with `--threads 4`, and `pure-program` with `--workers 3`, which gives four threads.
 - **Backends.** tsgolint uses the Go implementation of TypeScript 7. tsrs is a Rust port of it, which `pure-program` also uses.
 - **Versions.** TypeScript {{ data.versions.typescript }} and {{ data.versions.typescript7 }}, Oxlint {{ data.versions.oxlint }}, tsgolint {{ data.versions["oxlint-tsgolint"] }}, tsrs {{ data.versions.tsrs }}, ESLint {{ data.versions.eslint }}, and typescript-eslint {{ data.versions["typescript-eslint"] }}.

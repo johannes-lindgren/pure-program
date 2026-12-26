@@ -10,7 +10,7 @@ use pure_typescript::{File, Memory, Node};
 use rustc_hash::FxHashSet;
 
 use crate::context::Context;
-use crate::effects::{effect_name, is_action};
+use crate::effects::{effect_name, is_action, summarized};
 use crate::facts::{Analyzer, Circumstances, Functions, HiddenEffects};
 use crate::implicit::Triggers;
 
@@ -102,8 +102,10 @@ impl<'a> Imports<'a> {
                 roots.extend(hidden.callees);
             }
         }
-        effects.sort_by(|a, b| effect_name(a).cmp(effect_name(b)));
+        effects.sort();
         effects.dedup();
+        let mut effects = summarized(effects);
+        effects.sort_by(|a, b| effect_name(a).cmp(&effect_name(b)));
         let left = found.hidden.iter().filter(|hidden| self.has_effect(hidden));
         let hidden: BTreeSet<_> = left.map(|hidden| hidden.name.to_string()).collect();
         Imported {

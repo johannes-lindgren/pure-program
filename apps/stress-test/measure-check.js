@@ -74,7 +74,7 @@ const withoutPurity = writeCheckConfig(`import { browser, defineConfig } from "p
 
 export default defineConfig({
   environment: browser,
-  check: [{ rules: { "require-pure": false, "allowed-effects": false } }],
+  check: [{ rules: { "require-pure": false, "allowed-effects": false, "forbidden-effects": false } }],
 });
 `);
 const onlyInOurs = Object.keys(CORRECTNESS_ERRORS).filter((rule) => !inBoth.some(({ ours }) => ours === rule));

@@ -1,6 +1,7 @@
 /** The list of a tag such as `@effects network, throws, mutates(items)`: the most that a function may do. */
 import { EFFECTS } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
+import { global, nameOfEffect, mutates as changing } from "./effects.js";
 import { distance } from "./spelling.js";
 
 /** What goes before a list is resolved: a place can still be the name of a parameter. */
@@ -45,6 +46,12 @@ export const parseList = (text: string): WrittenList => {
   return { text, names, ...places, mistake };
 };
 
+const WINDOW = "window.";
+/** For `mutates(window.fetch)`. */
+const isOnWindow = (place: string): boolean => place.startsWith(WINDOW) && place.length > WINDOW.length;
+/** Whether it is one of the names that come from those. */
+const isChange = (name: string): boolean => name.startsWith("mutates(");
+
 /** Replaces the names of parameters by positions. A place that does not exist allows nothing. */
 export const resolveList = (list: WrittenList, parameters: readonly (string | undefined)[]): EffectList => {
   let { mistake } = list;
@@ -55,15 +62,17 @@ export const resolveList = (list: WrittenList, parameters: readonly (string | un
     mistake ??= `There is no parameter \`${place}\` here.`;
     return [];
   };
-  const [mutates, escapes] = [list.mutates.flatMap(resolve), list.escapes.flatMap(resolve)];
-  return { text: list.text, names: list.names, mutates, escapes, count: parameters.length, mistake };
+  const outside = list.mutates.filter(isOnWindow).map((place) => nameOfEffect(changing(global(place.slice(WINDOW.length)))));
+  const mutates = list.mutates.filter((place) => !isOnWindow(place)).flatMap(resolve);
+  const escapes = list.escapes.flatMap(resolve);
+  return { text: list.text, names: [...list.names, ...outside], mutates, escapes, count: parameters.length, mistake };
 };
 
 /** An effect that nothing has is a mistake in the name. */
 export const mistakeIn = (list: EffectList, named: ReadonlySet<string>): string | undefined => {
   if (list.mistake !== undefined) return list.mistake;
   const known = [...EFFECTS, ...named];
-  const unknown = list.names.find((name) => !known.includes(name));
+  const unknown = list.names.find((name) => !known.includes(name) && !isChange(name));
   if (unknown === undefined) return undefined;
   const [similar] = known.filter((name) => distance(unknown.toLowerCase(), name.toLowerCase()) <= Math.max(1, Math.floor(name.length / 3)));
   return `There is no effect \`${unknown}\`. ${similar === undefined ? `These exist: ${known.join(", ")}. The settings can add more.` : `Did you mean \`${similar}\`?`}`;
@@ -95,14 +104,14 @@ const allows = ({ tag, list }: Requirement, { names, mutates, escapes, mistake }
     case "noThrow":
       return !names.includes("throws");
     case "noMutation":
-      return places === 0 && !names.includes("sideEffect");
+      return places === 0 && !names.some((name) => name === "sideEffect" || isChange(name));
     case "noEffect":
       return places === 0 && names.every((name) => name === "throws");
     case "effects": {
       const isWithin = (some: readonly Place[], all: readonly Place[]): boolean => some.every((place) => all.includes(place));
       // What a callback changes is not an argument of the function that calls it, unless that is looked at.
       const isPlaceFine = list!.names.includes("sideEffect") || (isCalled ? places === 0 : isWithin(mutates, list!.mutates) && isWithin(escapes, list!.escapes));
-      return isPlaceFine && names.every((name) => list!.names.includes(name));
+      return isPlaceFine && names.every((name) => list!.names.includes(name) || (isChange(name) && list!.names.includes("sideEffect")));
     }
   }
 };
@@ -123,5 +132,5 @@ export const covers = (tags: readonly Requirement[], required: Requirement, isCa
 export const effectsAllowedBy = (tags: readonly Requirement[]): readonly string[] | undefined => {
   if (covers(tags, { tag: "pure" })) return [];
   const list = tags.find(({ list }) => list && list.mistake === undefined)?.list;
-  return list && [...new Set([...list.names, ...(list.mutates.length + list.escapes.length > 0 ? ["sideEffect"] : [])])];
+  return list && [...new Set([...list.names.map((name) => (isChange(name) ? "sideEffect" : name)), ...(list.mutates.length + list.escapes.length > 0 ? ["sideEffect"] : [])])];
 };

@@ -4,6 +4,7 @@ mod calls;
 mod classes;
 mod imports;
 mod kept;
+mod outside;
 mod search;
 mod targets;
 

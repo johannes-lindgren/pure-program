@@ -21,10 +21,10 @@ Run the command before other tools, which see only the generated file. Do not co
 | Annotation | Tag |
 | --- | --- |
 | `⊨ { effects: [] }` after the parameters of a function | `@pure` |
-| `⊨ { effects: ["log", { mutates: 0 }] }` | `@effects log, mutates(0)` |
+| `⊨ { effects: ["log", mutates(param(0))] }` | `@effects log, mutates(0)` |
 | The same in the type of a parameter that takes a function | The same tag before the parameter |
 
-`⊨` means "satisfies", and is followed by an object in [JSON5](https://json5.org) format.
+`⊨` means "satisfies", and is followed by an object in [JSON5](https://json5.org) format, in which [mutations](../guide/effects.md#mutations) are written as in the config.
 
 ## Limitations
 

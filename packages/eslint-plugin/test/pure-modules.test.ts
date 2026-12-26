@@ -7,6 +7,7 @@ import { ESLint, type Linter } from "eslint";
 import { afterAll, expect, test } from "vitest";
 import { browser } from "@pure-program/presets";
 import plugin from "../src/index.js";
+import { mutates, param, thisObject } from "@pure-program/analysis";
 
 const directory = mkdtempSync(join(import.meta.dirname, "tmp-"));
 afterAll(() => rmSync(directory, { recursive: true }));
@@ -252,17 +253,17 @@ test("accepts functions of a package that only change certain arguments", async 
     "node_modules/matrix/package.json": `{ "name": "matrix", "types": "index.d.ts" }`,
     "node_modules/matrix/index.d.ts": `export declare const vec3: { add(out: number[], a: number[], b: number[]): number[] }; export declare class List { sort(): void }`,
   });
-  const settings = { effects: { matrix: { import: { effects: [] }, functions: { List: { effects: [] }, "vec3.add": { effects: [{ mutates: 0 }] }, "List.sort": { effects: [{ mutates: "this" }] } } } } };
+  const settings = { effects: { matrix: { import: { effects: [] }, functions: { List: { effects: [] }, "vec3.add": { effects: [mutates(param(0))] }, "List.sort": { effects: [mutates(thisObject)] } } } } };
   const code = (last: string) => `import { List, vec3 } from "matrix"; const shared: number[] = []; const own = () => { ${last} }; export {}; const other = (f: (o: number[], a: number[], b: number[]) => void) => f(shared, [], []);\n`;
   const run = (last: string, own = "") => lint(`${code(own)}${last}`, settings);
   expect(await run(`vec3.add([], [1], [2]); const out: number[] = []; vec3.add(out, [1], [2]); new List().sort();`)).toEqual([]);
   expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add([]);`)).toEqual([]);
   expect(await run(`const add = (out: number[]) => { vec3.add(out, out, out); }; add(globalThis as any);`)).toHaveLength(1);
-  expect(await run(`vec3.add(globalThis as any, [1], [2]);`)).toEqual([expect.stringMatching(/^2: changes `globalThis as any`/)]);
+  expect(await run(`vec3.add(globalThis as any, [1], [2]);`)).toEqual([expect.stringMatching(/^2: `vec3\.add` changes `globalThis as any`/)]);
   expect(await run(`const args = [globalThis] as any; (vec3.add as any)(...args);`)).toHaveLength(1);
   expect(await run(`other(vec3.add);`)).toHaveLength(1);
   expect(await run(`vec3.add.call(null, globalThis as any, [], []);`)).toHaveLength(1);
-  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [{ mutates: "out" }] } } } } })).rejects.toThrow("effects is missing or not valid in the entry for vec3.add");
+  await expect(lint(``, { effects: { matrix: { functions: { "vec3.add": { effects: [{ kind: "mutates", target: { kind: "out" } }] } } } } })).rejects.toThrow("effects is missing or not valid in the entry for vec3.add");
 });
 
 test("looks at every function that a package exports under one name", async () => {

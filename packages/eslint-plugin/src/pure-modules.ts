@@ -1,6 +1,7 @@
 import { relative } from "node:path";
-import { createPurityRule, unknownEffectIn, type AcceptedImport, type Effect } from "@pure-program/eslint-utils";
+import { createPurityRule, nameOfEffect, unknownEffectIn, type AcceptedImport, type EffectOutside } from "@pure-program/eslint-utils";
 import type { JSONSchema } from "@typescript-eslint/utils";
+import { changeOutsideSchema } from "./effect-schemas.js";
 import { isFileIn } from "./files.js";
 
 /** Files that are there to do something when they run. */
@@ -8,7 +9,7 @@ export interface Script {
   /** A file, or a pattern such as `scripts/*.ts`, from the folder where ESLint runs. */
   path: string;
   /** The only effects that they may have. Without it, they can have any. */
-  effects?: Effect[];
+  effects?: EffectOutside[];
 }
 
 export interface PureModulesOptions {
@@ -21,7 +22,7 @@ const listOf = (required: string[]): JSONSchema.JSONSchema4 => ({
   type: "array",
   items: {
     type: "object",
-    properties: { path: { type: "string", minLength: 1 }, effects: { type: "array", items: { type: "string" } } },
+    properties: { path: { type: "string", minLength: 1 }, effects: { type: "array", items: { anyOf: [{ type: "string" }, changeOutsideSchema] } } },
     required,
     additionalProperties: false,
   },
@@ -51,12 +52,12 @@ export const pureModules = createPurityRule<"notPure" | "notAcceptedInScript", [
       };
     }
     const { allow = [], scripts = [] } = options;
-    const mistake = unknownEffectIn([...allow, ...scripts].flatMap(({ effects = [] }) => effects), purity.namedEffects);
+    const mistake = unknownEffectIn([...allow, ...scripts].flatMap(({ effects = [] }) => effects).filter((effect) => typeof effect === "string"), purity.namedEffects);
     if (mistake !== undefined) throw new Error(mistake);
     const path = relative(context.cwd, context.filename).replaceAll("\\", "/");
     const own = scripts.filter((script) => isFileIn(script.path, path));
     if (own.some(({ effects }) => effects === undefined)) return {};
-    const accepted = own.flatMap(({ effects = [] }) => effects);
+    const accepted = own.flatMap(({ effects = [] }) => effects.map(nameOfEffect));
     return {
       Program: ({ body }) => {
         for (const statement of body) {

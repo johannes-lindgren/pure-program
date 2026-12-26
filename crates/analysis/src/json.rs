@@ -1,15 +1,16 @@
 //! Writes effects as they are in an effect file.
 
 use pure_core::Effect;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::effects::{
-    DeclaredEffect, FunctionEffects, ImportEffects, Inside, Moment, ParameterEffects, Place,
-    Positions, PromiseEffects, ValueEffects, effect_name,
+    FunctionEffects, ImportEffects, Inside, Moment, ParameterEffects, Place, Positions,
+    PromiseEffects, ValueEffects,
 };
 
 fn names(effects: &[Effect]) -> Value {
-    effects.iter().map(effect_name).collect()
+    effects.iter().map(to_value).collect()
 }
 
 impl Place {
@@ -22,15 +23,8 @@ impl Place {
     }
 }
 
-impl DeclaredEffect {
-    fn to_json(&self) -> Value {
-        let (kind, place) = match self {
-            Self::Named(effect) => return effect_name(effect).into(),
-            Self::Mutates { mutates } => ("mutates", mutates),
-            Self::Escapes { escapes } => ("escapes", escapes),
-        };
-        Map::from_iter([(kind.to_owned(), place.to_json())]).into()
-    }
+fn to_value(effect: &impl Serialize) -> Value {
+    serde_json::to_value(effect).expect("an effect has nothing that JSON has not")
 }
 
 fn positions<Item>(all: &Positions<Item>, to_json: impl Fn(&Item) -> Value) -> Value {
@@ -109,7 +103,7 @@ impl FunctionEffects {
         fields([
             (
                 "effects",
-                effects.map(|all| all.iter().map(DeclaredEffect::to_json).collect()),
+                effects.map(|all| all.iter().map(to_value).collect()),
             ),
             (
                 "params",
