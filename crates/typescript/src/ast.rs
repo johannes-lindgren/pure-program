@@ -57,6 +57,9 @@ pub struct File {
     nodes: Vec<RawNode>,
     data: Vec<u8>,
     strings: Sections,
+    /// All strings after each other. Checking once that they are valid is faster than for each
+    /// that is read. Empty if there is half of a character outside of the basic plane.
+    characters: String,
     is_module: bool,
     is_common_js: bool,
     imports: Vec<u32>,
@@ -81,9 +84,21 @@ struct Sections {
 }
 
 impl Sections {
-    fn string<'a>(&self, data: &'a [u8], index: u32) -> &'a [u8] {
+    /// The characters of all strings.
+    fn all<'a>(&self, data: &'a [u8]) -> &'a str {
+        let bytes = data.get(self.strings..self.extended).unwrap_or_default();
+        std::str::from_utf8(bytes).unwrap_or_default()
+    }
+
+    /// Where a string is in [`Self::all`].
+    fn range(&self, data: &[u8], index: u32) -> Range<usize> {
         let at = |index: u32| read(data, self.string_offsets + index as usize * 4) as usize;
-        &data[self.strings + at(index)..self.strings + at(index + 1)]
+        at(index)..at(index + 1)
+    }
+
+    fn string<'a>(&self, data: &'a [u8], index: u32) -> &'a [u8] {
+        let Range { start, end } = self.range(data, index);
+        &data[self.strings + start..self.strings + end]
     }
 }
 
@@ -169,6 +184,7 @@ impl File {
             is_common_js: read(&data, extended + 48) != 0,
             imports,
             nodes,
+            characters: strings.all(&data).to_owned(),
             strings,
             data,
             line_starts: OnceLock::new(),
@@ -256,6 +272,13 @@ impl File {
             let all = all.into_iter().flat_map(List::iter);
             one.into_iter().chain(all).map(Node::index)
         })
+    }
+
+    fn slot_at(&self, index: u32) -> Slot<'_> {
+        match self.nodes[index as usize].kind {
+            Some(_) => Slot::Node(self.node(index)),
+            None => Slot::List(List { file: self, index }),
+        }
     }
 
     pub(crate) fn count_of_nodes(&self) -> usize {
@@ -533,27 +556,33 @@ impl<'a> Node<'a> {
         self.index
     }
 
+    #[inline]
     pub fn kind(self) -> SyntaxKind {
         self.raw().kind.expect("lists are never given as nodes")
     }
 
+    #[inline]
     pub fn is(self, kind: SyntaxKind) -> bool {
         self.kind() == kind
     }
 
+    #[inline]
     pub fn flags(self) -> u32 {
         self.raw().flags
     }
 
+    #[inline]
     pub fn has_flags(self, flags: u32) -> bool {
         self.flags() & flags != 0
     }
 
     /// Where it starts, with the space and comments before it.
+    #[inline]
     pub fn pos(self) -> u32 {
         self.raw().pos
     }
 
+    #[inline]
     pub fn end(self) -> u32 {
         self.raw().end
     }
@@ -668,7 +697,12 @@ impl<'a> Node<'a> {
 
     /// The text of a name or a literal, without quotes.
     pub fn text(self) -> &'a str {
-        let File { strings, data, .. } = self.file;
+        let File {
+            strings,
+            data,
+            characters,
+            ..
+        } = self.file;
         let RawNode { data: value, .. } = *self.raw();
         let index = match self.kind() {
             SyntaxKind::Identifier
@@ -687,6 +721,9 @@ impl<'a> Node<'a> {
             }
             kind => panic!("{kind:?} has no text"),
         };
+        if let Some(text) = characters.get(strings.range(data, index)) {
+            return text;
+        }
         // Half of a character outside of the basic plane is not valid. No name that matters has that.
         std::str::from_utf8(strings.string(data, index)).unwrap_or("\u{fffd}")
     }
@@ -736,15 +773,7 @@ impl<'a> Node<'a> {
         let next = move |&index: &u32| {
             Some(self.file.nodes[index as usize].next).filter(|&next| next != 0)
         };
-        std::iter::successors(first, next).map(move |index| {
-            match self.file.nodes[index as usize].kind {
-                Some(_) => Slot::Node(self.file.node(index)),
-                None => Slot::List(List {
-                    file: self.file,
-                    index,
-                }),
-            }
-        })
+        std::iter::successors(first, next).map(|index| self.file.slot_at(index))
     }
 
     /// The nodes directly inside of it, without comments, and without types that TypeScript took from comments.
@@ -806,17 +835,28 @@ impl<'a> Node<'a> {
         let RawNode {
             data, first, kind, ..
         } = *self.raw();
-        let order = kind?.parts().iter().position(|&each| each == part)?;
-        if self.is(SyntaxKind::SourceFile) {
-            // Its data is about something else, and it always has both parts.
-            return self.slots().nth(order);
-        }
-        // The bits say which parts are there.
-        if first == 0 || data >> 30 != 0 || data & 1 << order == 0 {
+        if first == 0 {
             return None;
         }
-        let before = (data & ((1 << order) - 1)).count_ones();
-        self.slots().nth(before as usize)
+        let kind = kind?;
+        let order = kind.parts().iter().position(|&each| each == part)?;
+        let before = if kind == SyntaxKind::SourceFile {
+            // Its data is about something else, and it always has both parts.
+            order as u32
+        } else if data >> 30 != 0 || data & 1 << order == 0 {
+            // The bits say which parts are there.
+            return None;
+        } else {
+            (data & ((1 << order) - 1)).count_ones()
+        };
+        let mut index = first;
+        for _ in 0..before {
+            index = self.file.nodes[index as usize].next;
+            if index == 0 {
+                return None;
+            }
+        }
+        Some(self.file.slot_at(index))
     }
 
     fn part(self, part: Part) -> Option<Node<'a>> {

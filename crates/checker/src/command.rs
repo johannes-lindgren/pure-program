@@ -283,7 +283,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
     // A file can be in more than one project.
     let mut problems = IndexMap::new();
     let mut files = IndexSet::new();
-    for config_file in &configs {
+    for (index, config_file) in configs.iter().enumerate() {
         let ProjectResult {
             problems: found,
             files: checked,
@@ -293,6 +293,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
             options.workers,
             !options.forbids_ignores,
             cache.as_ref(),
+            index + 1 == configs.len(),
         )?;
         files.extend(checked);
         for problem in found {
