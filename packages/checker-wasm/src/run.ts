@@ -29,10 +29,17 @@ const env = [`PURE_PROGRAM_PROCESSORS=${availableParallelism()}`, `PURE_PROGRAM_
 if (IGNORES_CASE) env.push("PURE_PROGRAM_IGNORES_CASE=1");
 if (process.env["RUST_BACKTRACE"] !== undefined) env.push(`RUST_BACKTRACE=${process.env["RUST_BACKTRACE"]}`);
 
+const tell = (error: unknown): void => console.error(`Error: the checker stopped too early: ${error instanceof Error ? error.message : error}`);
+
 interface End {
   code: number;
   output: Uint8Array;
 }
+
+const wake = (signal: Int32Array): void => {
+  Atomics.store(signal, 0, 1);
+  Atomics.notify(signal, 0);
+};
 
 /** Runs the checker once, with a memory of its own. */
 const run = (args: readonly string[], input: Uint8Array, isCaptured: boolean): Promise<End> =>
@@ -50,29 +57,44 @@ const run = (args: readonly string[], input: Uint8Array, isCaptured: boolean): P
     };
     const threads = new Set<Worker>();
     const output: Uint8Array[] = [];
+    let hasEnded = false;
     const end = (finish: () => void): void => {
+      hasEnded = true;
       for (const thread of threads) void thread.terminate();
       finish();
+    };
+
+    const runApart = async ({ input, port, signal }: Extract<Message, { kind: "apart" }>): Promise<void> => {
+      try {
+        port.postMessage((await run(["--generate"], input, true)).output);
+      } catch (error) {
+        // The one who waits cannot know why.
+        tell(error);
+        port.postMessage(undefined);
+      }
+      wake(signal);
+    };
+    const receive = (message: Message): void => {
+      // What the other threads still want does not matter any more.
+      if (hasEnded) return;
+      switch (message.kind) {
+        case "thread":
+          return startThread(message);
+        case "print":
+          output.push(message.bytes);
+          return wake(message.signal);
+        case "apart":
+          return void runApart(message);
+        case "exit":
+          return end(() => resolve({ code: message.code, output: Buffer.concat(output) }));
+      }
     };
     const startThread = (start?: ThreadData["start"]): void => {
       const thread = new Worker(new URL("./thread.js", import.meta.url), { workerData: { ...data, ...(start && { start }) }, execArgv: [], env: {}, resourceLimits: { stackSizeMb: STACK_MB } });
       threads.add(thread);
       thread.on("exit", () => threads.delete(thread));
       thread.on("error", (error) => end(() => reject(error)));
-      thread.on("message", (message: Message) => {
-        if (message.kind === "thread") startThread(message);
-        else if (message.kind === "print") output.push(message.bytes);
-        else if (message.kind === "exit") end(() => resolve({ code: message.code, output: Buffer.concat(output) }));
-        else {
-          const { input, port, signal } = message;
-          const answer = (bytes: Uint8Array | undefined): void => {
-            port.postMessage(bytes);
-            Atomics.store(signal, 0, 1);
-            Atomics.notify(signal, 0);
-          };
-          run(["--generate"], input, true).then(({ output }) => answer(output), () => answer(undefined));
-        }
-      });
+      thread.on("message", receive);
     };
     startThread();
   });
@@ -81,6 +103,6 @@ try {
   const { code } = await run(args, readFileSync(0), false);
   process.exit(code);
 } catch (error) {
-  console.error(`Error: the checker stopped too early: ${(error as Error).message}`);
+  tell(error);
   process.exit(2);
 }

@@ -25,15 +25,17 @@ export interface ThreadData {
 export type Message =
   | { kind: "thread"; id: number; argument: number }
   | { kind: "exit"; code: number }
-  | { kind: "print"; bytes: Uint8Array }
+  | { kind: "print"; bytes: Uint8Array; signal: Int32Array }
   | { kind: "apart"; input: Uint8Array; port: MessagePort; signal: Int32Array };
 
 const { module, memory, access, linked, counts, args, env, input, isCaptured, start } = workerData as ThreadData;
 const send = (message: Message, transfer: MessagePort[] = []): void => parentPort!.postMessage(message, transfer);
 
+const createSignal = (): Int32Array => new Int32Array(new SharedArrayBuffer(4));
+
 /** Threads end when the process does. */
 const waitForever = (): never => {
-  for (;;) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+  for (;;) Atomics.wait(createSignal(), 0, 0);
 };
 
 /** Waits for a reader that is slow. */
@@ -43,7 +45,7 @@ const writeAll = (target: number, bytes: Uint8Array): void => {
       done += writeSync(target, bytes, done);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+      Atomics.wait(createSignal(), 0, 0, 1);
     }
   }
 };
@@ -60,7 +62,7 @@ const host: Host = {
   },
   runApart: (input) => {
     const { port1, port2 } = new MessageChannel();
-    const signal = new Int32Array(new SharedArrayBuffer(4));
+    const signal = createSignal();
     send({ kind: "apart", input, port: port2, signal }, [port2]);
     Atomics.wait(signal, 0, 0);
     const answer = receiveMessageOnPort(port1)?.message as Uint8Array | undefined;
@@ -68,8 +70,12 @@ const host: Host = {
     return answer;
   },
   print: (target, bytes) => {
-    if (!isCaptured) writeAll(target, bytes);
-    else if (target === 1) send({ kind: "print", bytes });
+    if (!isCaptured) return writeAll(target, bytes);
+    if (target !== 1) return;
+    // Messages of two threads can arrive in another order, and the one that ends the program must not overtake this.
+    const signal = createSignal();
+    send({ kind: "print", bytes, signal });
+    Atomics.wait(signal, 0, 0);
   },
 };
 

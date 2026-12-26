@@ -19,9 +19,9 @@ try {
 
   const root = join(folder, "my prøject");
   cpSync(join(import.meta.dirname, "basic"), root, { recursive: true });
-  const { devDependencies, ...content } = read(root, "package.json");
-  // Not the official TypeScript and the content mapper, which are programs.
-  write({ ...content, devDependencies: files, overrides: files }, root, "package.json");
+  const content = read(root, "package.json");
+  write({ ...content, devDependencies: { ...content.devDependencies, ...files }, overrides: files }, root, "package.json");
+  // It cannot read Vue files, because that takes another program.
   const { contentMappers, ...config } = read(root, "tsconfig.json");
   write(config, root, "tsconfig.json");
   rmSync(join(root, "src/App.vue"));
@@ -48,7 +48,7 @@ try {
   expectLines("checks it with more threads", command("check", "--workers=3"), problems);
 
   command("generate", "nanoid", "--out", "effects");
-  assert.deepEqual(Object.keys(read(root, "effects/index.json").nanoid.functions).sort(), ["customAlphabet", "customRandom", "nanoid", "random", "urlAlphabet"].filter((name) => name !== "urlAlphabet"));
+  assert.deepEqual(Object.keys(read(root, "effects/index.json").nanoid.functions).sort(), ["customAlphabet", "customRandom", "nanoid", "random"]);
   console.log("✓ writes effect files");
 
   // Both need another program.
