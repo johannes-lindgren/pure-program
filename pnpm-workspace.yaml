@@ -12,6 +12,10 @@ catalog:
   vitest: ^5.1.2
   vue: ^3.5.48
 
+# In minutes. No version that is less than a day old, also not of a dependency of a dependency, because a malicious
+# release is often found within hours.
+minimumReleaseAge: 1440
+
 onlyBuiltDependencies:
   - esbuild
   - wasm-pack

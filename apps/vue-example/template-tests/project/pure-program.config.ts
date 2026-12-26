@@ -1,4 +1,4 @@
-import { defineConfig, vue } from "pure-program";
+import { defineConfig, vue, vueImports } from "pure-program";
 import shared from "../../../pure-program.config";
 
 export default defineConfig({
@@ -6,5 +6,5 @@ export default defineConfig({
   effects: {
     "./src/effects.ts": { functions: { onIdle: { effects: ["timer"], params: { 0: { runs: "later", effects: ["readsReactive"] } } } } },
   },
-  check: [{ rules: { "allowed-effects": [{ functions: /Reducer$/, allow: [], message: "Reducers must be pure." }], "pure-modules": true } }],
+  check: [{ rules: { "allowed-effects": [{ functions: /Reducer$/, allow: [], message: "Reducers must be pure." }], "pure-modules": { allow: vueImports } } }],
 });

@@ -36,13 +36,12 @@ It reads the `tsconfig.json` in the folder where it runs, with the projects that
 Turn rules on and off with `check` in [`pure-program.config.ts`](../reference/config.md). The paths start from the folder of that file, and the last entry about a file and a rule counts:
 
 ```ts
-import { componentsAndHooks, defineConfig, react } from "pure-program";
+import { componentsAndHooks, defineConfig, react, reactImports } from "pure-program";
 
 export default defineConfig({
   extends: [react],
   check: [
-    { rules: { "pure-modules": true, "allowed-effects": [componentsAndHooks] } },
-    { files: "src/main.tsx", rules: { "pure-modules": false } },
+    { rules: { "pure-modules": { allow: reactImports, scripts: [{ path: "src/main.tsx" }] }, "allowed-effects": [componentsAndHooks] } },
     { files: ["**/*.test.ts", "scripts"], ignores: "scripts/release", rules: { "no-any": false, "no-non-null": false } },
   ],
 });

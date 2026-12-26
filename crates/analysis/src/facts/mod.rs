@@ -104,6 +104,10 @@ pub struct Facts<'a> {
     pub caught: IndexSet<FunctionId, FxBuildHasher>,
     /// The first cause of each effect of the function itself. A function without source has none.
     pub effects: IndexMap<Effect, Option<Node<'a>>, FxBuildHasher>,
+    /// All effects that are from importing a library, each with that import. There can be more than one `require`.
+    pub imported: Vec<(Effect, Node<'a>)>,
+    /// If the first cause of an effect is such an import, the first one that is not.
+    pub besides_imports: IndexMap<Effect, Node<'a>, FxBuildHasher>,
     /// Whether it was left out because of the time limit.
     pub is_out_of_time: bool,
     /// If those are kept apart, the hidden functions of what it creates.
@@ -331,6 +335,11 @@ impl<'a> Analyzer<'a> {
             analyzer.forget_others();
         }
         answer
+    }
+
+    /// Whether the effects that were last asked for are kept for good.
+    pub fn is_kept(&self, id: FunctionId) -> bool {
+        self.analyzer.borrow().is_kept(id)
     }
 
     pub fn effects_of(&self, id: FunctionId) -> Vec<Effect> {

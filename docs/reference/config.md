@@ -8,7 +8,7 @@ import { defineConfig, react } from "pure-program";
 
 export default defineConfig({
   extends: [react],
-  effects: { ...effects, "*.css": { import: { effects: [] } } },
+  effects: { ...effects, "some-library": { import: { effects: [] } } },
 });
 ```
 
@@ -32,7 +32,7 @@ These go in `pure-program.config.ts`, or in the config of ESLint under `settings
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `effects` | `{}` | What libraries do, by import path: from an [effects package](../libraries/index.md#libraries-from-npm), and [what you take on trust](../libraries/trust.md): `{ ...effects, "*.css": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](../guide/effects.md). It can also be the path of a `.json` file, from the folder of the config, or a list of paths and objects, of which the last one counts most |
+| `effects` | `{}` | What libraries do, by import path: from an [effects package](../libraries/index.md#libraries-from-npm), and [what you take on trust](../libraries/trust.md): `{ ...effects, "some-library": { import: { effects: [] } } }`. Under `globals`, [what functions of JavaScript do](../guide/effects.md). It can also be the path of a `.json` file, from the folder of the config, or a list of paths and objects, of which the last one counts most |
 | `productionOnly` | `true` | Whether to skip code of npm packages that [only runs in development](../libraries/index.md#development-and-production) |
 | `platform` | `"browser"` | Where the code runs, `"browser"` or `"node"`. It decides [which file of a package](../libraries/index.md#which-file-is-checked) is checked |
 | `timeLimit` | `10_000` | How many [milliseconds](../libraries/index.md#time-limit) ESLint may spend on each file. After that, the rest is unknown. For `pure-program check`, the default is `300_000` |
@@ -57,7 +57,7 @@ Each entry of `check` has:
 | --- | --- | --- |
 | `files` | All files | A pattern or a list of them, such as `src/**/*.test.ts`. The name of a folder stands for everything in it |
 | `ignores` | None | Files that the entry is not about, written in the same way |
-| `rules` | Required | [Rules by name](../guide/checking.md), each with `true` or `false`. `allowed-effects` can also have a list of objects with `allow`, and optionally `functions`, a regular expression for their names, `wrappers`, such as `["memo"]` for `const Todo = memo(() => ...)`, and `message` |
+| `rules` | Required | [Rules by name](../guide/checking.md), each with `true` or `false`. `pure-modules` can also have [`allow` and `scripts`](../guide/pure-modules.md#accept-effects). `allowed-effects` can also have a list of objects with `allow`, and optionally `functions`, a regular expression for their names, `wrappers`, such as `["memo"]` for `const Todo = memo(() => ...)`, and `message` |
 
 ## Options of the rules in ESLint
 
@@ -67,4 +67,4 @@ The rules have options of their own, in the config of ESLint:
 | --- | --- | --- | --- |
 | `require-pure` | none | | Checks functions with a [tag](../guide/tags.md#the-four-tags-and-effects), and functions that are passed for a parameter with one |
 | `allowed-effects` | Objects with `selector`, `allow` and `message` | none | [Which effects some functions may have](../guide/effects.md#allow-some-effects). Without options, it only checks what is passed to [functions with `effects` on a parameter](../libraries/callbacks.md), also [with JSX](../frameworks/react.md#how-jsx-is-followed) |
-| `pure-modules` | none | | Checks [what importing a file does](../guide/pure-modules.md) |
+| `pure-modules` | `allow` and `scripts` | none | Checks [what importing a file does](../guide/pure-modules.md), besides [what you accept](../guide/pure-modules.md#accept-effects) |

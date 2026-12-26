@@ -47,7 +47,7 @@ mod widened;
 
 pub use context::{Context, Room};
 pub use effect_files::{
-    EffectFiles, Generator, Missing, NotGenerated, is_in_repo, package_name_of,
+    EffectFiles, Generator, Missing, NotGenerated, fits, is_in_repo, package_name_of,
 };
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;
@@ -55,7 +55,7 @@ pub use effects::{
     DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, Platform, effect_name, effect_named,
     is_action,
 };
-pub use explain::{Analysis, Exceeded, Explanation, PromiseFrom, code_of};
+pub use explain::{AcceptedImport, Analysis, Exceeded, Explanation, PromiseFrom, code_of};
 pub use exported::{
     Described, EntryPoint, describe_import, describe_library, describe_source, options_for,
 };

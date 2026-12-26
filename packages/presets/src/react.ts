@@ -3,7 +3,7 @@ import type { PuritySettings, WrittenEffects } from "@pure-program/analysis";
 /** Not every version of React has all of these. */
 const PURE: WrittenEffects = { effects: [], optional: true };
 
-/** Importing these changes things, but nothing that matters to an app. */
+/** In production, importing these does nothing. */
 const IMPORT = { effects: [] } as const;
 
 /** Calling these does nothing during a render, other than reading or keeping what React keeps track of. */
@@ -31,6 +31,17 @@ const COMPONENT = { effects: [], keeps: [0], keepsInside: [] } as const;
 
 /** React can call these more than once, or skip them. If they return a function, that is only kept. */
 const PURE_CALLBACK = { runs: "now", effects: [], returns: { runs: "later" } } as const;
+
+/**
+ * For `allow` of the rule `pure-modules`: what importing React DOM does. It calls the
+ * React DevTools if they are there, of which the checker cannot know what they do.
+ * Importing React itself does nothing.
+ */
+export const reactImports = [
+  { path: "react-dom", effects: ["log", "unknown"] },
+  { path: "react-dom/client", effects: ["dom", "log", "random", "sideEffect", "time", "unknown"] },
+  { path: "react-dom/server", effects: ["log", "sideEffect", "unknown"] },
+] as const;
 
 /** What the checker has to know about React, and what to take on trust. */
 export const react: PuritySettings = {
@@ -81,8 +92,6 @@ export const react: PuritySettings = {
     "react/jsx-runtime": { import: IMPORT, functions: { jsx: ELEMENT, jsxs: ELEMENT } },
     "react/jsx-dev-runtime": { import: IMPORT, functions: { jsxDEV: ELEMENT } },
     "react/*": { import: IMPORT },
-    "react-dom": { import: IMPORT },
-    "react-dom/*": { import: IMPORT },
   },
   react: true,
   jsx: "react/jsx-runtime",

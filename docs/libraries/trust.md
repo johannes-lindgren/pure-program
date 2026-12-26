@@ -2,7 +2,7 @@
 
 Finding out what a library does works well for small functions in plain JavaScript, such as `clsx`. It often fails for code that relies on `any` values, that creates its functions with other functions, or that is wrapped for old module systems. Such functions are unknown. A function can also be called impure for changing an object that it did create, but in a way that could not be followed.
 
-For those, write in `effects` what you know, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
+For those, write in `effects` what is true, in the same format as the files. This applies to every rule that uses the purity map, and wins over what was made:
 
 ```ts
 const PURE = { effects: [] };

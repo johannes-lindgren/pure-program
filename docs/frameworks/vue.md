@@ -39,7 +39,7 @@ export default defineConfig({
 
 ## Other frameworks
 
-A mapper does not tell when code runs, which matters for [pure modules](../guide/pure-modules.md). If nothing else is known, all code in the file runs on import. The settings `vue` know better: `extends: [vue]`, with `import { vue } from "pure-program"`. For another framework, you can write this yourself:
+A mapper does not tell when code runs, which matters for [pure modules](../guide/pure-modules.md). If nothing else is known, all code in the file runs on import. The settings `vue` know better: `extends: [vue]`, with `import { vue } from "pure-program"`. What importing Vue does is [accepted separately](../guide/pure-modules.md#accept-effects). For another framework, you can write this yourself:
 
 ```ts
 contentMappers: {

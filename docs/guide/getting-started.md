@@ -127,10 +127,7 @@ Importing a file should not do anything yet, except for the file that starts you
 import { defineConfig } from "pure-program";
 
 export default defineConfig({
-  check: [
-    { rules: { "pure-modules": true } },
-    { files: "src/main.ts", rules: { "pure-modules": false } },
-  ],
+  check: [{ rules: { "pure-modules": { scripts: [{ path: "src/main.ts" }] } } }],
 });
 ```
 
