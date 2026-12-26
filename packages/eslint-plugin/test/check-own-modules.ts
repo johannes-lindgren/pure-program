@@ -54,17 +54,22 @@ const messagesFor = (module: OwnModule): string[] => {
   return new Linter({ cwd: directory }).verify(files["main.ts"]!, [config], main).map(({ message }) => message);
 };
 
-describe("a module of your own that does nothing on import", () => {
-  test.each(Object.entries(pure))("%s", (_, module) => {
-    expect(messagesFor(module)).toEqual([]);
-  });
-});
+/** These run for more than a minute, and Vitest only runs files at the same time. So each file takes a part, from 0. */
+export const testPart = (part: number, count: number): void => {
+  const partOf = (modules: Record<string, OwnModule>) => Object.entries(modules).filter((_, index) => index % count === part);
 
-describe("a module of your own that has an effect on import", () => {
-  test.each(Object.entries(impure))("%s", (_, module) => {
-    const messages = messagesFor(module);
-    expect(messages).not.toEqual([]);
-    // Not an error of the parser.
-    expect(messages.every((message) => message.startsWith("Importing this module"))).toBe(true);
+  describe("a module of your own that does nothing on import", () => {
+    test.each(partOf(pure))("%s", (_, module) => {
+      expect(messagesFor(module)).toEqual([]);
+    });
   });
-});
+
+  describe("a module of your own that has an effect on import", () => {
+    test.each(partOf(impure))("%s", (_, module) => {
+      const messages = messagesFor(module);
+      expect(messages).not.toEqual([]);
+      // Not an error of the parser.
+      expect(messages.every((message) => message.startsWith("Importing this module"))).toBe(true);
+    });
+  });
+};
