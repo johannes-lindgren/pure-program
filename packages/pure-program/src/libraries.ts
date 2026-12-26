@@ -2,7 +2,8 @@
 import { readForCommand, rootOf } from "@pure-program/analysis/config";
 import { runGenerator } from "@pure-program/checker";
 import { findOut, finish, schemaFor } from "./effects-package.js";
-import { foldersOf, readPackage, VERSION, type Print } from "./workspace.js";
+import { VERSION } from "./version.js";
+import { foldersOf, readPackage, type Print } from "./workspace.js";
 
 interface Task {
   /** Where the command runs. */

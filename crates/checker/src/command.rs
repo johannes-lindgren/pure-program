@@ -2,19 +2,21 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{ContentMappers, folder_of, join, relative};
 use serde_json::{Value, json};
 
+use crate::cache::Cache;
 use crate::project::{Input, ProjectResult, TYPES, check_project, read_input};
 use crate::rule::Problem;
 use crate::sarif::sarif;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
                           [--format sarif] [--workers <number>]
-                          [--runExternalCode] [--tsc]
+                          [--frozen] [--runExternalCode] [--tsc]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
@@ -25,6 +27,9 @@ assertions. "check" in pure-program.config.ts says which rules run where.
                       errors themselves.
   --format sarif      Prints the problems as SARIF, which GitHub and other tools
                       can read.
+  --frozen            Libraries whose effects are not known yet, or out of date,
+                      are errors, instead of working those out. For CI, if you
+                      commit the files with the effects.
   --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
                       tsconfig.json, which read files such as .vue. The same as
                       for tsc.
@@ -39,6 +44,7 @@ struct Options {
     forbids_ignores: bool,
     runs_external_code: bool,
     uses_official: bool,
+    is_frozen: bool,
     is_help: bool,
 }
 
@@ -53,6 +59,7 @@ fn read_options(args: &[String]) -> Result<Options, String> {
         match (name, value) {
             ("--help" | "-h", None) => options.is_help = true,
             ("--runExternalCode", None) => options.runs_external_code = true,
+            ("--frozen", None) => options.is_frozen = true,
             ("--tsc", None) => options.uses_official = true,
             ("--no-ignores", None) => options.forbids_ignores = true,
             ("--format", value) => {
@@ -183,6 +190,7 @@ fn with_options(input: &str, options: &Options) -> Result<String, String> {
     for (name, is_on) in [
         ("runsExternalCode", options.runs_external_code),
         ("usesOfficial", options.uses_official),
+        ("isFrozen", options.is_frozen),
     ] {
         if is_on {
             input[name] = Value::Bool(true);
@@ -271,6 +279,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
         add_projects(&own, path, &mut configs)?;
     }
 
+    let cache = Cache::of(&own).map(Arc::new);
     // A file can be in more than one project.
     let mut problems = IndexMap::new();
     let mut files = IndexSet::new();
@@ -283,6 +292,7 @@ fn check(args: &[String], input: &str, print: &mut dyn FnMut(&str)) -> Result<i3
             config_file,
             options.workers,
             !options.forbids_ignores,
+            cache.as_ref(),
         )?;
         files.extend(checked);
         for problem in found {

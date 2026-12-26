@@ -1,4 +1,6 @@
 /** `pure-program check`, from the config to the exit code. */
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createRepo, library, OPTIONS, type Files } from "./repo.js";
 
@@ -55,26 +57,97 @@ test.runIf(isChecker)("gives the same with more processes, and as SARIF", async 
   expect(runs[0].tool.driver.rules.map(({ id }: { id: string }) => id)).toEqual(["require-pure", "no-assertion"]);
 }, 60_000);
 
-test.runIf(isChecker)("needs an effect file for a library, and says so once", async () => {
-  const files = {
-    "package.json": { name: "app", dependencies: { math: "1.0.0", tools: "2.0.0" } },
-    "src/a.ts": `import { add } from "math";\n/** @pure */\nexport const f = () => add();\n/** @pure */\nexport const g = () => add();\n`,
-    "src/b.ts": `import { add } from "math";\nimport { one } from "tools";\n/** @pure */\nexport const f = () => add();\n/** @pure */\nexport const g = () => one();\n`,
-    ...library("math", "1.0.0", { "index.js": `export const add = () => 1;`, "index.d.ts": `export declare const add: () => number;` }),
-    ...library("tools", "2.0.0", { "index.js": `export const one = () => 1;`, "index.d.ts": `export declare const one: () => number;` }),
-  };
-  expect(await run(files)).toEqual({
-    code: 1,
-    lines: [
-      "src/a.ts:3:18 No effects are known for `math` 1.0.0. Run `pure-program generate math`. The code here calls `add` (src/a.ts:3). So does code at 2 other places. [require-pure]",
-      "src/b.ts:6:18 No effects are known for `tools` 2.0.0. Run `pure-program generate tools`. The code here calls `one` (src/b.ts:6). [require-pure]",
-      "",
-      "2 problems in 2 files",
-    ],
-  });
+/** Libraries that differ in what they do, and an app that uses both. */
+const withLibraries: Files = {
+  "package.json": { name: "app", dependencies: { math: "1.0.0", tools: "2.0.0" } },
+  "src/a.ts": `import { add } from "math";\n/** @pure */\nexport const f = () => add();\n/** @pure */\nexport const g = () => add();\n`,
+  "src/b.ts": `import { add } from "math";\nimport { one } from "tools/one";\n/** @pure */\nexport const f = () => add();\n/** @pure */\nexport const g = () => one();\n`,
+  ...library("math", "1.0.0", { "index.js": `export const add = () => 1;`, "index.d.ts": `export declare const add: () => number;` }),
+  ...library("tools", "2.0.0", { "one.js": `export const one = () => Math.random();`, "one.d.ts": `export declare const one: () => number;` }),
+};
+const CACHE = "node_modules/.cache/pure-program";
+const RANDOM = "src/b.ts:6:18 This function must be `@pure`, but it calls `one` (src/b.ts:6). [require-pure]";
+
+const start = (files: Files) => {
   const repo = createRepo(files);
-  repo.generate("math", "tools");
-  expect(check!([], repo.root, () => {})).toBe(0);
+  const checkIn = (folder = ".", ...args: string[]): string[] => {
+    const lines: string[] = [];
+    check!(args, join(repo.root, folder), (line) => lines.push(...line.split("\n")));
+    return lines.slice(0, -2);
+  };
+  return { ...repo, checkIn };
+};
+
+test.runIf(isChecker)("reads the code of libraries, and keeps what it found until that changes", () => {
+  const { checkIn, json, root, write } = start(withLibraries);
+  expect(checkIn()).toEqual([RANDOM]);
+  expect(json(`${CACHE}/math.json`)).toMatchObject({ package: "math", version: "1.0.0", functions: { add: { effects: [] } } });
+  expect(json(`${CACHE}/tools+one.json`)).toMatchObject({ package: "tools", version: "2.0.0" });
+
+  const changed = (): number => statSync(join(root, CACHE, "math.json")).mtimeMs;
+  const before = changed();
+  expect(checkIn()).toEqual([RANDOM]);
+  expect(changed()).toBe(before);
+
+  // Its version stays the same, as with a patch.
+  write({ "node_modules/math/index.js": `export const add = () => Date.now();` });
+  expect(checkIn()).toHaveLength(4);
+  write({ "node_modules/math/index.js": `export const add = () => 1;`, [`${CACHE}/math.json`]: "{ damaged" });
+  expect(checkIn()).toEqual([RANDOM]);
+}, 60_000);
+
+test.runIf(isChecker)("does not trust what a library says about itself", () => {
+  const says = { ".": { types: "./index.d.ts", effects: "./index.effects.json", default: "./index.js" } };
+  const { checkIn } = start({
+    ...withLibraries,
+    ...library("math", "1.0.0", { "index.js": `export const add = () => Math.random();`, "index.d.ts": `export declare const add: () => number;`, "index.effects.json": { functions: { "*": { effects: [] } } } }, { exports: says }),
+  });
+  expect(checkIn()).toHaveLength(4);
+}, 60_000);
+
+test.runIf(isChecker)("only reads libraries whose effects matter", () => {
+  const { checkIn, root } = start({ ...withLibraries, "src/a.ts": `import { add } from "math";\nexport const f = () => add();\n`, "src/b.ts": "" });
+  expect(checkIn()).toEqual([]);
+  expect(existsSync(join(root, CACHE))).toBe(false);
+}, 60_000);
+
+test.runIf(isChecker)("what the config says about a library counts first", () => {
+  const { checkIn, root } = start({ ...withLibraries, "pure-program.config.ts": `export default { effects: { "tools/one": { functions: { one: { effects: [] } } } } };` });
+  expect(checkIn()).toEqual([]);
+  expect(existsSync(join(root, CACHE, "math.json"))).toBe(true);
+}, 60_000);
+
+test.runIf(isChecker)("keeps the effects in the package where it runs, and not in the root of the repository", () => {
+  const app = Object.fromEntries(Object.entries(withLibraries).map(([path, content]) => [path.startsWith("node_modules") ? path : `apps/web/${path}`, content]));
+  const { checkIn, root } = start({ ...app, "package.json": { name: "root", workspaces: ["apps/*"] }, "apps/web/tsconfig.json": { extends: "../../tsconfig.json", compilerOptions: { rootDir: "src" }, include: ["src"] } });
+  expect(checkIn("apps/web")).toEqual([RANDOM]);
+  expect(existsSync(join(root, "apps/web", CACHE, "math.json"))).toBe(true);
+  expect(existsSync(join(root, CACHE))).toBe(false);
+}, 60_000);
+
+test.runIf(isChecker)("with a folder in the config and --frozen, someone has to commit the effects", () => {
+  const { checkIn, root, write } = start({ ...withLibraries, "pure-program.config.ts": `export default { effectsFolder: "./effects" };` });
+  const advice = "Run `pure-program check` without `--frozen`, and commit what it writes.";
+  expect(checkIn(".", "--frozen")).toEqual([
+    `src/a.ts:3:18 No effects are known for \`math\` 1.0.0. ${advice} The code here calls \`add\` (src/a.ts:3). So does code at 2 other places. [require-pure]`,
+    `src/b.ts:6:18 No effects are known for \`tools/one\` 2.0.0. ${advice} The code here calls \`one\` (src/b.ts:6). [require-pure]`,
+  ]);
+  expect(existsSync(join(root, "effects"))).toBe(false);
+  expect(checkIn()).toEqual([RANDOM]);
+  expect(readdirSync(join(root, "effects")).sort()).toEqual(["math.json", "tools+one.json"]);
+  expect(checkIn(".", "--frozen")).toEqual([RANDOM]);
+  write({ "node_modules/math/index.js": `export const add = () => 2;` });
+  expect(checkIn(".", "--frozen")).toEqual([expect.stringContaining(advice), RANDOM]);
+}, 60_000);
+
+test.runIf(isChecker)("without a folder, --frozen names the command that makes an effect file", () => {
+  const repo = start(withLibraries);
+  expect(repo.checkIn(".", "--frozen")).toEqual([
+    "src/a.ts:3:18 No effects are known for `math` 1.0.0. Run `pure-program generate math`. The code here calls `add` (src/a.ts:3). So does code at 2 other places. [require-pure]",
+    "src/b.ts:6:18 No effects are known for `tools/one` 2.0.0. Run `pure-program generate tools/one`. The code here calls `one` (src/b.ts:6). [require-pure]",
+  ]);
+  repo.generate("math", "tools/one");
+  expect(repo.checkIn(".", "--frozen")).toHaveLength(1);
 }, 60_000);
 
 test.runIf(isChecker)("follows references to other projects", async () => {

@@ -1,8 +1,8 @@
 //! Works out what goes into an effect file: what each function that a module exports does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use indexmap::IndexSet;
 use pure_typescript::{
@@ -14,10 +14,12 @@ use serde_json::{Map, Value, json};
 
 use crate::context::{Context, Room};
 use crate::describe::{Describer, merge, without_empty};
-use crate::effects::{FunctionEffects, ImportEffects};
+use crate::digest::{Digests, package_folder_of};
+use crate::effect_files::{Generator, Known};
+use crate::effects::{FunctionEffects, ImportEffects, ReadFiles};
 use crate::imports::Imports;
 use crate::load::{Loaded, Loader};
-use crate::paths::folder_of;
+use crate::paths::{folder_of, installed_at, relative};
 use crate::resolve::{ScriptResolver, Target, library_options};
 use crate::syntax::{is_class_like, without_alias};
 use crate::together::Worker;
@@ -291,6 +293,90 @@ fn describe_for<'a>(
     })
 }
 
+/// What the effects of a package in the repository depend on.
+#[derive(Default)]
+pub struct Sources {
+    /// The files that were read, with their full paths.
+    files: BTreeSet<String>,
+    /// The packages from npm whose effects were needed, by the imports that lead there.
+    dependencies: BTreeMap<String, String>,
+    libraries: BTreeMap<String, ReadFiles>,
+}
+
+impl Sources {
+    /// Follows all imports from these files.
+    fn of(context: Context, file_names: &[String], entry: &str) -> Self {
+        let program = context.program;
+        let mut sources = Self::default();
+        // Declarations can be about all files.
+        let declared = program.own_file_names().filter(|name| {
+            installed_at(name).is_none()
+                && program.file(name).is_some_and(File::is_declaration_file)
+        });
+        let mut queue: Vec<String> = file_names.to_vec();
+        queue.extend(declared.map(str::to_owned));
+        while let Some(name) = queue.pop() {
+            let Some(file) = program.file(&name).filter(|_| name != entry) else {
+                continue;
+            };
+            if !sources.files.insert(name) {
+                continue;
+            }
+            for specifier in file.imports() {
+                sources.add_library(context, specifier);
+                let to = program.resolved_module(specifier);
+                let to = to.map(|to| to.resolved_file_name);
+                queue.extend(to.filter(|to| installed_at(to).is_none()));
+            }
+        }
+        sources
+    }
+
+    fn add_library(&mut self, context: Context, specifier: Node) {
+        let name = specifier.text();
+        let from_file = &specifier.file.file_name;
+        match context.shared.effect_files.known(name, from_file) {
+            Some(Known::Own(file)) => {
+                self.files.insert(file);
+            }
+            Some(Known::Installed(effects, version)) => {
+                let path_of = |path: &str| match path {
+                    "." => name.to_owned(),
+                    path => format!("{name} > {path}"),
+                };
+                self.dependencies.insert(name.to_owned(), version);
+                for (path, version) in &effects.dependencies {
+                    self.dependencies.insert(path_of(path), version.clone());
+                }
+                for (path, files) in &effects.files {
+                    self.libraries.insert(path_of(path), files.clone());
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// What tells later whether an effect file has to be made again, as JSON.
+    pub fn digest(&self, effect_file: &str) -> Result<EntryPoint, String> {
+        let folder = package_folder_of(effect_file);
+        let names = self.files.iter().map(|name| relative(&folder, name));
+        let mut names: Vec<_> = names.collect();
+        names.sort();
+        let digest = Digests::default()
+            .of(effect_file, &names)
+            .ok_or("the source changed while it was read")?;
+        let own = (".".to_owned(), ReadFiles { digest, names });
+        let mut files = Map::new();
+        for (path, ReadFiles { digest, names }) in [own].into_iter().chain(self.libraries.clone()) {
+            files.insert(path, json!({ "digest": digest, "names": names }));
+        }
+        let mut content = Map::new();
+        content.insert("dependencies".to_owned(), json!(self.dependencies));
+        content.insert("files".to_owned(), files.into());
+        Ok(content)
+    }
+}
+
 /// Reads the source of a package in the repository: files of the project of a `tsconfig.json`, which
 /// can depend on where its options say that the source is.
 pub fn describe_source(
@@ -298,8 +384,9 @@ pub fn describe_source(
     config_file: &str,
     find_files: impl FnOnce(Option<&str>) -> Result<Vec<String>, String>,
     settings: Settings,
+    generator: Option<Arc<dyn Generator>>,
     time_limit: f64,
-) -> Result<Described, String> {
+) -> Result<(Described, Sources), String> {
     let store = Store::default();
     let room = Room::default();
     let project = Program::open(&store, session, config_file, BTreeMap::new())?;
@@ -325,7 +412,11 @@ pub fn describe_source(
         .map(|name| format!("import {};\n", Value::from(name.as_str())))
         .collect::<String>();
     let source = load(&imports)?;
-    let context = room.context(&store, session, source, settings, Worker::default())?;
+    let worker = Worker {
+        generator,
+        ..Worker::default()
+    };
+    let context = room.context(&store, session, source, settings, worker)?;
     let modules = file_names
         .iter()
         .map(|name| source.symbol_at(source.file(name)?.root()));
@@ -340,12 +431,13 @@ pub fn describe_source(
     };
     let (entry_points, is_complete) =
         describe_for(context, &modules, file_names, &calls, time_limit);
-    Ok(Described {
+    let described = Described {
         entry_points,
         dependencies: BTreeMap::new(),
         files: BTreeMap::new(),
         is_complete,
-    })
+    };
+    Ok((described, Sources::of(context, file_names, &entry_name)))
 }
 
 /// Only what importing a file does, which takes far less time.

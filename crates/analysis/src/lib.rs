@@ -46,7 +46,9 @@ mod trust;
 mod widened;
 
 pub use context::{Context, Room};
-pub use effect_files::{EffectFiles, Missing, is_in_repo, package_name_of};
+pub use effect_files::{
+    EffectFiles, Generator, Missing, NotGenerated, is_in_repo, package_name_of,
+};
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;
 pub use effects::{

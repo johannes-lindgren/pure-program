@@ -1,7 +1,9 @@
 /** Writes the effect files that a package of the repository names in its `exports`. */
 import ts from "@pure-program/typescript";
 import { readConfig, runGenerator, type OwnTask } from "@pure-program/checker";
-import { isRecord, readPackage, VERSION, type Print } from "./workspace.js";
+import { cacheFor } from "./cache.js";
+import { VERSION } from "./version.js";
+import { isRecord, readPackage, type Print } from "./workspace.js";
 
 const declaredEffects = (folder: string): OwnTask["files"] => {
   const { exports } = readPackage(folder) ?? {};
@@ -44,5 +46,5 @@ export const generateOwn = ({ folder: given, usesOfficial }: Task, print?: Print
   if (!configFile) throw new Error(`There is no tsconfig.json in ${folder}`);
   const config = readConfig(folder);
   if ("error" in config) throw new Error(config.error);
-  runGenerator({ own: { package: folder, configFile, files } }, { folder, config, version: VERSION, usesOfficial }, print);
+  runGenerator({ own: { package: folder, configFile, files } }, { folder, config, cache: cacheFor(folder, config), version: VERSION, usesOfficial }, print);
 };

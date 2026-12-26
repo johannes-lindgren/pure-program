@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { totalmem } from "node:os";
 import type { EntryPoint, ImportEffects, Target } from "@pure-program/analysis";
 import { findProgram } from "./program.js";
-import { typescriptFolder, withExpressions, type Config } from "./run.js";
+import { typescriptFolder, withExpressions, type Config, type Input } from "./run.js";
 
 /** Libraries from npm, for which there is one file with everything. */
 export interface LibraryTask {
@@ -43,6 +43,8 @@ export interface GeneratorOptions {
   config?: Config;
   /** Without it, the config says that. */
   target?: Target;
+  /** Where to keep the effects of libraries that a package of the repository uses. */
+  cache?: Input["cache"];
   /** The version to write into the files. */
   version?: string;
   /** Whether the official TypeScript answers in the place of tsrs. */
@@ -58,8 +60,8 @@ export interface Outcome {
 }
 
 /** Without `print`, what it says goes to the terminal while it runs. */
-export const runGenerator = (task: Task, { folder, config, target, version = "", usesOfficial = false }: GeneratorOptions, print?: (line: string) => void): Outcome => {
-  const input = JSON.stringify({ folder, typescript: typescriptFolder, memory: totalmem(), config, usesOfficial, generate: { task, version, target } }, withExpressions);
+export const runGenerator = (task: Task, { folder, config, cache, target, version = "", usesOfficial = false }: GeneratorOptions, print?: (line: string) => void): Outcome => {
+  const input = JSON.stringify({ folder, typescript: typescriptFolder, memory: totalmem(), config, cache, usesOfficial, generate: { task, version, target } }, withExpressions);
   const { status, signal, error, stdout, stderr } = spawnSync(findProgram(), ["--generate"], { input, stdio: ["pipe", print ? "pipe" : "inherit", "pipe"], encoding: "utf8", maxBuffer: 2 ** 30 });
   if (error) throw error;
   if (print) for (const line of stdout.split("\n").slice(0, -1)) print(line);

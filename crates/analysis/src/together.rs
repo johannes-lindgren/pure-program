@@ -6,6 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use pure_typescript::{Node, Program};
 
 use crate::callees::{MembersInFiles, WritesInFiles};
+use crate::effect_files::Generator;
 use crate::portable::Search;
 use crate::reads::UsesInFile;
 
@@ -43,6 +44,8 @@ pub struct Together {
 #[derive(Clone, Default)]
 pub struct Worker {
     pub together: Arc<Together>,
+    /// Works out the effects of libraries that have none yet.
+    pub generator: Option<Arc<dyn Generator>>,
     /// Which one it is, and how many there are.
     pub index: usize,
     pub count: usize,
