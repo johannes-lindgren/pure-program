@@ -10,8 +10,8 @@ use super::writes::ReplacingWrite;
 use super::{Target, Value, extended_by, is_name_of_property};
 use crate::context::Context;
 use crate::syntax::{
-    find_ancestor, function_around, is_class_like, is_function_literal, is_indirect, is_javascript,
-    is_property_or_element, outermost, unwrap,
+    find_ancestor, function_around, is_assignment_operator, is_class_like, is_function_literal,
+    is_indirect, is_javascript, is_property_or_element, outermost, unwrap,
 };
 
 /// Far more than normal code needs.
@@ -118,6 +118,17 @@ impl<'a> Context<'a> {
             let Some(variable) = variable else {
                 return Some(vec![]);
             };
+            // `const first = sizes[0]`
+            let is_first = |value: &Node<'a>| {
+                let value = unwrap(*value);
+                is_property_or_element(value) || value.is(K::CallExpression)
+            };
+            if method.is_none()
+                && let Some(first) = variable.initializer().filter(is_first)
+                && self.held_instead(first, None).is_none()
+            {
+                return None;
+            }
             let assignments = self.assignments_in(variable.file);
             let Some(assigned) = assignments.variables.get(&variable) else {
                 return Some(vec![]);
@@ -139,13 +150,14 @@ impl<'a> Context<'a> {
             );
         }
         if !is_property_or_element(node) {
-            return Some(vec![]);
+            let is_unclear = method.is_none() && self.is_taken_from_exposed(node);
+            return if is_unclear { None } else { Some(vec![]) };
         }
         if let Some(name) = self.accessed_name(node).filter(|name| !is_number(name)) {
             return self.held_under(node, name, method);
         }
         let list = unwrap(node.expression());
-        if self.holds_others(list, 0) {
+        if self.holds_others(list, 0) || (method.is_none() && self.is_exposed(list, 0)) {
             return None;
         }
         if list.is(K::CallExpression) {
@@ -168,15 +180,192 @@ impl<'a> Context<'a> {
         Some(found)
     }
 
+    /// Whether a call takes a value from a list or map that can hold something else than its type
+    /// says: `sizes.pop()`.
+    fn is_taken_from_exposed(self, node: Node<'a>) -> bool {
+        if !node.is(K::CallExpression) {
+            return false;
+        }
+        let called = unwrap(node.expression());
+        let name = match called.name() {
+            Some(name) if called.is(K::PropertyAccessExpression) => name.text(),
+            _ => return false,
+        };
+        match name {
+            // The type of the result only comes from the first value.
+            "reduce" | "reduceRight" => {
+                let is_other = |value: Node<'a>| self.is_other(value);
+                let callback = node.arguments().iter().next().map(unwrap);
+                self.is_exposed(called.expression(), 0)
+                    || callback.is_some_and(|callback| {
+                        !is_function_literal(callback)
+                            || self.returned_by(callback).iter().copied().any(is_other)
+                    })
+            }
+            "at" | "find" | "findLast" | "get" | "pop" | "shift" => {
+                self.is_exposed(called.expression(), 0)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_other(self, value: Node<'a>) -> bool {
+        value.is(K::SpreadElement)
+            || (!self.is_primitive(value) && !self.is_data_type(self.type_at(value)))
+            || self.is_guessed(value)
+    }
+
+    /// Whether code can put anything in a list or map without a trace, because it does more with it
+    /// than reading what is inside: `put(list, 0, run)`.
+    fn is_exposed(self, collection: Node<'a>, depth: usize) -> bool {
+        let node = unwrap(collection);
+        if depth > MAX_DEPTH {
+            return true;
+        }
+        let next = |value: Node<'a>| self.is_exposed(value, depth + 1);
+        match node.kind() {
+            K::CallExpression => {
+                let called = unwrap(node.expression());
+                called.is(K::PropertyAccessExpression)
+                    && ((called
+                        .name()
+                        .is_some_and(|name| matches!(name.text(), "add" | "set"))
+                        && node.arguments().iter().any(|value| self.is_other(value)))
+                        || next(called.expression()))
+            }
+            K::ArrayLiteralExpression => node.elements().iter().any(|element| {
+                if element.is(K::SpreadElement) {
+                    next(element.expression())
+                } else {
+                    self.is_other(element)
+                }
+            }),
+            K::Identifier => {
+                let Some(variable) = self.variable_named(node) else {
+                    return false;
+                };
+                let assignments = self.assignments_in(variable.file);
+                let assigned = assignments.variables.get(&variable);
+                (variable.is(K::VariableDeclaration) && variable.initializer().is_some_and(next))
+                    || assigned
+                        .into_iter()
+                        .flatten()
+                        .any(|value| value.is_none_or(next))
+                    || self
+                        .references_to(variable)
+                        .iter()
+                        .any(|&reference| self.exposes(reference))
+            }
+            _ if is_property_or_element(node) => next(node.expression()),
+            _ => false,
+        }
+    }
+
+    fn exposes(self, reference: Node<'a>) -> bool {
+        const READS: [&str; 34] = [
+            "at",
+            "concat",
+            "entries",
+            "every",
+            "filter",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "flat",
+            "flatMap",
+            "forEach",
+            "get",
+            "has",
+            "includes",
+            "indexOf",
+            "join",
+            "keys",
+            "lastIndexOf",
+            "length",
+            "map",
+            "pop",
+            "reduce",
+            "reduceRight",
+            "reverse",
+            "shift",
+            "size",
+            "slice",
+            "some",
+            "sort",
+            "toReversed",
+            "toSorted",
+            "toString",
+            "values",
+        ];
+        let own = outermost(reference);
+        let around = own.outer();
+        match around.kind() {
+            K::PropertyAccessExpression => {
+                let Some(name) = around.name().map(|name| name.text()) else {
+                    return true;
+                };
+                let call = outermost(around).outer();
+                let is_called = call.is(K::CallExpression) && unwrap(call.expression()) == around;
+                let is_put = is_called
+                    && matches!(
+                        name,
+                        "add"
+                            | "clear"
+                            | "copyWithin"
+                            | "delete"
+                            | "fill"
+                            | "push"
+                            | "set"
+                            | "splice"
+                            | "unshift"
+                    )
+                    && !call.arguments().iter().any(|value| self.is_other(value));
+                !(is_put
+                    || READS.contains(&name) && (is_called || matches!(name, "length" | "size")))
+            }
+            K::ElementAccessExpression if unwrap(around.expression()) == reference => {
+                let mut place = around;
+                while is_property_or_element(outermost(place).outer())
+                    && unwrap(outermost(place).outer().expression()) == place
+                {
+                    place = outermost(place).outer();
+                }
+                let write = outermost(place).outer();
+                is_pattern_target(place)
+                    || (write.is(K::BinaryExpression)
+                        && unwrap(write.left()) == place
+                        && is_assignment_operator(write.operator())
+                        && is_put(write.right())
+                        && self.is_other(write.right()))
+            }
+            // `other[list]`, and `list = [1]`, of which the value counts
+            K::ElementAccessExpression
+            | K::ForOfStatement
+            | K::ForInStatement
+            | K::SpreadElement
+            | K::PrefixUnaryExpression
+            | K::TypeOfExpression
+            | K::ExpressionStatement
+            | K::IfStatement => false,
+            K::VariableDeclaration => around.name() != Some(reference),
+            K::BinaryExpression => {
+                let is_value = unwrap(around.right()) == reference;
+                is_value
+                    && (is_assignment_operator(around.operator())
+                        || matches!(
+                            around.operator(),
+                            K::BarBarToken | K::AmpersandAmpersandToken | K::QuestionQuestionToken
+                        ))
+            }
+            _ => true,
+        }
+    }
+
     /// Whether something else is put in a list than its type says. The type of `[1].concat(others)`
     /// does not tell what is in `others`.
     pub fn holds_others(self, list: Node<'a>, depth: usize) -> bool {
         let node = unwrap(list);
-        let is_other = |value: &Node<'a>| {
-            value.is(K::SpreadElement)
-                || (!self.is_primitive(*value) && !self.is_data_type(self.type_at(*value)))
-                || self.is_guessed(*value)
-        };
         if depth > MAX_DEPTH {
             return true;
         }
@@ -188,7 +377,7 @@ impl<'a> Context<'a> {
             let is_adding = called.name().is_some_and(|name| {
                 matches!(name.text(), "concat" | "fill" | "toSpliced" | "with")
             });
-            return (is_adding && node.arguments().iter().any(|value| is_other(&value)))
+            return (is_adding && node.arguments().iter().any(|value| self.is_other(value)))
                 || self.holds_others(called.expression(), depth + 1);
         }
         let Some(variable) = self.variable_named(node) else {
@@ -203,7 +392,7 @@ impl<'a> Context<'a> {
                 && method.name().is_some_and(|name| {
                     matches!(name.text(), "fill" | "push" | "splice" | "unshift")
                 })
-                && call.arguments().iter().any(|value| is_other(&value))
+                && call.arguments().iter().any(|value| self.is_other(value))
         };
         variable
             .initializer()

@@ -47,7 +47,7 @@ export const assignmentTargets = (node: ts.Node): ts.Expression[] => {
   return [];
 };
 
-const isAssignmentOperator = (kind: ts.SyntaxKind): boolean =>
+export const isAssignmentOperator = (kind: ts.SyntaxKind): boolean =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 
 /** Takes apart destructuring, such as `[a, b.c] = pair`. */

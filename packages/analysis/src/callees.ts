@@ -29,6 +29,7 @@ import {
   changedObject,
   constantName,
   decoratorsOf,
+  isAssignmentOperator,
   isFunctionLiteral,
   isIndirect,
   isJavaScript,
@@ -3063,12 +3064,14 @@ const hasOwnNamed = (context: Context, name: string): boolean => {
   return byName.has(name) || methods.has(name);
 };
 
-const isObjectPut = (context: Context, value: ts.Expression): boolean => {
-  const part = outermost(value);
-  // `size += other.size` always gives a text or a number.
-  const isPut = !ts.isBinaryExpression(part.parent) || /^(\|\||&&|\?\?)?=$/.test(part.parent.operatorToken.getText());
-  return isPut && (!isPrimitive(context.checker, value) || isGuessed(context, value));
+/** Whether a value is put in place as it is. `size += other.size` always gives a text or a number. */
+const isPutAsItIs = (value: ts.Expression): boolean => {
+  const { parent } = outermost(value);
+  return !ts.isBinaryExpression(parent) || /^(\|\||&&|\?\?)?=$/.test(parent.operatorToken.getText());
 };
+
+const isObjectPut = (context: Context, value: ts.Expression): boolean =>
+  isPutAsItIs(value) && (!isPrimitive(context.checker, value) || isGuessed(context, value));
 
 /** Whether `box.run ||= run` puts an object there. */
 const isPutIfEmpty = (context: Context, target: ts.Expression): boolean => {
@@ -3090,11 +3093,14 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
   if (ts.isIdentifier(node)) {
     const variable = symbolOf(checker, node)?.valueDeclaration;
     if (!variable || !(ts.isVariableDeclaration(variable) || ts.isParameter(variable) || ts.isBindingElement(variable))) return [];
+    // `const first = sizes[0]`
+    const first = method === undefined && variable.initializer ? unwrap(variable.initializer) : undefined;
+    if (first && (isPropertyOrElement(first) || ts.isCallExpression(first)) && heldInstead(context, first) === "unknown") return "unknown";
     const assigned = assignmentsIn(context, variable.getSourceFile()).get(variable);
     if (!assigned) return [];
     return referencesTo(context, variable).some(isPatternTarget) ? "unknown" : assigned.filter((value) => value !== undefined).filter(isObject);
   }
-  if (!isPropertyOrElement(node)) return [];
+  if (!isPropertyOrElement(node)) return method === undefined && isTakenFromExposed(context, node) ? "unknown" : [];
   const name = accessedName(checker, node);
   if (name !== undefined && !/^\d+$/.test(name)) {
     const property = checker.getPropertyOfType(typeOf(context, node.expression), name);
@@ -3117,7 +3123,7 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
     return own.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
   }
   const list = unwrap(node.expression);
-  if (holdsOthers(context, list)) return "unknown";
+  if (holdsOthers(context, list) || (method === undefined && isExposed(context, list))) return "unknown";
   if (ts.isCallExpression(list)) return [];
   const variable = ts.isIdentifier(list) ? symbolOf(checker, list)?.valueDeclaration : undefined;
   if (!variable) return [];
@@ -3125,6 +3131,71 @@ const heldInstead = (context: Context, expression: ts.Expression, method?: strin
     const written = writtenBy(context, reference);
     return typeof written === "string" ? [] : written.flatMap(({ value }) => (value && isObject(value) ? [value] : []));
   });
+};
+
+const isOtherThanData = (context: Context, value: ts.Expression): boolean =>
+  ts.isSpreadElement(value) || (!isPrimitive(context.checker, value) && !isDataType(context.checker, context.checker.getTypeAtLocation(value))) || isGuessed(context, value);
+
+/** Whether a call takes a value from a list or map that can hold something else than its type says: `sizes.pop()`. */
+const isTakenFromExposed = (context: Context, node: ts.Expression): boolean => {
+  const called = ts.isCallExpression(node) ? unwrap(node.expression) : undefined;
+  if (!called || !ts.isCallExpression(node) || !ts.isPropertyAccessExpression(called)) return false;
+  // The type of the result only comes from the first value.
+  if (/^reduce(Right)?$/.test(called.name.text)) {
+    const callback = node.arguments[0] && unwrap(node.arguments[0]);
+    return isExposed(context, called.expression) || (callback !== undefined && (!isFunctionLiteral(callback) || returnedBy(callback).some((value) => isOtherThanData(context, value))));
+  }
+  return /^(at|find|findLast|get|pop|shift)$/.test(called.name.text) && isExposed(context, called.expression);
+};
+
+/**
+ * Whether code can put anything in a list or map without a trace, because it does
+ * more with it than reading what is inside: `put(list, 0, run)`.
+ */
+const isExposed = (context: Context, collection: ts.Expression, depth = 0): boolean => {
+  if (depth > 10) return true;
+  const node = unwrap(collection);
+  const next = (value: ts.Expression): boolean => isExposed(context, value, depth + 1);
+  if (ts.isCallExpression(node)) {
+    const called = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(called)) return false;
+    return (/^(add|set)$/.test(called.name.text) && node.arguments.some((value) => isOtherThanData(context, value))) || next(called.expression);
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.some((element) => (ts.isSpreadElement(element) ? next(element.expression) : isOtherThanData(context, element)));
+  if (isPropertyOrElement(node)) return next(node.expression);
+  const variable = ts.isIdentifier(node) ? symbolOf(context.checker, node)?.valueDeclaration : undefined;
+  if (!variable) return false;
+  const assigned = assignmentsIn(context, variable.getSourceFile()).get(variable) ?? [];
+  if (ts.isVariableDeclaration(variable) && variable.initializer && next(variable.initializer)) return true;
+  return assigned.some((value) => !value || next(value)) || referencesTo(context, variable).some((reference) => exposes(context, reference));
+};
+
+const READS =
+  /^(at|concat|entries|every|filter|find|findIndex|findLast|findLastIndex|flat|flatMap|forEach|get|has|includes|indexOf|join|keys|lastIndexOf|map|pop|reduce|reduceRight|reverse|shift|slice|some|sort|toReversed|toSorted|toString|values)$/;
+
+/** Whether the code around a name does more with the list or map than reading it or putting data in it. */
+const exposes = (context: Context, reference: ts.Expression): boolean => {
+  const { parent } = outermost(reference);
+  if (ts.isPropertyAccessExpression(parent)) {
+    const name = parent.name.text;
+    if (/^(length|size)$/.test(name)) return false;
+    const call = outermost(parent).parent;
+    if (!ts.isCallExpression(call) || unwrap(call.expression) !== parent) return true;
+    if (/^(add|clear|copyWithin|delete|fill|push|set|splice|unshift)$/.test(name)) return call.arguments.some((value) => isOtherThanData(context, value));
+    return !READS.test(name);
+  }
+  if (ts.isElementAccessExpression(parent) && unwrap(parent.expression) === reference) {
+    let place: ts.Expression = parent;
+    for (let next = outermost(place).parent; isPropertyOrElement(next) && unwrap(next.expression) === place; next = outermost(place).parent) place = next;
+    if (isPatternTarget(place)) return true;
+    const write = outermost(place).parent;
+    return ts.isBinaryExpression(write) && unwrap(write.left) === place && isAssignmentOperator(write.operatorToken.kind) && isPutAsItIs(write.right) && isOtherThanData(context, write.right);
+  }
+  // Also `list = [1]`, of which the value counts.
+  if (ts.isBinaryExpression(parent)) return unwrap(parent.right) === reference && (isAssignmentOperator(parent.operatorToken.kind) || /^(\|\||&&|\?\?)$/.test(parent.operatorToken.getText()));
+  if (ts.isVariableDeclaration(parent)) return parent.name !== reference;
+  const isRead = [ts.isElementAccessExpression, ts.isForOfStatement, ts.isForInStatement, ts.isSpreadElement, ts.isPrefixUnaryExpression, ts.isTypeOfExpression, ts.isExpressionStatement, ts.isIfStatement];
+  return !isRead.some((is) => is(parent));
 };
 
 /**
@@ -3135,7 +3206,7 @@ const holdsOthers = (context: Context, list: ts.Expression, depth = 0): boolean 
   const { checker } = context;
   if (depth > 10) return true;
   const node = unwrap(list);
-  const isOther = (value: ts.Expression): boolean => ts.isSpreadElement(value) || (!isPrimitive(checker, value) && !isDataType(checker, checker.getTypeAtLocation(value))) || isGuessed(context, value);
+  const isOther = (value: ts.Expression): boolean => isOtherThanData(context, value);
   if (ts.isCallExpression(node)) {
     const method = unwrap(node.expression);
     if (!ts.isPropertyAccessExpression(method)) return false;
