@@ -18,7 +18,7 @@ use crate::context::{Context, Room};
 use crate::describe::{Describer, merge, without_empty};
 use crate::digest::{Digests, package_folder_of};
 use crate::effect_files::{Generator, Known};
-use crate::effects::{FunctionEffects, ImportEffects, ReadFiles};
+use crate::effects::{FunctionEffects, ImportEffects, ReadFiles, is_action};
 use crate::imports::Imports;
 use crate::load::{Loaded, Loader};
 use crate::paths::{folder_of, installed_at, relative};
@@ -291,10 +291,10 @@ pub fn describe_library(
             time_limit,
         };
         for (entry, name) in entry_points.iter_mut().zip(file_names) {
-            let file = library.program.file(name).filter(|file| {
-                let import = imports.describe(file);
-                import.effects.contains(&Effect::Unknown)
-            });
+            let file = library
+                .program
+                .file(name)
+                .filter(|file| is_unsettled(&imports.describe(file).effects));
             let settled = file.map(|file| library.settled_import(&imports, file));
             if let Some(import) = settled.transpose()?.flatten() {
                 entry.insert("import".to_owned(), import.to_json());
@@ -509,13 +509,20 @@ pub fn describe_import(
     });
     let import = match import {
         None => ImportEffects::unknown(),
-        Some(import) if import.effects.contains(&Effect::Unknown) => {
+        Some(import) if is_unsettled(&import.effects) => {
             library.settled_import(&imports, file)?.unwrap_or(import)
         }
         Some(import) => import,
     };
     loaded.program.release();
     Ok(import.to_json())
+}
+
+/// Whether only what is unknown is in the way of an import without effects. Finding out more takes
+/// longest for large libraries, of which most have a side effect anyway.
+fn is_unsettled(effects: &[Effect]) -> bool {
+    let mut actions = effects.iter().filter(|effect| is_action(effect)).peekable();
+    actions.peek().is_some() && actions.all(|effect| *effect == Effect::Unknown)
 }
 
 /// The JavaScript of a package from npm, with the packages that it uses.
