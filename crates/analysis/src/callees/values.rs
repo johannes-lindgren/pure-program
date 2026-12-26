@@ -13,7 +13,7 @@ use crate::context::Context;
 use crate::syntax::is_within;
 
 /// Something that an expression can evaluate to, if that is a function.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target<'a> {
     Function(FunctionTarget<'a>),
     /// It gives the global object, and does nothing else.
@@ -24,7 +24,7 @@ pub enum Target<'a> {
     Unresolved,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionTarget<'a> {
     pub declaration: Node<'a>,
     /// Whether the code that created this function reports what is in the objects
@@ -37,7 +37,7 @@ pub struct FunctionTarget<'a> {
 }
 
 /// It was passed to the function that is being analyzed, or to one around it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ParameterTarget<'a> {
     pub declaration: Node<'a>,
     /// It was in an object or list that was passed.
@@ -118,7 +118,7 @@ impl<'a> Target<'a> {
 pub type Targets<'a> = Rc<[Target<'a>]>;
 
 /// What an expression can be.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Value<'a> {
     /// The functions that this can be.
     pub targets: Targets<'a>,

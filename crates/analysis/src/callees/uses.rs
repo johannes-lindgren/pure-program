@@ -1,7 +1,7 @@
 //! What a function does with what was passed to it, or to a function around it.
 
 use crate::ownership::object_of_call;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -100,6 +100,7 @@ type Names<'a> = FxHashMap<ParameterKey<'a>, NamesCalled<'a>>;
 pub struct UseMemory<'a> {
     uses: Memory<Node<'a>, Rc<Uses<'a>>>,
     calls: Memory<Question<'a>, bool>,
+    receivers: Memory<(Node<'a>, Value<'a>), Receivers>,
 }
 
 #[derive(Default)]
@@ -151,7 +152,6 @@ pub(super) struct LazyReceivers<'a> {
     context: Context<'a>,
     call: Node<'a>,
     callee: Value<'a>,
-    found: Cell<Option<Receivers>>,
 }
 
 impl<'a> LazyReceivers<'a> {
@@ -160,19 +160,17 @@ impl<'a> LazyReceivers<'a> {
             context,
             call,
             callee: callee.clone(),
-            found: Cell::new(None),
         }
     }
 
     pub fn get(&self) -> Receivers {
-        if let Some(found) = self.found.get() {
-            return found;
-        }
         // If this depends on itself, assume the worst.
-        self.found.set(Some(Receivers::Harmful));
-        let found = self.context.receivers_in(self.call, &self.callee);
-        self.found.set(Some(found));
-        found
+        let worst = || Receivers::Harmful;
+        let key = (self.call, self.callee.clone());
+        let known = &self.context.data().callees.uses.receivers;
+        known.get_or(key, worst, || {
+            self.context.receivers_in(self.call, &self.callee)
+        })
     }
 }
 
