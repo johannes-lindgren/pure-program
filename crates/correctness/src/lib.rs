@@ -39,6 +39,8 @@ pub struct Problem {
 pub const UNSAFE_MUTATION: &str = "no-unsafe-mutation";
 pub const UNSAFE_NARROWING: &str = "no-unsafe-narrowing";
 pub const UNSAFE_SPREAD: &str = "no-unsafe-spread";
+/// This one needs the code of libraries.
+pub const WRONG_DECLARATION: &str = "no-wrong-declaration";
 
 /// A check that seems to be unnecessary can be needed if a function changed the value.
 pub const UNNECESSARY_CONDITION: &str = "no-unnecessary-condition";
@@ -85,6 +87,7 @@ pub const NAMES: &[&str] = &[
     "no-useless-default-assignment",
     "no-var",
     "no-wrapper-object-types",
+    WRONG_DECLARATION,
     "only-throw-error",
     "prefer-promise-reject-errors",
     "related-getter-setter-pairs",

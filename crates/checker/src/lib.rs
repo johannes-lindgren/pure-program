@@ -7,6 +7,7 @@ mod cache;
 mod check;
 mod command;
 mod config;
+mod declarations;
 mod effect_index;
 mod effect_names;
 mod generate;
