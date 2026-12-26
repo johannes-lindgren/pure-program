@@ -38,7 +38,7 @@ export default [{ files: ["**/*.ts"], languageOptions: { parser }, plugins: { "p
 `;
 
 const createApp = (files: Record<string, string>) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "correctness-")));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "correctness-")));
   folders.push(root);
   const write = (path: string, text: string): void => {
     mkdirSync(dirname(join(root, path)), { recursive: true });

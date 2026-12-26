@@ -133,6 +133,38 @@ jobs:
           path: .turbo/cache
           key: ${{ steps.set-up.outputs.key }}
 
+  # Whether the packages can be installed and used there. All other tests run on Linux. Heavy, because it rarely fails.
+  other-systems:
+    name: ${{ matrix.system }}
+    if: ${{ inputs.heavy }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Windows, runner: windows-latest }
+          - { system: macOS, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: set-up
+        uses: $/.github/actions/set-up
+        with:
+          job: other-systems
+      - run: pnpm build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ always() && steps.set-up.outputs.key }}
+        with:
+          path: .turbo/cache
+          key: ${{ steps.set-up.outputs.key }}
+      - run: pnpm e2e:basic
+
   heavy:
     name: Heavy tests
     needs: build
@@ -153,7 +185,7 @@ jobs:
   # GitHub counts a check that was skipped as passed, so this always runs.
   integration-checks:
     name: Code Inspection
-    needs: [build, rust, test, heavy]
+    needs: [build, rust, test, other-systems, heavy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -166,4 +198,4 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           # Only the heavy tests may be skipped, when nobody asked for them.
           jq --exit-status --argjson heavy "$IS_HEAVY" \
-            'to_entries | all(.value.result == "success" or (.key == "heavy" and ($heavy | not) and .value.result == "skipped"))' <<< "$JOBS"
+            'to_entries | all(.value.result == "success" or ((.key | IN("heavy", "other-systems")) and ($heavy | not) and .value.result == "skipped"))' <<< "$JOBS"

@@ -16,7 +16,7 @@ const tester = new RuleTester({
 });
 
 // Messages have paths relative to the working directory of the rule tester, which is the root.
-const file = relative("/", `${import.meta.dirname}/file.ts`);
+const file = relative("/", `${import.meta.dirname}/file.ts`).replaceAll("\\", "/");
 
 const vue = `import * as Vue from "vue";
   import { computed, reactive, readonly, ref, shallowReactive, shallowRef, toRef, toRefs, toValue, unref } from "vue";

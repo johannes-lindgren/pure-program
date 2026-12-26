@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import { parseTodos, reducer, sortTodos } from "./todos.js";
+import { parseTodos, reducer, sortTodos } from "./todoList.js";
 
 /** Everything here is fine: the rule reports nothing. */
 export const Todos = () => {

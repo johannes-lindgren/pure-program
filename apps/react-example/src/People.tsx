@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { parseLoggedPeople, parsePeople } from "./people.js";
+import { parseLoggedPeople, parsePeople } from "./parsePeople.js";
 
 export const People = ({ json }: { json: string }) => {
   const people = useMemo(() => parsePeople(json), [json]);

@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, expect, test } from "vitest";
 import { findLibrary, libraryOptions } from "../src/index.js";
 
-const directory = mkdtempSync(join(tmpdir(), "resolve-"));
+const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "resolve-")));
 afterAll(() => rmSync(directory, { recursive: true }));
 
 let count = 0;

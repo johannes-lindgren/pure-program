@@ -7,38 +7,14 @@
  *     pnpm e2e npm --keep    With one of them, and leave the folder there
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pack, read, run, write } from "./packages.mjs";
 
 const HERE = import.meta.dirname;
-const PACKAGES = join(HERE, "../packages");
 const managers = process.argv.slice(2).filter((name) => !name.startsWith("-"));
 const isKept = process.argv.includes("--keep");
-
-const run = (folder, command, args, { canFail = false } = {}) => {
-  try {
-    return execFileSync(command, args, { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", COREPACK_NPM_REGISTRY: "https://registry.npmjs.org" } });
-  } catch (error) {
-    if (canFail) return error.stdout;
-    throw new Error(`${command} ${args.join(" ")} failed in ${folder}\n${error.stdout}\n${error.stderr}`);
-  }
-};
-
-const read = (...path) => JSON.parse(readFileSync(join(...path), "utf8"));
-const write = (content, ...path) => writeFileSync(join(...path), typeof content === "string" ? content : `${JSON.stringify(content, null, 2)}\n`);
-
-/** Packs what is published, and returns the file for each package. */
-const pack = (folder) =>
-  Object.fromEntries(
-    readdirSync(PACKAGES)
-      .filter((name) => !read(PACKAGES, name, "package.json").private)
-      .map((name) => {
-        const { filename } = JSON.parse(run(join(PACKAGES, name), "pnpm", ["pack", "--json", "--pack-destination", folder]));
-        return [read(PACKAGES, name, "package.json").name, `file:${filename}`];
-      }),
-  );
 
 /** How each package manager is told to use files instead of what is on npm, where these packages are not. */
 const setUp = {
@@ -198,7 +174,8 @@ const test = (manager, folder, files) => {
   check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
 };
 
-const folder = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-e2e-")));
+// On Windows, the usual one does not write out short names such as `RUNNER~1`.
+const folder = realpathSync.native(mkdtempSync(join(tmpdir(), "pure-program-e2e-")));
 try {
   const tarballs = join(folder, "packed");
   mkdirSync(tarballs);

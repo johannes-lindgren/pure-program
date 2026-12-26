@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { createRepo, library, OPTIONS, type Files } from "./repo.js";
+import { createRepo, library, OPTIONS, type Files, withoutRoot } from "./repo.js";
 
 // TypeScript 7 is needed for this, which the other half of the tests does not have.
 const isChecker = process.env["CHECKER"] !== undefined;
@@ -12,7 +12,7 @@ const run = async (files: Files, ...args: string[]): Promise<{ code: number; lin
   const repo = createRepo(files);
   const lines: string[] = [];
   const code = check!(args, repo.root, (line) => lines.push(...line.split("\n")));
-  return { code, lines: lines.map((line) => line.replaceAll(repo.root, "").replace(/ \([\d.]+ s\)$/, "")) };
+  return { code, lines: lines.map((line) => withoutRoot(line, repo.root).replace(/ \([\d.]+ s\)$/, "")) };
 };
 
 const clock = `export const now = () => Date.now();\n`;

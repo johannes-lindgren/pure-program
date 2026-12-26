@@ -1,4 +1,5 @@
 /** What the settings say about functions that are passed to others. */
+import { relative } from "node:path";
 import { RuleTester } from "@typescript-eslint/rule-tester";
 import * as parser from "@typescript-eslint/parser";
 import { Linter } from "eslint";
@@ -53,7 +54,7 @@ new RuleTester({ languageOptions }).run("allowed-effects for callbacks", plugin.
     {
       code: `${use}memo(() => { console.log(1); return Math.random(); });`,
       settings: only,
-      errors: [{ messageId: "impure", data: { callee: "memo", needed: "a function with no other effects than `cache`, `random`", reason: `calls \`console.log\` (${import.meta.dirname.replace(/^\//, "")}/file.ts:5)` } }],
+      errors: [{ messageId: "impure", data: { callee: "memo", needed: "a function with no other effects than `cache`, `random`", reason: `calls \`console.log\` (${relative("/", import.meta.dirname).replaceAll("\\", "/")}/file.ts:5)` } }],
     },
   ],
 } as never);

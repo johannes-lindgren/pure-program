@@ -1,6 +1,6 @@
 /** `--tsc`, which asks the official TypeScript in the place of tsrs. */
 import { expect, test } from "vitest";
-import { createRepo, library, type Files } from "./repo.js";
+import { createRepo, library, type Files, withoutRoot } from "./repo.js";
 
 const isChecker = process.env["CHECKER"] !== undefined;
 const { check } = isChecker ? await import("../src/check.js") : { check: undefined };
@@ -8,7 +8,7 @@ const { check } = isChecker ? await import("../src/check.js") : { check: undefin
 const run = (root: string, ...args: string[]): { code: number; lines: string[] } => {
   const lines: string[] = [];
   const code = check!(args, root, (text) => lines.push(...text.split("\n")));
-  return { code, lines: lines.map((line) => line.replaceAll(root, "").replace(/ \([\d.]+ s\)$/, "")) };
+  return { code, lines: lines.map((line) => withoutRoot(line, root).replace(/ \([\d.]+ s\)$/, "")) };
 };
 
 const files: Files = {

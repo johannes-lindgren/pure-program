@@ -7,7 +7,7 @@ import { describeFiles as describeAll } from "@pure-program/checker";
 import { afterAll, describe, expect, test } from "vitest";
 import { createRepo, library } from "./repo.js";
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "pure-program-imports-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pure-program-imports-")));
 afterAll(() => rmSync(root, { recursive: true }));
 
 let count = 0;

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use pure_typescript::System;
 use serde_json::{Value, json};
 
 const CONFIG: &str = r#"{ "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true, "noImplicitReturns": true, "noImplicitOverride": true, "noFallthroughCasesInSwitch": true, "allowUnreachableCode": false, "allowUnusedLabels": false, "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "jsx": "preserve", "lib": ["esnext", "dom"], "types": [] }, "include": ["*"] }"#;
@@ -21,8 +22,7 @@ pub fn problems_in(name: &str, rules: &[&str], before: &str, cases: &[Case]) -> 
         let text = format!("{before}\n{code}\nexport {{}};\n");
         fs::write(folder.join(file_of(index)), text).expect("it can be written");
     }
-    let folder = folder.canonicalize().expect("it is there");
-    let folder_name = folder.to_str().expect("it is a text").replace('\\', "/");
+    let folder_name = System::real_path(folder.to_str().expect("it is a text"));
     let typescript = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/typescript");
     let mut on = json!({ "correctness": false, "require-pure": false, "allowed-effects": false });
     for rule in rules {

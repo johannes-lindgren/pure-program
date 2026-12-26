@@ -8,7 +8,7 @@ import { vueImports } from "pure-program";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile("pnpm", ["exec", "pure-program", "check", "--runExternalCode", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
+    execFile(process.execPath, ["node_modules/pure-program/bin/pure-program.js", "check", "--runExternalCode", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
 
 const placeOf = ({ locations: [{ physicalLocation: { artifactLocation, region } }] }) => `${basename(artifactLocation.uri)}:${region.startLine}:${region.startColumn}`;

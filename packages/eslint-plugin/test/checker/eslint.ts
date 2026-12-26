@@ -45,7 +45,8 @@ export const check = (code: string, fileName: string, config: Config, cwd: strin
   const result = runChecker([resolve(tsconfigRootDir, project)], input, "pipe");
   if (result.code === 2) throw new Error(result.output);
   const { problems } = JSON.parse(result.output) as { problems: { message: string; rule: string; line: number }[] };
-  return problems.filter(({ rule }) => rule !== TYPESCRIPT_OPTIONS).map(({ message, rule, line }) => ({ message: message.replace(/ So does code at \d+ other places?\.$/, ""), ruleId: rule, line }));
+  // ESLint leaves out the drive of Windows.
+  return problems.filter(({ rule }) => rule !== TYPESCRIPT_OPTIONS).map(({ message, rule, line }) => ({ message: message.replace(/ So does code at \d+ other places?\.$/, "").replace(/\([A-Z]:\//g, "("), ruleId: rule, line }));
 };
 
 const only = (config: Config | Config[]): Config => (Array.isArray(config) ? Object.assign({}, ...config) as Config : config);
