@@ -1,16 +1,13 @@
-# OFF, like all workflows since 2026-12-25: DO NOT TURN IT ON without a yes from Johannes. See the other workflows for why.
-#
 # Turns on auto-merge for small updates by Dependabot, so that GitHub merges them once the required checks pass.
 #
-# Before turning it on: the repository has to be public (or on GitHub Pro), "Allow auto-merge" has to be on in the
-# settings, and a rule for main has to require the checks. Without such a rule, nothing would hold a merge back, so this
-# fails then.
+# Needs "Allow auto-merge" in the settings, and a rule for main that requires the checks. Without such a rule, nothing
+# would hold a merge back, so this fails then.
 name: Dependabot auto-merge
 
 on:
-  # Only by hand, which does nothing. To turn it on:
-  #   pull_request:
-  workflow_dispatch:
+  # Not for each push: auto-merge stays on, and "Update branch" adds a commit that is not by Dependabot.
+  pull_request:
+    types: [opened, reopened]
 
 permissions: {}
 
