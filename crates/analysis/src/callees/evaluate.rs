@@ -27,6 +27,9 @@ impl<'a> Context<'a> {
         let state = &self.callees.evaluation;
         let node = unwrap(expression);
         let find = || {
+            if env.is_some() {
+                self.shared.time_limit.count_value();
+            }
             if self.is_out_of_time() {
                 return Value::unresolved();
             }

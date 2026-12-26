@@ -205,7 +205,7 @@ impl Cache {
             start.elapsed().as_secs_f64()
         );
         if !answer.is_complete {
-            line += ". It took too long, so some of its functions count as unknown";
+            line += ". It takes too much time or memory, so some of its functions count as unknown";
         }
         if let Err(error) = saved {
             line += &format!(

@@ -234,3 +234,21 @@ describe("what is kept, and run later", () => {
     `(function (root) { root.count = 1; })(this || globalThis);`,
   ])("not pure: %s", (code) => expect(isPure(code)).toBe(false));
 });
+
+describe("functions that call the next one twice, with other arguments each time", () => {
+  /** The number of values to work out doubles with each function. */
+  const nested = (count: number): string => {
+    const parameters = (index: number): string[] => Array.from({ length: index }, (_, position) => `p${position}`);
+    const call = (index: number, last: string): string => `f${index + 1}(${[...parameters(index), last].join(", ")})`;
+    const functions = Array.from({ length: count }, (_, index) =>
+      `function f${index}(${parameters(index).join(", ")}) { return globalThis.flag ? ${call(index, "one")} : ${call(index, "two")}; }`,
+    );
+    const last = `function f${count}(${parameters(count).join(", ")}) { return p0; }`;
+    return [`const one = () => 1, two = () => 2;`, ...functions, last, `export const result = f0()();`].join("\n");
+  };
+
+  test("a few are followed", () => expect(isPure(nested(8))).toBe(true));
+
+  // Without a limit, this needs more than 2 GB and passes, and each further function doubles that.
+  test("too many are unknown, before memory runs out", () => expect(importOf(nested(16)).effects).toEqual(["unknown"]));
+});
