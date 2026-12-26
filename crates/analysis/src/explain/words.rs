@@ -81,7 +81,7 @@ fn shorten(path: &str) -> String {
 }
 
 /// What it does step by step, such as "calls `total`", to join with "which". Empty if there is nothing to say.
-fn steps_of(explanation: &Explanation, calls: &[String]) -> Vec<String> {
+pub(super) fn steps_of(explanation: &Explanation, calls: &[String]) -> Vec<String> {
     let Explanation {
         effect,
         imports,
@@ -155,8 +155,11 @@ impl Analysis<'_> {
         format!("`{first}` runs as soon as this file is imported, and it {action}")
     }
 
-    /// Where the last step of an explanation is, such as `src/pricing.ts:20`.
+    /// Where the last step of an explanation is, such as `src/pricing.ts:20`. `None` if the text already says it.
     pub fn place_in(&self, explanation: &Explanation, folder: &str) -> Option<String> {
+        if explanation.is_placed {
+            return None;
+        }
         let location = explanation.location.as_ref()?;
         Some(Self::describe_location(location, folder))
     }

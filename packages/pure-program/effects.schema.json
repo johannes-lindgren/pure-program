@@ -580,6 +580,44 @@
                 "type": "string"
               }
             },
+            "reasons": {
+              "description": "Why it has these effects, for errors. This never changes what is accepted.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "effect": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/name"
+                      },
+                      {
+                        "$ref": "#/definitions/changeOutside"
+                      }
+                    ]
+                  },
+                  "text": {
+                    "description": "What the code does, such as \"assigns to `window.fetch`\".",
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The file with that code, starting with the name of its package.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "effect",
+                  "text",
+                  "file",
+                  "line"
+                ]
+              }
+            },
             "reviewed": {
               "description": "The version that a person checked this for, or \"*\".",
               "type": "string"

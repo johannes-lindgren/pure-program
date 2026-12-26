@@ -181,6 +181,16 @@ export interface ObjectEffects extends Partial<Omit<FunctionEffects, "reviewed">
   optional?: boolean;
 }
 
+/** Why an import has an effect. It explains errors, and never changes what is accepted. */
+export interface Reason {
+  effect: EffectOutside;
+  /** What the code does, to use after "which", such as "assigns to `window.fetch`". */
+  text: string;
+  /** The file with that code, starting with the name of its package. */
+  file: string;
+  line: number;
+}
+
 /** What importing a module does. */
 export interface ImportEffects {
   effects: readonly EffectOutside[];
@@ -190,6 +200,8 @@ export interface ImportEffects {
    * not run them. Code that uses those objects can.
    */
   hidden?: readonly string[];
+  /** At most one for each effect. */
+  reasons?: readonly Reason[];
   /** The same as for a function. */
   reviewed?: string;
 }
@@ -269,7 +281,7 @@ export interface Effects {
   readonly globals?: GlobalEffects;
 }
 
-export const FORMAT = 11;
+export const FORMAT = 12;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -397,7 +409,13 @@ const OBJECT_FIELDS: Record<keyof ObjectEffects, Check> = {
 /** Those that an entry in `globals` can have. */
 const GLOBAL_FIELDS: Record<keyof GlobalEffects[string], Check> = { effects: isEffects };
 
-const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reviewed: optional(isText) };
+const isReason: Check = (value) => {
+  if (!isRecord(value)) return false;
+  const { effect, ...place } = value;
+  return isEffectOutside(effect) === true && findMistake(place, { text: isText, file: isText, line: isPosition }) === undefined;
+};
+
+const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reasons: optional(listOf(isReason)), reviewed: optional(isText) };
 
 const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   package: optional(isText),

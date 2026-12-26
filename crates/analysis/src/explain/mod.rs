@@ -2,6 +2,7 @@
 
 mod accepted;
 mod changes;
+mod reasons;
 mod tags;
 mod words;
 
@@ -14,7 +15,7 @@ use crate::callees::{FunctionTarget, Restricted, Target, Targets};
 use crate::context::Context;
 use crate::effect_files::{Missing, Problem};
 use crate::effect_list::effects_allowed_by;
-use crate::effects::{EFFECTS, is_action, is_allowed, is_change};
+use crate::effects::{EFFECTS, Reason, is_action, is_allowed, is_change};
 use crate::errors::may_be_promise;
 use crate::facts::{Analyzer, Circumstances, Functions, is_imported};
 use crate::modules::{is_inert, top_level_statement};
@@ -40,6 +41,8 @@ pub struct Explanation {
     pub problem: Option<String>,
     /// If that is because nothing is known about a library. There can be many functions with the same one, so an app can report it once.
     pub missing: Option<Missing>,
+    /// Whether `problem` says where the effect of a library happens, so that the place of its import matters less.
+    pub is_placed: bool,
     /// Where the last call or the cause is.
     pub location: Option<Location>,
 }
@@ -88,6 +91,7 @@ impl Explanation {
             cause: None,
             problem: None,
             missing: None,
+            is_placed: false,
             location: None,
         }
     }
@@ -217,7 +221,10 @@ pub struct Analysis<'a> {
 
 impl<'a> Analysis<'a> {
     pub fn new(context: Context<'a>) -> Self {
-        let functions = Rc::new(Functions::new(context));
+        Self::of(context, Rc::new(Functions::new(context)))
+    }
+
+    pub(crate) fn of(context: Context<'a>, functions: Rc<Functions<'a>>) -> Self {
         Self {
             context,
             analyzer: Analyzer::new(functions.clone()),
@@ -302,8 +309,18 @@ impl<'a> Analysis<'a> {
         found
     }
 
+    pub(crate) fn effects_of_id(&self, id: FunctionId) -> Vec<Effect> {
+        self.analyzer.effects_of(id)
+    }
+
     fn problem_at(&self, site: Node<'a>) -> Option<Problem> {
         self.context.context_of(site.file).problem_of(site)
+    }
+
+    /// Why importing a library has an effect, if its effect file tells.
+    fn reason_at(&self, specifier: Node<'a>, effect: &Effect) -> Option<Reason> {
+        let context = self.context.context_of(specifier.file);
+        context.find_import_reason(specifier, effect)
     }
 
     fn explain_id(&self, id: FunctionId, effect: &Effect) -> Option<Explanation> {
@@ -337,7 +354,13 @@ impl<'a> Analysis<'a> {
             && cause.is_some_and(|cause| self.functions.is_foreign_promise(cause));
         let is_imported_cause = cause.is_some_and(is_imported);
         let mut explanation = Explanation::new(effect.clone());
-        if let Some(cause) = cause.filter(|_| is_promise) {
+        if let Some(reason) = site.and_then(|site| self.reason_at(site, effect)) {
+            let Reason {
+                text, file, line, ..
+            } = reason;
+            explanation.problem = Some(format!("{text} ({file}:{line})"));
+            explanation.is_placed = true;
+        } else if let Some(cause) = cause.filter(|_| is_promise) {
             let code = code_of(cause);
             explanation.problem = Some(format!("uses `{code}`, a promise that can be rejected"));
         } else if (*effect == Effect::Unknown || is_imported_cause) && !is_late {

@@ -27,6 +27,7 @@ export {
   type FunctionEffects,
   type GlobalEffects,
   type ImportEffects,
+  type Reason,
   type LibraryEffects,
   type MadeEffects,
   type ObjectEffects,

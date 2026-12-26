@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::effects::{
     FunctionEffects, ImportEffects, Inside, Moment, ParameterEffects, Place, Positions,
-    PromiseEffects, ValueEffects,
+    PromiseEffects, Reason, ValueEffects,
 };
 
 fn names(effects: &[Effect]) -> Value {
@@ -136,12 +136,20 @@ impl FunctionEffects {
     }
 }
 
+fn reasons(all: &[Reason]) -> Value {
+    serde_json::to_value(all).expect("it only has texts and numbers")
+}
+
 impl ImportEffects {
     pub fn to_json(&self) -> Value {
         let hidden: Value = self.hidden.iter().map(String::as_str).collect();
         fields([
             ("effects", Some(names(&self.effects))),
             ("hidden", (!self.hidden.is_empty()).then_some(hidden)),
+            (
+                "reasons",
+                (!self.reasons.is_empty()).then(|| reasons(&self.reasons)),
+            ),
             ("reviewed", self.reviewed.as_deref().map(Value::from)),
         ])
     }

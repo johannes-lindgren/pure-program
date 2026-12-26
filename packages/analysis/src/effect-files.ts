@@ -97,6 +97,8 @@ type Found =
 export interface Problem {
   /** What goes after "which". */
   text: string;
+  /** Whether that says where the effect of a library happens. */
+  isPlaced?: true;
   /** If nothing is known about anything from an import path, which one command can solve for all code that uses it. */
   missing?: Missing;
 }
@@ -145,7 +147,7 @@ export interface EffectFiles {
   /** What was made for all import paths of a package, for `methodOf` in the context. */
   entryPointsOf(packageName: string, fromFile: string): { specifier: string; library: EntryPoint }[];
   /** Why it is not known what is behind an import. */
-  problemOf(specifier: string, fromFile: string, path?: readonly string[]): Problem | undefined;
+  problemOf(specifier: string, fromFile: string, about?: { path?: readonly string[]; effect?: Effect | undefined }): Problem | undefined;
   /** Whether the effect file of a package is needed but cannot be used: its build did not create it, or it has a mistake. */
   isUnusable(specifier: string, fromFile: string): boolean;
 }
@@ -315,7 +317,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
         const found = lookUp(specifier, fromFile);
         return found?.kind === "described" ? [{ library: found.library, specifier }] : [];
       }),
-    problemOf: (specifier, fromFile, path) => {
+    problemOf: (specifier, fromFile, { path, effect } = {}) => {
       const found = lookUp(specifier, fromFile);
       if (found?.kind !== "described") return found?.problem;
       const { library } = found;
@@ -324,6 +326,9 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
       const entry = path ? entryIn(library, path) : (library.import ?? UNKNOWN);
       if (!entry) return { text: `is not among the functions of \`${specifier}\` in its effect file` };
       const effects = effectsOfEntry(entry);
+      // A change of a variable outside is a side effect here, see `effectsOfEntry`.
+      const reason = path ? undefined : library.import?.reasons?.find((reason) => (typeof reason.effect === "string" ? reason.effect : "sideEffect") === effect);
+      if (reason) return { text: `${reason.text} (${reason.file}:${reason.line})`, isPlaced: true };
       if (!path && effects.some((effect) => effect !== "unknown" && isAction(effect))) return { text: `has side effects, according to the effect file of \`${specifier}\`` };
       return effects.includes("unknown") ? { text: `is marked as unknown in the effect file of \`${specifier}\`` } : undefined;
     },

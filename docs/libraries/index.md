@@ -100,6 +100,19 @@ A package can contain a different build for each environment. The first [environ
 
 For `browser`, this is the file that Vite would include in a bundle. The builds can differ: the browser build of tslib is pure, but its Node.js build sets global variables. After a change of environment, run `generate` again.
 
+## Reasons
+
+For each effect of an import, the effect file stores one place in the library that causes it:
+
+```json
+"import": {
+  "effects": ["timer"],
+  "reasons": [{ "effect": "timer", "text": "calls `setInterval`", "file": "analytics/index.js", "line": 12 }]
+}
+```
+
+Errors about the import quote the reason, as in "imports `analytics`, which calls `setInterval` (analytics/index.js:12)". The file can also belong to a dependency of the library. Reasons do not affect what is permitted: only `effects` counts.
+
 ## Hidden functions
 
 A library can create an object whose `toString` or getter has an effect. Importing the library is pure as long as nothing calls that function. The effect file lists it under `hidden`, and using such an object where purity is required is an error.

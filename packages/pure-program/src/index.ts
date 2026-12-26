@@ -4,7 +4,7 @@ import type { CheckEntry } from "@pure-program/checker";
 export { browser, cloudflare, componentsAndHooks, node, react, reactImports, vue, vueImports } from "@pure-program/presets";
 export type { Environment, Environments } from "@pure-program/presets";
 export { escapes, global, mutates, param, thisObject, variable, withChanges } from "@pure-program/analysis/effects";
-export type { Argument, DeclaredEffect, EffectOutside, Effects, Escapes, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, Mutates, ObjectEffects, Outside, ParameterEffects, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
+export type { Argument, DeclaredEffect, EffectOutside, Effects, Escapes, FunctionEffects, GlobalEffects, ImportEffects, LibraryEffects, Mutates, ObjectEffects, Outside, ParameterEffects, Reason, ValueEffects, WrittenEffects } from "@pure-program/analysis/effects";
 export type { Allowed, CheckEntry, PureModules, Rules, Script } from "@pure-program/checker";
 
 /** A config that others can start from. */

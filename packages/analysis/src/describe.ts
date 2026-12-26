@@ -62,7 +62,7 @@ const stepsOf = ({ effect, imports = [], cause, problem }: Explanation, calls: r
   return parts;
 };
 
-const withPlace = (text: string, { location }: Explanation, cwd: string): string => (location ? `${text} (${shorten(relative(cwd, location.fileName))}:${location.line})` : text);
+const withPlace = (text: string, { location, isPlaced }: Explanation, cwd: string): string => (location && !isPlaced ? `${text} (${shorten(relative(cwd, location.fileName))}:${location.line})` : text);
 
 // The required function is itself one from the lists in the core.
 const reasonOf = (explanation: Explanation): string => stepsOf(explanation, explanation.calls).join(", which ") || "is not known to be free of side effects";

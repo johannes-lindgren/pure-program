@@ -299,3 +299,22 @@ Checked 2 files`);
   const { runs } = JSON.parse((await run(files, "--format", "sarif")).lines.join("\n"));
   expect(runs[0].results[1].relatedLocations).toMatchObject([{ physicalLocation: { artifactLocation: { uri: "file:///src/theme.ts" }, region: { startLine: 2, startColumn: 2 } }, message: { text: "`document.title` is changed here." } }]);
 }, 60_000);
+
+test.runIf(isChecker)("names the code of a library that has an effect on import, and shows the import", async () => {
+  const { lines } = await run(
+    {
+      "src/a.ts": `import { add } from "patched";\nexport const one = add(0, 1);\n`,
+      "src/main.ts": `import { one } from "./a.js";\nexport const two = one + 1;\n`,
+      "node_modules/patched/package.json": { name: "patched", version: "1.0.0", type: "module", main: "index.js", types: "index.d.ts" },
+      "node_modules/patched/index.js": `export const add = (a, b) => a + b;\nwindow.fetch = 1;\n`,
+      "node_modules/patched/index.d.ts": `export declare const add: (a: number, b: number) => number;\n`,
+      "pure-program.config.ts": `export default { environment: { name: "browser" }, check: [{ files: "src/main.ts", rules: { "pure-modules": true } }] };`,
+    },
+    "--pretty",
+  );
+  // eslint-disable-next-line no-control-regex
+  const text = lines.join("\n").replace(/\u001b\[\d+m/g, "");
+  expect(text).toContain("Importing this file also imports `./a.js`, which imports `patched`, which assigns to `window.fetch` (patched/index.js:2).\n");
+  expect(text).toMatch(/ {2}src\/a\.ts:1:21\n.*\n.*\n +`patched` is imported here\./);
+  expect(text).toContain('add `{ path: "patched", effects: [mutates(global("fetch"))] }` to `allow`');
+}, 60_000);

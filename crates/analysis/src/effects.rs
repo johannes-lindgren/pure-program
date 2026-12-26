@@ -638,6 +638,18 @@ pub fn is_action(effect: &Effect) -> bool {
     is_outside(effect)
 }
 
+/// Why an import has an effect. It explains errors, and never changes what is accepted.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reason {
+    pub effect: Effect,
+    /// What the code does, to use after "which", such as "assigns to `window.fetch`".
+    pub text: String,
+    /// The file with that code, starting with the name of its package.
+    pub file: String,
+    pub line: usize,
+}
+
 /// What importing a module does.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct ImportEffects {
@@ -645,6 +657,9 @@ pub struct ImportEffects {
     /// The names of functions with an effect, such as `toString`, that the import leaves behind.
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// At most one for each effect.
+    #[serde(default)]
+    pub reasons: Vec<Reason>,
     #[serde(default)]
     pub reviewed: Option<String>,
 }
@@ -654,6 +669,7 @@ impl ImportEffects {
         Self {
             effects: vec![Effect::Unknown],
             hidden: vec![],
+            reasons: vec![],
             reviewed: None,
         }
     }
@@ -697,7 +713,7 @@ impl LibraryEffects {
 }
 
 /// Goes up when declarations say more than before, so that the old ones have to be made again.
-pub const FORMAT: i64 = 11;
+pub const FORMAT: i64 = 12;
 
 /// Something that is the same only if it is the very same object.
 #[derive(Debug)]

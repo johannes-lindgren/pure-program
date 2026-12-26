@@ -180,6 +180,7 @@ fn import_of<'a>(imports: &Imports<'a>, file: &'a File) -> ImportEffects {
     ImportEffects {
         effects: found.effects.clone(),
         hidden: found.hidden.clone(),
+        reasons: found.reasons.clone(),
         reviewed: None,
     }
 }

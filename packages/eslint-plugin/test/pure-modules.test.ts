@@ -117,7 +117,7 @@ test.each([
   [`import "./style.css";`, ["1: imports the styles in `./style.css` (main.ts:1)"]],
   // It is not reported in that file, but it still has side effects.
   [`import { x } from "./exempt"; export { x };`, ["1: imports `./exempt`, which calls `console.log` (exempt.ts:1)"]],
-  [`import { f } from "loud"; export { f };`, ["1: imports `loud`, which has side effects, according to the effect file of `loud` (main.ts:1)"]],
+  [`import { f } from "loud"; export { f };`, ["1: imports `loud`, which assigns to `globalThis.loud` (loud/setup.js:1)"]],
   [`import { f } from "closed"; export { f };`, ["1: No effects are known for `closed`. Run `pure-program generate closed`. The code here imports `closed` (main.ts:1)"]],
 ])("reports %s", async (code, problems) => {
   expect(await lint(code)).toEqual(problems);
@@ -319,7 +319,7 @@ test.each([
   const name = `development-${code.replace(/\W+/g, "").toLowerCase()}`;
   const module = `exports.y = 1; ${code}`;
   expect(await importOf(name, module)).toEqual([]);
-  expect(await importOf(name, module, { settings: { productionOnly: false } })).toEqual([expect.stringContaining("which has side effects")]);
+  expect(await importOf(name, module, { settings: { productionOnly: false } })).toEqual([expect.stringContaining("which calls `console.log`")]);
 });
 
 test.each([
@@ -336,7 +336,7 @@ test.each([
   `if ((${LOUD.slice(0, -1)}, ${E} !== "production")) {}`,
   `const f = () => { if (${E} === "test") return; ${LOUD} }; f();`,
 ])("keeps what can run in production: %s", async (code) => {
-  expect(await importOf(`production-${code.replace(/\W+/g, "").toLowerCase()}`, `exports.y = 1; ${code}`)).toEqual([expect.stringContaining("which has side effects")]);
+  expect(await importOf(`production-${code.replace(/\W+/g, "").toLowerCase()}`, `exports.y = 1; ${code}`)).toEqual([expect.stringContaining("which calls `console.log`")]);
 });
 
 test("does the same for the project itself only if a bundler does not matter", async () => {
