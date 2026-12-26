@@ -320,12 +320,15 @@ impl<'a> Analyzer<'a> {
     ) -> Answer {
         let mut analyzer = self.analyzer.borrow_mut();
         let part = current_part();
-        if self.part.replace(part) != part {
+        // While another question is open, its answer depends on these facts too. So they are
+        // asked for again, and what comes out of them only counts for that question.
+        let is_inside = is_asking();
+        if self.part.replace(part) != part || is_inside {
             analyzer.forget_others();
         }
         let answer = ask(&mut analyzer);
-        if !analyzer.is_kept(id) {
-            leave_out();
+        if is_inside && !analyzer.is_kept(id) {
+            analyzer.forget_others();
         }
         answer
     }

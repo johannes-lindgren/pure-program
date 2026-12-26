@@ -31,7 +31,7 @@ pub use generated::{
     Part, SyntaxKind, VERSION, element_flags, modifier_flags, node_flags, object_flags,
     symbol_flags, type_flags,
 };
-pub use memory::{Memory, Once, apart, current_part, leave_out};
+pub use memory::{Memory, Once, apart, current_part, is_asking, leave_out};
 pub use program::{
     Diagnostic, FileMetadata, PackageId, Program, Resolution, ResolutionResult, ResolvedModule,
     Store,
