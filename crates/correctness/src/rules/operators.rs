@@ -2,6 +2,7 @@
 
 use pure_typescript::{Node, SyntaxKind as K, Type, object_flags, symbol_flags, type_flags};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{inside, is_access, is_function_value, is_pattern, shown};
 use crate::types::{
@@ -151,6 +152,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `text + value`
     pub fn text_of_object_in_sum(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-base-to-string") }) {
+            return;
+        }
         let (left, right) = (inside(node.left()), inside(node.right()));
         if is_text(self.types.at(left)) {
             self.text_of_object(right);
@@ -161,6 +165,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `${value}`
     pub fn text_of_object_in_template(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-base-to-string") }) {
+            return;
+        }
         if !node.outer().is(K::TaggedTemplateExpression) {
             for span in node.template_spans().iter() {
                 self.text_of_object(inside(span.expression()));
@@ -170,6 +177,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `String(value)`, `value.toString()` and `list.join()`
     pub fn text_of_object_in_call(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-base-to-string") }) {
+            return;
+        }
         let callee = inside(node.expression());
         if callee.is(K::Identifier) && callee.text() == "String" {
             let first = node.arguments().first();
@@ -199,6 +209,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `left + right` for anything but two numbers or two texts.
     pub fn sum(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("restrict-plus-operands") }) {
+            return;
+        }
         let operands = [inside(node.left()), inside(node.right())];
         let types = operands.map(|operand| self.types.constrained_at(operand));
         let kind = |r#type: Type<'a>| {
@@ -274,6 +287,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `${value}` for a value that is no good text, such as `undefined`.
     pub fn template_values(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("restrict-template-expressions") }) {
+            return;
+        }
         if node.outer().is(K::TaggedTemplateExpression) {
             return;
         }
@@ -311,6 +327,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `-value`
     pub fn negated(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-unsafe-unary-minus") }) {
+            return;
+        }
         let r#type = self.types.constrained_at(inside(node.operand()));
         let is_number = |part: &Type<'a>| {
             part.has_flags(
@@ -334,6 +353,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `delete list[0]`
     pub fn deleted_element(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-array-delete") }) {
+            return;
+        }
         let access = inside(node.expression());
         if !is_access(access) {
             return;
@@ -360,6 +382,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `for (const index in list)`
     pub fn for_in(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-for-in-array") }) {
+            return;
+        }
         let r#type = self.types.constrained_at(inside(node.expression()));
         let is_list = |part: Type<'a>| {
             part.number_index_type().is_some()
@@ -379,6 +404,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `[...text]` and `{ ...value }`
     pub fn spread(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-misused-spread") }) {
+            return;
+        }
         let value = inside(node.expression());
         let is_string = |part: Type<'a>| part.has_flags(type_flags::STRING_LIKE);
         if node.is(K::SpreadElement) {
@@ -439,6 +467,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `setTimeout("run()")` and `new Function("return 1")`
     pub fn implied_eval(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one("no-implied-eval") }) {
+            return;
+        }
         let callee = inside(node.expression());
         let Some(name) = self.global_name(callee) else {
             return;

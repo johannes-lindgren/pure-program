@@ -2,14 +2,15 @@
 //! These errors belong to `correctness`, but need to know what functions do.
 
 use pure_analysis::{Harm, Widened, code_of};
-use pure_correctness::{UNSAFE_MUTATION, UNSAFE_SPREAD};
+use pure_correctness::{Errors, UNSAFE_MUTATION, UNSAFE_SPREAD};
 use pure_typescript::Node;
 
 use crate::purity::Purity;
 use crate::rule::FileContext;
 
-pub fn check<'a>(node: Node<'a>, context: &FileContext<'_, 'a>, errors: &[&str]) {
-    if !errors.contains(&UNSAFE_MUTATION) && !errors.contains(&UNSAFE_SPREAD) {
+pub fn check<'a>(node: Node<'a>, context: &FileContext<'_, 'a>, errors: Errors) {
+    const BOTH: [Errors; 2] = [Errors::one(UNSAFE_MUTATION), Errors::one(UNSAFE_SPREAD)];
+    if !BOTH.iter().any(|&error| errors.has(error)) {
         return;
     }
     for widened in context.purity.widened_in(node) {
@@ -18,7 +19,7 @@ pub fn check<'a>(node: Node<'a>, context: &FileContext<'_, 'a>, errors: &[&str])
         } else {
             UNSAFE_MUTATION
         };
-        if errors.contains(&name) {
+        if errors.has(Errors::one(name)) {
             let message = message_of(&widened, context.purity);
             context.report_error(name, widened.value, message);
         }

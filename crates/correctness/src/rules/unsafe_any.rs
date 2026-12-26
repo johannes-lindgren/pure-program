@@ -4,6 +4,7 @@
 
 use pure_typescript::{Node, SyntaxKind as K, Type, type_flags};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::shown;
 
@@ -159,6 +160,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn any_use(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let Some(used) = used_in(node) else { return };
         if matches!(used.kind(), K::ImportKeyword | K::SuperKeyword)
             || !self.is_any(used)
@@ -182,6 +186,9 @@ impl<'a> Check<'_, 'a> {
     }
 
     pub fn any_value(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         // For `await JSON.parse(text)`, that is already reported at `JSON.parse(text)`.
         if !is_value(node) || node.is(K::AwaitExpression) && self.is_any(node.expression()) {
             return;
@@ -245,6 +252,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `const { name } = JSON.parse(text)`
     pub fn any_pattern(&self, node: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let Some(name) = node.name() else { return };
         let takes_nothing = name.is(K::ObjectBindingPattern) && name.elements().is_empty();
         if name.is(K::Identifier) || takes_nothing {

@@ -10,7 +10,7 @@ use crate::rules::enums::KnownEnums;
 use crate::rules::methods::KnownMethods;
 use crate::syntax::is_assignment;
 use crate::types::Types;
-use crate::{Options, Problem};
+use crate::{Errors, Options, Problem};
 
 pub struct Check<'c, 'a> {
     pub types: Types<'c, 'a>,
@@ -19,6 +19,8 @@ pub struct Check<'c, 'a> {
     pub methods: &'c KnownMethods<'a>,
     pub claims: &'c KnownClaims<'a>,
     pub options: Options,
+    /// Those that are on.
+    pub errors: Errors,
     pub problems: RefCell<Vec<Problem>>,
     /// Values with an error, whose parts need none of their own.
     pub reported_values: RefCell<FxHashSet<Node<'a>>>,
@@ -34,6 +36,7 @@ impl<'c, 'a> Check<'c, 'a> {
         methods: &'c KnownMethods<'a>,
         claims: &'c KnownClaims<'a>,
         options: Options,
+        errors: Errors,
     ) -> Self {
         Self {
             types,
@@ -42,10 +45,16 @@ impl<'c, 'a> Check<'c, 'a> {
             methods,
             claims,
             options,
+            errors,
             problems: RefCell::default(),
             reported_values: RefCell::default(),
             checked_conditions: RefCell::default(),
         }
+    }
+
+    /// Rules ask this first, because most of the time goes to working out types.
+    pub fn is_off(&self, error: Errors) -> bool {
+        !self.errors.has(error)
     }
 
     /// What a content mapper added is not reported, since nobody can change it.
@@ -70,12 +79,14 @@ impl<'c, 'a> Check<'c, 'a> {
     }
 
     fn add(&self, name: &'static str, start: u32, end: u32, message: impl Into<String>) {
-        self.problems.borrow_mut().push(Problem {
-            name,
-            start,
-            end,
-            message: message.into(),
-        });
+        if self.errors.has(Errors::one(name)) {
+            self.problems.borrow_mut().push(Problem {
+                name,
+                start,
+                end,
+                message: message.into(),
+            });
+        }
     }
 
     pub fn run(&self) {

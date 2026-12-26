@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use pure_correctness::{
-    Correctness, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
+    Correctness, Errors, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
 };
 use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
@@ -50,9 +50,19 @@ fn problems_with(engine: &Engine, codes: &[String], options: &Value) -> Vec<Vec<
     let store = Store::default();
     let program = Program::open(&store, &session, &config, texts).expect("the project opens");
     let correctness = Correctness::new(program);
-    (0..codes.len())
-        .map(|index| correctness.check(program.file(&name_of(index)).expect("the file is there")))
-        .collect()
+    let check = |index: usize| {
+        let file = program.file(&name_of(index)).expect("the file is there");
+        let problems = correctness.check(file, Errors::all());
+        // Turning off all other errors does not change what one finds.
+        for &name in NAMES {
+            let mut expected = problems.clone();
+            expected.retain(|problem| problem.name == name);
+            let found = correctness.check(file, Errors::one(name));
+            assert_eq!(found, expected, "only {name}: {}", codes[index]);
+        }
+        problems
+    };
+    (0..codes.len()).map(check).collect()
 }
 
 /// The places that one error names. The code has only ASCII characters, so all ways to count are the same.

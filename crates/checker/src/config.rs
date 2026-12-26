@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::relative;
-use pure_correctness::NAMES;
+use pure_correctness::{Errors, NAMES};
 use serde_json::{Map, Value};
 
 use crate::glob::Matcher;
@@ -259,7 +259,7 @@ impl Selector {
             let own = entries.iter().find_map(|entry| entry.errors.get(name));
             own.copied().unwrap_or(true)
         };
-        let errors: Vec<_> = NAMES.iter().copied().filter(|name| is_on(name)).collect();
+        let errors: Errors = NAMES.iter().copied().filter(|name| is_on(name)).collect();
         if !errors.is_empty() {
             rules.push(Rc::new(Correctness { errors }));
         }

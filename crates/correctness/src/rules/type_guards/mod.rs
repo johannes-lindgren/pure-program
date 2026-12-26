@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use pure_typescript::{Node, SyntaxKind as K, Type, modifier_flags, object_flags, type_flags};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{around, has_modifier, is_ambient, is_function, is_function_value};
 use proof::Proof;
@@ -84,6 +85,9 @@ fn implementation(overload: Node<'_>) -> Option<Node<'_>> {
 impl<'a> Check<'_, 'a> {
     /// All type guards of the file. They are checked together, since each time needs a new program.
     pub fn type_guards(&self) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         // Without this, everything can be `undefined` without a type that says so.
         if !self.options.has_strict_null_checks {
             return;

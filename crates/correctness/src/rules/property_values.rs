@@ -5,6 +5,7 @@
 
 use pure_typescript::{Literal, Node, SyntaxKind as K, Type, symbol_flags, type_flags};
 
+use crate::Errors;
 use crate::check::Check;
 use crate::syntax::{
     around, declared_name, function_around, inside, is_assignment, is_pattern, logical_operator,
@@ -106,6 +107,9 @@ fn are_same(one: Node<'_>, other: Node<'_>) -> bool {
 impl<'a> Check<'_, 'a> {
     /// `{ ...form, [key]: value }`
     pub fn computed_keys(&self, literal: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let mut is_known_as_value = false;
         for (position, property) in literal.properties().iter().enumerate() {
             let Some(name) = property
@@ -142,6 +146,9 @@ impl<'a> Check<'_, 'a> {
 
     /// `Object.assign(user, { age: "old" })`
     pub fn assigned_properties(&self, call: Node<'a>) {
+        if self.is_off(const { Errors::one(NAME) }) {
+            return;
+        }
         let callee = inside(call.expression());
         if !callee.is(K::PropertyAccessExpression)
             || callee.name().is_none_or(|name| name.text() != "assign")
