@@ -404,7 +404,7 @@ impl Describer<'_> {
         ));
         if !answer.is_complete {
             lines.push(
-                "  This took too long, so the functions that were left are marked as unknown."
+                "  This takes too much time or memory, so the functions that were left are marked as unknown."
                     .to_owned(),
             );
         }
@@ -626,7 +626,9 @@ fn generate_own(
         ));
     }
     if !found.is_complete {
-        print("This took too long, so the functions that were left are marked as unknown.");
+        print(
+            "This takes too much time or memory, so the functions that were left are marked as unknown.",
+        );
     }
     Ok(Outcome::default())
 }
