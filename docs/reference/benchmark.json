@@ -1,0 +1,254 @@
+{
+  "date": "2026-12-26",
+  "repetitions": 3,
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "memory": 16,
+    "node": "v22.24.0"
+  },
+  "versions": {
+    "typescript": "6.0.3",
+    "typescript7": "7.1.2",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "tsrs": "7.1.0",
+    "eslint": "10.17.0",
+    "typescript-eslint": "8.77.0"
+  },
+  "files": 1041,
+  "lines": 88792,
+  "rules": {
+    "untyped": 24,
+    "typed": 47,
+    "same": 29,
+    "sameInOurs": 25,
+    "ownOnly": 23
+  },
+  "results": {
+    "TypeScript 6": [
+      {
+        "cores": 1,
+        "median": 15.937572150999998,
+        "lowest": 15.924176097999966,
+        "highest": 16.12146555799997
+      },
+      {
+        "cores": 4,
+        "median": 11.75756123699993,
+        "lowest": 11.735764009000034,
+        "highest": 11.847491673000041
+      }
+    ],
+    "TypeScript 7.1": [
+      {
+        "cores": 1,
+        "median": 2.4801512650000004,
+        "lowest": 2.379056766999944,
+        "highest": 2.837849741999991
+      },
+      {
+        "cores": 4,
+        "median": 0.6843364169999259,
+        "lowest": 0.6710176999999676,
+        "highest": 0.7072830629999517
+      }
+    ],
+    "Oxlint, rules without types": [
+      {
+        "cores": 1,
+        "median": 0.1310205619999906,
+        "lowest": 0.12545180300000355,
+        "highest": 0.7193864539999995
+      },
+      {
+        "cores": 4,
+        "median": 0.0754181689999532,
+        "lowest": 0.06920743200008292,
+        "highest": 0.07631864399998449
+      }
+    ],
+    "Oxlint, type-aware (tsgolint)": [
+      {
+        "cores": 1,
+        "median": 3.9302681900000316,
+        "lowest": 3.8787381300000123,
+        "highest": 4.776411013000001
+      },
+      {
+        "cores": 4,
+        "median": 1.2150279560000636,
+        "lowest": 1.1844260139999678,
+        "highest": 1.2176197349999565
+      }
+    ],
+    "Oxlint, type-aware (tsrs)": [
+      {
+        "cores": 1,
+        "median": 1.3124393940000445,
+        "lowest": 1.301579206000024,
+        "highest": 2.354492704
+      },
+      {
+        "cores": 4,
+        "median": 0.4762434450000292,
+        "lowest": 0.4341580309999408,
+        "highest": 0.49204781200003345
+      }
+    ],
+    "Oxlint, type-aware and type errors (tsgolint)": [
+      {
+        "cores": 1,
+        "median": 5.481505887999956,
+        "lowest": 5.118463911999999,
+        "highest": 5.589150130999973
+      },
+      {
+        "cores": 4,
+        "median": 1.5828640490000834,
+        "lowest": 1.5680565070000012,
+        "highest": 1.602042472000001
+      }
+    ],
+    "Oxlint, type-aware and type errors (tsrs)": [
+      {
+        "cores": 1,
+        "median": 1.3658487230000318,
+        "lowest": 1.2642047570000032,
+        "highest": 1.3791935669999802
+      },
+      {
+        "cores": 4,
+        "median": 0.45478958599991165,
+        "lowest": 0.4318606399999699,
+        "highest": 0.4981649119999493
+      }
+    ],
+    "Oxlint, same rules (tsgolint)": [
+      {
+        "cores": 1,
+        "median": 5.461276520000014,
+        "lowest": 5.012123506000004,
+        "highest": 6.0662952829999846
+      },
+      {
+        "cores": 4,
+        "median": 1.574129239999922,
+        "lowest": 1.4889375550000696,
+        "highest": 1.6044528570000547
+      }
+    ],
+    "Oxlint, same rules (tsrs)": [
+      {
+        "cores": 1,
+        "median": 1.2390264240000033,
+        "lowest": 1.2301663039999549,
+        "highest": 1.4652603499999968
+      },
+      {
+        "cores": 4,
+        "median": 0.4345559679999715,
+        "lowest": 0.41442478400003163,
+        "highest": 0.5509240939998999
+      }
+    ],
+    "`pure-program check`, same rules": [
+      {
+        "cores": 1,
+        "median": 1.696883461999998,
+        "lowest": 1.6897632229999873,
+        "highest": 2.038839303000015
+      },
+      {
+        "cores": 4,
+        "median": 0.5671679770000047,
+        "lowest": 0.5617543940000469,
+        "highest": 0.6553260650000302
+      }
+    ],
+    "ESLint, type-aware": [
+      {
+        "cores": 1,
+        "median": 46.06551332100003,
+        "lowest": 44.463929674,
+        "highest": 51.37249658500007
+      },
+      {
+        "cores": 4,
+        "median": 21.81495414799999,
+        "lowest": 20.955306927000056,
+        "highest": 22.035497026000055
+      }
+    ],
+    "ESLint, type-aware and our plugin": [
+      {
+        "cores": 1,
+        "median": 89.73708949699999,
+        "lowest": 89.36825196000001,
+        "highest": 96.08766489300004
+      },
+      {
+        "cores": 4,
+        "median": 58.56743263299996,
+        "lowest": 57.09311325099994,
+        "highest": 60.704573427999975
+      }
+    ],
+    "`pure-program check`, without purity": [
+      {
+        "cores": 1,
+        "median": 2.879708716000081,
+        "lowest": 2.6256677299999867,
+        "highest": 3.0103977120000054
+      },
+      {
+        "cores": 4,
+        "median": 0.8639045940000797,
+        "lowest": 0.8106385870000813,
+        "highest": 0.8723852389999666
+      }
+    ],
+    "`pure-program check --tsc`, without purity": [
+      {
+        "cores": 1,
+        "median": 16.511496450000006,
+        "lowest": 16.458899017999997,
+        "highest": 19.525478816999936
+      },
+      {
+        "cores": 4,
+        "median": 6.258377821999951,
+        "lowest": 5.877681903000106,
+        "highest": 6.470173297000001
+      }
+    ],
+    "`pure-program check`": [
+      {
+        "cores": 1,
+        "median": 6.490099923000002,
+        "lowest": 6.252722427000001,
+        "highest": 7.209122101000045
+      },
+      {
+        "cores": 4,
+        "median": 2.216415563000017,
+        "lowest": 2.1117030469999882,
+        "highest": 2.3053520919999575
+      }
+    ],
+    "`pure-program check --tsc`": [
+      {
+        "cores": 1,
+        "median": 23.653369422999997,
+        "lowest": 22.952761977000016,
+        "highest": 23.778449755999958
+      },
+      {
+        "cores": 4,
+        "median": 8.977067907000077,
+        "lowest": 8.873275089000002,
+        "highest": 9.820928515000036
+      }
+    ]
+  }
+}

@@ -1,6 +1,42 @@
-# Pure modules
+# Side effects on import
 
-Code at the top level of a module runs when the module is imported. The `pure-modules` rule requires that this code has no side effects:
+Code at the top level of a module runs when the module is imported. If that code starts a timer, sends a request, or changes a global object, then every file that imports the module does so too:
+
+```ts
+// src/analytics.ts
+const queue: string[] = [];
+setInterval(() => queue.splice(0), 5000);
+
+export const track = (event: string) => { queue.push(event); };
+```
+
+```ts
+// src/price.ts
+import { track } from "./analytics";
+
+export const formatPrice = (price: number) => `€${price.toFixed(2)}`;
+export const buy = () => track("buy");
+```
+
+Here, a test of `formatPrice` starts a timer, although `formatPrice` does not use it. Nothing in `src/price.ts` shows this.
+
+Side effects on import cause several problems:
+
+- The program depends on the order of its imports.
+- Tests and scripts cannot import one function without running unrelated code.
+- The caller cannot decide when the code runs, pass arguments to it, handle its errors, or stop it.
+- Bundlers cannot remove unused modules safely.
+
+## Detect side effects
+
+The `pure-modules` rule reports modules that have side effects when they are imported. It follows calls and imports, including those into libraries, and shows the path to the effect:
+
+```
+src/analytics.ts:2:1 Importing this module must not have side effects, but this calls `setInterval` (src/analytics.ts:2). [pure-modules]
+src/price.ts:1:1 Importing this module must not have side effects, but this imports `./analytics`, which calls `setInterval` (src/analytics.ts:2). [pure-modules]
+```
+
+Definitions and pure calls are allowed:
 
 ```ts
 export const TAX = 0.25; // OK
@@ -12,9 +48,9 @@ window.addEventListener("resize", onResize); // Error
 import { user } from "./session"; // Error if importing `./session` has side effects
 ```
 
-The order of imports then does not matter, tests can import any file, and the `"sideEffects": false` setting of a package, which bundlers do not verify, is correct.
+Reading mutable state and throwing are also allowed here, unlike in pure functions. For example, es-toolkit looks for `window` on import and passes.
 
-Reading mutable state and throwing are allowed here, unlike in pure functions. For example, es-toolkit looks for `window` on import and passes.
+## Enable the rule
 
 The rule is off by default. Enable it in [`pure-program.config.ts`](../reference/config.md), and list the entry point under `scripts`:
 
@@ -25,6 +61,43 @@ export default defineConfig({
 ```
 
 With `"pure-modules": true`, there are no exceptions.
+
+## Libraries
+
+In a library, a side effect on import runs in every application that uses the library, and its authors cannot turn it off. Enable the rule without exceptions:
+
+```ts
+export default defineConfig({
+  check: [{ rules: { "pure-modules": true } }],
+});
+```
+
+The rule also verifies the `"sideEffects": false` setting in `package.json`. With this setting, bundlers remove the modules that an application does not use. They do not check that it is correct: if a removed module had a side effect, the application behaves differently after bundling.
+
+## Move the code into a function
+
+To correct an error, move the code into a function, and call it from the entry point of the program:
+
+```ts
+// src/analytics.ts
+export const createAnalytics = () => {
+  const queue: string[] = [];
+  const timer = setInterval(() => queue.splice(0), 5000);
+  return {
+    track: (event: string) => { queue.push(event); },
+    stop: () => clearInterval(timer),
+  };
+};
+```
+
+```ts
+// src/main.ts
+import { createAnalytics } from "./analytics";
+
+const analytics = createAnalytics();
+```
+
+The entry point decides when the timer starts, and a test can stop it. Other files receive `analytics` as an argument.
 
 ## Permit effects
 

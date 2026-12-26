@@ -29,6 +29,8 @@ src/cart.ts:7:45 Nothing checks that this has the type `User`. Check it in code,
 
 The command also reports incorrect type guards, unhandled promises, and other unsafe code. The documentation has an example for [every rule](https://johannes-lindgren.github.io/pure-program/correctness/).
 
+The `pure-modules` rule finds [side effects on import](https://johannes-lindgren.github.io/pure-program/guide/pure-modules): modules that start timers, send requests, or change global objects when they are imported, even indirectly.
+
 A function tagged `@pure` cannot have side effects, throw, or depend on mutable state. The check [follows every call](https://johannes-lindgren.github.io/pure-program/guide/pure-functions), including calls into libraries. Your source files, framework, and build stay [as they are](https://johannes-lindgren.github.io/pure-program/guide/why#no-change-to-your-stack), because tags are comments.
 
 The checker is written in Rust, and checks a project of 1,000 files in [about two seconds](https://johannes-lindgren.github.io/pure-program/reference/performance) on four cores.

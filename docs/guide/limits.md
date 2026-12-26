@@ -18,7 +18,11 @@ Some built-in functions depend on the environment, such as `toLocaleString` on t
 
 ## Untrusted code
 
-Effects can be declared only in the config, but any code can contain comments that suppress errors. To check untrusted code, use [`--no-ignores`](./adopting.md#forbid-suppressions), or `--no-inline-config` in ESLint, and do not let that code change the config. The checker does not replace a sandbox.
+For libraries, the checker reads the installed JavaScript. Tags in `.d.ts` files and [effects that a package declares for itself](../libraries/index.md#analysis-during-a-check) are ignored, so a package cannot declare itself pure. Code that runs text, such as `eval`, is never pure.
+
+However, the cases listed above also apply to libraries, and hostile code can use them to hide an effect. The checker also does not see code that runs during installation. It can reveal unexpected effects in a dependency, but it does not replace a sandbox.
+
+In your own repository, comments can suppress errors. To check contributions that you do not trust, use [`--no-ignores`](./adopting.md#forbid-suppressions), or `--no-inline-config` in ESLint, and do not let those contributions change the config.
 
 ## Not implemented
 

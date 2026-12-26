@@ -1,6 +1,20 @@
 # Why pure-program
 
-TypeScript checks that types fit together. It does not check whether they are correct at run time, or what a function does besides returning a value. pure-program checks both, in the code that you already have.
+TypeScript checks that types fit together. It does not check whether they are correct at run time, or what code does besides returning a value. pure-program checks both, in the code that you already have.
+
+## Imports without side effects
+
+Importing a module runs its top-level code. A file that only needs a formatting function can start a timer or change a global object, because of a module that it imports indirectly.
+
+Many style guides forbid side effects on import, but the rule is difficult to follow by hand. The effect can be several imports away, or in a library, and nothing in the importing file shows it. pure-program follows the imports and reports the path to the effect:
+
+```
+src/price.ts:1:1 Importing this module must not have side effects, but this imports `./analytics`, which calls `setInterval` (src/analytics.ts:2). [pure-modules]
+```
+
+This matters most in libraries, where a side effect runs in every application that imports the library.
+
+See [Side effects on import](./pure-modules.md) for how to find and correct such code.
 
 ## Correct types
 
@@ -25,6 +39,12 @@ const total = (items: Item[]): number => items.reduce((sum, item) => sum + item.
 ```
 
 You can test a [pure function](./pure-functions.md) without mocks, and call it anywhere without changing the rest of the program.
+
+## Predictable dependencies
+
+A tag or a rule is a contract about effects, and the check verifies it on every run. This also covers the code that your code calls. If a new version of a library starts to use the network, and a function of yours that calls it must be pure, the check reports the path to the change. The same applies when a colleague changes a function deep in the call tree.
+
+This also adds a layer of security, because a dependency cannot hide an effect by declaring itself pure. It is not a guarantee: see [Untrusted code](./limits.md#untrusted-code).
 
 ## No change to your stack
 
