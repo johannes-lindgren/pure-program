@@ -53,6 +53,12 @@ This example has no errors, because [PureParse](https://pureparse.dev) validates
 
 <Playground example="Validated data" />
 
+## A Vue component
+
+The checker also reads `.vue` files, with the [content mapper of Vue](./frameworks/vue.md). It reports incorrect types in the template, and `reduce` is not pure, because it reads a reactive value.
+
+<Playground example="A Vue component" />
+
 ## Settings
 
-All [rules](./correctness/index.md) are enabled, including [`pure-modules`](./guide/pure-modules.md), and the [platform](./guide/platforms.md) is a browser. The code can import [base64-js](https://www.npmjs.com/package/base64-js), [currency-codes](https://www.npmjs.com/package/currency-codes), and [PureParse](https://www.npmjs.com/package/pure-parse). The checker reads the code of these libraries, as it does in a project.
+All [rules](./correctness/index.md) are enabled, including [`pure-modules`](./guide/pure-modules.md), and the [platform](./guide/platforms.md) is a browser. The code can import [base64-js](https://www.npmjs.com/package/base64-js), [currency-codes](https://www.npmjs.com/package/currency-codes), [PureParse](https://www.npmjs.com/package/pure-parse), and, in `.vue` files, Vue. The checker reads the code of these libraries, as it does in a project.

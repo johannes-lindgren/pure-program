@@ -125,4 +125,27 @@ export const loadUser = async (url: string): Promise<User> => {
     },
     reports: [],
   },
+  {
+    name: "A Vue component",
+    files: {
+      "Cart.vue": `<script setup lang="ts">
+import { ref } from "vue";
+
+interface Item { name: string; price?: number }
+
+defineProps<{ items: Item[] }>();
+const discount = ref(0.1);
+
+/** @pure */
+const reduce = (price: number) => price * (1 - discount.value);
+</script>
+
+<template>
+  <p v-for="item in items" :key="item.name">
+    {{ item.nme }}: €{{ reduce(item.price!) }}
+  </p>
+</template>`,
+    },
+    reports: ["no-non-null", "require-pure", "types"],
+  },
 ];

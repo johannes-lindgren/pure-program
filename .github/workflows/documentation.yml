@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # The playground has the checker in it.
-    paths: [docs/**, crates/**, packages/builtins/*.json, .cargo/config.toml, Cargo.*, .github/workflows/documentation.yml]
+    paths: [docs/**, crates/**, packages/builtins/*.json, packages/presets/src/vue.ts, .cargo/config.toml, Cargo.*, .github/workflows/documentation.yml]
   workflow_dispatch:
   workflow_call: # From benchmark.yml
 

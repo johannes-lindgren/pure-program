@@ -10,11 +10,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_compiler::{CompilerHost, get_content_mapped_source_files_with, new_compiler_host};
 use tsrs_contentmapper::{
-    Error as MapperError, Host as Mappers, HostOptions, Mapper, OptionDiagnostic, ProcessSpawner,
-    Project as MapperProject, ProjectSpec, Request, SourceFiles, TransformResultFiles,
+    Error as MapperError, Host as Mappers, Mapper, OptionDiagnostic, Project as MapperProject,
+    ProjectSpec, Request, SourceFiles, TransformResultFiles,
 };
-use tsrs_core::context::Context;
-use tsrs_core::{Locale, P, tspath};
+use tsrs_core::{P, tspath};
 use tsrs_diagnostics::Message;
 use tsrs_tsoptions::{ParseConfigHost, ParsedCommandLine};
 #[cfg(target_os = "wasi")]
@@ -308,6 +307,21 @@ impl MapperProject for WithMadeTexts<'_> {
     }
 }
 
+#[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
+fn start_mappers(_: &str) -> Arc<dyn Mappers> {
+    Arc::new(super::page::PageMappers)
+}
+
+#[cfg(not(all(target_os = "wasi", not(target_feature = "atomics"))))]
+fn start_mappers(locale: &str) -> Arc<dyn Mappers> {
+    tsrs_contentmapper::new_host_with_options(
+        &tsrs_core::context::Context::background(),
+        Arc::new(tsrs_contentmapper::ProcessSpawner),
+        tsrs_core::Locale(locale.to_owned()),
+        tsrs_contentmapper::HostOptions::default(),
+    )
+}
+
 impl RunningMappers {
     /// Starts none if the project names none, or if the user does not allow it.
     fn start(config: P<ParsedCommandLine>, host: &Host) -> Option<Self> {
@@ -315,12 +329,7 @@ impl RunningMappers {
         if !options.run_external_code.is_true() {
             return None;
         }
-        let mappers = tsrs_contentmapper::new_host_with_options(
-            &Context::background(),
-            Arc::new(ProcessSpawner),
-            Locale(options.locale.clone()),
-            HostOptions::default(),
-        );
+        let mappers = start_mappers(&options.locale);
         let projects = MapperProjects::of(&*mappers, config, host);
         if projects.projects.is_empty() {
             let _ = mappers.close();
