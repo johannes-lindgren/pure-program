@@ -372,7 +372,8 @@ impl Builtin {
         let Some(index) = all.iter().position(|&each| each == argument) else {
             return false;
         };
-        all[..=index].iter().any(|each| each.is(K::SpreadElement))
+        let calls_any = !(self.calls.is_empty() && self.later.is_empty());
+        (calls_any && all[..=index].iter().any(|each| each.is(K::SpreadElement)))
             || self.is_at(index, &self.calls)
             || self.is_at(index, &self.later)
     }

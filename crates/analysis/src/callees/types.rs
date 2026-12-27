@@ -193,6 +193,16 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// `keys` in `let { keys } = Object; keys = run;`
+    pub(super) fn is_replaced_part(self, node: Node<'a>) -> bool {
+        node.is(K::Identifier)
+            && self.symbol_at(node).is_some_and(|symbol| {
+                symbol.declarations().iter().any(|&variable| {
+                    variable.is(K::BindingElement) && self.is_assigned_variable(variable)
+                })
+            })
+    }
+
     /// Whether it is a variable that can hold another function than it started with.
     pub fn is_reassignable(self, expression: Node<'a>) -> bool {
         let node = unwrap(expression);
@@ -202,15 +212,17 @@ impl<'a> Context<'a> {
         let declaration = self
             .symbol_of(node)
             .and_then(|symbol| symbol.value_declaration());
-        declaration.is_some_and(|declaration| match declaration.kind() {
-            K::Parameter => true,
-            // Libraries declare globals with `var`: `declare var String: StringConstructor`.
-            K::VariableDeclaration => {
-                !declaration.file.is_declaration_file() && !self.keeps_initial_value(declaration)
-            }
-            K::ClassDeclaration => self.is_assigned_variable(declaration),
-            _ => false,
-        })
+        self.is_replaced_part(node)
+            || declaration.is_some_and(|declaration| match declaration.kind() {
+                K::Parameter => true,
+                // Libraries declare globals with `var`: `declare var String: StringConstructor`.
+                K::VariableDeclaration => {
+                    !declaration.file.is_declaration_file()
+                        && !self.keeps_initial_value(declaration)
+                }
+                K::ClassDeclaration => self.is_assigned_variable(declaration),
+                _ => false,
+            })
     }
 
     /// Includes `any` where a callback is expected, which is common in JavaScript.

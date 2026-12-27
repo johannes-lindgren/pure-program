@@ -58,11 +58,14 @@ test("the catalog has every function that TypeScript declares for JavaScript its
   );
 });
 
+/** The checker uses TypeScript 7.1, which declares these. TypeScript 6.0 does not. */
+const newer = new Set(["IteratorConstructor.concat", "IteratorObject.chunks", "IteratorObject.includes", "IteratorObject.join"]);
+
 test("the catalog has no names that TypeScript does not declare", () => {
   const accessor = /^get /;
   assert.deepEqual(
     Object.entries(functions)
-      .filter(([name, entry]) => !declared.has(name) && !accessor.test(entry.js ?? ""))
+      .filter(([name, entry]) => !declared.has(name) && !newer.has(name) && !accessor.test(entry.js ?? ""))
       .map(([name]) => name),
     [],
   );

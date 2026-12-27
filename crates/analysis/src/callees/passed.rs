@@ -1,6 +1,7 @@
 //! What a call passes, and what the function that is called does with that.
 
 use super::LazyReceivers;
+use crate::builtins::Builtin;
 use crate::ownership::receiver_of;
 use std::rc::Rc;
 
@@ -501,6 +502,21 @@ impl<'a> Context<'a> {
 
     pub fn calls_what_it_gets(self, declaration: Node<'a>) -> bool {
         if declaration.body().is_none() {
+            // What it keeps can be called later, which only this kind of analysis always finds,
+            // but not for `{ get() { ... } }`.
+            let finds_kept = |builtin: &Builtin| {
+                let describes = builtin.implicit.as_ref().is_some_and(|implicit| {
+                    let mut kept = builtin.stores.iter();
+                    kept.any(|place| implicit.getters.contains(place))
+                });
+                builtin.stores.is_empty() || (self.is_closed() && !describes)
+            };
+            let standard = self
+                .builtin_of(declaration)
+                .filter(|builtin| builtin.described.is_none() && finds_kept(builtin));
+            if let Some(builtin) = standard {
+                return !(builtin.calls.is_empty() && builtin.later.is_empty());
+            }
             let has = |places: &Option<Vec<_>>| places.as_ref().is_some_and(|all| !all.is_empty());
             return self.effects_in(declaration).is_none_or(|described| {
                 described.is_run_at(None) != IsRun::No

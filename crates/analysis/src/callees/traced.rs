@@ -6,7 +6,7 @@ use crate::syntax::call_in_place;
 use std::rc::Rc;
 
 use indexmap::IndexSet;
-use pure_typescript::{Memory, Node, SignatureKind, SyntaxKind as K, Type, type_flags};
+use pure_typescript::{Memory, Node, SignatureKind, Symbol, SyntaxKind as K, Type, type_flags};
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use super::alike::Member;
@@ -17,6 +17,9 @@ use crate::syntax::{
     arguments_of, assignment_targets, callee_of, is_called, is_indirect, is_javascript,
     is_property_or_element, outermost, unwrap,
 };
+
+/// How many names of the same value are followed.
+const MAX_DEPTH: usize = 10;
 
 /// A variable, the name of a property, and whether this is about a method of the standard library.
 type ReplacedKey<'a> = (Node<'a>, Rc<str>, bool);
@@ -280,7 +283,9 @@ impl<'a> Context<'a> {
         let Some(name) = self.accessed_name(node) else {
             return false;
         };
-        if is_standard && self.gets_other_object(object, name) {
+        if (is_standard && self.gets_other_object(object, name, 0))
+            || self.is_behind_proxy(object, 0)
+        {
             return true;
         }
         if !object.is(K::Identifier) {
@@ -329,9 +334,45 @@ impl<'a> Context<'a> {
         memory.replaced.get_unless(key, || false, find)
     }
 
+    /// Whether something comes out of a `Proxy` that decides what its properties are.
+    fn is_behind_proxy(self, object: Node<'a>, depth: usize) -> bool {
+        let node = unwrap(object);
+        if depth > MAX_DEPTH {
+            return true;
+        }
+        if is_property_or_element(node) {
+            return self.is_behind_proxy(node.expression(), depth + 1);
+        }
+        if node.is(K::Identifier) {
+            return self
+                .symbol_of(node)
+                .and_then(|symbol| symbol.value_declaration())
+                .filter(|variable| variable.is(K::VariableDeclaration))
+                .and_then(|variable| variable.initializer())
+                .is_some_and(|value| self.is_behind_proxy(value, depth + 1));
+        }
+        if !node.is(K::NewExpression) {
+            return false;
+        }
+        let class = unwrap(node.expression());
+        if !class.is(K::Identifier) || class.text() != "Proxy" {
+            return false;
+        }
+        let handler = node.arguments().iter().nth(1).map(unwrap);
+        handler.is_none_or(|handler| {
+            !handler.is(K::ObjectLiteralExpression)
+                || handler.properties().iter().any(|property| {
+                    property.name().is_none_or(|name| {
+                        name.is(K::ComputedPropertyName)
+                            || matches!(name.text(), "get" | "getPrototypeOf")
+                    })
+                })
+        })
+    }
+
     /// Whether a variable or property can also be an object with a method of its own under this name.
     /// In JavaScript, its type is that of the first value: `let list = []; list = { map() { ... } };`.
-    fn gets_other_object(self, place: Node<'a>, name: &str) -> bool {
+    fn gets_other_object(self, place: Node<'a>, name: &str, depth: usize) -> bool {
         if !is_javascript(place.file) {
             return false;
         }
@@ -339,16 +380,9 @@ impl<'a> Context<'a> {
         if !writes.members.contains_key(name) && !self.may_be_replaced(name) {
             return false;
         }
-        let has_other = |value: Option<Node<'a>>| {
-            value.is_none_or(|value| {
-                let r#type = self.type_at(value);
-                r#type.is_any()
-                    || r#type.property(name).is_some_and(|property| {
-                        let mut declarations = property.declarations().iter();
-                        declarations.any(|&declaration| !self.is_standard_library(declaration))
-                    })
-            })
-        };
+        if depth > MAX_DEPTH {
+            return true;
+        }
         if place.is(K::Identifier) {
             let Some(variable) = self
                 .symbol_of(place)
@@ -361,22 +395,127 @@ impl<'a> Context<'a> {
             return assigned
                 .into_iter()
                 .flatten()
-                .any(|&value| has_other(value));
+                .any(|&value| self.has_other(value, name))
+                || self.starts_as_other(variable, name, depth);
         }
-        if !is_property_or_element(place) {
-            return false;
-        }
-        let (Some(own), Some(symbol)) = (self.accessed_name(place), self.symbol_of(place)) else {
-            return false;
-        };
-        writes.by_name.get(own).is_some_and(|writes| {
-            writes.iter().any(|write| {
-                write
-                    .target
-                    .is_some_and(|target| self.symbol_of(target) == Some(symbol))
-                    && has_other(write.value)
-            })
+        is_property_or_element(place)
+            && self.gets_other_under(
+                Some(place.expression()),
+                self.accessed_name(place),
+                self.symbol_of(place),
+                name,
+            )
+    }
+
+    /// Whether a value has a method of its own under this name.
+    fn has_other(self, value: Option<Node<'a>>, name: &str) -> bool {
+        value.is_none_or(|value| {
+            let r#type = self.type_at(value);
+            r#type.is_any()
+                || r#type.property(name).is_some_and(|property| {
+                    let mut declarations = property.declarations().iter();
+                    declarations.any(|&declaration| !self.is_standard_library(declaration))
+                })
         })
+    }
+
+    /// `const list = box.list` and `const { list } = box`
+    pub(super) fn starts_as_other(self, variable: Node<'a>, name: &str, depth: usize) -> bool {
+        if !is_javascript(variable.file) {
+            return false;
+        }
+        if variable.is(K::VariableDeclaration) {
+            return variable
+                .initializer()
+                .map(unwrap)
+                .filter(|&value| is_property_or_element(value))
+                // Otherwise, a check such as `Array.isArray` tells what it is, not the first value.
+                .filter(|&value| !self.type_at(value).is_any())
+                .is_some_and(|value| self.gets_other_object(value, name, depth + 1));
+        }
+        if !variable.is(K::BindingElement) || variable.dot_dot_dot_token().is_some() {
+            return false;
+        }
+        let pattern = variable.outer();
+        let object = pattern.outer().initializer();
+        if pattern.is(K::ArrayBindingPattern) {
+            let index = pattern.elements().iter().position(|it| it == variable);
+            let own = index.map(|index| index.to_string());
+            return self.gets_other_under(object, own.as_deref(), None, name);
+        }
+        let own = variable
+            .property_name()
+            .or_else(|| variable.name())
+            .and_then(|key| self.name_written(key));
+        let symbol = object
+            .zip(own)
+            .and_then(|(object, own)| self.type_at(object).property(own));
+        self.gets_other_under(object, own, symbol, name)
+    }
+
+    /// Whether `object[own]` gets a value that has a method of its own under this name.
+    fn gets_other_under(
+        self,
+        object: Option<Node<'a>>,
+        own: Option<&str>,
+        symbol: Option<Symbol<'a>>,
+        name: &str,
+    ) -> bool {
+        let variable_of = |object: Node<'a>| {
+            Some(unwrap(object))
+                .filter(|object| object.is(K::Identifier))
+                .and_then(|object| self.symbol_of(object))
+        };
+        let holder = object.and_then(variable_of);
+        // Another name for the same object has another type, so only values without a type are left out.
+        let is_same = |write: &ReplacingWrite<'a>| {
+            write
+                .value
+                .is_some_and(|value| !self.type_at(value).is_any())
+                || write.target.is_some_and(|target| {
+                    (symbol.is_some() && self.symbol_of(target) == symbol)
+                        || (holder.is_some()
+                            && is_property_or_element(target)
+                            && variable_of(target.expression()) == holder)
+                })
+        };
+        let writes = self.unclear_writes();
+        let is_it =
+            |write: &ReplacingWrite<'a>| is_same(write) && self.has_other(write.value, name);
+        let is_unnamed = |write: &ReplacingWrite<'a>| {
+            let key = write
+                .target
+                .filter(|target| target.is(K::ElementAccessExpression))
+                .map(|target| target.argument_expression());
+            own.zip(key)
+                .is_none_or(|(own, key)| self.may_be_key(key, own))
+                && is_it(write)
+        };
+        // `Object.defineProperty(box, "list", { value: list })`
+        let is_described = |copy: &Copy<'a>| {
+            copy.sources.is_none()
+                && holder.is_some()
+                && copy.target.and_then(variable_of) == holder
+                && copy
+                    .names
+                    .as_ref()
+                    .zip(own)
+                    .is_none_or(|(names, own)| names.contains(&own))
+        };
+        // `Object.assign(box, { list: { map() { ... } } })`
+        let is_copied = |&member: &Node<'a>| {
+            member.initializer().is_some_and(|value| {
+                !self.type_at(value).is_any() && self.has_other(Some(value), name)
+            })
+        };
+        own.and_then(|own| writes.by_name.get(own))
+            .is_some_and(|writes| writes.iter().any(is_it))
+            || (!writes.copies.is_empty()
+                && own
+                    .and_then(|own| writes.members.get(own))
+                    .is_some_and(|members| members.iter().any(is_copied)))
+            || writes.unnamed.iter().any(is_unnamed)
+            || writes.copies.iter().any(is_described)
     }
 
     /// Whether anything in the program puts a function under this name in an object, or under a name that is not known.

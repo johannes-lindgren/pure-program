@@ -8,26 +8,28 @@ pub enum Prototype {
     Function,
 }
 
+/// The functions in `Object.prototype`.
+pub const OF_EVERY_OBJECT: [&str; 11] = [
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+];
+
 impl Prototype {
     pub const ALL: [Self; 3] = [Self::Object, Self::Array, Self::Function];
 
     /// Whether it has a function with this name.
     pub fn has_method(self, name: &str) -> bool {
         match self {
-            Self::Object => matches!(
-                name,
-                "__defineGetter__"
-                    | "__defineSetter__"
-                    | "__lookupGetter__"
-                    | "__lookupSetter__"
-                    | "constructor"
-                    | "hasOwnProperty"
-                    | "isPrototypeOf"
-                    | "propertyIsEnumerable"
-                    | "toLocaleString"
-                    | "toString"
-                    | "valueOf"
-            ),
+            Self::Object => OF_EVERY_OBJECT.contains(&name),
             Self::Array => matches!(
                 name,
                 "at" | "concat"

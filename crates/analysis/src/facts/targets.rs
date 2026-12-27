@@ -11,7 +11,7 @@ use crate::effects::{IsRun, Place};
 use crate::errors::Handled;
 use crate::implicit::{HiddenFunction, ImplicitCall, is_followed};
 use crate::ownership::is_deferred;
-use crate::syntax::{is_property_or_element, is_within};
+use crate::syntax::{callee_of, is_property_or_element, is_within};
 
 /// What makes a function run: it is called, or something that is called runs it.
 #[derive(Clone, Copy)]
@@ -127,8 +127,9 @@ impl<'a> Search<'a, '_> {
         used: Option<Use<'a, '_>>,
     ) {
         let context = self.context;
-        let is_shown =
-            site.kind().is_expression() && context.evaluate_open(site, None).all().contains(target);
+        let is_shown = site.is(K::SpreadElement)
+            || (site.kind().is_expression()
+                && context.evaluate_open(site, None).all().contains(target));
         let passed = if is_shown {
             context.followed(site)
         } else if let Target::Parameter(parameter) = target
@@ -235,7 +236,17 @@ impl<'a> Search<'a, '_> {
         let value = self
             .context
             .callee_of(used.call, self.circumstances.env.as_ref());
-        for by in &*value.targets {
+        // If only what an import runs tells what is called there, that also tells who calls this.
+        let is_known = value.targets.iter().all(|by| by.function().is_some());
+        let followed = if is_known {
+            None
+        } else {
+            self.context.followed(callee_of(used.call))
+        };
+        if followed.is_some() {
+            self.context.note_visited(called);
+        }
+        for by in &*followed.unwrap_or(value).targets {
             let run = match by.function().filter(|by| !by.is_bound) {
                 Some(by) if by.declaration.body().is_some() => RunBy::Passed(by.declaration),
                 Some(by) if self.context.is_standard_library(by.declaration) => RunBy::BuiltIn,

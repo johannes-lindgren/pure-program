@@ -636,6 +636,14 @@ impl<'a> Context<'a> {
         {
             return Value::unresolved();
         }
+        let starts_as_other = object.is(K::Identifier)
+            && self
+                .symbol_of(object)
+                .and_then(|symbol| symbol.value_declaration())
+                .is_some_and(|variable| self.starts_as_other(variable, &name, 0));
+        if starts_as_other {
+            return Value::unresolved();
+        }
         let r#type = self.type_of(object).non_nullable();
         if r#type.has_flags(
             type_flags::STRING_LIKE
@@ -670,6 +678,7 @@ impl<'a> Context<'a> {
         if !variable.is(K::BindingElement)
             || variable.dot_dot_dot_token().is_some()
             || variable.initializer().is_some()
+            || self.is_assigned_variable(variable)
         {
             return false;
         }

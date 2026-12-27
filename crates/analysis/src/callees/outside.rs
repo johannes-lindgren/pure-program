@@ -72,7 +72,10 @@ impl<'a> Context<'a> {
     }
 
     fn is_name_from_outside(self, node: Node<'a>) -> bool {
-        if is_name_of_property(node) || is_only_checked(node) || !is_value(node) {
+        // `const { name: own } = box`
+        let is_taken =
+            node.outer().is(K::BindingElement) && node.outer().property_name() == Some(node);
+        if is_taken || is_name_of_property(node) || is_only_checked(node) || !is_value(node) {
             return false;
         }
         const OF_LANGUAGE: [&str; 9] = [
@@ -224,7 +227,7 @@ impl<'a> Context<'a> {
             }
     }
 
-    fn is_global_object(self, node: Node<'a>) -> bool {
+    pub(super) fn is_global_object(self, node: Node<'a>) -> bool {
         node.is(K::Identifier)
             && GLOBAL_OBJECTS.contains(&node.text())
             && self.symbol_of(node).is_none_or(|symbol| {
@@ -240,6 +243,7 @@ impl<'a> Context<'a> {
                 |name: &str| name.starts_with("Iterator") || name.starts_with("Generator");
             let around = declaration.outer().name().map(Node::text);
             return match around {
+                Some("IteratorConstructor") => self.is_named_object_in_reach("IteratorConstructor"),
                 Some(name) if is_iterator(name) => self.makes_iterators(),
                 Some(name) => self.is_named_object_in_reach(name),
                 None => true,

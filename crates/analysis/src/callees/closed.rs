@@ -14,6 +14,7 @@
 //! that a library exports, all of this would be wrong, because those can get any object.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_typescript::{Node, Once, Symbol, SyntaxKind as K, modifier_flags, type_flags};
@@ -25,12 +26,15 @@ use super::{FunctionTarget, Target, Value, is_global_getter, is_name_of_property
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
-use crate::inherited::is_inherited;
 use crate::ownership::{is_deferred, is_pattern_target, is_without_prototype};
 use crate::syntax::{
     arguments_of, callee_of, find_ancestor, is_class_like, is_function_literal, is_indirect,
     is_property_or_element, is_string_literal_like, optional_expression, outermost, unwrap,
 };
+
+mod inside;
+mod made;
+mod texts;
 
 /// Where a function runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,12 +54,15 @@ pub struct Runs<'a> {
     functions: FxHashMap<Node<'a>, IndexSet<RunBy<'a>, FxBuildHasher>>,
     /// Functions that call something that they got, where it is not known what that can be.
     unclear: FxHashSet<Node<'a>>,
+    /// Whether the import changes an object that only `made` tells to be its own.
+    changes_made: bool,
 }
 
 impl<'a> Runs<'a> {
     /// Adds what others have, and tells whether there was anything new.
     fn add_all(&mut self, others: &Self) -> bool {
-        let mut is_new = false;
+        let mut is_new = others.changes_made && !self.changes_made;
+        self.changes_made |= others.changes_made;
         for &function in &others.unclear {
             is_new |= self.unclear.insert(function);
         }
@@ -112,6 +119,16 @@ pub struct ClosedMemory<'a> {
     shares_prototypes: Once<bool>,
     names_in_use: Once<FxHashSet<&'a str>>,
     stored: Once<Vec<Node<'a>>>,
+    reads_data: Once<bool>,
+    changes_prototypes: Once<bool>,
+    uses_global_object: Once<bool>,
+    storing: Once<Option<Vec<made::Storing<'a>>>>,
+    /// Which objects things can be.
+    objects: RefCell<made::Answers<'a>>,
+    /// How many of these questions about keys wait for another one.
+    texts_asked: Cell<u32>,
+    /// What each key can be.
+    texts: RefCell<FxHashMap<Node<'a>, Option<Rc<texts::Texts<'a>>>>>,
 }
 
 /// If a call can run more functions than this, some of them do something that is not known anyway.
@@ -119,6 +136,22 @@ const MOST_FUNCTIONS: usize = 50;
 
 /// How many names to follow to where an object was created.
 const MOST_STEPS: u32 = 5;
+
+/// Marks that a search is going on, until it ends or fails.
+struct Searching<'s>(&'s Cell<bool>);
+
+impl<'s> Searching<'s> {
+    fn new(is_searching: &'s Cell<bool>) -> Self {
+        is_searching.set(true);
+        Self(is_searching)
+    }
+}
+
+impl Drop for Searching<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
 
 impl ClosedMemory<'_> {
     pub(super) fn is_searching(&self) -> bool {
@@ -155,10 +188,16 @@ enum Key<'a> {
     Parameter(Node<'a>),
     /// What an object can have under a name.
     Named(&'a str),
+    /// The same for an object that no variable of JavaScript itself can be in.
+    Placed(&'a str),
     /// What a list, a map or something like that can hold.
     Stored,
     /// Everything that this code gives to something as a property.
     AnyProperty,
+    /// What the import can put under a name in an object that has a built-in function there.
+    Replacing(&'a str),
+    /// What the object can have that this variable always has.
+    Inside(Node<'a>),
 }
 
 /// What a value is, without what the other questions tell.
@@ -303,6 +342,27 @@ struct Search<'a> {
     part: Part<'a>,
 }
 
+/// Whether a function of JavaScript calls its first argument for everything in a list, with the
+/// second one as `this`.
+pub fn takes_this_for_callback(name: &str) -> bool {
+    let method = name.rsplit_once('.').map(|(_, method)| method);
+    matches!(
+        method,
+        Some(
+            "every"
+                | "filter"
+                | "find"
+                | "findIndex"
+                | "findLast"
+                | "findLastIndex"
+                | "flatMap"
+                | "forEach"
+                | "map"
+                | "some"
+        )
+    )
+}
+
 impl<'a> Context<'a> {
     pub(super) fn is_searching(self) -> bool {
         self.data().callees.closed.is_searching()
@@ -327,7 +387,7 @@ impl<'a> Context<'a> {
     /// Every function that something can be while an import runs. `None` if that is not clear.
     pub fn followed(self, node: Node<'a>) -> Option<Value<'a>> {
         let functions = self.answered(Key::Value(unwrap(node)))?;
-        if functions.is_empty() && is_callee(node) {
+        if functions.is_empty() && is_callee(node) && self.runs_in_import(node) {
             self.shared.import_runs.as_ref()?.has_empty_call.set(true);
         }
         // Calling a class only throws.
@@ -360,14 +420,18 @@ impl<'a> Context<'a> {
     }
 
     fn answered(self, key: Key<'a>) -> Option<Vec<Known<'a>>> {
-        self.searching(|| {
-            let mut answers = self.data().callees.closed.answers.borrow_mut();
-            let answer = answers.answer(self, key);
-            if answer.is_unclear {
-                return None;
-            }
-            Some(answer.functions.iter().copied().collect())
-        })
+        let closed = &self.data().callees.closed;
+        if closed.is_searching() {
+            return None;
+        }
+        let _searching = Searching::new(&closed.is_searching);
+        // What was not finished would look like an answer, so nothing is left if this fails.
+        let mut answers = closed.answers.take();
+        let answer = answers.answer(self, key);
+        let functions =
+            (!answer.is_unclear).then(|| answer.functions.iter().copied().collect::<Vec<_>>());
+        closed.answers.replace(answers);
+        functions
     }
 
     fn value_of(self, functions: impl Iterator<Item = Known<'a>>) -> Option<Value<'a>> {
@@ -399,14 +463,6 @@ impl<'a> Context<'a> {
         (functions.len() <= MOST_FUNCTIONS).then(|| Value::from(functions))
     }
 
-    fn searching<Answer>(self, search: impl FnOnce() -> Answer) -> Answer {
-        let is_searching = &self.data().callees.closed.is_searching;
-        let was_searching = is_searching.replace(true);
-        let answer = search();
-        is_searching.set(was_searching);
-        answer
-    }
-
     /// Notes that a function runs.
     pub fn note_run(self, function: Node<'a>, run: RunBy<'a>) {
         if let Some(runs) = &self.shared.import_runs
@@ -421,6 +477,86 @@ impl<'a> Context<'a> {
     pub fn note_unclear(self, function: Node<'a>) {
         if let Some(runs) = &self.shared.import_runs {
             runs.found.borrow_mut().unclear.insert(function);
+        }
+    }
+
+    /// Notes that the import changes an object that has another name where it was created.
+    pub(super) fn note_change_of_made(self) {
+        if let Some(runs) = &self.shared.import_runs {
+            runs.found.borrow_mut().changes_made = true;
+        }
+    }
+
+    /// Whether a function that is found by its type can be replaced through another name of its
+    /// object. That is no effect if the import made the object, so only here it has to be asked.
+    pub(super) fn may_be_replaced_in_made(self, node: Node<'a>, value: &Value<'a>) -> bool {
+        let runs = self.shared.import_runs.as_ref();
+        if !runs.is_some_and(|runs| runs.assumed.changes_made) {
+            return false;
+        }
+        let is_access = is_property_or_element(node);
+        let used = is_access.then(|| self.accessed_name(node));
+        let own_name = |target: &Target<'a>| {
+            let function = target.declaration()?;
+            let whole = outermost(function);
+            let holder = if function.name().is_some_and(is_name_of_property) {
+                function
+            } else {
+                whole.outer()
+            };
+            match holder.kind() {
+                K::BinaryExpression if is_property_or_element(unwrap(holder.left())) => {
+                    Some(self.accessed_name(unwrap(holder.left())))
+                }
+                K::PropertyAssignment | K::MethodDeclaration | K::PropertyDeclaration => {
+                    Some(self.name_written(holder.name()?))
+                }
+                _ => None,
+            }
+        };
+        let mut names = used
+            .into_iter()
+            .chain(value.targets.iter().filter_map(own_name));
+        names.any(|name| name.is_none_or(|name| self.has_other_named(name)))
+    }
+
+    /// `Object.keys`
+    fn is_part_of_global(self, node: Node<'a>) -> bool {
+        let node = unwrap(node);
+        let object = is_property_or_element(node).then(|| unwrap(node.expression()));
+        object.is_some_and(|object| {
+            object.is(K::Identifier)
+                && self.symbol_of(object).is_some_and(|symbol| {
+                    let mut declarations = symbol.declarations().iter();
+                    declarations.all(|declaration| self.is_standard_library(*declaration))
+                })
+        })
+    }
+
+    /// Whether the code has a function of its own that an object can have under this name.
+    fn has_other_named(self, name: &str) -> bool {
+        let writes = self.unclear_writes();
+        let may_get = |write: &ReplacingWrite<'a>| {
+            write.value.is_none_or(|value| self.may_be_function(value))
+                && write
+                    .target
+                    .is_none_or(|target| self.may_become_key(target.argument_expression(), name))
+        };
+        writes.methods.contains_key(name)
+            || self.may_be_replaced(name)
+            || writes.unnamed.iter().any(may_get)
+    }
+
+    /// Notes that a function runs, if that is known to be all that calls it for now.
+    pub fn note_visited(self, function: Node<'a>) {
+        if let Some(runs) = &self.shared.import_runs
+            && function.body().is_some()
+        {
+            runs.found
+                .borrow_mut()
+                .functions
+                .entry(function)
+                .or_default();
         }
     }
 
@@ -465,6 +601,16 @@ impl<'a> Context<'a> {
         nodes.filter(|node| !node.kind().is_type_node())
     }
 
+    /// Whether the import does something with the object that has all global variables.
+    fn uses_global_object(self) -> bool {
+        *self.data().callees.closed.uses_global_object.get(|| {
+            self.running_code().any(|node| {
+                (self.is_global_object(node) && !is_name_of_property(node))
+                    || (node.is(K::ThisKeyword) && self.is_from_outside(node))
+            })
+        })
+    }
+
     /// What creates a `Proxy`.
     fn proxies(self) -> &'a [Node<'a>] {
         self.data().callees.closed.proxies.get(|| {
@@ -485,7 +631,7 @@ impl<'a> Context<'a> {
                     return node.asterisk_token().is_some() && self.is_assumed_to_run(node);
                 }
                 let is_name = node.is(K::Identifier) || is_string_literal_like(node);
-                if !is_name || !gives_iterator(node.text()) {
+                if !is_name || !gives_iterator(node.text()) || self.is_own_variable(node) {
                     return false;
                 }
                 // `Object.keys(box)` gives a list.
@@ -493,6 +639,29 @@ impl<'a> Context<'a> {
                 !(access.is(K::PropertyAccessExpression) && self.is_of_object(access))
             })
         })
+    }
+
+    /// Whether a name is only that of a variable that the import has itself.
+    fn is_own_variable(self, name: Node<'a>) -> bool {
+        name.is(K::Identifier)
+            && !is_name_of_property(name)
+            && !matches!(
+                name.outer().kind(),
+                K::BindingElement
+                    | K::ShorthandPropertyAssignment
+                    | K::ImportSpecifier
+                    | K::ExportSpecifier
+            )
+            && self
+                .symbol_of(name)
+                .and_then(|symbol| symbol.value_declaration())
+                .is_some_and(|declaration| {
+                    !declaration.file.is_declaration_file()
+                        && matches!(
+                            declaration.kind(),
+                            K::Parameter | K::VariableDeclaration | K::FunctionDeclaration
+                        )
+                })
     }
 
     /// Whether the import can get the description of a property with a getter.
@@ -564,9 +733,12 @@ impl<'a> Search<'a> {
         let found = match key {
             Key::Value(node) => search.add_value_of(node),
             Key::Parameter(parameter) => search.add_parameter(parameter),
-            Key::Named(name) => search.add_named(name),
+            Key::Named(name) => search.add_named(name, Some(true)),
+            Key::Placed(name) => search.add_named(name, Some(false)),
+            Key::Replacing(name) => search.add_named(name, None),
             Key::Stored => search.add_all_stored(),
             Key::AnyProperty => search.add_all_properties(),
+            Key::Inside(variable) => search.add_all_inside(variable),
         };
         found.map(|()| search.part)
     }
@@ -631,7 +803,16 @@ impl<'a> Search<'a> {
     }
 
     /// Adds everything that an object can have under a name.
-    fn add_named(&mut self, name: &'a str) -> Option<()> {
+    /// What the import can have put in the place of a function of JavaScript itself.
+    fn add_replacing(&mut self, node: Node<'a>) -> Option<()> {
+        if !is_property_or_element(node) {
+            return None;
+        }
+        let name = self.context.accessed_name(node);
+        self.add_other(Key::Replacing(name.filter(|name| is_followed(name))?))
+    }
+
+    fn add_named(&mut self, name: &'a str, has_globals: Option<bool>) -> Option<()> {
         let context = self.context;
         if context.gets_open_type() {
             return None;
@@ -648,7 +829,11 @@ impl<'a> Search<'a> {
             }
         }
         for &declaration in context.built_in_names().get(name).into_iter().flatten() {
-            self.add_built_in(declaration)?;
+            let is_global =
+                declaration.is(K::VariableDeclaration) && context.is_standard_library(declaration);
+            if has_globals.is_some_and(|has_globals| has_globals || !is_global) {
+                self.add_built_in(declaration)?;
+            }
         }
         let writes = context.unclear_writes();
         for write in writes.by_name.get(name).into_iter().flatten() {
@@ -672,8 +857,15 @@ impl<'a> Search<'a> {
         let may_be_it = |key: Node<'a>| context.may_become_key(key, name);
         for write in &writes.unnamed {
             let target = write.target?;
-            if may_be_it(target.argument_expression()) && !self.keeps_name(write) {
-                self.add_write(target, write.value)?;
+            if may_be_it(target.argument_expression()) {
+                match context.renamed_by(write) {
+                    Some(values) => {
+                        for value in values {
+                            self.add_write(target, Some(value))?;
+                        }
+                    }
+                    None => self.add_write(target, write.value)?,
+                }
             }
         }
         for &member in context.computed_members() {
@@ -714,7 +906,10 @@ impl<'a> Search<'a> {
                     return None;
                 };
                 for argument in arguments_of(call) {
-                    self.add_value(argument)?;
+                    // What a list has is there anyway.
+                    if !argument.is(K::SpreadElement) {
+                        self.add_value(argument)?;
+                    }
                 }
             }
             // Outside of strict code, `arguments[0]` is what the parameter is now.
@@ -723,7 +918,19 @@ impl<'a> Search<'a> {
             }
         }
         for write in &context.unclear_writes().unnamed {
-            self.add_write(write.target?, write.value)?;
+            let target = write.target?;
+            let key = context.texts_of(target.argument_expression());
+            if key.is_some_and(|texts| !texts.has_numbers()) {
+                continue;
+            }
+            match context.renamed_by(write) {
+                Some(values) => {
+                    for value in values {
+                        self.add_write(target, Some(value))?;
+                    }
+                }
+                None => self.add_write(target, write.value)?,
+            }
         }
         // `list[0]` is also what `{ 0: run }` has.
         let is_number = |name: &str| name.starts_with(|first: char| first.is_ascii_digit());
@@ -759,6 +966,9 @@ impl<'a> Search<'a> {
         let context = self.context;
         self.add_stored()?;
         let writes = context.unclear_writes();
+        for write in &writes.unnamed {
+            self.add_write(write.target?, write.value)?;
+        }
         for write in writes.by_name.all() {
             if let Some(target) = write.target {
                 self.add_write(target, write.value)?;
@@ -796,22 +1006,6 @@ impl<'a> Search<'a> {
             }
         }
         Some(())
-    }
-
-    /// Whether this is `box[key] = other[key]`, by which a function keeps its name.
-    fn keeps_name(&self, write: &ReplacingWrite<'a>) -> bool {
-        let key_of = |node: Node<'a>| {
-            let node = unwrap(node);
-            node.is(K::ElementAccessExpression)
-                .then(|| unwrap(node.argument_expression()))
-                .filter(|key| key.is(K::Identifier))
-                .and_then(|key| self.context.symbol_of(key))
-        };
-        let (Some(target), Some(value)) = (write.target, write.value) else {
-            return false;
-        };
-        let key = key_of(target);
-        key.is_some() && key == key_of(value)
     }
 
     fn add_write(&mut self, target: Node<'a>, value: Option<Node<'a>>) -> Option<()> {
@@ -852,7 +1046,7 @@ impl<'a> Search<'a> {
             return Some(());
         }
         let place = copy.place?;
-        if !context.runs_in_import(place) {
+        if !context.runs_in_import(place) || context.keeps_names(place) {
             return Some(());
         }
         let arguments = arguments_of(place);
@@ -1036,16 +1230,28 @@ impl<'a> Search<'a> {
         }
         let value = context.evaluate_open(node, None);
         let functions = value.targets.iter().map(Target::function);
-        if let Some(functions) = functions.collect::<Option<Vec<_>>>()
-            && !functions.is_empty()
-        {
-            self.part
-                .functions
-                .extend(functions.into_iter().map(|function| Known {
-                    declaration: function.declaration,
-                    is_bound: function.is_bound,
-                }));
-            return Some(());
+        let functions = functions
+            .collect::<Option<Vec<_>>>()
+            .filter(|functions| !functions.is_empty());
+        if let Some(functions) = functions {
+            let may_be_replaced = context.may_be_replaced_in_made(node, &value);
+            let is_built_in = functions
+                .iter()
+                .all(|function| context.is_standard_library(function.declaration));
+            if !may_be_replaced || is_built_in {
+                self.part
+                    .functions
+                    .extend(functions.into_iter().map(|function| Known {
+                        declaration: function.declaration,
+                        is_bound: function.is_bound,
+                    }));
+                // The import can only have replaced it in an object of its own, not in `Object`.
+                return if may_be_replaced && !context.is_part_of_global(node) {
+                    self.add_replacing(node)
+                } else {
+                    Some(())
+                };
+            }
         }
         match node.kind() {
             K::ElementAccessExpression
@@ -1054,7 +1260,16 @@ impl<'a> Search<'a> {
                 if context.is_sure_index(node.argument_expression()) {
                     return self.add_stored();
                 }
-                context.has_own_key(node).then_some(())?;
+                // Then only what the import puts there later is missing, see above.
+                let inherits_none = value.targets.is_empty() && value.captured.is_empty();
+                if !inherits_none && !context.has_own_key(node) {
+                    // What nothing in the import puts there, such as a function that all objects
+                    // inherit, is never known.
+                    self.part.functions.push(Known {
+                        declaration: node,
+                        is_bound: true,
+                    });
+                }
                 if let Some(functions) = context.functions_in_fixed_list(node.expression()) {
                     for function in functions {
                         if context.runs_in_import(function) {
@@ -1063,7 +1278,10 @@ impl<'a> Search<'a> {
                     }
                     return Some(());
                 }
-                self.add_any_property()
+                match context.holder_of(node.expression(), node.argument_expression()) {
+                    Some(variable) => self.add_other(Key::Inside(variable)),
+                    None => self.add_any_property(),
+                }
             }
             K::ElementAccessExpression
                 if context
@@ -1077,14 +1295,22 @@ impl<'a> Search<'a> {
             {
                 self.add_exported_by(module)
             }
+            // What is in the list.
+            K::SpreadElement => self.add_stored(),
             K::AwaitExpression => {
                 self.add_stored()?;
                 self.add_value(node.expression())
             }
+            // `Error.prototype`
+            K::PropertyAccessExpression if context.is_standard_prototype(node) => Some(()),
             K::PropertyAccessExpression | K::ElementAccessExpression => {
                 let name = context
                     .accessed_name(node)
                     .filter(|name| is_followed(name))?;
+                // `global.Function` and copies of that are the only way to them.
+                if context.is_plain_object(node.expression()) && !context.uses_global_object() {
+                    return self.add_other(Key::Placed(name));
+                }
                 self.add_name(name)
             }
             K::CallExpression | K::TaggedTemplateExpression => self.add_result(node),
@@ -1097,6 +1323,10 @@ impl<'a> Search<'a> {
     fn add_variable(&mut self, node: Node<'a>) -> Option<()> {
         let context = self.context;
         let declaration = context.symbol_of(node)?.value_declaration()?;
+        // Then it always is a text, a number or something like that.
+        if context.texts_of(node).is_some() {
+            return Some(());
+        }
         match declaration.kind() {
             K::VariableDeclaration if declaration.name()?.is(K::Identifier) => {
                 if declaration.outer().outer().is(K::ForInStatement) {
@@ -1296,6 +1526,16 @@ impl<'a> Search<'a> {
         match builtin.returns? {
             Returns::Primitive | Returns::New => Some(()),
             Returns::Callback => self.add_stored(),
+            // `Reflect.get(box, key)`
+            Returns::Inside
+                if builtin.name == "Reflect.get"
+                    && let Some(call) = call.filter(|call| !is_indirect(*call))
+                    && let [object, key] = arguments_of(call)[..]
+                    && context.is_never_inherited(object, key)
+                    && let Some(variable) = context.holder_of(object, key) =>
+            {
+                self.add_other(Key::Inside(variable))
+            }
             Returns::Inside => {
                 self.add_stored()?;
                 if builtin.name.starts_with("Object") || builtin.name.starts_with("Reflect") {
@@ -1308,7 +1548,8 @@ impl<'a> Search<'a> {
                 match place {
                     Place::At(index) => {
                         let arguments = arguments_of(call);
-                        let is_spread = arguments.iter().any(|each| each.is(K::SpreadElement));
+                        let mut before = arguments.iter().take(index + 1);
+                        let is_spread = before.any(|each| each.is(K::SpreadElement));
                         self.add_value(*arguments.get(index).filter(|_| !is_spread)?)
                     }
                     Place::This => {
@@ -1380,6 +1621,41 @@ impl<'a> Search<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// What `box[key] = value` puts there under another name than it had. In
+    /// `box[key] = other[key] || run`, only `run` is new under that name.
+    fn renamed_by(self, write: &ReplacingWrite<'a>) -> Option<Vec<Node<'a>>> {
+        let key_of = |node: Node<'a>| {
+            let node = unwrap(node);
+            node.is(K::ElementAccessExpression)
+                .then(|| unwrap(node.argument_expression()))
+                .filter(|key| key.is(K::Identifier))
+                .and_then(|key| self.symbol_of(key))
+        };
+        let key = key_of(write.target?)?;
+        let mut left = vec![unwrap(write.value?)];
+        let mut renamed = vec![];
+        while let Some(value) = left.pop() {
+            if let Some(branches) = self.branches_of(value) {
+                left.extend(branches.into_iter().map(unwrap));
+            } else if key_of(value) != Some(key) {
+                renamed.push(value);
+            }
+        }
+        Some(renamed)
+    }
+
+    /// Whether this is `Object.assign(box, ...others)`, by which everything keeps its name.
+    fn keeps_names(self, call: Node<'a>) -> bool {
+        let callee = call
+            .is(K::CallExpression)
+            .then(|| unwrap(call.expression()));
+        callee.is_some_and(|callee| {
+            is_property_or_element(callee)
+                && self.accessed_name(callee) == Some("assign")
+                && self.is_of_object(callee)
+        })
+    }
+
     /// Whether this only takes over descriptions, by which everything keeps its name.
     fn keeps_descriptions(self, node: Node<'a>) -> bool {
         let callee = node
@@ -1404,13 +1680,13 @@ impl<'a> Context<'a> {
 
     /// Whether something gives a list of the values that an object has, as `Object.values` does.
     fn lists_properties(self) -> bool {
+        let lists_values =
+            |name: &str| matches!(name, "values" | "entries" | "getOwnPropertyDescriptors");
         *self.data().callees.closed.lists_properties.get(|| {
             self.running_code().any(|node| {
                 if is_property_or_element(node) {
                     return self.is_of_object(node)
-                        && self.accessed_name(node).is_none_or(|name| {
-                            matches!(name, "values" | "entries" | "getOwnPropertyDescriptors")
-                        });
+                        && self.accessed_name(node).is_none_or(lists_values);
                 }
                 // `const { values } = Object`
                 let is_object =
@@ -1419,6 +1695,19 @@ impl<'a> Context<'a> {
                     return false;
                 }
                 let parent = node.outer();
+                // `const { freeze } = Object`
+                if parent.is(K::VariableDeclaration)
+                    && let Some(names) = parent.name()
+                    && names.is(K::ObjectBindingPattern)
+                {
+                    return names.elements().iter().any(|element| {
+                        let name = element.property_name().or(element.name());
+                        element.dot_dot_dot_token().is_some()
+                            || name
+                                .and_then(|name| self.name_written(name))
+                                .is_none_or(lists_values)
+                    });
+                }
                 let is_plain = (is_property_or_element(parent) && parent.expression() == node)
                     || (matches!(parent.kind(), K::CallExpression | K::NewExpression)
                         && parent.expression() == node)
@@ -1514,14 +1803,79 @@ impl<'a> Context<'a> {
         self.is_number(index, 0)
     }
 
+    /// Whether this is the prototype of a class of JavaScript, which is no function.
+    fn is_standard_prototype(self, access: Node<'a>) -> bool {
+        let class = unwrap(access.expression());
+        self.accessed_name(access) == Some("prototype")
+            && class.is(K::Identifier)
+            && class.text() != "Function"
+            && self.symbol_of(class).is_some_and(|symbol| {
+                let declarations = symbol.declarations();
+                !declarations.is_empty()
+                    && declarations
+                        .iter()
+                        .all(|&declaration| self.is_standard_library(declaration))
+            })
+    }
+
+    /// Whether this is `index` in `list.map((item, index) => ...)`.
+    fn is_given_index(self, node: Node<'a>) -> bool {
+        let Some(parameter) = Some(node)
+            .filter(|node| node.is(K::Identifier))
+            .and_then(|node| self.symbol_of(node)?.value_declaration())
+            .filter(|declaration| {
+                declaration.is(K::Parameter)
+                    && declaration
+                        .name()
+                        .is_some_and(|name| name.is(K::Identifier))
+                    && declaration.initializer().is_none()
+                    && declaration.dot_dot_dot_token().is_none()
+                    && !self.has_assignments(*declaration)
+            })
+        else {
+            return false;
+        };
+        let function = parameter.outer();
+        let whole = outermost(function);
+        let call = whole.outer();
+        let is_first = is_function_literal(function)
+            && function.name().is_none()
+            && call.is(K::CallExpression)
+            && !is_indirect(call)
+            && call.arguments().first() == Some(whole)
+            && is_property_or_element(unwrap(call.expression()));
+        if !is_first {
+            return false;
+        }
+        // The callback of a map gets a key there.
+        let position = match self.accessed_name(unwrap(call.expression())) {
+            Some("reduce" | "reduceRight") => 2,
+            Some("every" | "filter" | "find" | "findIndex" | "flatMap" | "map" | "some") => 1,
+            _ => return false,
+        };
+        let mut runs = self.runs_of(function).peekable();
+        function.parameters().position(parameter) == Some(position)
+            && !self.uses_arguments(function)
+            && runs.peek().is_some()
+            && runs.all(|run| matches!(run, RunBy::BuiltIn))
+    }
+
     /// Whether something is a number for sure. TypeScript goes by the first value of a variable.
     fn is_number(self, expression: Node<'a>, depth: usize) -> bool {
         let node = unwrap(expression);
         let is_part = |part: Node<'a>| self.is_number(part, depth + 1);
+        let is_untyped_parameter = || {
+            let declaration = self.symbol_of(node).and_then(Symbol::value_declaration);
+            self.type_at(node).is_any() && declaration.is_some_and(|own| own.is(K::Parameter))
+        };
         match node.kind() {
             K::NumericLiteral | K::PostfixUnaryExpression => return true,
             K::PrefixUnaryExpression => return node.operator() != K::ExclamationToken,
-            _ if depth > 5 || !self.is_index(node) => return false,
+            _ if self.is_given_index(node) => return true,
+            _ if depth > 5 => return false,
+            // `function run(key) { list[key](); }` has no type, but all calls can pass numbers.
+            K::Identifier if is_untyped_parameter() => {}
+            _ if !self.is_index(node) => return false,
             K::BinaryExpression => {
                 return match node.operator() {
                     K::PlusToken
@@ -1549,9 +1903,8 @@ impl<'a> Context<'a> {
             return false;
         };
         let is_first = match variable.kind() {
-            K::Parameter => {
-                variable.initializer().is_none() && is_function_literal(variable.outer())
-            }
+            // The type of a list only comes from its first items.
+            K::Parameter => self.gets_only(variable, is_part),
             K::VariableDeclaration => {
                 let is_in_loop = matches!(
                     variable.outer().outer().kind(),
@@ -1582,6 +1935,33 @@ impl<'a> Context<'a> {
                 }))
     }
 
+    /// Whether everything that is passed for a parameter is like this, in all calls that run.
+    fn gets_only(self, parameter: Node<'a>, is_like: impl Fn(Node<'a>) -> bool) -> bool {
+        let function = parameter.outer();
+        let index = function.parameters().position(parameter);
+        let is_plain = parameter.dot_dot_dot_token().is_none()
+            && parameter.initializer().is_none_or(&is_like)
+            && !self.uses_arguments(function);
+        let Some(index) = index.filter(|_| is_plain) else {
+            return false;
+        };
+        let passes_it = |run: RunBy<'a>| match run {
+            RunBy::Call(call) => {
+                let arguments = arguments_of(call);
+                let mut before = arguments.iter().take(index + 1);
+                !is_indirect(call)
+                    && !call.is(K::TaggedTemplateExpression)
+                    && !before.any(|each| each.is(K::SpreadElement))
+                    && arguments
+                        .get(index)
+                        .is_none_or(|&argument| is_like(argument))
+            }
+            _ => false,
+        };
+        let mut runs = self.runs_of(function).peekable();
+        runs.peek().is_some() && runs.all(passes_it)
+    }
+
     /// Whether a text such as `"get" + key` can be this one, by how it starts.
     fn may_start(self, text: Node<'a>, name: &str) -> bool {
         let node = unwrap(text);
@@ -1597,6 +1977,11 @@ impl<'a> Context<'a> {
 
     /// Whether `box[key]` can be about this name, whatever the type of the key says.
     fn may_become_key(self, key: Node<'a>, name: &str) -> bool {
+        self.may_start_key(key, name) && self.texts_of(key).is_none_or(|texts| texts.may_be(name))
+    }
+
+    /// The same, as far as the key itself shows it.
+    fn may_start_key(self, key: Node<'a>, name: &str) -> bool {
         match self.constant_name(key) {
             Some(known) => known == name,
             None => !self.is_number(key, 0) && self.may_start(key, name),
@@ -1610,7 +1995,7 @@ impl<'a> Context<'a> {
         let key = unwrap(access.argument_expression());
         if self.is_written_before(access, object, key)
             || self.has_no_prototype(object, 0)
-            || self.gets_own_names(key)
+            || self.is_never_inherited(object, key)
         {
             return true;
         }
@@ -1622,10 +2007,23 @@ impl<'a> Context<'a> {
                 && self.symbol_of(other) == self.symbol_of(object)
         };
         let is_keys = |list: Node<'a>| {
+            // `const keys = Object.keys(box)`
+            let variable = Some(unwrap(list))
+                .filter(|list| list.is(K::Identifier))
+                .and_then(|list| self.symbol_of(list)?.value_declaration())
+                .filter(|variable| {
+                    variable.is(K::VariableDeclaration)
+                        && self.keeps_initial_value(*variable)
+                        && self.is_only_looped(*variable)
+                });
+            let list = variable.and_then(Node::initializer).unwrap_or(list);
             let list = unwrap(list);
             list.is(K::CallExpression)
                 && is_property_or_element(unwrap(list.expression()))
-                && self.accessed_name(unwrap(list.expression())) == Some("keys")
+                && matches!(
+                    self.accessed_name(unwrap(list.expression())),
+                    Some("getOwnPropertyNames" | "keys")
+                )
                 && self.is_of_object(unwrap(list.expression()))
                 && matches!(arguments_of(list)[..], [other] if is_same(other))
         };
@@ -1657,52 +2055,13 @@ impl<'a> Context<'a> {
         }
     }
 
-    /// Whether all calls in the import pass a text for this parameter that is not the name of
-    /// something that all objects have: `load("./a.js")` for `(id) => modules[id]()`.
-    fn gets_own_names(self, key: Node<'a>) -> bool {
-        let is_plain = |parameter: &Node<'a>| {
-            parameter.is(K::Parameter)
-                && parameter.dot_dot_dot_token().is_none()
-                && parameter.initializer().is_none()
-                && parameter.name().is_some_and(|name| name.is(K::Identifier))
-                && !self.has_assignments(*parameter)
-                && !self.uses_arguments(parameter.outer())
-        };
-        let found = Some(key)
-            .filter(|key| key.is(K::Identifier))
-            .and_then(|key| self.symbol_of(key)?.value_declaration())
-            .filter(is_plain)
-            .and_then(|parameter| {
-                let function = parameter.outer();
-                Some((function, function.parameters().position(parameter)?))
-            });
-        let Some((function, index)) = found else {
-            return false;
-        };
-        let gets_own = |run: RunBy<'a>| match run {
-            RunBy::Call(call) => {
-                let arguments = arguments_of(call);
-                !call.is(K::TaggedTemplateExpression)
-                    && !is_indirect(call)
-                    && !arguments.iter().any(|each| each.is(K::SpreadElement))
-                    && arguments
-                        .get(index)
-                        .and_then(|&argument| self.constant_name(argument))
-                        .is_some_and(|name| {
-                            name.starts_with(|first: char| first.is_ascii_digit())
-                                || (!is_inherited(name)
-                                    && !self.built_in_names().contains_key(name))
-                        })
-            }
-            // Its own calls of what it got are there too.
-            RunBy::Passed(by) => self
-                .shared
-                .import_runs
-                .as_ref()
-                .is_some_and(|runs| !runs.assumed.unclear.contains(&by)),
-            RunBy::BuiltIn | RunBy::Other => false,
-        };
-        self.runs_of(function).all(gets_own)
+    /// Whether a list is only used in `for (const key of keys)`.
+    fn is_only_looped(self, variable: Node<'a>) -> bool {
+        self.references_to(variable).iter().all(|&reference| {
+            let user = outermost(reference).outer();
+            Some(reference) == variable.name()
+                || (user.is(K::ForOfStatement) && user.expression() == outermost(reference))
+        })
     }
 
     /// Whether an object only has what this code puts in it, because it always comes from `Object.create(null)`.
@@ -1868,6 +2227,7 @@ impl<'a> Context<'a> {
                     let index = builtin.rest.map_or(index, |rest| index.min(rest));
                     // What `reduce` and `setTimeout` pass on, and what a promise holds.
                     let is_passed_on = !builtin.is_callback_at(call, argument)
+                        && !(index == 1 && takes_this_for_callback(&builtin.name))
                         && !(builtin.calls.is_empty() && builtin.later.is_empty());
                     let mut kept = builtin.stores.iter().chain(&builtin.shares);
                     is_passed_on
