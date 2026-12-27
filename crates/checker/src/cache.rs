@@ -14,7 +14,7 @@ use pure_analysis::{
     Platforms, Settings, Target, digest_of, folder_of, installed_at, is_script_name, join,
     options_for, package_id_of, parse_library_effects, relative,
 };
-use pure_typescript::{ResolvedModule, System, spawn_deep};
+use pure_typescript::{ResolvedModule, System, forget, give_up, is_recording, spawn_deep};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -37,7 +37,13 @@ pub struct CacheOptions {
 type Answer = Result<Arc<Value>, Option<String>>;
 
 /// By import path, and by the file that it leads to, since a library can be installed more than once.
-type Known = HashMap<(String, String), Arc<OnceLock<Answer>>>;
+type Known = HashMap<(String, String), Entry>;
+
+struct Entry {
+    /// The project that asked first.
+    project: usize,
+    answer: Arc<OnceLock<Answer>>,
+}
 
 pub struct Cache {
     options: CacheOptions,
@@ -46,12 +52,14 @@ pub struct Cache {
     /// What the processes get that read libraries.
     input: Value,
     known: Mutex<Known>,
+    /// Goes up with each project that is checked.
+    project: AtomicUsize,
     /// If there is one, what is missing goes in there, and is not read yet.
     plan: Mutex<Option<Plan>>,
     /// If there is one, it reads the libraries.
     ahead: Mutex<Option<Arc<Ahead>>>,
     /// Whether the declarations of libraries are true. Projects of a repository mostly use the same libraries.
-    compared: Mutex<HashMap<(String, String), Verdict>>,
+    compared: Mutex<HashMap<(String, String), (usize, Verdict)>>,
 }
 
 /// What the declarations say that is not true, or why that is not known.
@@ -104,8 +112,9 @@ fn file_name_of(specifier: &str, platforms: Platforms) -> String {
 }
 
 /// Two checks can run at once, and none may read a part of a file.
-fn write(folder: &str, name: &str, text: &str) -> std::io::Result<()> {
+pub fn write(folder: &str, name: &str, text: &str) -> std::io::Result<()> {
     let path = join(folder, name);
+    forget(&path);
     std::fs::create_dir_all(folder_of(&path))?;
     let part = format!("{path}.{}.part", System::process_id());
     std::fs::write(&part, text)
@@ -139,10 +148,16 @@ impl Cache {
             is_frozen: input.is_frozen,
             input: own,
             known: Mutex::default(),
+            project: AtomicUsize::new(0),
             plan: Mutex::default(),
             ahead: Mutex::default(),
             compared: Mutex::default(),
         })
+    }
+
+    /// What follows is about another project, and its result depends on the libraries too that are already known.
+    pub fn start_project(&self) {
+        self.project.fetch_add(1, Ordering::Relaxed);
     }
 
     /// From now on, libraries that are missing are only remembered. For the check, they are unknown.
@@ -236,10 +251,47 @@ impl Cache {
 
     fn answer_for(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> Answer {
         let key = (specifier.to_owned(), library.resolved_file_name.clone());
-        let cell = lock(&self.known).entry(key).or_default().clone();
+        let project = self.project.load(Ordering::Relaxed);
+        let mut known = lock(&self.known);
+        let new = || Entry {
+            project,
+            answer: Arc::default(),
+        };
+        let entry = known.entry(key).or_insert_with(new);
+        let mut earlier = None;
+        if entry.project != project && is_recording() {
+            earlier = entry.answer.get().cloned();
+            *entry = new();
+        }
+        let cell = Arc::clone(&entry.answer);
+        drop(known);
         // Other threads that need the same library wait here, and the rest goes on.
-        let find = || self.find(files, specifier, library).map(Arc::new);
+        let find = || match earlier {
+            Some(answer) => self.confirm(files, specifier, library, answer),
+            None => self.find(files, specifier, library).map(Arc::new),
+        };
         cell.get_or_init(find).clone()
+    }
+
+    /// Asks the disk for what another project already knows, so that it is recorded for this one too.
+    fn confirm(
+        &self,
+        files: &EffectFiles,
+        specifier: &str,
+        library: &ResolvedModule,
+        earlier: Answer,
+    ) -> Answer {
+        let name = file_name_of(specifier, self.target.platforms);
+        match self.read(files, &name, library) {
+            Some(content) => Ok(Arc::new(content)),
+            None => {
+                // This cannot be written, or it failed. It takes too long to do that for each project.
+                if !matches!(earlier, Err(None)) {
+                    give_up();
+                }
+                earlier
+            }
+        }
     }
 
     /// Whether the plan has this library now, so that nothing is known about it yet.
@@ -309,6 +361,10 @@ impl Cache {
         }
         // The problems go to the standard output.
         eprintln!("{line}");
+        // From now on, the result depends on that file, and on those of the library.
+        if is_recording() && self.read(files, name, library).is_none() {
+            give_up();
+        }
         Ok(content.into())
     }
 
@@ -326,6 +382,9 @@ impl Cache {
             return Err(None);
         }
         let content = self.make(files, specifier, name, library);
+        if content.is_err() {
+            give_up();
+        }
         content
             .and_then(|content| parse_library_effects(&content, specifier).map(|_| content))
             .map_err(Some)
@@ -350,13 +409,17 @@ impl Cache {
         let memory = self.input["memory"].as_u64().unwrap_or(0);
         let start = Instant::now();
         let (next, read) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let project = self.project.load(Ordering::Relaxed);
         let work = || {
             while let Some(import) = imports.get(next.fetch_add(1, Ordering::Relaxed)) {
                 let key = import.key();
-                if !lock(&self.compared).contains_key(&key) {
-                    let verdict = self.compare(import, &read);
-                    lock(&self.compared).insert(key, verdict);
-                }
+                let earlier = lock(&self.compared).get(&key).cloned();
+                let verdict = match earlier {
+                    Some((other, verdict)) if other == project || !is_recording() => verdict,
+                    Some((_, verdict)) => self.confirm_compared(import, verdict),
+                    None => self.compare(import, &read),
+                };
+                lock(&self.compared).insert(key, (project, verdict));
             }
         };
         std::thread::scope(|scope| {
@@ -374,28 +437,42 @@ impl Cache {
             );
         }
         let compared = lock(&self.compared);
-        let verdict = |import: &DeclaredImport| compared[&import.key()].clone();
+        let verdict = |import: &DeclaredImport| compared[&import.key()].1.clone();
         imports.iter().map(verdict).collect()
     }
 
-    fn compare(&self, import: &DeclaredImport, read: &AtomicUsize) -> Verdict {
-        let DeclaredImport {
-            import: Import {
-                specifier, script, ..
-            },
-            declared,
-        } = import;
-        let folder = &join(&self.options.folder, DECLARATIONS);
-        let name = &file_name_of(specifier, self.target.platforms);
+    /// What a file with a verdict has to be about.
+    fn about(&self, import: &DeclaredImport) -> Value {
+        let script = &import.import.script;
         // Paths are from the package, so that they are the same on another computer.
         let base = installed_at(script).unwrap_or(folder_of(script));
-        let about = json!({
+        json!({
             "checker": self.options.version,
             "productionOnly": self.target.production_only,
             "platform": self.target.platforms,
-            "declarations": relative(base, declared),
-        });
-        if let Some(known) = self.read_compared(folder, name, script, &about) {
+            "declarations": relative(base, &import.declared),
+        })
+    }
+
+    /// The same as [`confirm`](Self::confirm), for a verdict.
+    fn confirm_compared(&self, import: &DeclaredImport, earlier: Verdict) -> Verdict {
+        let Some(known) = self.read_compared(import) else {
+            if !matches!(earlier, Err(NotCompared::Frozen)) {
+                give_up();
+            }
+            return earlier;
+        };
+        Ok(known)
+    }
+
+    fn compare(&self, import: &DeclaredImport, read: &AtomicUsize) -> Verdict {
+        let Import {
+            specifier, script, ..
+        } = &import.import;
+        let folder = &join(&self.options.folder, DECLARATIONS);
+        let name = &file_name_of(specifier, self.target.platforms);
+        let base = installed_at(script).unwrap_or(folder_of(script));
+        if let Some(known) = self.read_compared(import) {
             return Ok(known);
         }
         // Without files under version control, nobody could do that before.
@@ -405,6 +482,7 @@ impl Cache {
         read.fetch_add(1, Ordering::Relaxed);
         let compared: Compared = ask_apart(&self.input, json!({ "compare": import.import }), None)
             .map_err(|error| {
+                give_up();
                 eprintln!(
                     "The declarations of {specifier} were not compared with its code: {error}"
                 );
@@ -431,12 +509,13 @@ impl Cache {
             .cloned()
             .map(to_relative)
             .collect();
-        let mut content = about;
+        let mut content = self.about(import);
         content["digest"] = json!(digest);
         content["files"] = json!(files);
         content["mistakes"] = json!(mismatches);
         let text = serde_json::to_string_pretty(&content).unwrap_or_default() + "\n";
         if self.is_frozen {
+            give_up();
             return Ok(Arc::new(compared.mismatches));
         }
         if let Err(error) = write(folder, name, &text) {
@@ -444,18 +523,21 @@ impl Cache {
                 "The next check has to read {specifier} again, because {folder} cannot be written: {error}"
             );
         }
+        if is_recording() && self.read_compared(import).is_none() {
+            give_up();
+        }
         Ok(Arc::new(compared.mismatches))
     }
 
-    fn read_compared(
-        &self,
-        folder: &str,
-        name: &str,
-        script: &str,
-        about: &Value,
-    ) -> Option<Arc<Vec<Mismatch>>> {
-        let text = System::read_file(&join(folder, name))?;
+    fn read_compared(&self, import: &DeclaredImport) -> Option<Arc<Vec<Mismatch>>> {
+        let Import {
+            specifier, script, ..
+        } = &import.import;
+        let folder = join(&self.options.folder, DECLARATIONS);
+        let name = file_name_of(specifier, self.target.platforms);
+        let text = System::read_file(&join(&folder, &name))?;
         let content: Value = serde_json::from_str(&text).ok()?;
+        let about = self.about(import);
         let about = about.as_object()?;
         if about.iter().any(|(field, value)| content[field] != *value) {
             return None;

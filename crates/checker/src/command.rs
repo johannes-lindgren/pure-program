@@ -14,13 +14,14 @@ use serde_json::{Value, json};
 use crate::cache::Cache;
 use crate::pretty::Pretty;
 use crate::project::{Input, ProjectResult, TYPES, check_project, read_input};
+use crate::results::Results;
 use crate::rule::Problem;
 use crate::sarif::sarif;
 
 const HELP: &str = r#"Usage: pure-program check [<folder or tsconfig.json>...] [--no-ignores]
                           [--format sarif] [--pretty [false]]
                           [--workers <number>] [--frozen] [--runExternalCode]
-                          [--tsc]
+                          [--no-cache] [--tsc]
 
 Finds type errors, effects that are not allowed, and unsafe code such as type
 assertions. "check" in pure-program.config.ts says which rules run where.
@@ -40,6 +41,9 @@ assertions. "check" in pure-program.config.ts says which rules run where.
   --runExternalCode   Lets TypeScript run the packages in "contentMappers" of a
                       tsconfig.json, which read files such as .vue. The same as
                       for tsc.
+  --no-cache          Checks everything again. Otherwise, a project in which
+                      nothing changed since the last check gives the same
+                      result as then.
   --tsc               Uses the official TypeScript 7.1, which is slower, instead
                       of tsrs, a port to Rust that is part of this command."#;
 
@@ -53,6 +57,7 @@ struct Options {
     runs_external_code: bool,
     uses_official: bool,
     is_frozen: bool,
+    forbids_cache: bool,
     is_help: bool,
 }
 
@@ -68,6 +73,7 @@ fn read_options(args: &[String]) -> Result<Options, String> {
             ("--help" | "-h", None) => options.is_help = true,
             ("--runExternalCode", None) => options.runs_external_code = true,
             ("--frozen", None) => options.is_frozen = true,
+            ("--no-cache", None) => options.forbids_cache = true,
             ("--tsc", None) => options.uses_official = true,
             ("--no-ignores", None) => options.forbids_ignores = true,
             ("--format", value) => {
@@ -335,6 +341,10 @@ fn check(
         add_projects(&own, path, &mut configs)?;
     }
 
+    let can_ignore = !options.forbids_ignores;
+    let results = (!options.forbids_cache)
+        .then(|| Results::of(&own, input, can_ignore))
+        .flatten();
     let mut caches = HashMap::new();
     // A file can be in more than one project.
     let mut problems = IndexMap::new();
@@ -346,20 +356,26 @@ fn check(
             .clone()
             .for_project(config_file)
             .map_or_else(|_| settings.target(), |settings| settings.target());
-        let cache = caches
-            .entry(target)
-            .or_insert_with(|| Cache::of(&own, target).map(Arc::new));
+        let mut check = || {
+            let cache = caches
+                .entry(target)
+                .or_insert_with(|| Cache::of(&own, target).map(Arc::new));
+            check_project(
+                input,
+                config_file,
+                options.workers,
+                can_ignore,
+                cache.as_ref(),
+                index + 1 == configs.len(),
+            )
+        };
         let ProjectResult {
             problems: found,
             files: checked,
-        } = check_project(
-            input,
-            config_file,
-            options.workers,
-            !options.forbids_ignores,
-            cache.as_ref(),
-            index + 1 == configs.len(),
-        )?;
+        } = match &results {
+            Some(results) => results.get(config_file, check)?,
+            None => check()?,
+        };
         files.extend(checked);
         for problem in found {
             let key = (

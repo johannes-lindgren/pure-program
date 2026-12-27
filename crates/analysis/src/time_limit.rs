@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
-use pure_typescript::leave_out;
+use pure_typescript::{give_up, leave_out};
 use rustc_hash::FxHashMap;
 
 const DEFAULT_LIMIT: f64 = 10_000.0;
@@ -77,6 +77,7 @@ impl TimeLimit {
         let is_over = self.values_left.get() == Some(0) || self.deadline.get().is_some_and(is_late);
         if is_over {
             leave_out();
+            give_up();
         }
         is_over
     }

@@ -1,7 +1,7 @@
 //! Tells whether the files of a package are still those that were analyzed. The
 //! version alone does not: a package can be patched, linked, or changed by hand.
 
-use pure_typescript::Memory;
+use pure_typescript::{Memory, System};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -31,7 +31,7 @@ fn sha256(text: &str) -> String {
 }
 
 fn read(file_name: &str) -> Option<String> {
-    let bytes = std::fs::read(file_name).ok()?;
+    let bytes = System::read_bytes(file_name)?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 

@@ -70,6 +70,8 @@ pub struct Input {
     pub uses_official: bool,
     /// Where the effects of libraries go that this works out itself. Without it, those are errors.
     pub cache: Option<CacheOptions>,
+    /// Where the results of checks go, so that the next one can use them. Without it, each checks everything.
+    pub results: Option<String>,
     /// Whether it may not work out any.
     pub is_frozen: bool,
     /// What each rule is about, by name.
@@ -338,7 +340,7 @@ impl<'a> Project<'a> {
                 && !path.contains(':')
                 && self.context.is_unknown_import(specifier)
                 && self.program.resolved_module(specifier).is_none()
-                && (!is_relative || Path::new(&join(folder_of(&file.file_name), path)).is_file())
+                && (!is_relative || System::file_exists(&join(folder_of(&file.file_name), path)))
         });
         let to_problem = |specifier: Node| {
             let path = specifier.text();
@@ -574,6 +576,9 @@ fn check_once(
     plans: bool,
     is_last: bool,
 ) -> Result<ProjectResult, String> {
+    if let Some(cache) = cache {
+        cache.start_project();
+    }
     let worker = Worker {
         count: 1,
         generator: cache.map(|cache| cache.clone() as Arc<dyn Generator>),

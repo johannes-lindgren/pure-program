@@ -95,6 +95,16 @@ The [`--no-ignores`](./adopting.md#forbid-suppressions) option forbids these com
 
 When the check needs the effects of a library function, it analyses the JavaScript of that library and caches the result. No setup is required, but the first run takes longer: 12 seconds for 120 libraries on four cores. See [Effect files](../libraries/index.md).
 
+## Repeated checks
+
+The command stores the result for each project. If nothing has changed since then, the next run reports the stored result without checking the project again, usually in less than 0.1 seconds.
+
+A stored result is valid only if every file and directory that the check read is unchanged, including `tsconfig.json` files, the config, and the code of libraries. Files are compared by their contents, not by their modification dates. If a project has any change, all its files are checked again.
+
+The results are stored in `node_modules/.cache/pure-program/results`, in the package where the command runs. To reuse them in CI, restore this directory from the previous run, at the same path.
+
+Results are not stored for projects with [content mappers](../frameworks/content-mappers.md), because these packages can read other files, or with `--tsc`. To check everything regardless of stored results, use `--no-cache`.
+
 ## TypeScript version
 
 The command has its own TypeScript implementation: [tsrs](https://github.com/oxc-project/tsrs), a Rust port of TypeScript 7.1 by the developers of Oxlint. Your project can therefore stay on TypeScript 6, for example for typescript-eslint.

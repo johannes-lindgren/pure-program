@@ -1,9 +1,8 @@
 //! The files on the disk.
 
-use std::path::Path;
-
 use tsrs_vfs::FS as _;
 
+use crate::record;
 use crate::tsrs::host::files_over;
 
 /// Reads files and folders. An editor could put files in front that are not saved yet.
@@ -11,15 +10,19 @@ pub struct System;
 
 impl System {
     pub fn file_exists(path: &str) -> bool {
-        Path::new(path).is_file()
+        record::is_file(path)
     }
 
     pub fn directory_exists(path: &str) -> bool {
-        Path::new(path).is_dir()
+        record::is_folder(path)
+    }
+
+    pub fn read_bytes(path: &str) -> Option<Vec<u8>> {
+        record::read(path)
     }
 
     pub fn read_file(path: &str) -> Option<String> {
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = Self::read_bytes(path)?;
         let text = String::from_utf8_lossy(&bytes);
         Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
     }
@@ -33,14 +36,17 @@ impl System {
     }
 
     /// The path that links lead to.
-    #[cfg(target_os = "wasi")]
     pub fn real_path(path: &str) -> String {
+        record::real_path(path)
+    }
+
+    #[cfg(target_os = "wasi")]
+    pub(crate) fn find_real_path(path: &str) -> String {
         crate::sandbox::real_path(path).unwrap_or_else(|| path.to_owned())
     }
 
-    /// The path that links lead to.
     #[cfg(not(target_os = "wasi"))]
-    pub fn real_path(path: &str) -> String {
+    pub(crate) fn find_real_path(path: &str) -> String {
         std::fs::canonicalize(path).map_or_else(
             |_| path.to_owned(),
             |found| to_slashes(&found.to_string_lossy()),

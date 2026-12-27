@@ -13,6 +13,7 @@ mod generated;
 mod javascript;
 mod memory;
 mod program;
+mod record;
 #[cfg(target_os = "wasi")]
 mod sandbox;
 mod session;
@@ -39,6 +40,7 @@ pub use program::{
     Diagnostic, FileMetadata, PackageId, Program, Resolution, ResolutionResult, ResolvedModule,
     Store,
 };
+pub use record::{Answers, Recording, forget, give_up, hash_of, is_recording};
 #[cfg(target_os = "wasi")]
 pub use sandbox::generate_apart;
 pub use session::{Engine, IMPORT, ResolvedModules, Resolver, Session, import_mode};

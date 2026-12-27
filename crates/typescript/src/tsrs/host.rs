@@ -22,6 +22,7 @@ use tsrs_vfs::wrapvfs::{Replacements, wrap};
 use tsrs_vfs::{FS, FileInfo, FileMode, bundled, cachedvfs, osvfs};
 
 use crate::channel::Files;
+use crate::record::{RecordedDisk, give_up};
 #[cfg(target_os = "wasi")]
 use crate::system::System;
 
@@ -31,14 +32,20 @@ fn folder_with_slash(path: &str) -> String {
     format!("{}/", tspath::normalize_path(path).trim_end_matches('/'))
 }
 
+/// The disk, where everything that a check asks is remembered.
 fn disk() -> &'static dyn FS {
+    &RecordedDisk
+}
+
+/// The disk itself.
+pub(crate) fn plain_disk() -> &'static dyn FS {
     #[cfg(target_os = "wasi")]
     {
         // WebAssembly does not know what system it is on.
         static DISK: LazyLock<WrappedFS> = LazyLock::new(|| {
             let replacements = Replacements {
                 use_case_sensitive_file_names: Some(Box::new(System::is_case_sensitive)),
-                realpath: Some(Box::new(System::real_path)),
+                realpath: Some(Box::new(System::find_real_path)),
                 ..Replacements::default()
             };
             wrap(osvfs::fs(), replacements)
@@ -335,6 +342,8 @@ impl RunningMappers {
             let _ = mappers.close();
             return None;
         }
+        // Nobody knows what else these read.
+        give_up();
         Some(Self {
             mappers,
             projects: Arc::new(projects),

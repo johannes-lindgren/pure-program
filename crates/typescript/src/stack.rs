@@ -50,6 +50,8 @@ pub fn run_deep<Answer>(work: impl FnOnce() -> Answer) -> Answer {
 pub(crate) fn check_depth() {
     if here() <= END.get() {
         crate::memory::leave_out();
+        // How deep it already was depends on what the thread did before.
+        crate::record::give_up();
         panic!("the code goes too deep");
     }
 }

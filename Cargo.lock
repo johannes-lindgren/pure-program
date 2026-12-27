@@ -450,6 +450,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "sha2",
  "tsrs_api",
  "tsrs_api_codec",
  "tsrs_ast",

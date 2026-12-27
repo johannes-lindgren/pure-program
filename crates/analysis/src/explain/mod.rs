@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use pure_core::{Effect, FunctionId, Outside};
 use pure_typescript::{Node, SyntaxKind as K, type_flags};
+use serde::{Deserialize, Serialize};
 
 use crate::callees::{FunctionTarget, Restricted, Target, Targets};
 use crate::context::Context;
@@ -58,7 +59,7 @@ pub struct Cause {
     pub is_out_of_time: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Location {
     pub file_name: String,
     /// From 1, as all of these.

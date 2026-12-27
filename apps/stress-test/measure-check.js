@@ -143,9 +143,10 @@ const oxlint = (cores) => [
   join(packageFolder("oxlint"), "bin/oxlint"),
   ...["--config", oxlintConfig, "--no-ignore", "--threads", String(cores), "--format", "json", "--type-aware", "--type-check", "src"],
 ];
+// Every run checks all files, as the other tools do.
 const check = (...args) => (cores) => [
   join(packageFolder("pure-program"), "bin/pure-program.js"),
-  ...["check", "--format", "sarif", "--workers", String(cores - 1), ...args],
+  ...["check", "--no-cache", "--format", "sarif", "--workers", String(cores - 1), ...args],
 ];
 const TSGOLINT = { OXLINT_TSGOLINT_PATH: join(packageFolder("oxlint-tsgolint"), "bin/tsgolint.js") };
 const TSRS = { OXLINT_TSGOLINT_PATH: join(packageFolder("tsrs"), "bin/tsrs-lint") };

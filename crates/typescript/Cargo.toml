@@ -9,6 +9,7 @@ indexmap = "2"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
 typed-arena = "2"
 
 # Every version can change what these functions are and do, so an update has to be tested.
