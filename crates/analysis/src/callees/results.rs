@@ -199,13 +199,20 @@ impl<'a> Context<'a> {
         }
         let arguments = arguments_of(call);
         let bound = self.evaluate(method.expression(), env);
-        // `Object.assign.bind()` is the same function.
+        // `Object.assign.bind()` is the same function. Of the one for a regular expression, calls
+        // see what `this` is.
         let is_standard = |target: &Target<'a>| {
             target.declaration().is_some_and(|declaration| {
                 declaration.body().is_none() && self.is_standard_library(declaration)
             })
         };
-        if arguments.is_empty() && bound.targets.iter().all(is_standard) {
+        let is_test = |target: &Target<'a>| {
+            let builtin = target.declaration().and_then(|it| self.builtin_of(it));
+            builtin.is_some_and(|builtin| builtin.needs_state())
+        };
+        let is_same = arguments.is_empty()
+            || (self.binds_stateless_reg_exp(call) && bound.targets.iter().all(is_test));
+        if is_same && bound.targets.iter().all(is_standard) {
             return bound;
         }
         let mut kept = vec![];

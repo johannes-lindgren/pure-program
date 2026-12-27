@@ -119,7 +119,8 @@ const test = (manager, folder, files) => {
       JSON.parse(run(join(root, "apps/web"), ...exec("pure-program", "check", "--format", "sarif"), { canFail: true }))
         .runs[0].results.map(({ message, locations: [{ physicalLocation }] }) => `${physicalLocation.artifactLocation.uri.split("/apps/web/").at(-1)}:${physicalLocation.region.startLine} ${message.text}`)
         .sort();
-    const impure = expected.web.filter((problem) => problem.includes("must be `@pure`"));
+    // `redux` marks `createStore` as deprecated, which only the command reports.
+    const impure = [...expected.web.filter((problem) => problem.includes("must be `@pure`")), ...expected.deprecated].sort();
     check("checks the app without ESLint", problemsNow(), impure);
 
     // Without the file, the command reads the libraries itself.

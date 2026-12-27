@@ -98,13 +98,17 @@ fn shares(name: Node) -> bool {
     if parent.is(K::PropertyAccessExpression) {
         return parent.expression() == name && name.text() == "module";
     }
-    // `Object.defineProperty(exports, "__esModule", { value: true })`
-    let is_mark = is_call_of(parent, &["Object.defineProperty"])
-        && parent
+    !is_marking_exports(name)
+}
+
+/// Whether this is `exports` in `Object.defineProperty(exports, "__esModule", { value: true })`.
+pub fn is_marking_exports(exports: Node) -> bool {
+    let call = exports.outer();
+    is_call_of(call, &["Object.defineProperty"])
+        && call
             .arguments()
             .get(1)
-            .is_some_and(|key| key.code().trim_matches(['"', '\'', '`']) == "__esModule");
-    !is_mark
+            .is_some_and(|key| key.code().trim_matches(['"', '\'', '`']) == "__esModule")
 }
 
 /// The last value in `exports = module.exports = run`.
@@ -125,6 +129,15 @@ impl<'a> Context<'a> {
         &self.shared.callees.common_js
     }
 
+    /// Whether the code defines what `require` is in `require("./date")`, such as a parameter of a function around it.
+    pub fn has_own_require(self, call: Node<'a>) -> bool {
+        self.symbol_of(unwrap(call.expression()))
+            .is_some_and(|symbol| {
+                let mut declarations = symbol.declarations().iter();
+                declarations.any(|declaration| !declaration.file.is_declaration_file())
+            })
+    }
+
     /// The CommonJS module of which an expression holds the exports.
     pub fn required_module(self, expression: Node<'a>) -> Option<Node<'a>> {
         let node = unwrap(expression);
@@ -136,7 +149,7 @@ impl<'a> Context<'a> {
             let callee = node.expression();
             if callee.is(K::Identifier) && callee.text() == "require" {
                 return Some(argument)
-                    .filter(|argument| argument.is(K::StringLiteral))
+                    .filter(|argument| argument.is(K::StringLiteral) && !self.has_own_require(node))
                     .and_then(|argument| self.module_at(argument));
             }
             // `__importStar(require("./date"))`

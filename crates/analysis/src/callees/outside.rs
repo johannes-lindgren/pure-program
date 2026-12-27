@@ -230,7 +230,11 @@ impl<'a> Context<'a> {
             let is_iterator =
                 |name: &str| name.starts_with("Iterator") || name.starts_with("Generator");
             let around = declaration.outer().name().map(Node::text);
-            return !around.is_some_and(is_iterator) || self.makes_iterators();
+            return match around {
+                Some(name) if is_iterator(name) => self.makes_iterators(),
+                Some(name) => self.is_named_object_in_reach(name),
+                None => true,
+            };
         }
         let around = declaration
             .ancestors()
@@ -242,6 +246,30 @@ impl<'a> Context<'a> {
                     .symbol_at(name)
                     .is_some_and(|symbol| self.is_of_language(symbol.declarations()))
         })
+    }
+
+    /// Whether the import can have an object of a type of JavaScript of which there is only one,
+    /// such as `Math`, or shared memory. Code gets those by their name.
+    fn is_named_object_in_reach(self, r#type: &str) -> bool {
+        match r#type {
+            // The memory of WebAssembly can be shared, and another thread can send it.
+            "SharedArrayBuffer" => {
+                self.reached().names.contains(r#type)
+                    || [
+                        "SharedArrayBuffer",
+                        "WebAssembly",
+                        "worker_threads",
+                        "node:worker_threads",
+                    ]
+                    .into_iter()
+                    .any(|name| self.takes(name))
+            }
+            "Atomics" | "JSON" | "Math" | "Reflect" => self.takes(r#type),
+            _ => match r#type.strip_suffix("Constructor") {
+                Some(class) => self.takes(class) || self.takes("constructor"),
+                None => true,
+            },
+        }
     }
 
     /// Whether this is a type of JavaScript, to which a platform can add something.
@@ -488,8 +516,27 @@ fn is_named_type(node: Node) -> bool {
     )
 }
 
+/// Whether this names a parameter or property. `path` in `(path: string)` is not the module `path`.
+fn is_name_of_member(name: Node) -> bool {
+    let parent = name.outer();
+    matches!(
+        parent.kind(),
+        K::GetAccessor
+            | K::MethodDeclaration
+            | K::MethodSignature
+            | K::NamedTupleMember
+            | K::Parameter
+            | K::PropertyDeclaration
+            | K::PropertySignature
+            | K::SetAccessor
+    ) && parent.name() == Some(name)
+}
+
+/// Adds the names of everything that a declaration refers to or has in it.
 fn add_names_in<'a>(node: Node<'a>, names: &mut FxHashSet<&'a str>) {
-    let inside = node.walk(|_| true).filter(|part| part.is(K::Identifier));
+    let inside = node
+        .walk(|_| true)
+        .filter(|part| part.is(K::Identifier) && !is_name_of_member(*part));
     names.extend(inside.map(Node::text));
 }
 

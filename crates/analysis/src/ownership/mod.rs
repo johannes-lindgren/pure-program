@@ -17,6 +17,7 @@ use crate::context::Context;
 use crate::syntax::unwrap;
 
 mod contents;
+mod exports;
 mod fields;
 mod fixed_lists;
 mod given;
@@ -30,6 +31,7 @@ mod results;
 mod this;
 mod written;
 
+pub use contents::is_without_prototype;
 use inside::Key;
 pub use this::{is_deferred, object_of_call, receiver_of};
 pub use written::{Write, Written, is_pattern_target};
