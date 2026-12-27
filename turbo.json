@@ -39,8 +39,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "!test/**",
-        "$TURBO_ROOT$/crates/{analysis,checker,core,correctness,typescript}/{src/**,Cargo.toml}",
-        "$TURBO_ROOT$/packages/builtins/*.json",
+        "$TURBO_ROOT$/crates/{analysis,checker,core,correctness,typescript}/{src/**,Cargo.toml,build.rs}",
+        "$TURBO_ROOT$/packages/builtins/*.{json,d.ts}",
         "$TURBO_ROOT$/Cargo.{toml,lock}",
         "$TURBO_ROOT$/rust-toolchain.toml"
       ],

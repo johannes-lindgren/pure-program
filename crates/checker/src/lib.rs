@@ -20,6 +20,7 @@ mod options;
 mod pretty;
 mod project;
 mod purity;
+mod results;
 mod rule;
 mod rules;
 mod sarif;

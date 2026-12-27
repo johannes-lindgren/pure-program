@@ -1,5 +1,6 @@
 /** The command as a process of its own. It reads the config with less of TypeScript than the other tests have. */
 import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createRepo, library, type Files, withoutRoot } from "./repo.js";
@@ -56,4 +57,28 @@ test.runIf(isChecker)("tells what is wrong with a config", () => {
   const { lines, status } = run({ "src/a.ts": code, "pure-program.config.ts": `import { a } from "./missing";\nexport default a;` });
   expect(lines.join("\n")).toContain("Cannot find module './missing'");
   expect(status).toBe(2);
+}, 60_000);
+
+test.runIf(isChecker)("checks a project again only if something changed", () => {
+  const { root, write } = createRepo({
+    ...library("dice", "1.0.0", { "index.d.ts": "export declare const roll: () => number;", "index.js": "export const roll = () => 4;" }),
+    "package.json": { name: "app", type: "module", dependencies: { dice: "1.0.0" } },
+    "src/a.ts": code,
+  });
+  const results = join(root, "node_modules/.cache/pure-program/results");
+  /** The names of the rules, and whether a new result was stored. */
+  const check = (...args: string[]): { rules: string[]; isNew: boolean } => {
+    const times = (): string => (existsSync(results) ? readdirSync(results).map((name) => `${name} ${statSync(join(results, name)).mtimeMs}`) : []).join();
+    const before = times();
+    const { stdout } = spawnSync(process.execPath, [program, "check", ...args], { cwd: root, encoding: "utf8" });
+    return { rules: [...stdout.matchAll(/\[([\w-]+)\]$/gm)].map(([, name]) => name!), isNew: times() !== before };
+  };
+  expect(check()).toEqual({ rules: ["no-assertion"], isNew: true });
+  expect(check()).toEqual({ rules: ["no-assertion"], isNew: false });
+  expect(check("--no-cache")).toEqual({ rules: ["no-assertion"], isNew: false });
+  write({ "node_modules/dice/index.js": "export const roll = () => Math.random();" });
+  expect(check()).toEqual({ rules: ["require-pure", "no-assertion"], isNew: true });
+  write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser }, check: [{ rules: { "no-assertion": false } }] };` });
+  expect(check()).toEqual({ rules: ["require-pure"], isNew: true });
+  expect(check()).toEqual({ rules: ["require-pure"], isNew: false });
 }, 60_000);

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use pure_analysis::Location;
 use pure_correctness::Correctness;
 use pure_typescript::{File, Node, Program};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::declarations::Declarations;
 use crate::purity::{Doubt, Purity};
@@ -27,14 +27,14 @@ impl From<Node<'_>> for Range {
 }
 
 /// Another place that matters for a problem, and why.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Related {
     pub place: Location,
     pub message: String,
 }
 
 /// The parts of a message, for output that shows the code at each place.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Details {
     /// What to show in the place of the name of the rule, such as `TS2322`.
     pub label: Option<String>,
@@ -45,7 +45,7 @@ pub struct Details {
     pub help: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Problem {
     pub rule: String,
@@ -58,7 +58,7 @@ pub struct Problem {
     pub start: u32,
     pub end: u32,
     /// The import path of a library, if the problem is that nothing says what it does. One command solves all of those.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
     /// From 1.
     pub line: usize,

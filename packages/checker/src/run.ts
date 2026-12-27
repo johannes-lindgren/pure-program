@@ -34,6 +34,8 @@ export interface Input {
   runsExternalCode?: boolean;
   /** Where to keep the effects of libraries that the checker works out itself. Without it, a library that has none is an error. */
   cache?: { folder: string; version: string; isChosen: boolean };
+  /** Where to keep the results of checks, so that a project in which nothing changed is not checked again. */
+  results?: string;
 }
 
 export const slashed = (path: string): string => path.replaceAll("\\", "/");
@@ -81,7 +83,7 @@ export const runChecker = (args: readonly string[], { folder, config, files, tex
   };
   const text = JSON.stringify({ ...input, ...paths, typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const named = args.filter((arg) => !arg.startsWith("-"));
-  const access = accessTo(folder, "error" in config ? named : [config.folder, ...named], input.cache ? [input.cache.folder] : []);
+  const access = accessTo(folder, "error" in config ? named : [config.folder, ...named], [input.cache?.folder, input.results].filter((folder) => folder !== undefined));
   const { status, signal, stdout } = startChecker(args, text, access, ["pipe", output, "inherit"]);
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
   return { code: status, output: stdout ?? "" };
