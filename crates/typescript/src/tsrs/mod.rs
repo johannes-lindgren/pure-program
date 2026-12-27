@@ -3,6 +3,8 @@
 
 mod answers;
 pub(crate) mod host;
+#[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
+mod page;
 mod project;
 mod resolutions;
 

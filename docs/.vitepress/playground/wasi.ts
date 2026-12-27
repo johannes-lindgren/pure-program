@@ -22,6 +22,8 @@ const IS_FILE = 4;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+const decodeFile = (content: Uint8Array | undefined): string | undefined => content && decoder.decode(content);
+
 const parentOf = (path: string): string => path.slice(0, path.lastIndexOf("/")) || "/";
 
 /** Paths are full, with `/`. */
@@ -98,16 +100,22 @@ export interface Result {
   errors: string;
 }
 
+/** Asks TypeScript inside the checker something, through its API. */
+type Ask = (method: string, payload: Uint8Array) => Uint8Array;
+/** Starts a content mapper, which translates files to TypeScript. The result is the one of the protocol, with positions in bytes, and with its `diagnosticSource`. */
+export type StartMapper = (folder: string, readFile: (path: string) => string | undefined, ask: Ask) => (name: string, content: string) => object;
+
 type Open = { path: string; position: number };
 
 /** Runs the program once, with a memory of its own. */
-export const run = (module: WebAssembly.Module, files: Files, args: readonly string[], input: Uint8Array): Result => {
+export const run = (module: WebAssembly.Module, files: Files, args: readonly string[], input: Uint8Array, startMapper?: StartMapper): Result => {
   const open = new Map<number, Open>([[ROOT, { path: "/", position: 0 }]]);
   const output = new Output();
   const errors = new Output();
   let lastOpen = ROOT;
   let inputPosition = 0;
-  let answer = new Uint8Array();
+  let answer: Uint8Array<ArrayBuffer> = new Uint8Array();
+  let mapper: ReturnType<StartMapper> | undefined;
   let memory: WebAssembly.Memory;
 
   // The memory can have grown since the last call.
@@ -324,6 +332,29 @@ export const run = (module: WebAssembly.Module, files: Files, args: readonly str
       }
     },
     take_answer: (target: number): void => bytesAt(target, answer.length).set(answer),
+    transform: (start: number, length: number): number => {
+      const { fileName, content } = JSON.parse(textAt(start, length)) as { fileName: string; content: string };
+      try {
+        mapper ??= startMapper?.(parentOf(fileName), (path) => decodeFile(files.read(path)), askTypeScript);
+        return mapper === undefined ? -1 : answerWith(encoder.encode(JSON.stringify(mapper(fileName, content))));
+      } catch (error) {
+        console.error(error);
+        return -1;
+      }
+    },
+    give_answer: (start: number, length: number): void => {
+      given = bytesAt(start, length).slice();
+    },
+  };
+  let given = new Uint8Array();
+  /** The checker waits for `transform` meanwhile, and can answer. */
+  const askTypeScript: Ask = (method, payload) => {
+    const question = encoder.encode(`${method}\n`);
+    answer = new Uint8Array(question.length + payload.length);
+    answer.set(question);
+    answer.set(payload, question.length);
+    if (!(exports["ask_typescript"] as (length: number) => number)(answer.length)) throw new Error(`TypeScript cannot answer "${method}"`);
+    return given;
   };
 
   const { exports } = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi, pure_program });

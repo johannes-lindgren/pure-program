@@ -34,16 +34,36 @@ let worker: Worker | undefined;
 let source: Extract<Request, { kind: "load" }> | undefined;
 let limit: ReturnType<typeof setTimeout> | undefined;
 let users = 0;
+/** The files that code with Vue needs. They are large, so only pages with such code load them. */
+let vue: Files | undefined;
+let loadingVue: Promise<void> | undefined;
+let hasSentVue = false;
 let lastId = 0;
 let running: { key: symbol; task: Task } | undefined;
 /** The newest code of each editor that waits for its turn. */
 const waiting = new Map<symbol, Task>();
 
+const usesVue = ({ files }: Task): boolean => Object.keys(files).some((name) => name.endsWith(".vue"));
+
+const loadVue = async (): Promise<void> => {
+  try {
+    // VitePress replaces the module by one with its data.
+    vue = ((await import("../../playground-vue.data.mjs")) as unknown as { data: Files }).data;
+    next();
+  } catch {
+    loadingVue = undefined;
+    for (const [key, task] of [...waiting].filter(([, task]) => usesVue(task))) {
+      waiting.delete(key);
+      task.done({ failure: "The files for Vue cannot be downloaded." });
+    }
+  }
+};
+
 const send = (request: Request): void => worker?.postMessage(request);
 
 const next = (): void => {
   if (!isReady.value || running !== undefined) return;
-  const all = [...waiting];
+  const all = [...waiting].filter(([, task]) => vue !== undefined || !usesVue(task));
   const first = all.find(([, { isUrgent }]) => isUrgent) ?? all[0];
   if (first === undefined) return;
   const [key, task] = first;
@@ -53,7 +73,9 @@ const next = (): void => {
     start();
     finish({ failure: "The check took too long and was stopped." });
   }, LIMIT);
-  send({ kind: "check", id: ++lastId, files: task.files });
+  const isFirstWithVue = usesVue(task) && !hasSentVue;
+  hasSentVue ||= isFirstWithVue;
+  send({ kind: "check", id: ++lastId, files: task.files, vue: isFirstWithVue ? vue : undefined });
 };
 
 const finish = (outcome: Outcome): void => {
@@ -79,6 +101,7 @@ const stop = (): void => {
   worker?.terminate();
   clearTimeout(limit);
   isReady.value = false;
+  hasSentVue = false;
   failure.value = undefined;
 };
 const start = (): void => {
@@ -111,6 +134,7 @@ export const connect = (url: string, libraries: Files): Client => {
     check: (task) => {
       waiting.delete(key);
       waiting.set(key, task);
+      if (usesVue(task)) loadingVue ??= loadVue();
       next();
     },
     forget,

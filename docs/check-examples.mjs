@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, symlinkSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CORRECTNESS_ERRORS } from "@pure-program/checker";
 import { COMPILER_OPTIONS, EXAMPLES, LIBRARIES, RULES } from "./.vitepress/playground/examples.js";
 
@@ -21,15 +21,21 @@ const examples = globSync("correctness/*.md", { cwd: DOCS }).flatMap((page) =>
 
 /** Creates a project, checks it, and returns what the command printed. */
 const check = (files, packages, rules) => {
+  const usesVue = Object.keys(files).some((name) => name.endsWith(".vue"));
   const folder = mkdtempSync(join(tmpdir(), "examples-"));
   try {
-    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: COMPILER_OPTIONS, include: ["."], exclude: ["pure-program.config.ts"] }));
-    writeFileSync(join(folder, "pure-program.config.ts"), `import { browser } from "pure-program"; export default { effects: { platform: browser }, check: [{ rules: ${JSON.stringify(rules)} }] };`);
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: COMPILER_OPTIONS, include: ["."], exclude: ["pure-program.config.ts"], ...(usesVue && { contentMappers: [{ package: "@vue/content-mapper" }] }) }));
+    const [forVue, rulesForVue] = usesVue ? ["extends: [vue], runExternalCode: true, ", '"pure-modules": { allow: vueImports }'] : ["", ""];
+    writeFileSync(join(folder, "pure-program.config.ts"), `import { browser, vue, vueImports } from "pure-program"; export default { effects: { platform: browser }, ${forVue}check: [{ rules: { ...${JSON.stringify(rules)}, ${rulesForVue} } }] };`);
     mkdirSync(join(folder, "node_modules"));
-    for (const name of ["pure-program", ...packages]) symlinkSync(join(DOCS, "node_modules", name), join(folder, "node_modules", name), "junction");
+    for (const name of ["pure-program", ...packages, ...(usesVue ? ["vue", "@vue/content-mapper", "@typescript/native"] : [])]) {
+      const link = join(folder, "node_modules", name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(join(DOCS, "node_modules", name), link, "junction");
+    }
     for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
     const { stdout, stderr } = spawnSync(process.execPath, [COMMAND, "check"], { cwd: folder, encoding: "utf8" });
-    const found = [...stdout.matchAll(/^(\S+?\.ts):\d+:\d+ (.*) \[([a-z-]+)\]$/gm)].map(([line, file, , rule]) => ({ line, file, rule }));
+    const found = [...stdout.matchAll(/^(\S+?\.(?:ts|vue)):\d+:\d+ (.*) \[([a-z-]+)\]$/gm)].map(([line, file, , rule]) => ({ line, file, rule }));
     if (!/ problems? in /.test(stdout)) problems.push(stdout + stderr);
     return found;
   } finally {
