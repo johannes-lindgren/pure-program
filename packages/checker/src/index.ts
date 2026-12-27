@@ -6,7 +6,7 @@ import { readSettings } from "@pure-program/analysis/settings";
 import { slashed, type Config } from "./run.js";
 
 export { mayRunExternalCode } from "@pure-program/analysis/settings";
-export { CORRECTNESS_ERRORS, DESCRIPTIONS, type CorrectnessError } from "./correctness.js";
+export { CORRECTNESS_ERRORS, DESCRIPTIONS, OFF_BY_DEFAULT, type CorrectnessError } from "./correctness.js";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem } from "./linter.js";
 export { describeFiles, describeImports, runGenerator, type GeneratorOptions, type LibraryTask, type Outcome, type OwnTask } from "./generator.js";
 export { cacheFolderFor, runChecker, type Config, type Input } from "./run.js";

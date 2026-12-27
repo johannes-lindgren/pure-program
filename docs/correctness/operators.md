@@ -8,7 +8,7 @@ An object without its own `toString` becomes `[object Object]`.
 
 ```ts
 // Incorrect
-const label = String({ name: "Ada" });
+const label = { name: "Ada" }.toString();
 ```
 
 ```ts
@@ -17,6 +17,22 @@ const label = JSON.stringify({ name: "Ada" });
 ```
 
 See also [`no-base-to-string`](https://typescript-eslint.io/rules/no-base-to-string) in typescript-eslint.
+
+## `no-primitive-constructor`
+
+`Boolean`, `Number`, and `String` accept any value and convert it by rules that are easy to get wrong. `Boolean("false")` is `true`, `Number("")` is `0`, and `String(undefined)` is `"undefined"`. With `new`, they create an object, so that `new Boolean(false)` counts as true. The rule also reports them as callbacks, as in `values.filter(Boolean)`. It accepts their methods, such as `Number.isNaN`, `Number(value)` for a `bigint`, and descriptions such as `{ type: Number }` in Vue.
+
+```ts
+// Incorrect
+const parsePrice = (text: string) => Number(text);
+const names = ["Ada", undefined].filter(Boolean);
+```
+
+```ts
+// Correct
+const parsePrice = (text: string) => Number.parseFloat(text);
+const names = ["Ada", undefined].filter((name) => name !== undefined);
+```
 
 ## `no-unsafe-unary-minus`
 

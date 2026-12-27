@@ -20,7 +20,7 @@ use tsrs_core::{P, utf16_len};
 use super::host::Texts;
 use super::project::{Seat, SharedProject};
 use crate::ast::File;
-use crate::program::Diagnostic;
+use crate::program::{DEPRECATED, Diagnostic};
 use crate::types::Literal;
 
 /// A project, and the type checker of one thread.
@@ -129,6 +129,16 @@ impl Direct {
             program.get_semantic_diagnostics_with_checker(&context, checker, source)
         });
         found.into_iter().map(diagnostic).collect()
+    }
+
+    /// Other suggestions are only for editors.
+    pub fn deprecated_uses(&self, source: P<SourceFile>) -> Vec<Diagnostic> {
+        let context = Context::background();
+        let found = self.with(|checker| checker.get_suggestion_diagnostics(&context, source));
+        let is_meant = |raw: &P<RawDiagnostic>| {
+            u32::try_from(raw.code()).is_ok_and(|code| DEPRECATED.contains(&code))
+        };
+        found.into_iter().filter(is_meant).map(diagnostic).collect()
     }
 
     /// What this checker has found that is not about a file.

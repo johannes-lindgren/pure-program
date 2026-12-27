@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
+import { OFF_BY_DEFAULT } from "./correctness.js";
 import { runChecker, slashed } from "./run.js";
 
 /** The name of the error about options that TypeScript needs. */
@@ -52,7 +53,8 @@ interface Place {
 /** Milliseconds. A linter that runs once asks all the time. After a break, files can have changed. */
 const BREAK = 10_000;
 
-const RULES = { "allowed-effects": false, "pure-modules": false, "require-pure": false };
+/** ESLint itself knows which rules are off. */
+const RULES = { "allowed-effects": false, "pure-modules": false, "require-pure": false, ...Object.fromEntries([...OFF_BY_DEFAULT].map((name) => [name, true])) };
 
 /** What TypeScript says is about its own command. */
 const NO_EXTERNAL_CODE = "The `tsconfig.json` names content mappers, which are packages with code that TypeScript has to run. Allow that with `runExternalCode: true` in `settings[\"pure-program\"]` of the config of ESLint, or in `pure-program.config.ts`";

@@ -20,4 +20,4 @@ export const parseTodos = (text: string): readonly Todo[] =>
 
 /** Open ones first, then by name. Sorts a copy, so it is pure. */
 export const sortTodos = (todos: readonly Todo[]): readonly Todo[] =>
-  [...todos].sort((a, b) => Number(a.done) - Number(b.done) || a.text.localeCompare(b.text));
+  [...todos].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || a.text.localeCompare(b.text));

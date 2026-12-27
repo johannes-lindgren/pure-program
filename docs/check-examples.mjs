@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, symlinkSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CORRECTNESS_ERRORS } from "@pure-program/checker";
+import { CORRECTNESS_ERRORS, OFF_BY_DEFAULT } from "@pure-program/checker";
 import { COMPILER_OPTIONS, EXAMPLES, LIBRARIES, RULES } from "./.vitepress/playground/examples.js";
 
 const DOCS = import.meta.dirname;
@@ -44,11 +44,12 @@ const check = (files, packages, rules) => {
 };
 
 const files = Object.fromEntries(examples.map(({ rule, kind, code }) => [`${rule}.${kind}.ts`, `${code}export {};\n`]));
-const found = Map.groupBy(check({ ...files, "examples.d.ts": readFileSync(join(DOCS, "examples.d.ts"), "utf8") }, [], {}), ({ file }) => file);
+const found = Map.groupBy(check({ ...files, "examples.d.ts": readFileSync(join(DOCS, "examples.d.ts"), "utf8") }, [], Object.fromEntries([...OFF_BY_DEFAULT].map((name) => [name, true]))), ({ file }) => file);
 for (const { rule, kind } of examples) {
   const errors = found.get(`${rule}.${kind}.ts`) ?? [];
   if (kind === "Incorrect" && !errors.some((error) => error.rule === rule)) problems.push(`${rule}: the incorrect example does not give this error`);
-  problems.push(...errors.filter((error) => kind === "Correct" || error.rule !== rule).map(({ line }) => `Not expected: ${line}`));
+  const others = errors.filter((error) => error.rule === rule || !OFF_BY_DEFAULT.has(error.rule));
+  problems.push(...others.filter((error) => kind === "Correct" || error.rule !== rule).map(({ line }) => `Not expected: ${line}`));
 }
 for (const { name, files, reports } of EXAMPLES) {
   const errors = check(files, LIBRARIES, RULES);

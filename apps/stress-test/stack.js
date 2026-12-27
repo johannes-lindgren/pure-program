@@ -76,7 +76,7 @@ const matching = (orders: readonly Order[], text: string): Order[] => orders.fil
 
 export const Page = () => {
   const { page } = useParams();
-  const { data, isPending } = useOrders(Number(page ?? 1));
+  const { data, isPending } = useOrders(Number.parseInt(page ?? "1", 10));
   const text = useFilter((state) => state.text);
   const setText = useFilter((state) => state.setText);
   const orders = useMemo(() => matching(data ?? [], text), [data, text]);

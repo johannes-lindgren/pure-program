@@ -84,6 +84,7 @@ export default defineConfig({
           { text: "Wrong declarations", link: "/correctness/wrong-declarations" },
           { text: "Misleading types", link: "/correctness/misleading-types" },
           { text: "Promises and thrown errors", link: "/correctness/promises" },
+          { text: "Overlooked values", link: "/correctness/overlooked-values" },
           { text: "Ineffective code", link: "/correctness/ineffective-code" },
           { text: "Operators and strings", link: "/correctness/operators" },
           { text: "Arrays, objects, and methods", link: "/correctness/objects" },

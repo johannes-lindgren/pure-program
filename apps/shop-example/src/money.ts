@@ -15,7 +15,7 @@ export const formatted = (cents: number): string => `${(cents / 100).toFixed(2)}
 
 /** @effects throws */
 export const parsePrice = (text: string): number => {
-  const price = Number(text);
+  const price = Number.parseFloat(text);
   if (!Number.isFinite(price) || price < 0) throw new Error(`"${text}" is not a price`);
   return price;
 };
