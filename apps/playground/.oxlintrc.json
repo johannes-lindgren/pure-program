@@ -1,5 +1,5 @@
 {
-  "jsPlugins": [{ "name": "pure-program", "specifier": "@pure-program/oxlint-plugin" }],
+  "jsPlugins": ["@pure-program/oxlint-plugin"],
   "ignorePatterns": ["dist"],
-  "rules": { "pure-program/require-pure": "warn" }
+  "rules": { "pure-program/check": "error" }
 }

@@ -592,6 +592,9 @@ importers:
       '@pure-program/example-rules':
         specifier: workspace:*
         version: link:../../packages/example-rules
+      '@pure-program/oxlint-plugin':
+        specifier: workspace:*
+        version: link:../../packages/oxlint-plugin
       '@repo/effects':
         specifier: workspace:*
         version: link:../../packages/effects
@@ -610,6 +613,9 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.17.0
+      oxlint:
+        specifier: 'catalog:'
+        version: 1.99.0(oxlint-tsgolint@7.1.2000)
       pure-program:
         specifier: workspace:*
         version: link:../../packages/pure-program
@@ -896,19 +902,22 @@ importers:
 
   packages/oxlint-plugin:
     dependencies:
-      '@pure-program/core':
-        specifier: workspace:*
-        version: link:../core
-    devDependencies:
       '@oxlint/plugins':
         specifier: ^1.99.0
         version: 1.99.0
+      '@pure-program/checker':
+        specifier: workspace:*
+        version: link:../checker
+    devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.8
       oxlint:
         specifier: 'catalog:'
         version: 1.99.0(oxlint-tsgolint@7.1.2000)
+      pure-program:
+        specifier: workspace:*
+        version: link:../pure-program
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

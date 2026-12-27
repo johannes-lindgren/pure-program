@@ -1,7 +1,7 @@
 {
   "name": "@pure-program/oxlint-plugin",
   "version": "0.0.0",
-  "description": "Reports functions that must be pure but are not, in Oxlint",
+  "description": "The rules of pure-program check for Oxlint: effects and unsafe code",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,12 +12,15 @@
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],
   "scripts": { "build": "tsc", "test": "vitest run" },
-  "dependencies": { "@pure-program/core": "workspace:*" },
+  "dependencies": {
+    "@oxlint/plugins": "^1.99.0",
+    "@pure-program/checker": "workspace:*"
+  },
   "peerDependencies": { "oxlint": "^1.99.0" },
   "devDependencies": {
-    "@oxlint/plugins": "^1.99.0",
     "@types/node": "catalog:",
     "oxlint": "catalog:",
+    "pure-program": "workspace:*",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

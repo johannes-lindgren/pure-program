@@ -5,6 +5,7 @@ import { browser, defineConfig, vue, vueImports } from "pure-program";
 export default defineConfig({
   effects: { platform: browser, packages: effects },
   extends: [vue],
+  runExternalCode: true,
   check: [
     // The entry point is there to do something.
     { rules: { "pure-modules": { allow: vueImports, scripts: [{ path: "src/main.ts" }] } } },
