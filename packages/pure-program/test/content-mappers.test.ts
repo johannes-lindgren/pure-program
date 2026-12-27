@@ -1,7 +1,8 @@
 /** Files that TypeScript cannot read, but a content mapper can. The mapper here is made up, because nothing may only work for one framework. */
 import { correctnessOf } from "@pure-program/checker";
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { expect, test } from "vitest";
 import { cards } from "./mapper.js";
 import { shortened } from "../../checker/test/shortened.js";
@@ -219,11 +220,12 @@ test("a linter hears of errors in mapped files, and if they cannot be checked", 
 test.runIf(isChecker)("keeps the result until the mapper or what it can read changes", () => {
   const { root, write, read } = createRepo({ ...project, ...files });
   const results = join(root, "node_modules/.cache/pure-program/results");
+  const kept = () => (existsSync(results) ? readdirSync(results).map((name) => [name, statSync(join(results, name)).mtimeMs]) : []);
   /** Whether a message is there that only the new mapper has, and whether a new result was stored. */
   const checkAgain = (): { hasNews: boolean; isNew: boolean } => {
-    const before = Date.now();
+    const before = kept();
     const { lines } = checkIn(root, ["--runExternalCode"]);
-    return { hasNews: lines.some((line) => line.includes("from the new mapper")), isNew: readdirSync(results).some((name) => statSync(join(results, name)).mtimeMs >= before - 5) };
+    return { hasNews: lines.some((line) => line.includes("from the new mapper")), isNew: !isDeepStrictEqual(kept(), before) };
   };
   expect(checkAgain()).toEqual({ hasNews: false, isNew: true });
   expect(checkAgain()).toEqual({ hasNews: false, isNew: false });
