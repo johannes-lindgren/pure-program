@@ -43,7 +43,7 @@ const WASM = "@pure-program/checker-wasm";
  * would then install it here, and all tests would use it.
  */
 export const peersOf = ({ name, peerDependencies, peerDependenciesMeta }, version) =>
-  ["@pure-program/checker", "@pure-program/eslint-plugin", "pure-program"].includes(name) && {
+  ["@pure-program/checker", "@pure-program/eslint-plugin", "@pure-program/oxlint-plugin", "pure-program"].includes(name) && {
     peerDependencies: { ...peerDependencies, [WASM]: version },
     peerDependenciesMeta: { ...peerDependenciesMeta, [WASM]: { optional: true } },
   };

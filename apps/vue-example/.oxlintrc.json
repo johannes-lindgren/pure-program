@@ -1,0 +1,5 @@
+{
+  "jsPlugins": ["@pure-program/oxlint-plugin"],
+  "ignorePatterns": ["dist", "template-tests", ".templates-*"],
+  "rules": { "pure-program/check": "error" }
+}

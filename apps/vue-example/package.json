@@ -6,8 +6,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
+    "lint:oxlint": "oxlint",
     "test": "node --test",
-    "check": "pure-program check --runExternalCode"
+    "check": "pure-program check"
   },
   "dependencies": {
     "vue": "catalog:"
@@ -15,12 +16,14 @@
   "devDependencies": {
     "@pure-program/eslint-plugin": "workspace:*",
     "@pure-program/example-rules": "workspace:*",
+    "@pure-program/oxlint-plugin": "workspace:*",
     "@repo/effects": "workspace:*",
     "@typescript/native": "npm:typescript@~7.1.2",
     "@typescript-eslint/parser": "catalog:",
     "@vitejs/plugin-vue": "^6.1.2",
     "@vue/content-mapper": "4.0.0-alpha.19",
     "eslint": "catalog:",
+    "oxlint": "catalog:",
     "pure-program": "workspace:*",
     "typescript": "catalog:",
     "vite": "^8.4.5",
