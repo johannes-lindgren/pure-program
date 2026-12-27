@@ -1260,6 +1260,9 @@ export interface Config { port: number }
 export declare function get<T>(url: string): T;
 export declare function load<T>(url: string): Promise<T>;
 export declare function loadAny<T = any>(url: string): Promise<T>;
+/** @deprecated */
+export declare const old: () => void;
+export declare const fresh: () => void;
 export declare function getConfig<T = Config>(): T;
 export declare function getObject<T extends object>(name: string): T;
 export declare function parse<T>(schema: Schema<T>, data: unknown): T;
@@ -2306,6 +2309,233 @@ fn finds_code_that_is_not_checked() {
     check_all(UNSAFE, BEFORE_UNSAFE, &json!({}));
 }
 
+const BEFORE_CHOICES: &str = "declare const n: number | undefined; declare const s: string | undefined; declare const b: boolean | undefined; declare const o: { a: string } | undefined; declare const yes: boolean; declare const count: number; declare const text: string; declare const log: (value: unknown) => void; ";
+
+/// Rules about values that are easy to forget.
+const CHOICES: &[(&str, &[Case])] = &[
+    (
+        "no-deprecated",
+        &[
+            ("\n/** @deprecated Use b */ const a = 1; log(a);", &["a"]),
+            (
+                "\n/** @deprecated */ const a = () => 1; a(); log({ a });",
+                &["a", "a"],
+            ),
+            (
+                "\n/** @deprecated */ function f(x: string): void; function f(x: number): void; function f(x: unknown) { log(x); } f(1); f('');",
+                &["f"],
+            ),
+            (
+                "interface A { \n/** @deprecated */ b: string; c: string } declare const a: A; log(a.b); log(a['b']); log(a.c); const { b: d } = a; log(d);",
+                &["b", "'b'", "b"],
+            ),
+            ("import { old } from 'library'; old();", &["old"]),
+            ("import { fresh } from 'library'; fresh();", &[]),
+            ("log(escape('a')); log(encodeURI('a'));", &["escape"]),
+        ],
+    ),
+    (
+        "no-primitive-constructor",
+        &[
+            (
+                "log(Boolean(n)); log(Number(s)); log(String(n));",
+                &["Boolean(n)", "Number(s)", "String(n)"],
+            ),
+            (
+                "log(new Boolean(false)); log(new Number(1)); log(new String(''));",
+                &["new Boolean(false)", "new Number(1)", "new String('')"],
+            ),
+            (
+                "log([n].filter(Boolean)); log(['1'].map(Number)); log([1].map((String)));",
+                &["Boolean", "Number", "String"],
+            ),
+            // Methods, types and descriptions convert nothing.
+            (
+                "log(Number.parseFloat('1')); log(String.raw`a`); log({ type: Number, all: [String, Boolean] }); log(Number); let x: Number = 1; log(x);",
+                &[],
+            ),
+            (
+                "log(Number(1n)); declare const big: bigint; log(Number(big)); log(new Number(1n));",
+                &["new Number(1n)"],
+            ),
+            ("const Number = (x: string) => x; log(Number(''));", &[]),
+            ("log(BigInt(1)); log(new Date(0)); log(Symbol('a'));", &[]),
+        ],
+    ),
+    (
+        "prefer-nullish-coalescing",
+        &[
+            (
+                "log(n || 10); log(s || 'a'); log(b || true);",
+                &["||", "||", "||"],
+            ),
+            ("let m = n; m ||= 10; log(m);", &["||="]),
+            ("log(n ?? 10); log(o || { a: '' }); log(count || 10);", &[]),
+            // The result is the same.
+            ("log(s || ''); log(n || 0); log(b || false);", &[]),
+            ("log(b || yes); log(b || n);", &["||"]),
+            (
+                "if (n || s) log(1); log(n || s ? 1 : 2); log(!(n || s)); while (n || yes) log(1);",
+                &[],
+            ),
+            ("log(yes && s || 'a');", &[]),
+            (
+                "declare const d: 'a' | 'b' | undefined; log(d || 'a'); declare const z: 0 | 1 | undefined; log(z || 1);",
+                &["||"],
+            ),
+            ("declare const big: bigint | null; log(big || 1n);", &["||"]),
+            ("declare const x: unknown; log(x || 1);", &[]),
+            (
+                "export const f = <T extends string | undefined>(x: T) => x || 'a';",
+                &["||"],
+            ),
+        ],
+    ),
+    (
+        "require-array-sort-compare",
+        &[
+            (
+                "[1, 10, 2].sort(); [1].toSorted(); [n].sort();",
+                &["sort", "toSorted", "sort"],
+            ),
+            (
+                "['a'].sort(); [s].sort(); [].sort(); ['a' as const].toSorted();",
+                &[],
+            ),
+            (
+                "[1].sort((a, b) => a - b); new Float64Array(1).sort();",
+                &[],
+            ),
+            (
+                "declare const l: readonly number[] | undefined; l?.toSorted(); declare const t: [number, string]; t.sort();",
+                &["toSorted", "sort"],
+            ),
+            (
+                "declare const e: ('a' | 'b')[] | Date[]; e.sort();",
+                &["sort"],
+            ),
+            (
+                "export const f = <T,>(l: T[]) => l.sort(); export const g = <T extends string>(l: T[]) => l.sort();",
+                &["sort"],
+            ),
+            (
+                "declare const mine: { sort: () => number[] }; mine.sort();",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "strict-boolean-expressions",
+        &[
+            (
+                "if (count) log(1); if (text) log(1); if (n) log(1); if (b) log(1);",
+                &["count", "text", "n", "b"],
+            ),
+            (
+                "if (o) log(1); if (yes) log(1); if (count > 0) log(1);",
+                &[],
+            ),
+            (
+                "log(!count); log(count ? 1 : 2); while (text) log(1);",
+                &["count", "count", "text"],
+            ),
+            (
+                "log(count && 1); if (yes && (count || text)) log(1);",
+                &["count", "count", "text"],
+            ),
+            ("log(yes && count); log(n ?? 1);", &[]),
+            ("declare const u: unknown; if (u) log(1);", &["u"]),
+            ("export const f = <T,>(x: T) => (x ? 1 : 2);", &["x"]),
+            (
+                "log([1].filter((x) => x)); log([1].filter((x) => x > 1)); log([o].filter((x) => x?.a));",
+                &["x", "x?.a"],
+            ),
+            (
+                "const get = (x: number) => x; log([1].some(get));",
+                &["get"],
+            ),
+            (
+                "declare const d: 'a' | 'b' | undefined; if (d) log(1); while (true) log(1);",
+                &[],
+            ),
+        ],
+    ),
+    (
+        "switch-exhaustiveness-check",
+        &[
+            (
+                "declare const k: 'a' | 'b'; switch (k) { case 'a': log(1); }",
+                &["k"],
+            ),
+            (
+                "declare const k: 'a' | 'b'; switch (k) { case 'a': case 'b': log(1); } switch (k) { case 'a': break; default: log(1); }",
+                &[],
+            ),
+            (
+                "declare const k: 'a' | undefined | null; switch (k) { case 'a': case undefined: log(1); } switch (k) { case 'a': case null: case undefined: log(1); }",
+                &["k"],
+            ),
+            (
+                "enum E { A, B } declare const e: E; switch (e) { case E.A: log(1); } switch (e) { case E.A: case E.B: log(1); }",
+                &["e"],
+            ),
+            ("switch (yes) { case true: log(1); }", &["yes"]),
+            (
+                "switch (true) { case yes: log(1); } switch (text) { case 'a': log(1); }",
+                &[],
+            ),
+            (
+                "type S = { kind: 'a' } | { kind: 'b' }; declare const v: S; switch (v.kind) { case 'a': log(1); }",
+                &["v.kind"],
+            ),
+            (
+                "declare const k: 'a' | 'b'; if (k === 'a') log(1); else switch (k) { case 'b': log(1); }",
+                &[],
+            ),
+            ("switch (n) { case 1: log(1); }", &["n"]),
+            (
+                "export const f = <T extends 1 | 2>(x: T) => { switch (x) { case 1: log(1); } };",
+                &["x"],
+            ),
+        ],
+    ),
+];
+
+#[test]
+fn finds_forgotten_values() {
+    check_all(CHOICES, BEFORE_CHOICES, &json!({}));
+}
+
+#[test]
+fn says_which_values_are_forgotten() {
+    let code = format!(
+        "{BEFORE_CHOICES}\n/** @deprecated Use `b`\n * instead.\n * @see c */ const a = 1; log(a);\n/** @deprecated Use d.\n *\n * Or not. */ function c() {{}} c(); declare const k: 1 | 2 | 3 | 4 | 5 | 6 | 7; switch (k) {{ case 1: log(1); }} log(n || 1); if (n) log(1);"
+    );
+    let found = problems_in(&[code], &json!({}));
+    let names = [
+        "no-deprecated",
+        "prefer-nullish-coalescing",
+        "strict-boolean-expressions",
+        "switch-exhaustiveness-check",
+    ];
+    let messages: Vec<&str> = found[0]
+        .iter()
+        .filter(|problem| names.contains(&problem.name))
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "`a` is deprecated: Use `b` instead.",
+            "`c` is deprecated: Use d.",
+            "This `switch` does nothing for `2`, `3`, `4`, `5`, `6`, and 1 more. Add a `case` for each, or a `default`.",
+            "`n` counts as false for a missing value and `0`. Compare it with what you mean.",
+            "`||` also replaces `0`. Use `??` to replace only `null` and `undefined`.",
+            "`n` counts as false for a missing value and `0`. Compare it with what you mean.",
+        ]
+    );
+}
+
 #[test]
 fn tests_all_errors() {
     let tested: BTreeSet<&str> = RULES
@@ -2315,6 +2545,7 @@ fn tests_all_errors() {
         .chain(METHODS)
         .chain(CLAIMS)
         .chain(PROPERTY_VALUES)
+        .chain(CHOICES)
         .map(|(name, _)| *name)
         // The tests of these are in `crates/checker/tests` and `packages/pure-program/test`.
         .chain([

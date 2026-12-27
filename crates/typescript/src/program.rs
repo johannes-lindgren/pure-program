@@ -115,6 +115,9 @@ pub struct Diagnostic {
     pub related_information: Vec<Diagnostic>,
 }
 
+/// The numbers of "'{0}' is deprecated." and the same about a signature.
+pub(crate) const DEPRECATED: [u32; 2] = [6385, 6387];
+
 impl Diagnostic {
     /// The text with everything that says more about it, in lines that are further and further to the right.
     pub fn full_text(&self) -> String {
@@ -729,6 +732,29 @@ impl<'a> Program<'a> {
         let method = "getSemanticDiagnostics";
         let files = format!(r#","files":[{}]"#, quote(&file.file_name));
         parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, &files)).unwrap_or_default()
+    }
+
+    /// Where a file uses something with the tag `@deprecated`, with the place of the tag.
+    pub fn deprecated_uses(&self, file: &File) -> Vec<Diagnostic> {
+        let mut found = if let Source::Direct(direct) = &self.source {
+            let source = direct.source(&file.file_name);
+            source.map_or_else(Vec::new, |source| direct.deprecated_uses(source))
+        } else {
+            let method = "getSuggestionDiagnostics";
+            let files = format!(r#","files":[{}]"#, quote(&file.file_name));
+            parse::<Option<Vec<Diagnostic>>>(method, &self.ask(method, &files)).unwrap_or_default()
+        };
+        found.retain_mut(|each| {
+            // TypeScript names places in the file that somebody wrote, and nodes have those in the made code.
+            if let Some(written) = &file.written {
+                let Some(made) = written.made(each.pos..each.end) else {
+                    return false;
+                };
+                (each.pos, each.end) = (made.start, made.end);
+            }
+            DEPRECATED.contains(&each.code)
+        });
+        found
     }
 
     fn diagnostics_from(&self, methods: &[&str]) -> Vec<Diagnostic> {

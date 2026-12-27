@@ -177,6 +177,19 @@ impl Written {
         Some(first.start..if end > first.start { end } else { first.end })
     }
 
+    /// Where the made code has this. The first place, if there are several.
+    pub(crate) fn made(&self, written: Range<u32>) -> Option<Range<u32>> {
+        self.segments.iter().find_map(|segment| {
+            if !segment.is_same {
+                return (segment.written == written).then(|| segment.made.clone());
+            }
+            let is_inside =
+                segment.written.start <= written.start && written.end <= segment.written.end;
+            let start = segment.made.start + written.start.checked_sub(segment.written.start)?;
+            is_inside.then(|| start..start + (written.end - written.start))
+        })
+    }
+
     /// What somebody wrote for this, if the mapper did not put it together from different places. Then it is the
     /// longest part of it that is in one place.
     pub(crate) fn code(&self, made: Range<u32>) -> Option<&str> {
@@ -244,6 +257,9 @@ mod tests {
         assert_eq!(written.place(0..10), None);
         assert_eq!(written.place(13..15), None);
         assert_eq!(written.line_and_column(7), (2, 4));
+        assert_eq!(written.made(7..8), Some(12..13));
+        assert_eq!(written.made(4..6), Some(10..12));
+        assert_eq!(written.made(0..3), None);
     }
 
     #[test]

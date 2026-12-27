@@ -48,7 +48,7 @@ The exit code is 1 if there are problems, and 2 if the check could not run.
 
 ## Rules
 
-All rules except `pure-modules` are enabled by default:
+All rules except `pure-modules` and `strict-boolean-expressions` are enabled by default:
 
 | Rule | Default | Reports |
 | --- | --- | --- |
@@ -58,7 +58,8 @@ All rules except `pure-modules` are enabled by default:
 | `allowed-effects` | On | [Effects that a function may not have](./effects.md#restrict-effects-by-name) |
 | `pure-modules` | Off | Modules with [side effects on import](./pure-modules.md) |
 | `typescript-options` | On | Missing [compiler options](../correctness/typescript-options.md) |
-| `no-any`, `no-floating-promises`, and 46 others | On | [Unsafe code](../correctness/index.md) |
+| `strict-boolean-expressions` | Off | Conditions that are [also false for `0` or `""`](../correctness/overlooked-values.md#strict-boolean-expressions) |
+| `no-any`, `no-floating-promises`, and 52 others | On | [Unsafe code](../correctness/index.md) |
 
 ## Configure rules
 

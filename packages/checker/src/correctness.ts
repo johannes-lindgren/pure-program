@@ -7,6 +7,7 @@ export const CORRECTNESS_ERRORS = {
   "no-base-to-string": "Disallow turning an object into a text like `[object Object]`",
   "no-confusing-void-expression": "Disallow using the result of a function that returns nothing",
   "no-declare": "Disallow `declare` outside of `.d.ts` files",
+  "no-deprecated": "Disallow using something with the tag `@deprecated`",
   "no-duplicate-enum-values": "Disallow two members of an enum with the same value",
   "no-empty-object-type": "Disallow the type `{}`, which allows almost any value",
   "no-floating-promises": "Require that the errors of each promise are handled",
@@ -19,6 +20,7 @@ export const CORRECTNESS_ERRORS = {
   "no-misused-spread": "Disallow spreading values that lose something by it, such as a `Map` in an object",
   "no-mixed-enums": "Disallow enums with both numbers and texts",
   "no-non-null": "Disallow `value!`",
+  "no-primitive-constructor": "Disallow `Boolean(value)`, `Number(value)` and `String(value)`, also with `new` and as a callback",
   "no-ts-comment": "Disallow comments that turn off TypeScript, such as `@ts-ignore`",
   "no-unnecessary-condition": "Disallow conditions that are always true or always false",
   "no-unsafe-any": "Disallow using a value of the type `any`",
@@ -42,14 +44,21 @@ export const CORRECTNESS_ERRORS = {
   "no-wrapper-object-types": "Disallow types such as `String` instead of `string`",
   "no-wrong-declaration": "Disallow using something from a library that is not what its `.d.ts` file says",
   "only-throw-error": "Disallow throwing a value that is not an error",
+  "prefer-nullish-coalescing": "Disallow `value || other` where that also replaces a value such as `0`",
   "prefer-promise-reject-errors": "Disallow rejecting a promise with a value that is not an error",
   "related-getter-setter-pairs": "Require that a setter accepts what its getter returns",
+  "require-array-sort-compare": "Require a function that compares for sorting anything but texts",
   "restrict-plus-operands": "Require that both sides of `+` are numbers, or both texts",
   "restrict-template-expressions": "Disallow values in template texts that do not make a readable text",
   "return-await": "Require `await` where it changes which errors are handled",
+  "strict-boolean-expressions": "Disallow conditions that are also false for a value such as `0`",
+  "switch-exhaustiveness-check": "Require that a `switch` has a `case` for each part of a union, or a `default`",
   "unbound-method": "Disallow using a method without its object",
   "use-unknown-in-catch-callback-variable": "Require the type `unknown` for the error in `.catch((error) => ...)`",
 } as const;
+
+/** These report much code that works, so they only run if the config names them. `crates/correctness` has the same list. */
+export const OFF_BY_DEFAULT: ReadonlySet<string> = new Set(["strict-boolean-expressions"] satisfies (keyof typeof CORRECTNESS_ERRORS)[]);
 
 /** What each rule is about, for tools that show that. */
 export const DESCRIPTIONS: Readonly<Record<string, string>> = {

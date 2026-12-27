@@ -1,8 +1,11 @@
 //! What each error is about.
 
+mod choices;
 pub mod claimed_types;
 mod classes;
 mod conditions;
+mod conversions;
+mod deprecated;
 pub mod enums;
 pub mod methods;
 mod operators;

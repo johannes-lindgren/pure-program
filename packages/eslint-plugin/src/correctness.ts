@@ -1,7 +1,7 @@
 /** Code that TypeScript accepts, but that is probably a mistake. The checker of `pure-program check` finds it, with a TypeScript of its own. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CORRECTNESS_ERRORS, correctnessOf, DESCRIPTIONS, mayRunExternalCode, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
+import { CORRECTNESS_ERRORS, correctnessOf, DESCRIPTIONS, mayRunExternalCode, OFF_BY_DEFAULT, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
 import type { TSESLint } from "@typescript-eslint/utils";
 
 /** This one reads the code of all libraries, which only the command does. */
@@ -80,7 +80,7 @@ const NAMES = [...Object.keys(CORRECTNESS_ERRORS).filter((name) => name !== OF_C
 
 export const correctnessRules = Object.fromEntries(NAMES.map((name) => [name, createRule(name)])) as Record<RuleName, TSESLint.RuleModule<MessageId>>;
 
-/** Turns all of them on. */
+/** Turns on all that are on by default. */
 export const correctness = {
-  rules: Object.fromEntries(NAMES.map((name) => [`pure-program/${name}`, "error"])) as Record<`pure-program/${RuleName}`, "error">,
+  rules: Object.fromEntries(NAMES.filter((name) => !OFF_BY_DEFAULT.has(name)).map((name) => [`pure-program/${name}`, "error"])) as Record<`pure-program/${RuleName}`, "error">,
 };

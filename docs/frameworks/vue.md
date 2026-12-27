@@ -111,5 +111,6 @@ Support for `.vue` files has these limitations:
 - [Suppression comments](../guide/checking.md#suppress-an-error) work in scripts, but not in templates. `<!-- @vue-ignore -->`, `<!-- @vue-expect-error -->`, and `<!-- @vue-skip -->` are errors, but ESLint does not report them.
 - A variable that is mutated only in a template counts as constant.
 - With `--tsc`, `no-unsafe-type-guard` and `no-unsafe-narrowing` do not check `.vue` files.
+- In templates, `no-deprecated` reports deprecated properties, such as `api.oldName()`, but not deprecated names of the script itself.
 
 The general [limitations of content mappers](./content-mappers.md#limitations) also apply.

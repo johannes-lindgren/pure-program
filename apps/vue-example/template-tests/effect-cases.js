@@ -7,7 +7,7 @@ const effects = (names) => from("effects", names);
 const OWN = `
 const shout = (name: string) => name.toUpperCase();
 const mark = (name: string) => { console.log(name); return name; };
-const all = { shout, mark, loud: (name: string) => name + "!", late: (name: string) => name + String(Date.now()) };
+const all = { shout, mark, loud: (name: string) => name + "!", late: (name: string) => name + Date.now().toString() };
 let clicks = 0;
 const click = () => { clicks++; };
 const withClicks = (name: string) => \`\${name} \${clicks}\`;
@@ -17,11 +17,11 @@ export const effectCases = {
   "require-pure": [
     // Functions that are written in the template.
     { script: effects("each") + shop("names"), template: `<p>{{ each(names, (name) => name + "!") }}</p>` },
-    { script: effects("each") + shop("names"), template: `<p>{{ each(names, «(name) => name + String(Math.random())») }}</p>` },
-    { script: effects("each") + shop("names"), template: `<p :title="each(names, «() => String(new Date())»).join()" />` },
-    { script: effects("each") + shop("names"), template: `<p v-for="name in each(names, «() => String(Math.random())»)" :key="name" />` },
-    { script: effects("each") + shop("names"), template: `<p v-if="each(names, «() => String(Math.random())»).length" />` },
-    { script: effects("each") + shop("names, log"), template: `<p @click="log(each(names, «() => String(Math.random())»))" />` },
+    { script: effects("each") + shop("names"), template: `<p>{{ each(names, «(name) => name + Math.random().toString()») }}</p>` },
+    { script: effects("each") + shop("names"), template: `<p :title="each(names, «() => new Date().toString()»).join()" />` },
+    { script: effects("each") + shop("names"), template: `<p v-for="name in each(names, «() => Math.random().toString()»)" :key="name" />` },
+    { script: effects("each") + shop("names"), template: `<p v-if="each(names, «() => Math.random().toString()»).length" />` },
+    { script: effects("each") + shop("names, log"), template: `<p @click="log(each(names, «() => Math.random().toString()»))" />` },
     { script: effects("each") + shop("names"), template: `<p>{{ each(names, «() => { throw new Error("no"); }») }}</p>` },
     // Functions of the script.
     { script: effects("each") + shop("names") + OWN, template: `<p>{{ each(names, shout) }} {{ each(names, «mark») }}</p>` },
@@ -31,7 +31,7 @@ export const effectCases = {
     { script: effects("each") + shop("names") + OWN, template: `<p v-if="names.length" :title="each(names, «mark»).join()">{{ each(names, shout) }}</p>` },
     // Imported functions.
     { script: effects("each") + shop("names, greet"), template: `<p>{{ each(names, greet) }}</p>` },
-    { script: effects("each") + shop("names, now"), template: `<p>{{ each(names, «() => String(now())») }}</p>` },
+    { script: effects("each") + shop("names, now"), template: `<p>{{ each(names, «() => now().toString()») }}</p>` },
     { script: effects("each") + shop("names, fail"), template: `<p>{{ each(names, «fail») }}</p>` },
     { script: `import * as shop from "./shop";\n${effects("each")}`, template: `<p>{{ each(shop.names.value, shop.greet) }} {{ each(shop.names.value, «shop.fail») }}</p>` },
     // Values that change: a variable, a ref, a computed property, a reactive object and a prop.
@@ -96,12 +96,14 @@ export const effectCases = {
   ],
   "pure-modules": [
     // A template runs when it is shown, and not on import.
-    { script: shop("log, now"), template: `<p :title="String(now())" @click="log(1)">{{ new Date() }} {{ Math.random() }}</p>` },
+    { script: shop("log, now"), template: `<p :title="now().toString()" @click="log(1)">{{ new Date() }} {{ Math.random() }}</p>` },
   ],
 };
 
 /** Mistakes that nothing finds yet. If one of these is found, move it up. */
 export const missing = {
+  // A template reads names of the script from an object that the content mapper makes, whose properties have no tags.
+  "no-deprecated": [{ script: `/** @deprecated */\nconst old = () => 1;`, template: `<p>{{ «old»() }}</p>` }],
   // What is only shown is not in the code that the content mapper makes of `{{ log(1) }}`.
   "no-confusing-void-expression": [{ script: shop("log"), template: `<p>{{ «log(1)» }}</p>` }],
   // The value of a ref in a template, which is `maybeUser.value` in a script.

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 use pure_analysis::relative;
-use pure_correctness::{Errors, NAMES};
+use pure_correctness::{Errors, NAMES, OFF_BY_DEFAULT};
 use serde_json::{Map, Value};
 
 use crate::glob::Matcher;
@@ -139,6 +139,10 @@ fn read_rule(
     Ok((index, Some(rule?)))
 }
 
+fn is_on_by_default(error: &str) -> bool {
+    !OFF_BY_DEFAULT.contains(&error)
+}
+
 fn read_switch(rules: &Map<String, Value>, name: &str) -> Result<Option<bool>, String> {
     let value = rules.get(name).map(|value| {
         let value = value.as_bool();
@@ -147,13 +151,13 @@ fn read_switch(rules: &Map<String, Value>, name: &str) -> Result<Option<bool>, S
     value.transpose()
 }
 
-/// `correctness` stands for all of its errors, and the name of one counts more than that.
+/// `correctness` stands for all of its errors, apart from those that are off by default, and the name of one counts more than that.
 fn read_errors(rules: &Map<String, Value>) -> Result<HashMap<&'static str, bool>, String> {
     let is_on = |name| read_switch(rules, name);
     let all = is_on(CORRECTNESS)?;
     let mut errors = HashMap::new();
     for &name in NAMES {
-        if let Some(is_on) = is_on(name)?.or(all) {
+        if let Some(is_on) = is_on(name)?.or_else(|| all.map(|all| all && is_on_by_default(name))) {
             errors.insert(name, is_on);
         }
     }
@@ -280,7 +284,7 @@ impl Selector {
             .collect();
         let is_on = |name: &str| {
             let own = entries.iter().find_map(|entry| entry.errors.get(name));
-            own.copied().unwrap_or(true)
+            own.copied().unwrap_or_else(|| is_on_by_default(name))
         };
         let errors: Errors = NAMES.iter().copied().filter(|name| is_on(name)).collect();
         if !errors.is_empty() {
@@ -330,6 +334,22 @@ mod tests {
         assert!(has(&check, "src/a.ts", "require-pure"));
         assert!(!has(&check, "src/old/a.ts", "require-pure"));
         assert!(has(&check, "src/old/a.ts", "allowed-effects"));
+    }
+
+    #[test]
+    fn some_errors_are_only_on_by_name() {
+        let is_on = |rules: Value| {
+            let check = json!([{ "rules": rules }]);
+            let rules = select(Some(&check)).unwrap().rules_for("/app/a.ts");
+            let name = "strict-boolean-expressions";
+            rules.iter().any(|rule| rule.errors().contains(&name))
+        };
+        assert!(!is_on(json!({})));
+        assert!(!is_on(json!({ "correctness": true })));
+        assert!(is_on(json!({ "strict-boolean-expressions": true })));
+        assert!(is_on(
+            json!({ "correctness": false, "strict-boolean-expressions": true })
+        ));
     }
 
     #[test]
