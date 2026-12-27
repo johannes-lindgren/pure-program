@@ -241,6 +241,43 @@ impl<'a> Context<'a> {
         known.get_or(by_any_name, || false, find)
     }
 
+    /// Whether a text is passed to a function that only compares it: `hasName(node, "prototype")`.
+    fn is_only_compared_by_callee(self, text: Node<'a>) -> bool {
+        let call = text.outer();
+        if !call.is(K::CallExpression) || !unwrap(call.expression()).is(K::Identifier) {
+            return false;
+        }
+        let arguments = call.arguments();
+        let index = arguments.position(text).filter(|&index| {
+            !arguments
+                .iter()
+                .take(index)
+                .any(|each| each.is(K::SpreadElement))
+        });
+        let function = self
+            .symbol_of(unwrap(call.expression()))
+            .and_then(|symbol| symbol.value_declaration())
+            .filter(|&function| {
+                function.is(K::FunctionDeclaration)
+                    && function.body().is_some()
+                    && !self.has_assignments(function)
+                    && !self.uses_arguments(function)
+            });
+        let parameter = index
+            .zip(function)
+            .and_then(|(index, function)| function.parameters().get(index))
+            .filter(|parameter| {
+                parameter.dot_dot_dot_token().is_none()
+                    && parameter.name().is_some_and(|name| name.is(K::Identifier))
+            });
+        parameter.is_some_and(|parameter| {
+            self.references_to(parameter).iter().all(|&reference| {
+                Some(reference) == parameter.name()
+                    || (is_compared(reference) && !reference.outer().is(K::ArrayLiteralExpression))
+            })
+        })
+    }
+
     fn gives_other_prototype(self, node: Node<'a>, by_any_name: bool) -> bool {
         // `{ prototype: ... }`, or `"prototype"` as the name of what is set.
         let is_named = node.kind().is_object_literal_element_like()
@@ -251,7 +288,8 @@ impl<'a> Context<'a> {
             || (is_string_literal_like(node)
                 && node.text() == "prototype"
                 && !is_compared(node)
-                && !is_locked(node))
+                && !is_locked(node)
+                && !self.is_only_compared_by_callee(node))
         {
             return true;
         }

@@ -8,7 +8,7 @@ use crate::builtins::objects_at;
 use crate::callees::{AccessorKind, Target, Targets};
 use crate::context::Context;
 use crate::syntax::{
-    assignment_targets, is_class_like, is_javascript, is_property_or_element, unwrap,
+    assignment_targets, is_class_like, is_indirect, is_javascript, is_property_or_element, unwrap,
 };
 
 pub struct HiddenFunction<'a> {
@@ -329,7 +329,32 @@ impl<'a> Context<'a> {
                 ..hidden
             })
         };
-        arguments.iter().filter_map(functions).collect()
+        // The object itself does not become the property.
+        let skipped = if self.defines_one(node) { 2 } else { 0 };
+        arguments
+            .iter()
+            .skip(skipped)
+            .filter_map(functions)
+            .collect()
+    }
+
+    /// Whether this is `Object.defineProperty(object, name, description)`.
+    fn defines_one(self, call: Node<'a>) -> bool {
+        let targets = self.callee_of(call, None).targets;
+        let is_define = |target: &Target<'a>| {
+            target.declaration().is_some_and(|declaration| {
+                declaration.body().is_none()
+                    && matches!(
+                        &*self.name_of(declaration),
+                        "ObjectConstructor.defineProperty" | "Reflect.defineProperty"
+                    )
+            })
+        };
+        let mut arguments = call.arguments().iter();
+        !targets.is_empty()
+            && targets.iter().all(is_define)
+            && !is_indirect(call)
+            && !arguments.any(|each| each.is(K::SpreadElement))
     }
 
     /// Whether a call can give an object a property with a name that it gets.

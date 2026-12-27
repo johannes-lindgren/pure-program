@@ -24,7 +24,10 @@ fn uses_own_this(declaration: Node) -> bool {
     let mut is_used = false;
     declaration.visit(&mut |node| {
         let is_other = node != declaration
-            && matches!(node.kind(), K::FunctionDeclaration | K::FunctionExpression);
+            && node.kind().is_function_like()
+            && !node.is(K::ArrowFunction)
+            // The name of a method can be `[this.name]`.
+            && !node.name().is_some_and(|name| name.is(K::ComputedPropertyName));
         is_used = is_used
             || matches!(node.kind(), K::ThisKeyword | K::SuperKeyword)
             || (node.is(K::Identifier) && node.text() == "eval");
@@ -44,6 +47,14 @@ impl<'a> Context<'a> {
     pub fn is_fixed_list(self, declaration: Node<'a>) -> bool {
         let known = &self.shared.owners.fixed_lists;
         known.get(declaration, || self.finds_fixed_list(declaration))
+    }
+
+    /// All functions that an expression can take from such a list.
+    pub fn functions_in_fixed_list(self, list: Node<'a>) -> Option<Vec<Node<'a>>> {
+        let name = Some(unwrap(list)).filter(|list| list.is(K::Identifier))?;
+        let declaration = self.symbol_of(name)?.value_declaration()?;
+        self.functions_listed(declaration)
+            .filter(|_| self.is_fixed_list(declaration))
     }
 
     fn finds_fixed_list(self, declaration: Node<'a>) -> bool {
@@ -99,9 +110,11 @@ impl<'a> Context<'a> {
                 .iter()
                 .map(|property| {
                     let name = property.name()?;
-                    let is_plain = property.is(K::PropertyAssignment)
-                        && !name.is(K::ComputedPropertyName)
-                        && !is_inherited(name.text());
+                    let is_plain = !name.is(K::ComputedPropertyName) && !is_inherited(name.text());
+                    if is_plain && property.is(K::MethodDeclaration) {
+                        return Some(property);
+                    }
+                    let is_plain = is_plain && property.is(K::PropertyAssignment);
                     property
                         .initializer()
                         .filter(|_| is_plain)

@@ -13,8 +13,8 @@ use super::{
 };
 use crate::context::Context;
 use crate::syntax::{
-    assignment_targets, find_ancestor, is_class_like, is_function_literal, is_javascript,
-    is_within, unwrap,
+    assignment_targets, find_ancestor, function_around, is_class_like, is_function_literal,
+    is_javascript, is_within, unwrap,
 };
 
 /// Whether a function uses `arguments`, `this` or the variables of another one around it.
@@ -74,6 +74,9 @@ impl<'a> Context<'a> {
             K::VariableDeclaration => {
                 if is_loop_variable(declaration) {
                     return self.inside(node, env);
+                }
+                if let Some(value) = self.assigned_before(node, declaration) {
+                    return self.evaluate(value, env);
                 }
                 let value = self.later_value(declaration).or_else(|| {
                     declaration
@@ -618,14 +621,18 @@ impl<'a> Context<'a> {
     /// The operands of an expression that evaluates to one of them.
     pub fn branches_of(self, node: Node<'a>) -> Option<Vec<Node<'a>>> {
         if node.is(K::ConditionalExpression) {
-            return Some(vec![node.when_true(), node.when_false()]);
+            return Some(if self.is_always_there(node.condition()) {
+                vec![node.when_true()]
+            } else {
+                vec![node.when_true(), node.when_false()]
+            });
         }
         if !node.is(K::BinaryExpression) {
             return None;
         }
         match node.operator() {
             // Bundlers write `(0, f)(x)`. And if the left side of `&&` is the value, it is false or empty.
-            K::CommaToken | K::AmpersandAmpersandToken => Some(vec![node.right()]),
+            K::CommaToken | K::AmpersandAmpersandToken | K::EqualsToken => Some(vec![node.right()]),
             K::BarBarToken | K::QuestionQuestionToken => {
                 Some(if self.is_always_there(node.left()) {
                     vec![node.left()]
@@ -639,9 +646,37 @@ impl<'a> Context<'a> {
 
     /// Whether this is a function that all versions of JavaScript that are in use have, such as `Object.assign` in `Object.assign || copy`.
     fn is_always_there(self, expression: Node<'a>) -> bool {
+        self.is_there(expression, 8)
+    }
+
+    /// The same, for as many steps, because two modules can import each other.
+    fn is_there(self, expression: Node<'a>, steps: usize) -> bool {
+        let Some(steps) = steps.checked_sub(1) else {
+            return false;
+        };
         let node = unwrap(expression);
         if node.is(K::BinaryExpression) && node.operator() == K::BarBarToken {
-            return self.is_always_there(node.left());
+            return self.is_there(node.left(), steps) || self.is_there(node.right(), steps);
+        }
+        // `typeof Reflect !== "undefined" && Reflect && Reflect.apply`
+        if node.is(K::BinaryExpression) && node.operator() == K::AmpersandAmpersandToken {
+            return [node.left(), node.right()]
+                .into_iter()
+                .all(|part| self.is_there(part, steps) || self.is_defined_global(unwrap(part)));
+        }
+        if node.is(K::Identifier) {
+            return self
+                .value_before(node)
+                .is_some_and(|value| self.is_there(value, steps));
+        }
+        // Without this value, the exports of a module are an object, which is there as well.
+        if node.is(K::CallExpression) {
+            let value = self
+                .required_module(node)
+                .and_then(|module| self.only_value_in(module));
+            return value.is_some_and(|value| {
+                !value.is(K::CallExpression) && self.context_of(value.file).is_there(value, steps)
+            });
         }
         if !node.is(K::PropertyAccessExpression) || !node.expression().is(K::Identifier) {
             return false;
@@ -652,7 +687,7 @@ impl<'a> Context<'a> {
             declarations.all(|declaration| declaration.file.is_declaration_file())
         });
         let is_old = |declaration: &Node<'a>| {
-            declaration.is(K::MethodSignature)
+            (declaration.is(K::MethodSignature) || declaration.is(K::FunctionDeclaration))
                 && declaration.question_token().is_none()
                 && is_old_library(&declaration.file.file_name)
         };
@@ -660,6 +695,56 @@ impl<'a> Context<'a> {
             && self.symbol_of(node).is_some_and(|symbol| {
                 !symbol.declarations().is_empty() && symbol.declarations().iter().all(is_old)
             })
+    }
+
+    /// Whether this is a global object of all versions in use, or `typeof` finds that it is there.
+    fn is_defined_global(self, node: Node<'a>) -> bool {
+        if node.is(K::BinaryExpression) {
+            let [left, right] = [unwrap(node.left()), unwrap(node.right())];
+            return matches!(
+                node.operator(),
+                K::ExclamationEqualsEqualsToken | K::ExclamationEqualsToken
+            ) && left.is(K::TypeOfExpression)
+                && right.is(K::StringLiteral)
+                && right.text() == "undefined"
+                && self.is_defined_global(unwrap(left.expression()));
+        }
+        let is_old = |declaration: &Node<'a>| {
+            matches!(
+                declaration.kind(),
+                K::VariableDeclaration | K::ModuleDeclaration | K::InterfaceDeclaration
+            ) && declaration.file.is_declaration_file()
+        };
+        node.is(K::Identifier)
+            && self.symbol_at(node).is_some_and(|symbol| {
+                let declarations = symbol.declarations();
+                declarations.iter().all(is_old)
+                    && declarations.iter().any(|declaration| {
+                        !declaration.is(K::InterfaceDeclaration)
+                            && is_old_library(&declaration.file.file_name)
+                    })
+            })
+    }
+
+    /// The value of a variable that got it before this place, and gets no other one.
+    fn value_before(self, name: Node<'a>) -> Option<Node<'a>> {
+        let [declaration] = self.symbol_at(name)?.declarations()[..] else {
+            return None;
+        };
+        if !declaration.is(K::VariableDeclaration)
+            || !declaration.name()?.is(K::Identifier)
+            || self.has_assignments(declaration)
+        {
+            return None;
+        }
+        let statement = declaration.outer().outer();
+        let block = statement.outer();
+        let is_before = statement.is(K::VariableStatement)
+            && (block.is(K::SourceFile) || block.is(K::Block))
+            && statement.end() <= name.start()
+            && is_within(name, block)
+            && function_around(name) == function_around(statement);
+        declaration.initializer().filter(|_| is_before)
     }
 }
 

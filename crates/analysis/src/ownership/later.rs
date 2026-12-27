@@ -7,8 +7,8 @@ use pure_typescript::{Node, SyntaxKind as K, modifier_flags};
 use crate::callees::is_run_in_place;
 use crate::context::Context;
 use crate::syntax::{
-    find_ancestor, is_class_like, is_first, is_iteration_statement, is_property_or_element,
-    is_within, unwrap,
+    assignment_targets, find_ancestor, function_around, is_class_like, is_first,
+    is_function_literal, is_iteration_statement, is_property_or_element, is_within, unwrap,
 };
 
 /// Whether a call gets both, as in `run(box, box.items)`. It starts when it has all of its arguments.
@@ -24,6 +24,15 @@ fn is_passed_with<'a>(reference: Node<'a>, at: Node<'a>) -> bool {
 
 /// The object that a variable gets in the statement before this one, if nothing is called in between.
 pub fn created_just_before<'a>(declaration: Node<'a>, at: Node<'a>) -> Option<Node<'a>> {
+    created_before(declaration, at, |_| false)
+}
+
+/// The same if all statements in between are like this.
+fn created_before<'a>(
+    declaration: Node<'a>,
+    at: Node<'a>,
+    is_harmless: impl Fn(Node<'a>) -> bool,
+) -> Option<Node<'a>> {
     let value = unwrap(declaration.initializer()?);
     let object = if value.is(K::BinaryExpression) && value.operator() == K::EqualsToken {
         unwrap(value.right())
@@ -41,13 +50,59 @@ pub fn created_just_before<'a>(declaration: Node<'a>, at: Node<'a>) -> Option<No
     {
         return None;
     }
-    let next = block
-        .statements()
-        .get(block.statements().position(statement)? + 1)?;
+    let after = block.statements().position(statement)? + 1;
+    let find_next = |block: Node<'a>, after: usize| {
+        let mut left = block.statements().iter().skip(after);
+        left.find(|&next| is_within(at, next) || !(is_harmless(next) || only_sets_literals(next)))
+    };
+    let mut next = find_next(block, after)?;
+    if next.is(K::TryStatement) && is_within(at, next.try_block()) {
+        next = find_next(next.try_block(), 0)?;
+    }
     let is_next = matches!(next.kind(), K::ExpressionStatement | K::ReturnStatement)
         && is_within(at, next)
         && is_first(at, Some(next));
     is_next.then_some(object)
+}
+
+/// `var isDone = false;`
+fn only_sets_literals(statement: Node) -> bool {
+    let is_literal = |variable: Node| {
+        variable.name().is_some_and(|name| name.is(K::Identifier))
+            && variable.initializer().is_none_or(|value| {
+                let value = unwrap(value);
+                value.kind().is_literal_expression()
+                    || matches!(
+                        value.kind(),
+                        K::TrueKeyword | K::FalseKeyword | K::NullKeyword
+                    )
+            })
+    };
+    statement.is(K::VariableStatement)
+        && statement
+            .declaration_list()
+            .declarations()
+            .iter()
+            .all(is_literal)
+}
+
+/// The value that a variable has for sure if this expression counts as true.
+fn assigned_if_true<'a>(
+    expression: Node<'a>,
+    is_it: &impl Fn(Node<'a>) -> bool,
+) -> Option<Node<'a>> {
+    let node = unwrap(expression);
+    if !node.is(K::BinaryExpression) {
+        return None;
+    }
+    match node.operator() {
+        K::EqualsToken if is_it(node.left()) => Some(unwrap(node.right())),
+        K::EqualsToken => assigned_if_true(node.right(), is_it),
+        K::AmpersandAmpersandToken => {
+            assigned_if_true(node.right(), is_it).or_else(|| assigned_if_true(node.left(), is_it))
+        }
+        _ => None,
+    }
 }
 
 impl<'a> Context<'a> {
@@ -131,6 +186,107 @@ impl<'a> Context<'a> {
             return None;
         }
         created_just_before(declaration, at).filter(|_| !self.runs_getter_before(at, declaration))
+    }
+
+    /// The same with statements in between that only put something in that object, as in
+    /// `const entry = cache[id] = { box: {} }; entry.a = 1; entry.box.b = 2;`.
+    pub fn stored_before(
+        self,
+        value: Node<'a>,
+        declaration: Node<'a>,
+        at: Node<'a>,
+    ) -> Option<Node<'a>> {
+        if !value.is(K::BinaryExpression) || declaration.initializer().map(unwrap) != Some(value) {
+            return None;
+        }
+        let is_own = |place: Node<'a>| {
+            let mut object = unwrap(place);
+            while object.is(K::PropertyAccessExpression) {
+                object = unwrap(object.expression());
+            }
+            object.is(K::Identifier)
+                && self
+                    .symbol_of(object)
+                    .and_then(|symbol| symbol.value_declaration())
+                    == Some(declaration)
+        };
+        let is_harmless = |statement: Node<'a>| {
+            statement.is(K::ExpressionStatement) && {
+                let write = unwrap(statement.expression());
+                let is_plain = |value: Node<'a>| {
+                    value.kind().is_literal_expression()
+                        || is_function_literal(value)
+                        || is_own(value)
+                };
+                write.is(K::BinaryExpression)
+                    && write.operator() == K::EqualsToken
+                    && unwrap(write.left()).is(K::PropertyAccessExpression)
+                    && is_own(write.left())
+                    && is_plain(unwrap(write.right()))
+            }
+        };
+        created_before(declaration, at, is_harmless)
+            .filter(|_| !self.runs_getter_before(at, declaration))
+    }
+
+    /// What a variable has at this place, if the condition around it has just assigned that:
+    /// `map` in `if (map = maps[0]) { map.set(key, value); }`, or in `(map = maps[0]) && map.set(key, value)`.
+    pub fn assigned_before(self, name: Node<'a>, variable: Node<'a>) -> Option<Node<'a>> {
+        if !self.has_assignments(variable) || !name.is(K::Identifier) {
+            return None;
+        }
+        let is_it = |target: Node<'a>| {
+            let target = unwrap(target);
+            target.is(K::Identifier)
+                && target.text() == name.text()
+                && self
+                    .symbol_of(target)
+                    .and_then(|symbol| symbol.value_declaration())
+                    == Some(variable)
+        };
+        let mut inner = name;
+        for around in name.ancestors().skip(1) {
+            if around.kind().is_function_like() || is_class_like(around) {
+                return None;
+            }
+            let condition = match around.kind() {
+                K::IfStatement if around.then_statement() == inner => Some(around.expression()),
+                K::ConditionalExpression if around.when_true() == inner => Some(around.condition()),
+                K::BinaryExpression
+                    if around.operator() == K::AmpersandAmpersandToken
+                        && around.right() == inner =>
+                {
+                    Some(around.left())
+                }
+                _ => None,
+            };
+            if let Some(value) = condition.and_then(|condition| assigned_if_true(condition, &is_it))
+            {
+                let count = around
+                    .walk(|_| true)
+                    .flat_map(assignment_targets)
+                    .filter(|&target| is_it(target))
+                    .count();
+                let is_only = count == 1 && !self.is_assigned_in_other_function(name, variable);
+                return is_only.then_some(value);
+            }
+            inner = around;
+        }
+        None
+    }
+
+    /// Whether a function that could run in between assigns something to a variable of the one around this place.
+    fn is_assigned_in_other_function(self, place: Node<'a>, variable: Node<'a>) -> bool {
+        let own = function_around(place);
+        function_around(variable) != own
+            || self.references_to(variable).iter().any(|&reference| {
+                function_around(reference) != own
+                    && reference
+                        .ancestors()
+                        .take_while(|outer| !outer.kind().is_function_like())
+                        .flat_map(assignment_targets)
+                        .any(|target| unwrap(target) == reference)
+            })
     }
 
     /// Whether something may have a getter that runs before this. Not for `items[id].call(entry, entry.items)`, if `items` is a list that is only read.

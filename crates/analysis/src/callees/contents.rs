@@ -10,7 +10,7 @@ use crate::effects::Place;
 use crate::paths::installed_at;
 use crate::syntax::{
     function_around, is_class_like, is_indirect, is_property_or_element, is_string_literal_like,
-    unwrap,
+    outermost, unwrap,
 };
 
 /// Stands for the name of a getter or setter in an object that describes a property.
@@ -108,6 +108,20 @@ enum Descriptors<'a> {
     /// Other code could give it a getter or setter.
     Unknown,
     These(Vec<Described<'a>>),
+}
+
+/// Whether no other code gets the value of an expression: `item = items[0];`, or `if (item = items[0])`.
+fn is_value_unused(expression: Node) -> bool {
+    let whole = outermost(expression);
+    let parent = whole.outer();
+    match parent.kind() {
+        K::ExpressionStatement | K::IfStatement => true,
+        K::ConditionalExpression => parent.condition() == whole,
+        K::BinaryExpression => {
+            parent.operator() == K::AmpersandAmpersandToken && parent.left() == whole
+        }
+        _ => false,
+    }
 }
 
 impl<'a> Context<'a> {
@@ -470,6 +484,17 @@ impl<'a> Context<'a> {
         if self.copies_descriptor(node) {
             return vec![];
         }
+        // `Object.assign(description, { value: name })`
+        if node.is(K::CallExpression) && self.is_object_assign(node) {
+            let parts = node.arguments().iter().map(|part| {
+                if part.is(K::SpreadElement) {
+                    part.expression()
+                } else {
+                    part
+                }
+            });
+            return parts.flat_map(inside).collect();
+        }
         let names = NamesCalled::of(&["get", "set"]);
         let methods = self.methods_inside(node, &names);
         let mut found: Vec<_> = methods.into_iter().map(|method| method.target).collect();
@@ -494,7 +519,10 @@ impl<'a> Context<'a> {
         let declaration = self
             .symbol_of(variable)?
             .value_declaration()
-            .filter(|each| each.is(K::VariableDeclaration) && each.initializer().is_some())?;
+            .filter(|&each| {
+                each.is(K::VariableDeclaration)
+                    && (each.initializer().is_some() || self.has_assignments(each))
+            })?;
         let Some(values) = self.values_of(variable, declaration) else {
             return Some(Descriptors::Unknown);
         };
@@ -504,6 +532,15 @@ impl<'a> Context<'a> {
             .collect();
         for &reference in self.references_to(declaration).iter() {
             if reference.outer() == declaration || reference == variable {
+                continue;
+            }
+            // `values_of` has what is assigned to the variable itself.
+            let place = outermost(reference);
+            let is_assigned = place.outer().is(K::BinaryExpression)
+                && place.outer().operator() == K::EqualsToken
+                && place.outer().left() == place
+                && is_value_unused(place.outer());
+            if is_assigned {
                 continue;
             }
             let writes = match self.written_by(reference) {
@@ -565,6 +602,13 @@ impl<'a> Context<'a> {
             }
         }
         Some(found)
+    }
+
+    fn is_object_assign(self, call: Node<'a>) -> bool {
+        let targets = self.callee_of(call, None).targets;
+        matches!(&*targets, [Target::Function(function)]
+            if function.declaration.body().is_none()
+                && &*self.name_of(function.declaration) == "ObjectConstructor.assign")
     }
 
     /// `Object.getOwnPropertyDescriptor(object, key)`: the getters in it are those of an object that was looked at where it was created.

@@ -14,8 +14,8 @@ use super::writes::{Copy, ReplacingWrite, writes_properties};
 use super::{Target, Value, changes_list, is_data_method};
 use crate::context::Context;
 use crate::syntax::{
-    arguments_of, assignment_targets, callee_of, is_called, is_indirect, is_property_or_element,
-    outermost, unwrap,
+    arguments_of, assignment_targets, callee_of, is_called, is_indirect, is_javascript,
+    is_property_or_element, outermost, unwrap,
 };
 
 /// A variable, the name of a property, and whether this is about a method of the standard library.
@@ -277,12 +277,15 @@ impl<'a> Context<'a> {
 
     fn is_replaced_through_variable(self, node: Node<'a>, is_standard: bool) -> bool {
         let object = unwrap(node.expression());
-        if !object.is(K::Identifier) {
-            return false;
-        }
         let Some(name) = self.accessed_name(node) else {
             return false;
         };
+        if is_standard && self.gets_other_object(object, name) {
+            return true;
+        }
+        if !object.is(K::Identifier) {
+            return false;
+        }
         let variable = self
             .symbol_of(object)
             .and_then(|symbol| symbol.value_declaration())
@@ -324,6 +327,56 @@ impl<'a> Context<'a> {
             trace.puts_in(self.context_of(variable.file), variable)
         };
         memory.replaced.get_unless(key, || false, find)
+    }
+
+    /// Whether a variable or property can also be an object with a method of its own under this name.
+    /// In JavaScript, its type is that of the first value: `let list = []; list = { map() { ... } };`.
+    fn gets_other_object(self, place: Node<'a>, name: &str) -> bool {
+        if !is_javascript(place.file) {
+            return false;
+        }
+        let writes = self.unclear_writes();
+        if !writes.members.contains_key(name) && !self.may_be_replaced(name) {
+            return false;
+        }
+        let has_other = |value: Option<Node<'a>>| {
+            value.is_none_or(|value| {
+                let r#type = self.type_at(value);
+                r#type.is_any()
+                    || r#type.property(name).is_some_and(|property| {
+                        let mut declarations = property.declarations().iter();
+                        declarations.any(|&declaration| !self.is_standard_library(declaration))
+                    })
+            })
+        };
+        if place.is(K::Identifier) {
+            let Some(variable) = self
+                .symbol_of(place)
+                .and_then(|symbol| symbol.value_declaration())
+            else {
+                return false;
+            };
+            let assignments = self.assignments_in(variable.file);
+            let assigned = assignments.variables.get(&variable);
+            return assigned
+                .into_iter()
+                .flatten()
+                .any(|&value| has_other(value));
+        }
+        if !is_property_or_element(place) {
+            return false;
+        }
+        let (Some(own), Some(symbol)) = (self.accessed_name(place), self.symbol_of(place)) else {
+            return false;
+        };
+        writes.by_name.get(own).is_some_and(|writes| {
+            writes.iter().any(|write| {
+                write
+                    .target
+                    .is_some_and(|target| self.symbol_of(target) == Some(symbol))
+                    && has_other(write.value)
+            })
+        })
     }
 
     /// Whether anything in the program puts a function under this name in an object, or under a name that is not known.
