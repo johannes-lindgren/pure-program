@@ -655,9 +655,6 @@ importers:
       '@pure-program/checker':
         specifier: workspace:*
         version: link:../packages/checker
-      '@pure-program/presets':
-        specifier: workspace:*
-        version: link:../packages/presets
       '@typescript/native':
         specifier: npm:typescript@~7.1.2
         version: typescript@7.1.2
