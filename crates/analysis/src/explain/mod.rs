@@ -60,6 +60,7 @@ pub struct Cause {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Location {
     pub file_name: String,
     /// From 1, as all of these.

@@ -1,4 +1,5 @@
 /** Runs the checker, which is a program of its own, written in Rust. */
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { totalmem } from "node:os";
@@ -6,7 +7,7 @@ import { dirname, join } from "node:path";
 import type { Settings } from "@pure-program/analysis";
 import { accessTo } from "./access.js";
 import { DESCRIPTIONS } from "./correctness.js";
-import { startChecker } from "./program.js";
+import { startChecker, startCheckerInBackground, type Access } from "./program.js";
 
 export interface Config {
   settings: Settings;
@@ -70,8 +71,8 @@ export const cacheFolderFor = (folder: string): string => {
   return slashed(join(first, ".cache/pure-program"));
 };
 
-/** Returns the exit code and what it printed, if that does not go to the terminal. */
-export const runChecker = (args: readonly string[], { folder, config, files, texts, ...input }: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
+/** What the checker gets on its standard input, and the folders that it uses. */
+const prepare = (args: readonly string[], { folder, config, files, texts, ...input }: Input): [string, Access] => {
   // Without this, it would seem as if the project used no libraries.
   if (process.versions["pnp"] !== undefined) throw new Error('TypeScript 7 cannot find packages with Yarn Plug\'n\'Play yet. Use "nodeLinker: node-modules" in .yarnrc.yml for now.');
   // The checker compares paths with those of TypeScript, which have `/` on each system.
@@ -84,7 +85,30 @@ export const runChecker = (args: readonly string[], { folder, config, files, tex
   const text = JSON.stringify({ ...input, ...paths, typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const named = args.filter((arg) => !arg.startsWith("-"));
   const access = accessTo(folder, "error" in config ? named : [config.folder, ...named], [input.cache?.folder, input.results].filter((folder) => folder !== undefined));
-  const { status, signal, stdout } = startChecker(args, text, access, ["pipe", output, "inherit"]);
+  return [text, access];
+};
+
+/** Returns the exit code and what it printed, if that does not go to the terminal. */
+export const runChecker = (args: readonly string[], input: Input, output: "inherit" | "pipe" = "inherit"): { code: number; output: string } => {
+  const { status, signal, stdout } = startChecker(args, ...prepare(args, input), ["pipe", output, "inherit"]);
   if (status === null) throw new Error(`The checker was stopped by ${signal ?? "the system"}`);
   return { code: status, output: stdout ?? "" };
+};
+
+/** The same while other code goes on. `undefined` if `signal` stopped it. */
+export const runCheckerInBackground = async (args: readonly string[], input: Input, signal: AbortSignal): Promise<{ code: number; output: string } | undefined> => {
+  if (signal.aborted) return undefined;
+  const child = startCheckerInBackground(args, ...prepare(args, input));
+  const stop = (): boolean => child.kill("SIGKILL");
+  signal.addEventListener("abort", stop);
+  try {
+    const parts: Buffer[] = [];
+    child.stdout?.on("data", (part: Buffer) => parts.push(part));
+    const [code, stoppedBy] = (await once(child, "close")) as [number | null, NodeJS.Signals | null];
+    if (signal.aborted) return undefined;
+    if (code === null) throw new Error(`The checker was stopped by ${stoppedBy ?? "the system"}`);
+    return { code, output: Buffer.concat(parts).toString("utf8") };
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 };

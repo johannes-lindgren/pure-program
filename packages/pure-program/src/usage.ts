@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import type { Print } from "./workspace.js";
 
 const HELP = `Usage: pure-program check [<folder or tsconfig.json>...]
+       pure-program lsp
        pure-program generate <folder or library...> [--out <folder>] [--tsc]
        pure-program generate --all [--out <folder>] [--tsc]
        pure-program convert <file...> [--out <file>]
@@ -13,6 +14,7 @@ returning a value. ESLint then reads those instead of the code.
 
   pure-program check             Finds type errors, effects that are not allowed, and
                                  unsafe code. With --help, it tells more.
+  pure-program lsp               Starts a language server, for editors.
   pure-program generate .          For the package in this folder, as a step of its
                                  build. "effects" in its exports says which files.
   pure-program generate dayjs      For an installed library, or an import path such
