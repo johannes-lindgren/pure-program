@@ -20,6 +20,25 @@ const LIST: u32 = u32::MAX;
 /// The first one stands for no node.
 const ROOT: u32 = 1;
 
+/// More than there are parts.
+const PARTS: usize = 128;
+/// Where a part is among those that a node of some kind can have, or [`NO_PART`].
+static PLACES: [[u8; PARTS]; SyntaxKind::ALL.len()] = {
+    let mut places = [[NO_PART; PARTS]; SyntaxKind::ALL.len()];
+    let mut kind = 0;
+    while kind < places.len() {
+        let parts = SyntaxKind::ALL[kind].parts();
+        let mut place = 0;
+        while place < parts.len() {
+            places[kind][parts[place] as usize] = place as u8;
+            place += 1;
+        }
+        kind += 1;
+    }
+    places
+};
+const NO_PART: u8 = u8::MAX;
+
 struct RawNode {
     /// `None` for a list.
     kind: Option<SyntaxKind>,
@@ -784,7 +803,17 @@ impl<'a> Node<'a> {
     }
 
     /// The nodes directly inside of it, without comments, and without types that TypeScript took from comments.
-    pub fn children(self) -> impl Iterator<Item = Node<'a>> {
+    pub fn children(self) -> Children<'a> {
+        match self.place_in_order() {
+            Some(mut place) => {
+                place.go_on(true);
+                Children::InOrder(place)
+            }
+            None => Children::Nodes(self.find_children().collect::<Vec<_>>().into_iter()),
+        }
+    }
+
+    fn find_children(self) -> impl Iterator<Item = Node<'a>> {
         let inside = self.file.indexes_inside(self.index);
         inside
             .map(|index| self.file.node(index))
@@ -846,10 +875,13 @@ impl<'a> Node<'a> {
             return None;
         }
         let kind = kind?;
-        let order = kind.parts().iter().position(|&each| each == part)?;
+        let order = PLACES[kind as usize][part as usize];
+        if order == NO_PART {
+            return None;
+        }
         let before = if kind == SyntaxKind::SourceFile {
             // Its data is about something else, and it always has both parts.
-            order as u32
+            u32::from(order)
         } else if data >> 30 != 0 || data & 1 << order == 0 {
             // The bits say which parts are there.
             return None;
@@ -1065,7 +1097,7 @@ impl Order {
         self.places[node.index() as usize] = place as u32;
         self.nodes.push(node.index());
         self.ends.push(0);
-        for child in node.children() {
+        for child in node.find_children() {
             self.add(child);
         }
         self.ends[place] = self.nodes.len() as u32;
@@ -1073,7 +1105,7 @@ impl Order {
 }
 
 /// Goes through a node and everything inside of it.
-struct PlaceInOrder<'a> {
+pub struct PlaceInOrder<'a> {
     file: &'a File,
     order: &'a Order,
     at: u32,
@@ -1091,6 +1123,28 @@ impl<'a> PlaceInOrder<'a> {
         } else {
             self.order.ends[self.at as usize]
         };
+    }
+}
+
+/// See [`Node::children`].
+pub enum Children<'a> {
+    InOrder(PlaceInOrder<'a>),
+    /// For what is in a comment.
+    Nodes(std::vec::IntoIter<Node<'a>>),
+}
+
+impl<'a> Iterator for Children<'a> {
+    type Item = Node<'a>;
+
+    fn next(&mut self) -> Option<Node<'a>> {
+        match self {
+            Self::InOrder(place) => {
+                let node = place.node()?;
+                place.go_on(false);
+                Some(node)
+            }
+            Self::Nodes(nodes) => nodes.next(),
+        }
     }
 }
 

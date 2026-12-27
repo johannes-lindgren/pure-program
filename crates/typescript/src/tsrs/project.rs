@@ -119,6 +119,10 @@ impl Seat {
     }
 }
 
+/// The largest file of TypeScript itself. It declares names such as `console`, so nearly every
+/// project needs it, and all threads would wait for the one that reads it.
+const DOM: &str = "/lib.dom.d.ts";
+
 fn read_file(source: P<SourceFile>) -> Result<File, String> {
     let (mut data, nodes) = encode_source_file(source.get())
         .map_err(|error| format!("{}: {error}", source.file_name()))?;
@@ -289,8 +293,8 @@ impl SharedProject {
         }
     }
 
-    /// Reads all files with code on as many threads as can use the project. With one, they are read when
-    /// something needs them.
+    /// Reads all files with code, and the largest one without, on as many threads as can use the project.
+    /// With one, they are read when something needs them.
     pub fn read_ahead(&self) -> io::Result<()> {
         if self.threads() == 1 {
             return Ok(());
@@ -298,6 +302,11 @@ impl SharedProject {
         thread::scope(|scope| {
             let others = (1..self.threads()).map(|_| spawn_deep(scope, || self.read_code()));
             let others: Vec<_> = others.collect::<Result<_, _>>()?;
+            let sources = self.0.program.get_source_files().iter();
+            let dom = sources.filter(|source| source.file_name().ends_with(DOM));
+            dom.for_each(|&source| {
+                self.file(source);
+            });
             self.read_code();
             for other in others {
                 // A file that cannot be read stops the thread that needs it, which says why.

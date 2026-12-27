@@ -10,8 +10,10 @@ use crate::stack::check_depth;
 
 /// Does the same as a [`Memory`] for nodes, but much faster where many nodes of a file are asked about.
 pub(crate) struct ByNode<'a, Answer> {
-    /// The answers for each file, by the index of the node.
-    files: RefCell<Vec<Vec<Option<Answer>>>>,
+    /// For each file, where the answer is by the index of the node, from 1. 0 stands for none. An answer
+    /// is larger, and most nodes of a library have none.
+    files: RefCell<Vec<Vec<u32>>>,
+    answers: RefCell<Vec<Answer>>,
     places: RefCell<FxHashMap<*const File, usize>>,
     /// The file of the last question, which the next one is mostly about too.
     last: Cell<Option<(*const File, usize)>>,
@@ -23,6 +25,7 @@ impl<Answer> Default for ByNode<'_, Answer> {
     fn default() -> Self {
         Self {
             files: RefCell::default(),
+            answers: RefCell::default(),
             places: RefCell::default(),
             last: Cell::default(),
             made: Memory::default(),
@@ -49,7 +52,8 @@ impl<'a, Answer: Clone> ByNode<'a, Answer> {
             return self.made.known(node);
         }
         let place = self.place_of(node.file)?;
-        self.files.borrow()[place][node.index() as usize].clone()
+        let at = self.files.borrow()[place][node.index() as usize].checked_sub(1)?;
+        Some(self.answers.borrow()[at as usize].clone())
     }
 
     pub fn is_known(&self, node: &Node<'a>) -> bool {
@@ -62,11 +66,18 @@ impl<'a, Answer: Clone> ByNode<'a, Answer> {
         }
         let mut files = self.files.borrow_mut();
         let place = self.place_of(node.file).unwrap_or_else(|| {
-            files.push(vec![None; node.file.count_of_nodes()]);
+            files.push(vec![0; node.file.count_of_nodes()]);
             self.places.borrow_mut().insert(node.file, files.len() - 1);
             files.len() - 1
         });
-        files[place][node.index() as usize] = Some(answer);
+        let mut answers = self.answers.borrow_mut();
+        let at = &mut files[place][node.index() as usize];
+        if let Some(known) = at.checked_sub(1) {
+            answers[known as usize] = answer;
+        } else {
+            answers.push(answer);
+            *at = answers.len() as u32;
+        }
     }
 
     /// `ask` can ask other questions of the same kind.

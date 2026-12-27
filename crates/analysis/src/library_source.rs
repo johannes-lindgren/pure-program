@@ -68,6 +68,14 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// Whether an import in a file leads to a package. The program knows that of all that it could read.
+    pub fn leads_to_library(self, specifier: Node<'a>) -> bool {
+        match self.program.resolved_module(specifier) {
+            Some(found) => found.is_external_library_import,
+            None => self.is_library(specifier.text(), &specifier.file.file_name),
+        }
+    }
+
     /// Whether an import leads to a package.
     pub fn is_library(self, specifier: &str, from_file: &str) -> bool {
         let folder = folder_of(from_file);
@@ -132,7 +140,7 @@ impl<'a> Context<'a> {
             let declaration = alias.declarations().first().copied();
             if let Some((specifier, path)) = declaration.and_then(imported_by) {
                 let from_file = &declaration?.file.file_name;
-                if self.is_library(specifier.text(), from_file) {
+                if self.leads_to_library(specifier) {
                     return Some(Reference {
                         specifier: specifier.text().to_owned(),
                         from_file: from_file.clone(),

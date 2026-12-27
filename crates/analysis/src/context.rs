@@ -424,8 +424,7 @@ impl<'a> Context<'a> {
 
     fn is_from_library(self, specifier: Node<'a>) -> bool {
         // Part of a package can be imported with a path, from inside that package.
-        !specifier.text().starts_with(['.', '/'])
-            && self.is_library(specifier.text(), &specifier.file.file_name)
+        !specifier.text().starts_with(['.', '/']) && self.leads_to_library(specifier)
     }
 
     /// For a method, the class or interface that its object has as its type, and the package where that is from.

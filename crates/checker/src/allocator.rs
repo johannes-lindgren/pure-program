@@ -89,6 +89,22 @@ unsafe impl GlobalAlloc for PerThread {
         })
     }
 
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if class_of(layout).is_none() {
+            // The system has memory that is zero already, and only takes it when something uses it.
+            // SAFETY: the caller keeps to the same rules.
+            return unsafe { System.alloc_zeroed(layout) };
+        }
+        // SAFETY: the caller keeps to the same rules, and the block has at least the size of the layout.
+        unsafe {
+            let block = self.alloc(layout);
+            if !block.is_null() {
+                block.write_bytes(0, layout.size());
+            }
+            block
+        }
+    }
+
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let Some((class, _)) = class_of(layout) else {
             // SAFETY: `alloc` got it there, because the layout is the same.

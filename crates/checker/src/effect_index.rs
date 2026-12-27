@@ -72,7 +72,7 @@ impl Index {
         let read = |item: &Value| {
             let library = match item {
                 Value::Bool(false) => LibraryEffects::default(),
-                item => parse_library_effects(item.clone(), &place)?,
+                item => parse_library_effects(item, &place)?,
             };
             if !library.is_made() {
                 return Err(format!(

@@ -43,7 +43,12 @@ impl TimeLimit {
         let _done = OnDrop(|| {
             self.deadline.set(None);
             let mut spent = self.spent.borrow_mut();
-            spent.insert(file_name.to_owned(), before + start.elapsed());
+            let now = before + start.elapsed();
+            if let Some(known) = spent.get_mut(file_name) {
+                *known = now;
+            } else {
+                spent.insert(file_name.to_owned(), now);
+            }
         });
         run()
     }

@@ -20,6 +20,7 @@ mod short_numbers;
 mod stack;
 mod symbols;
 mod system;
+mod table;
 mod text;
 mod tsrs;
 mod types;
@@ -40,7 +41,7 @@ pub use program::{
 };
 #[cfg(target_os = "wasi")]
 pub use sandbox::generate_apart;
-pub use session::{Engine, IMPORT, Resolver, Session, import_mode};
+pub use session::{Engine, IMPORT, ResolvedModules, Resolver, Session, import_mode};
 #[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
 pub use stack::run_deep;
 pub use stack::spawn_deep;

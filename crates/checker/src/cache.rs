@@ -33,7 +33,7 @@ pub struct CacheOptions {
 }
 
 /// The content of the file, or why there is none.
-type Answer = Result<Value, Option<String>>;
+type Answer = Result<Arc<Value>, Option<String>>;
 
 /// By import path, and by the file that it leads to, since a library can be installed more than once.
 type Known = HashMap<(String, String), Arc<OnceLock<Answer>>>;
@@ -186,8 +186,8 @@ impl Cache {
         let key = (specifier.to_owned(), library.resolved_file_name.clone());
         let cell = lock(&self.known).entry(key).or_default().clone();
         // Other threads that need the same library wait here, and the rest goes on.
-        cell.get_or_init(|| self.find(files, specifier, library))
-            .clone()
+        let find = || self.find(files, specifier, library).map(Arc::new);
+        cell.get_or_init(find).clone()
     }
 
     /// Whether the plan has this library now, so that nothing is known about it yet.
@@ -215,7 +215,7 @@ impl Cache {
         let text = System::read_file(&join(&self.options.folder, name))?;
         // One that is damaged is made again.
         let content: Value = serde_json::from_str(&text).ok()?;
-        let made = parse_library_effects(content.clone(), name).ok()?;
+        let made = parse_library_effects(&content, name).ok()?;
         let is_current = made.checker.as_ref() == Some(&self.options.version)
             && files.staleness(&made, library).is_none();
         is_current.then_some(content)
@@ -266,7 +266,10 @@ impl Cache {
         if self.is_frozen {
             return Err(None);
         }
-        self.make(files, specifier, name, library).map_err(Some)
+        let content = self.make(files, specifier, name, library);
+        content
+            .and_then(|content| parse_library_effects(&content, specifier).map(|_| content))
+            .map_err(Some)
     }
 }
 
@@ -432,7 +435,11 @@ impl Generator for Cache {
         }
         let made = self
             .answer_for(files, specifier, library)
-            .and_then(|content| parse_library_effects(content, specifier).map_err(Some));
+            .and_then(|content| {
+                // `find` has looked for mistakes.
+                LibraryEffects::from_checked(content)
+                    .map_err(|error| Some(format!("{specifier}: {error}")))
+            });
         let is_committed = self.is_frozen && self.options.is_chosen;
         made.map_err(|reason| NotGenerated {
             reason,

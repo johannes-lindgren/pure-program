@@ -149,22 +149,25 @@ impl<'a> Context<'a> {
         }
         let declaration = self
             .symbol_of(node)
-            .and_then(|symbol| symbol.value_declaration())
-            .filter(|&declaration| !is_assigned(node) && !is_within(declaration, run));
+            .and_then(|symbol| symbol.value_declaration());
         let Some(declaration) = declaration else {
             return false;
         };
+        let has_properties = is_class_like(declaration) || declaration.is(K::FunctionDeclaration);
+        if !has_properties && !is_variable(declaration)
+            || is_within(declaration, run)
+            || is_assigned(node)
+        {
+            return false;
+        }
         // `Counter.count` reads something that can change, but `new Counter()` does not have to.
-        if is_class_like(declaration) || declaration.is(K::FunctionDeclaration) {
+        if has_properties {
             let access = node.outer();
             return is_property_or_element(access)
                 && access.expression() == node
                 && !is_called(access)
                 && !self.is_readonly(access)
                 && self.is_changed_outside(declaration);
-        }
-        if !is_variable(declaration) {
-            return false;
         }
         if self.is_browser_variable(node) {
             return self.is_browser_state(node);

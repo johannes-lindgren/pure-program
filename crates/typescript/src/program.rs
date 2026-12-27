@@ -18,11 +18,11 @@ use typed_arena::Arena;
 use crate::ast::{File, Node};
 use crate::batches::Counts;
 use crate::by_node::ByNode;
-use crate::memory::Memory;
 use crate::session::Session;
 use crate::short_numbers::{may_have_long_number, with_short_numbers};
 use crate::symbols::{Symbol, SymbolData};
 use crate::system::System;
+use crate::table::Table;
 use crate::tsrs::{Direct, SharedProject};
 use crate::types::{Signature, SignatureData, Type, TypeData};
 use crate::wire::{
@@ -63,13 +63,13 @@ pub struct Program<'a> {
     texts: BTreeMap<String, String>,
     all_file_names: OnceCell<Vec<String>>,
     code_files: OnceCell<Vec<&'a File>>,
-    files: Memory<String, Option<&'a File>>,
-    direct_files: Memory<P<SourceFile>, Option<&'a File>>,
-    pub(crate) references: Memory<u64, &'a FileReference<'static>>,
-    pub(crate) symbols: Memory<SymbolId, Symbol<'a>>,
-    pub(crate) types: Memory<u32, Type<'a>>,
-    pub(crate) signatures: Memory<u32, Signature<'a>>,
-    direct_signatures: Memory<P<RawSignature>, Signature<'a>>,
+    files: Table<String, Option<&'a File>>,
+    direct_files: Table<P<SourceFile>, Option<&'a File>>,
+    pub(crate) references: Table<u64, &'a FileReference<'static>>,
+    pub(crate) symbols: Table<SymbolId, Symbol<'a>>,
+    pub(crate) types: Table<u32, Type<'a>>,
+    pub(crate) signatures: Table<u32, Signature<'a>>,
+    direct_signatures: Table<P<RawSignature>, Signature<'a>>,
 
     pub(crate) names_at: ByNode<'a, Option<Symbol<'a>>>,
     pub(crate) symbols_at: ByNode<'a, Option<Symbol<'a>>>,
@@ -77,14 +77,14 @@ pub struct Program<'a> {
     pub(crate) signatures_at: ByNode<'a, Signature<'a>>,
     pub(crate) declared_signatures: ByNode<'a, Option<Signature<'a>>>,
     pub(crate) contextual_types: ByNode<'a, Option<Type<'a>>>,
-    contextual_types_of_arguments: Memory<(Node<'a>, usize), Option<Type<'a>>>,
+    contextual_types_of_arguments: Table<(Node<'a>, usize), Option<Type<'a>>>,
     pub(crate) shorthand_symbols: ByNode<'a, Option<Symbol<'a>>>,
-    pub(crate) types_of_symbols_at: Memory<(Symbol<'a>, Node<'a>), Type<'a>>,
-    pub(crate) is_assignable: Memory<(Type<'a>, Type<'a>), bool>,
-    pub(crate) properties: Memory<(Type<'a>, String), Option<Symbol<'a>>>,
-    pub(crate) modules: Memory<String, Option<Symbol<'a>>>,
-    metadata: Memory<*const File, FileMetadata>,
-    constants: Memory<&'static str, Type<'a>>,
+    pub(crate) types_of_symbols_at: Table<(Symbol<'a>, Node<'a>), Type<'a>>,
+    pub(crate) is_assignable: Table<(Type<'a>, Type<'a>), bool>,
+    pub(crate) properties: Table<(Type<'a>, String), Option<Symbol<'a>>>,
+    pub(crate) modules: Table<String, Option<Symbol<'a>>>,
+    metadata: Table<*const File, FileMetadata>,
+    constants: Table<&'static str, Type<'a>>,
     pub(crate) counts: Counts,
 }
 
@@ -406,27 +406,27 @@ impl<'a> Program<'a> {
             texts,
             all_file_names: OnceCell::new(),
             code_files: OnceCell::new(),
-            files: Memory::default(),
-            direct_files: Memory::default(),
-            references: Memory::default(),
-            symbols: Memory::default(),
-            types: Memory::default(),
-            signatures: Memory::default(),
-            direct_signatures: Memory::default(),
+            files: Table::default(),
+            direct_files: Table::default(),
+            references: Table::default(),
+            symbols: Table::default(),
+            types: Table::default(),
+            signatures: Table::default(),
+            direct_signatures: Table::default(),
             names_at: ByNode::default(),
             symbols_at: ByNode::default(),
             types_at: ByNode::default(),
             signatures_at: ByNode::default(),
             declared_signatures: ByNode::default(),
             contextual_types: ByNode::default(),
-            contextual_types_of_arguments: Memory::default(),
+            contextual_types_of_arguments: Table::default(),
             shorthand_symbols: ByNode::default(),
-            types_of_symbols_at: Memory::default(),
-            is_assignable: Memory::default(),
-            properties: Memory::default(),
-            modules: Memory::default(),
-            metadata: Memory::default(),
-            constants: Memory::default(),
+            types_of_symbols_at: Table::default(),
+            is_assignable: Table::default(),
+            properties: Table::default(),
+            modules: Table::default(),
+            metadata: Table::default(),
+            constants: Table::default(),
             counts: Counts::default(),
         })
     }

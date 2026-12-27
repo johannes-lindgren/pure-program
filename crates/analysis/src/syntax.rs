@@ -133,6 +133,12 @@ pub fn root_of(expression: Node) -> Node {
     }
 }
 
+/// Whether this is only there for TypeScript, so that nothing in it runs.
+pub fn is_only_type(kind: K) -> bool {
+    (K::FirstTypeNode..=K::LastTypeNode).contains(&kind)
+        || matches!(kind, K::InterfaceDeclaration | K::TypeAliasDeclaration)
+}
+
 /// What a node assigns to, if it is an assignment.
 pub fn assignment_targets(node: Node) -> Vec<Node> {
     match node.kind() {
