@@ -483,7 +483,8 @@ impl<'a> Context<'a> {
                 return false;
             };
             let key = target.argument_expression();
-            (symbol == Some(key.code()) || (!is_list_or_function && self.may_be_key(key, name)))
+            (symbol.is_some_and(|symbol| symbol == key.code())
+                || (!is_list_or_function && self.may_be_key(key, name)))
                 && is_put(write)
         };
         if writes.unnamed.iter().any(is_unnamed) {

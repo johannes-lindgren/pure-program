@@ -33,6 +33,25 @@ test.runIf(isChecker)("reads a config that uses TypeScript, other files and `.js
   expect(status).toBe(1);
 }, 60_000);
 
+test.runIf(isChecker)("reads several libraries at once with several threads, and keeps only what it needs", () => {
+  const names = ["one", "two", "three", "unused"];
+  const libraries = names.map((name) =>
+    library(name, "1.0.0", { "index.d.ts": `export declare const ${name}: () => number;`, "index.js": `export const ${name} = () => Math.random();` }),
+  );
+  // Smaller projects get only one thread.
+  const files = Array.from({ length: 200 }, (_, index) => {
+    const name = names[index % 3];
+    return [`src/f${index}.ts`, `import { ${name} } from "${name}";\nimport { unused } from "unused";\n/** @pure */\nexport const f = () => ${name}();\nexport type Unused = typeof unused;\n`];
+  });
+  const { lines, errors } = run({
+    ...Object.assign({}, ...libraries),
+    "package.json": { name: "app", type: "module", dependencies: Object.fromEntries(names.map((name) => [name, "1.0.0"])) },
+    ...Object.fromEntries(files),
+  });
+  expect(lines.filter((line) => line.includes("This function must be `@pure`"))).toHaveLength(200);
+  expect([...errors.matchAll(/Read the code of (\w+)/g)].map(([, name]) => name).toSorted()).toEqual(["one", "three", "two"]);
+}, 60_000);
+
 test.runIf(isChecker)("tells what is wrong with a config", () => {
   const { lines, status } = run({ "src/a.ts": code, "pure-program.config.ts": `import { a } from "./missing";\nexport default a;` });
   expect(lines.join("\n")).toContain("Cannot find module './missing'");

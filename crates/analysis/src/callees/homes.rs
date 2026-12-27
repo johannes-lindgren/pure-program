@@ -1,5 +1,7 @@
 //! Where the methods of an object are written, and whether other objects can get those too.
 
+use std::rc::Rc;
+
 use pure_typescript::{Node, SyntaxKind as K, type_flags};
 use rustc_hash::FxHashSet;
 
@@ -123,6 +125,24 @@ impl<'a> Context<'a> {
         self.type_at(object).property(name).is_some()
     }
 
+    /// Whether this is `...box`, for something with a property of this name.
+    fn is_copy_with(self, property: Node<'a>, name: &str) -> bool {
+        property.is(K::SpreadAssignment) && self.has_property(property.expression(), name)
+    }
+
+    /// The objects in the program with such a copy in them.
+    fn objects_that_copy(self, name: &str) -> Rc<[Node<'a>]> {
+        let known = &self.data().callees.whole.copying;
+        known.get(name.into(), || {
+            let has_copy = |literal: &Node<'a>| {
+                let mut properties = literal.properties().iter();
+                properties.any(|property| self.is_copy_with(property, name))
+            };
+            let literals = self.unclear_writes().spreads.iter().copied();
+            literals.filter(has_copy).collect()
+        })
+    }
+
     /// Whether `this.name` can be a method of another object than the one that the
     /// function around it is written in: `box.run.call(other)`, or `run: box.run` in
     /// another object. That only matters if something else has such a method.
@@ -142,19 +162,15 @@ impl<'a> Context<'a> {
         } else {
             around.declaration.outer()
         };
-        let is_mixed = writes.spreads.iter().any(|literal| {
-            let is_part = |property: Node<'a>| {
-                property.is(K::SpreadAssignment)
-                    && self.has_property(property.expression(), around.name)
-            };
-            literal.properties().iter().any(is_part)
-                && literal.properties().iter().any(|property| {
-                    if property.is(K::SpreadAssignment) {
-                        !is_part(property) && self.has_property(property.expression(), name)
-                    } else {
-                        property.name().is_some_and(|own| own.code() == name)
-                    }
-                })
+        let is_mixed = self.objects_that_copy(around.name).iter().any(|literal| {
+            literal.properties().iter().any(|property| {
+                if property.is(K::SpreadAssignment) {
+                    !self.is_copy_with(property, around.name)
+                        && self.has_property(property.expression(), name)
+                } else {
+                    property.name().is_some_and(|own| own.code() == name)
+                }
+            })
         });
         if is_mixed {
             return true;

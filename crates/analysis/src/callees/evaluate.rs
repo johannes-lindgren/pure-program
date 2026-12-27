@@ -310,8 +310,7 @@ impl<'a> Context<'a> {
         if declared.is(K::Constructor) {
             return false;
         }
-        let types = self.types_in_program();
-        if !types.binds_any && !types.bound.contains(&declared) {
+        if !self.bound_functions().may_have(declared) {
             return false;
         }
         let node = unwrap(expression);

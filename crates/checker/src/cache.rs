@@ -11,13 +11,14 @@ use std::time::Instant;
 use indexmap::IndexMap;
 use pure_analysis::{
     Compared, EffectFiles, Generator, Import, LibraryEffects, Mismatch, NotGenerated, Platform,
-    Platforms, Settings, Target, digest_of, folder_of, installed_at, join, options_for,
-    package_id_of, parse_library_effects, relative,
+    Platforms, Settings, Target, digest_of, folder_of, installed_at, is_script_name, join,
+    options_for, package_id_of, parse_library_effects, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::ahead::Ahead;
 use crate::effect_index::write_lines;
 use crate::generate::{ask_apart, content_of, read_apart, workers_for};
 use crate::project::{Input, read_input};
@@ -47,6 +48,8 @@ pub struct Cache {
     known: Mutex<Known>,
     /// If there is one, what is missing goes in there, and is not read yet.
     plan: Mutex<Option<Plan>>,
+    /// If there is one, it reads the libraries.
+    ahead: Mutex<Option<Arc<Ahead>>>,
     /// Whether the declarations of libraries are true. Projects of a repository mostly use the same libraries.
     compared: Mutex<HashMap<(String, String), Verdict>>,
 }
@@ -137,6 +140,7 @@ impl Cache {
             input: own,
             known: Mutex::default(),
             plan: Mutex::default(),
+            ahead: Mutex::default(),
             compared: Mutex::default(),
         })
     }
@@ -180,6 +184,54 @@ impl Cache {
                 .into_iter()
                 .try_for_each(|thread| thread.join().map_err(|_| "a thread stopped")?)
         })
+    }
+
+    /// Reads libraries that are missing until the check is done, so many at once at the most.
+    /// `imports` are the import paths of the project, each with a file that has it.
+    pub fn read_ahead(
+        &self,
+        ahead: &Arc<Ahead>,
+        input: &str,
+        imports: &IndexMap<&str, &str>,
+        at_once: usize,
+    ) {
+        // If something goes wrong here, the threads of the check read the libraries themselves.
+        let _ending = ahead.ending();
+        if !ahead.wait_until_needed() {
+            return;
+        }
+        std::thread::scope(|scope| {
+            let memory = self.input["memory"].as_u64().unwrap_or(0);
+            let count = workers_for(memory, imports.len()).min(at_once);
+            let work = || ahead.work(&self.input);
+            let threads = (0..count).map(|_| std::thread::Builder::new().spawn_scoped(scope, work));
+            if threads.filter(Result::is_ok).count() == 0 {
+                return;
+            }
+            let session = read_input(input).and_then(|input| input.start_typescript());
+            let Ok(session) = session else { return };
+            let settings = Settings::for_libraries(self.target);
+            let files =
+                EffectFiles::new(&session, &options_for(self.target), &settings, self.target);
+            for (&specifier, from_file) in imports {
+                let is_missing = |library: &ResolvedModule| {
+                    let name = file_name_of(specifier, self.target.platforms);
+                    library.is_external_library_import
+                        && is_script_name(&library.resolved_file_name)
+                        && installed_at(&library.resolved_file_name).is_some()
+                        && self.read(&files, &name, library).is_none()
+                };
+                let library = files.find_library(specifier, from_file);
+                if let Some(library) = library.filter(is_missing) {
+                    ahead.expect(&library.resolved_file_name);
+                }
+            }
+        });
+    }
+
+    /// From now on, this reads the libraries that are missing.
+    pub fn read_with(&self, ahead: Option<&Arc<Ahead>>) {
+        *lock(&self.ahead) = ahead.cloned();
     }
 
     fn answer_for(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> Answer {
@@ -228,8 +280,15 @@ impl Cache {
         name: &str,
         library: &ResolvedModule,
     ) -> Result<Value, String> {
-        let start = Instant::now();
-        let mut answer = read_apart(&self.input, &[&library.resolved_file_name])?;
+        let file = &library.resolved_file_name;
+        let ahead = lock(&self.ahead).clone();
+        let read = ahead.and_then(|ahead| ahead.read(file));
+        let (answer, time) = read.unwrap_or_else(|| {
+            let start = Instant::now();
+            let answer = read_apart(&self.input, &[file], None);
+            (answer, start.elapsed())
+        });
+        let mut answer = answer?;
         let made = answer.entry_points.pop().ok_or("it has no exports")?;
         let made_by = (&*self.options.version, self.target);
         let content = content_of(files, (specifier, library), &answer, made, made_by)?;
@@ -237,7 +296,7 @@ impl Cache {
         let mut line = format!(
             "Read the code of {specifier} {} ({:.1} s)",
             package_id_of(library).version,
-            start.elapsed().as_secs_f64()
+            time.as_secs_f64()
         );
         if !answer.is_complete {
             line += ". It takes too much time or memory, so some of its functions count as unknown";
@@ -344,7 +403,7 @@ impl Cache {
             return Err(NotCompared::Frozen);
         }
         read.fetch_add(1, Ordering::Relaxed);
-        let compared: Compared = ask_apart(&self.input, json!({ "compare": import.import }))
+        let compared: Compared = ask_apart(&self.input, json!({ "compare": import.import }), None)
             .map_err(|error| {
                 eprintln!(
                     "The declarations of {specifier} were not compared with its code: {error}"

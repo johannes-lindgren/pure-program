@@ -9,6 +9,7 @@ pub(crate) mod follow;
 pub(crate) mod places;
 mod sources;
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use pure_typescript::{Memory, Node, Symbol, SyntaxKind as K, Type, symbol_flags};
@@ -18,13 +19,18 @@ use crate::explain::Analysis;
 use crate::facts::is_jsx;
 use crate::mapped::is_added_by_mapper;
 use crate::syntax::{is_call, is_class_like};
-use follow::{Fact, Followed, Start, Use, Value};
+use follow::{Fact, Followed, Seen, Start, Starts, Use, Value};
 use places::{accepts, hides_place, is_fixed_list, needs, parts_of, text_of, types_at};
 use sources::Source;
 
 #[derive(Default)]
 pub struct WidenedMemory<'a> {
-    followed: Memory<Start<'a>, Option<Rc<Followed<'a>>>>,
+    starts: Starts<'a>,
+    /// By the number of the start.
+    followed: Memory<u32, Option<Rc<Followed<'a>>>>,
+    /// The answers of `followed` that are settled, which are found faster here.
+    settled: RefCell<Vec<Option<Rc<Followed<'a>>>>>,
+    seen: Cell<Seen>,
 }
 
 /// A value that gets a wider type, and what that hides.

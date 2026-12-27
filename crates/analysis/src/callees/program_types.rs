@@ -19,7 +19,10 @@ use crate::syntax::{is_call, is_function_literal, unwrap};
 pub struct ProgramMemory<'a> {
     pub writes: Once<UnclearWrites<'a>>,
     types: Once<TypesOfProgram<'a>>,
+    bound: Once<BoundFunctions<'a>>,
     values_under: Memory<Rc<str>, Option<Rc<[Node<'a>]>>>,
+    /// The objects with `...box` in them, by the names that such a `box` has.
+    pub copying: Memory<Rc<str>, Rc<[Node<'a>]>>,
 }
 
 type Types<'a> = IndexSet<Type<'a>, FxBuildHasher>;
@@ -31,10 +34,20 @@ pub struct TypesOfProgram<'a> {
     /// The types of what is created by code that is not in this program, such as
     /// `new Image()`. Something that looks the same can get those.
     created: Types<'a>,
+}
+
+#[derive(Default)]
+pub struct BoundFunctions<'a> {
     /// The functions of which something uses `bind`.
-    pub bound: FxHashSet<Node<'a>>,
+    known: FxHashSet<Node<'a>>,
     /// Whether that can be any function: `<F extends Function>(run: F) => run.bind(box)`.
-    pub binds_any: bool,
+    is_any: bool,
+}
+
+impl<'a> BoundFunctions<'a> {
+    pub fn may_have(&self, function: Node<'a>) -> bool {
+        self.is_any || self.known.contains(&function)
+    }
 }
 
 fn is_rest_of_object(element: Node) -> bool {
@@ -71,17 +84,26 @@ fn is_only_called(field: Node) -> bool {
 }
 
 impl<'a> Context<'a> {
-    pub fn types_in_program(self) -> &'a TypesOfProgram<'a> {
-        self.data().callees.whole.types.get(|| {
-            let mut found = TypesOfProgram::default();
-            for file in self.program.code_files() {
-                file.root().visit(&mut |node| {
-                    self.add_types(node, &mut found);
-                    Visit::Continue
-                });
-            }
-            found
-        })
+    /// This asks TypeScript for the type of each call in the program, so only few questions should need it.
+    fn types_in_program(self) -> &'a TypesOfProgram<'a> {
+        let whole = &self.data().callees.whole;
+        whole.types.get(|| self.collect(Self::add_types))
+    }
+
+    pub fn bound_functions(self) -> &'a BoundFunctions<'a> {
+        let whole = &self.data().callees.whole;
+        whole.bound.get(|| self.collect(Self::add_bound))
+    }
+
+    fn collect<Found: Default>(self, add: impl Fn(Self, Node<'a>, &mut Found)) -> Found {
+        let mut found = Found::default();
+        for file in self.program.code_files() {
+            file.root().visit(&mut |node| {
+                add(self, node, &mut found);
+                Visit::Continue
+            });
+        }
+        found
     }
 
     fn add_types(self, node: Node<'a>, found: &mut TypesOfProgram<'a>) {
@@ -90,27 +112,6 @@ impl<'a> Context<'a> {
             && node.outer().is(K::ObjectBindingPattern)
         {
             found.rests.insert(self.type_at(node));
-        }
-        // `run.bind` and `run[key]`
-        let is_bind = match node.kind() {
-            K::PropertyAccessExpression => node.name().is_some_and(|name| name.text() == "bind"),
-            K::ElementAccessExpression => {
-                self.accessed_name(node).is_none_or(|name| name == "bind")
-            }
-            _ => false,
-        };
-        if is_bind {
-            let r#type = self.type_at(node.expression());
-            found.binds_any |= r#type.is_type_parameter();
-            let mut parts = vec![r#type];
-            if r#type.is_union_or_intersection() {
-                parts.extend(r#type.types());
-            }
-            let signatures = parts.into_iter().flat_map(|part| part.call_signatures());
-            let functions = signatures
-                .filter_map(|signature| signature.declaration())
-                .filter(|declaration| declaration.kind().is_function_like());
-            found.bound.extend(functions);
         }
         if is_call(node) && !node.is(K::TaggedTemplateExpression) {
             let r#type = self.type_at(node);
@@ -121,6 +122,30 @@ impl<'a> Context<'a> {
             if is_from_elsewhere {
                 found.created.insert(r#type);
             }
+        }
+    }
+
+    fn add_bound(self, node: Node<'a>, found: &mut BoundFunctions<'a>) {
+        // `run.bind` and `run[key]`
+        let is_bind = match node.kind() {
+            K::PropertyAccessExpression => node.name().is_some_and(|name| name.text() == "bind"),
+            K::ElementAccessExpression => {
+                self.accessed_name(node).is_none_or(|name| name == "bind")
+            }
+            _ => false,
+        };
+        if is_bind {
+            let r#type = self.type_at(node.expression());
+            found.is_any |= r#type.is_type_parameter();
+            let mut parts = vec![r#type];
+            if r#type.is_union_or_intersection() {
+                parts.extend(r#type.types());
+            }
+            let signatures = parts.into_iter().flat_map(|part| part.call_signatures());
+            let functions = signatures
+                .filter_map(|signature| signature.declaration())
+                .filter(|declaration| declaration.kind().is_function_like());
+            found.known.extend(functions);
         }
     }
 

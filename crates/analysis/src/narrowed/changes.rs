@@ -69,12 +69,7 @@ impl<'a> Change<'a> {
             is_only_there,
         } = known;
         let (own, changed) = (&reference.steps, &self.steps);
-        if self.root != reference.root
-            || !own
-                .iter()
-                .zip(changed)
-                .all(|(&one, &other)| one.matches(other))
-        {
+        if self.root != reference.root || !are_near(own, changed) {
             return false;
         }
         if let Some(rest) = own.get(changed.len()..) {
@@ -111,6 +106,12 @@ impl<'a> Change<'a> {
                 .any(|part| part.has_flags(TELLING)),
         }
     }
+}
+
+/// Whether one of these places can be the other, or inside of it.
+fn are_near<'a>(one: &[Step<'a>], other: &[Step<'a>]) -> bool {
+    let mut both = one.iter().zip(other);
+    both.all(|(&one, &other)| one.matches(other))
 }
 
 /// Whether something inside of a new value certainly has the type that is known.
@@ -181,7 +182,7 @@ impl<'a> Analysis<'a> {
                 roots.push(reference.root);
             }
         }
-        for change in self.near_changes(call, &roots) {
+        for change in self.near_changes(call, references) {
             look(&change, None);
         }
         for &root in &roots {
@@ -201,13 +202,18 @@ impl<'a> Analysis<'a> {
     }
 
     /// What happens to the arguments of a call, and to the object of a method. Not all of it happens during the call.
-    fn near_changes(&self, call: Node<'a>, roots: &[Root<'a>]) -> Vec<Change<'a>> {
+    fn near_changes(&self, call: Node<'a>, wanted: &[&Reference<'a>]) -> Vec<Change<'a>> {
         let context = self.context;
         let mut found = vec![];
         if is_indirect(call) || callee_of(call).is(K::ImportKeyword) {
             return found;
         }
-        let is_wanted = |reference: &Reference<'a>| roots.contains(&reference.root);
+        let is_wanted = |reference: &Reference<'a>| {
+            let mut wanted = wanted.iter();
+            wanted.any(|wanted| {
+                wanted.root == reference.root && are_near(&wanted.steps, &reference.steps)
+            })
+        };
         let arguments = arguments_of(call).into_iter();
         for argument in arguments.take_while(|argument| !argument.is(K::SpreadElement)) {
             if is_function_literal(unwrap(argument)) || context.is_primitive(argument) {
