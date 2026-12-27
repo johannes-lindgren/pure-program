@@ -43,6 +43,8 @@ jobs:
           online-audits: true
           strict-collection: true
           advanced-security: false
+      # The next step starts Rust several times at once. If its version were installed only then, they would disturb each other.
+      - run: rustup toolchain install
       # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -74,6 +76,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The next step starts Rust several times at once. If its version were installed only then, they would disturb each other.
+      - run: rustup toolchain install
       # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -180,6 +184,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The next step starts Rust several times at once. If its version were installed only then, they would disturb each other.
+      - run: rustup toolchain install
       # The crates that ours depend on. Large, so only main saves it: the caches of a repository share 10 GB.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

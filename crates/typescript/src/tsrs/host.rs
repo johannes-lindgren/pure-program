@@ -5,6 +5,7 @@ use std::fmt::Display;
 #[cfg(target_os = "wasi")]
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
@@ -21,8 +22,9 @@ use tsrs_vfs::wrapvfs::WrappedFS;
 use tsrs_vfs::wrapvfs::{Replacements, wrap};
 use tsrs_vfs::{FS, FileInfo, FileMode, bundled, cachedvfs, osvfs};
 
+use super::mapper_files::MapperFiles;
 use crate::channel::Files;
-use crate::record::{RecordedDisk, give_up};
+use crate::record::{RecordedDisk, end_program, is_recording, start_program};
 #[cfg(target_os = "wasi")]
 use crate::system::System;
 
@@ -152,6 +154,8 @@ impl ParseConfigHost for ConfigHost {
 pub(super) struct RunningMappers {
     mappers: Arc<dyn Mappers>,
     projects: Arc<MapperProjects>,
+    /// Records the packages that the mappers consist of, and those that they can look for.
+    packages: Mutex<Option<JoinHandle<()>>>,
 }
 
 /// Each project has its own. A mapper belongs to the one that names it, which its address tells.
@@ -164,19 +168,30 @@ fn address(mapper: &Mapper) -> usize {
     std::ptr::from_ref(mapper) as usize
 }
 
+/// A project, and all that it refers to.
+fn projects_of(config: P<ParsedCommandLine>, host: &Host) -> Vec<P<ParsedCommandLine>> {
+    let mut seen = FxHashSet::default();
+    let mut found = vec![];
+    let mut open = vec![config];
+    while let Some(next) = open.pop() {
+        let config = next.get();
+        if seen.insert(config.config_name()) {
+            found.push(next);
+            let references = config.resolved_project_reference_paths().iter();
+            open.extend(references.filter_map(|name| host.reference(name)));
+        }
+    }
+    found
+}
+
 impl MapperProjects {
     fn of(mappers: &dyn Mappers, config: P<ParsedCommandLine>, host: &Host) -> Self {
         let mut found = Self {
             projects: vec![],
             owners: FxHashMap::default(),
         };
-        let mut seen = FxHashSet::default();
-        let mut open = vec![config];
-        while let Some(config) = open.pop() {
+        for config in projects_of(config, host) {
             let config = config.get();
-            if !seen.insert(config.config_name()) {
-                continue;
-            }
             let own = config.content_mappers();
             let project = (!own.is_empty()).then(|| {
                 mappers.project(ProjectSpec {
@@ -191,8 +206,6 @@ impl MapperProjects {
                 found.owners.extend(addresses);
                 found.projects.push(project);
             }
-            let references = config.resolved_project_reference_paths().iter();
-            open.extend(references.filter_map(|name| host.reference(name)));
         }
         found
     }
@@ -329,6 +342,26 @@ fn start_mappers(locale: &str) -> Arc<dyn Mappers> {
     )
 }
 
+/// Records what mappers read before they get a file. That takes about as long as they need to start, so it happens at
+/// the same time.
+fn record_packages(config: P<ParsedCommandLine>, host: &Host) -> Option<JoinHandle<()>> {
+    let configs = projects_of(config, host);
+    let record = move || {
+        let mut files = MapperFiles::default();
+        for config in configs {
+            let config = config.get();
+            let mappers = config.content_mappers();
+            if !mappers.is_empty() {
+                files.add_installed(&tspath::get_directory_path(config.config_name()));
+            }
+            for mapper in mappers {
+                files.add_package(&mapper.package_directory);
+            }
+        }
+    };
+    std::thread::Builder::new().spawn(record).ok()
+}
+
 impl RunningMappers {
     /// Starts none if the project names none, or if the user does not allow it.
     fn start(config: P<ParsedCommandLine>, host: &Host) -> Option<Self> {
@@ -336,18 +369,47 @@ impl RunningMappers {
         if !options.run_external_code.is_true() {
             return None;
         }
+        let packages = is_recording()
+            .then(|| record_packages(config, host))
+            .flatten();
         let mappers = start_mappers(&options.locale);
         let projects = MapperProjects::of(&*mappers, config, host);
         if projects.projects.is_empty() {
             let _ = mappers.close();
             return None;
         }
-        // Nobody knows what else these read.
-        give_up();
+        // These read files themselves.
+        start_program();
         Some(Self {
             mappers,
             projects: Arc::new(projects),
+            packages: Mutex::new(packages),
         })
+    }
+}
+
+impl RunningMappers {
+    /// Records the rest of what the output of the mappers depends on. `folders` are those with files for them.
+    fn record(&self, folders: &FxHashSet<String>) {
+        // In a page, nobody keeps results.
+        if cfg!(all(target_os = "wasi", not(target_feature = "atomics"))) {
+            return;
+        }
+        let mut packages = self.packages.lock().unwrap_or_else(PoisonError::into_inner);
+        if !packages.take().is_some_and(|thread| thread.join().is_ok()) {
+            return;
+        }
+        // These are the files that a mapper names itself.
+        let Ok(watched) = self.projects.watched_files() else {
+            return;
+        };
+        let mut files = MapperFiles::default();
+        for folder in folders {
+            files.add_packages_around(folder);
+        }
+        if watched.iter().all(|name| MapperFiles::add_watched(name)) {
+            end_program();
+        }
     }
 }
 
@@ -398,6 +460,13 @@ impl Host {
             inner,
             made: Arc::new(before.chain(made).collect()),
             ..self.clone()
+        }
+    }
+
+    /// Records what the content mappers read, if there are any. `folders` are those with files for them.
+    pub fn record_mappers(&self, folders: &FxHashSet<String>) {
+        if let Some(mappers) = &self.mappers {
+            mappers.record(folders);
         }
     }
 
