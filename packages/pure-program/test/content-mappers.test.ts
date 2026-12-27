@@ -1,5 +1,6 @@
 /** Files that TypeScript cannot read, but a content mapper can. The mapper here is made up, because nothing may only work for one framework. */
 import { correctnessOf } from "@pure-program/checker";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { cards } from "./mapper.js";
@@ -213,4 +214,23 @@ test("a linter hears of errors in mapped files, and if they cannot be checked", 
   expect(() => find("a.card", card, false)).toThrow("Allow that with `runExternalCode: true`");
   write({ "src/other.card": "crash" });
   expect(() => find("a.card", card)).toThrow("The content mapper 'cards' failed");
+}, 60_000);
+
+test.runIf(isChecker)("keeps the result until the mapper or what it can read changes", () => {
+  const { root, write, read } = createRepo({ ...project, ...files });
+  const results = join(root, "node_modules/.cache/pure-program/results");
+  /** Whether a message is there that only the new mapper has, and whether a new result was stored. */
+  const checkAgain = (): { hasNews: boolean; isNew: boolean } => {
+    const before = Date.now();
+    const { lines } = checkIn(root, ["--runExternalCode"]);
+    return { hasNews: lines.some((line) => line.includes("from the new mapper")), isNew: readdirSync(results).some((name) => statSync(join(results, name)).mtimeMs >= before - 5) };
+  };
+  expect(checkAgain()).toEqual({ hasNews: false, isNew: true });
+  expect(checkAgain()).toEqual({ hasNews: false, isNew: false });
+  // This package belongs to the project, and a mapper could look for its version.
+  write({ "node_modules/other/package.json": { name: "other", version: "1.0.0" } });
+  expect(checkAgain()).toEqual({ hasNews: false, isNew: true });
+  write({ "node_modules/cards/server.js": read("node_modules/cards/server.js").replace("diagnostics: []", 'diagnostics: [{ messageText: "from the new mapper", start: 0, length: 1, code: 1 }]') });
+  expect(checkAgain()).toEqual({ hasNews: true, isNew: true });
+  expect(checkAgain()).toEqual({ hasNews: true, isNew: false });
 }, 60_000);

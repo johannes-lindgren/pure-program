@@ -103,7 +103,7 @@ A stored result is valid only if every file and directory that the check read is
 
 The results are stored in `node_modules/.cache/pure-program/results`, in the package where the command runs. To reuse them in CI, restore this directory from the previous run, at the same path.
 
-Results are not stored for projects with [content mappers](../frameworks/content-mappers.md), because these packages can read other files, or with `--tsc`. To check everything regardless of stored results, use `--no-cache`.
+For projects with [content mappers](../frameworks/content-mappers.md), such as Vue projects, the installed packages, the code of the mapper, and the files that it depends on must also be unchanged. Results are not stored for mappers with plugins, or with `--tsc`. To check everything regardless of stored results, use `--no-cache`.
 
 ## TypeScript version
 
