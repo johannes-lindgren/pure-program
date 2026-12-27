@@ -10,6 +10,7 @@ export { mayRunExternalCode } from "@pure-program/analysis/settings";
 export { CORRECTNESS_ERRORS, DESCRIPTIONS, OFF_BY_DEFAULT, type CorrectnessError } from "./correctness.js";
 export { correctnessOf, TYPESCRIPT_OPTIONS, type LinterProblem, type LinterResult } from "./linter.js";
 export { describeFiles, describeImports, runGenerator, type GeneratorOptions, type LibraryTask, type Outcome, type OwnTask } from "./generator.js";
+export { cacheFor, resultsFolderFor } from "./cache.js";
 export { cacheFolderFor, runChecker, runCheckerInBackground, slashed, withExpressions, type Config, type Input } from "./run.js";
 export type { Allowed, PureModules, Script, CheckEntry, Rules } from "./rules.js";
 

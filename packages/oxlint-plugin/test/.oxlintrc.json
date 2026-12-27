@@ -1,5 +1,0 @@
-{
-  "jsPlugins": [{ "name": "pure-program", "specifier": "../dist/index.js" }],
-  "categories": { "correctness": "off" },
-  "rules": { "pure-program/require-pure": "error" }
-}

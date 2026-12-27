@@ -72,7 +72,7 @@ The [documentation of IntelliJ IDEA](https://www.jetbrains.com/help/idea/languag
 
 ## VS Code
 
-VS Code only starts language servers through extensions, and there is no extension for pure-program. Use the [ESLint plugin](./eslint.md) instead.
+VS Code only starts language servers through extensions, and there is no extension for pure-program. Use the [Oxlint plugin](./oxlint.md) with the Oxlint extension instead. It shows the same errors, but only in open files.
 
 ## Vue and other file types
 

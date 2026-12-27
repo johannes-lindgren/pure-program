@@ -1,7 +1,6 @@
 /** Writes the effect files that a package of the repository names in its `exports`. */
 import ts from "@pure-program/typescript";
-import { readConfig, runGenerator, type OwnTask } from "@pure-program/checker";
-import { cacheFor } from "./cache.js";
+import { cacheFor, readConfig, runGenerator, type OwnTask } from "@pure-program/checker";
 import { VERSION } from "./version.js";
 import { isRecord, readPackage, type Print } from "./workspace.js";
 

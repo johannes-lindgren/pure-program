@@ -10,8 +10,7 @@ import { fork } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runCheckerInBackground, type Config, type LinterResult } from "@pure-program/checker";
-import { cacheFor, resultsFolderFor } from "../cache.js";
+import { cacheFor, resultsFolderFor, runCheckerInBackground, type Config, type LinterResult } from "@pure-program/checker";
 import type { ConfigAnswer } from "./read-config.js";
 
 export type Problem = LinterResult["problems"][number];

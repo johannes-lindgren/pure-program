@@ -10,22 +10,18 @@ use serde_json::{Value, json};
 
 struct Repository {
     folder: String,
-    is_for_linter: bool,
 }
 
 /// Stands in a kept result for what the check found, so that the output tells where that comes from.
 const MARK: &str = "this was kept";
 
 impl Repository {
-    fn new(name: &str) -> Self {
-        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    fn new() -> Self {
+        let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("results");
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("it can be made");
         let folder = System::real_path(folder.to_str().expect("it is text"));
-        Self {
-            folder,
-            is_for_linter: false,
-        }
+        Self { folder }
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -35,6 +31,10 @@ impl Repository {
     }
 
     fn run(&self, args: &[&str]) -> String {
+        self.run_for(args, false)
+    }
+
+    fn run_for(&self, args: &[&str], is_for_linter: bool) -> String {
         let folder = &self.folder;
         let input = json!({
             "folder": folder,
@@ -43,8 +43,8 @@ impl Repository {
                 "settings": {},
                 "check": [{ "rules": { "typescript-options": false } }],
             },
-            "isForLinter": self.is_for_linter,
             "results": format!("{folder}/kept"),
+            "isForLinter": is_for_linter,
         });
         let args: Vec<_> = args.iter().map(|&arg| arg.to_owned()).collect();
         let mut output = String::new();
@@ -82,15 +82,9 @@ impl Repository {
 
 const OPTIONS: &str = r#"{ "compilerOptions": { "strict": true, "module": "esnext", "moduleResolution": "bundler", "noEmit": true, "types": [] } }"#;
 
-/// One after the other, since only one check at a time is recorded.
 #[test]
-fn keeps_results() {
-    keeps_results_until_something_changes();
-    keeps_results_for_editors_apart();
-}
-
 fn keeps_results_until_something_changes() {
-    let repository = Repository::new("results");
+    let repository = Repository::new();
     let write = |name: &str, text: &str| repository.write(name, text);
     let check = |args: &[&str]| repository.check(args);
     write("base.json", OPTIONS);
@@ -133,6 +127,15 @@ fn keeps_results_until_something_changes() {
     check(&["--no-ignores"]);
     assert!(repository.run(&[]).contains(MARK));
 
+    // So does a linter, which gets no type errors.
+    let output = repository.run_for(&[], true);
+    assert!(
+        !output.contains(MARK) && !output.contains("TS2352") && output.contains("no-assertion")
+    );
+    assert!(repository.run(&[]).contains(MARK));
+    repository.mark();
+    assert!(repository.run_for(&[], true).contains(MARK));
+
     // What is damaged does not count.
     for entry in fs::read_dir(format!("{}/kept", repository.folder)).expect("there is one") {
         let path = entry.expect("it can be read").path();
@@ -141,22 +144,4 @@ fn keeps_results_until_something_changes() {
         fs::write(&path, damaged).expect("it can be written");
     }
     assert!(!repository.run(&[]).contains(MARK));
-}
-
-fn keeps_results_for_editors_apart() {
-    let mut repository = Repository::new("results-for-editors");
-    // Without `include`, the folder with the results would belong to the project.
-    let options = OPTIONS.replacen('{', r#"{ "include": ["src"],"#, 1);
-    repository.write("tsconfig.json", &options);
-    repository.write(
-        "src/a.ts",
-        "export const a: string = JSON.parse('') as string;\nexport const b: string = 1;\n",
-    );
-    assert!(repository.check(&[]).contains("TS2322"));
-    repository.is_for_linter = true;
-    let output = repository.check(&[]);
-    assert!(output.contains("no-assertion") && !output.contains("TS2322"));
-    // Neither takes the place of the other.
-    repository.is_for_linter = false;
-    assert!(repository.run(&[]).contains(MARK));
 }

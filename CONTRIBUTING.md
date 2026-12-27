@@ -75,7 +75,7 @@ The analysis is written in Rust, in `crates`. The npm packages are in `packages`
 | `packages/eslint-utils` | `@pure-program/eslint-utils`: for writing ESLint rules that use the purity map |
 | `packages/eslint-plugin` | `@pure-program/eslint-plugin`: the rules `require-pure`, which also checks [tags](docs/guide/tags.md), `allowed-effects`, `pure-modules`, and those about [correctness](docs/correctness/index.md) |
 | `packages/example-rules` | Four example rules, used by the playground and the Vue example |
-| `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: the same rule for Oxlint, very limited for now |
+| `packages/oxlint-plugin` | `@pure-program/oxlint-plugin`: runs the checker in [Oxlint](docs/guide/oxlint.md), as one rule |
 | `packages/effects` | `@repo/effects`: the effect files for the libraries that the example apps use |
 | `apps/libraries` | [120 popular packages](docs/libraries/popular.md), and what importing them does |
 | `apps/playground` | A small Vite app to try the plugins on |
@@ -107,5 +107,5 @@ What the design has to keep:
 - Errors appear only where purity is required, with a tag or in the config of a rule.
 - Existing TypeScript projects can adopt it without new syntax or a new compiler.
 - The core is written in Rust, and can be replaced by one in another language.
-- The ESLint and Oxlint plugins share the core.
+- The Oxlint plugin reports the same as the command, and follows the same config.
 - Other ESLint plugins can use the purity map.

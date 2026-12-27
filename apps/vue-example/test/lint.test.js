@@ -8,7 +8,7 @@ import { vueImports } from "pure-program";
 /** What the command prints. It ends with an exit code of 1, because there are mistakes. */
 const check = () =>
   new Promise((resolve) => {
-    execFile(process.execPath, ["node_modules/pure-program/bin/pure-program.js", "check", "--runExternalCode", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
+    execFile(process.execPath, ["node_modules/pure-program/bin/pure-program.js", "check", "--format", "sarif"], { cwd: `${import.meta.dirname}/..` }, (_, output) => resolve(JSON.parse(output).runs[0].results));
   });
 
 const placeOf = ({ locations: [{ physicalLocation: { artifactLocation, region } }] }) => `${basename(artifactLocation.uri)}:${region.startLine}:${region.startColumn}`;
@@ -96,4 +96,20 @@ test("`pure-program check` finds the same in modules, and mistakes in templates"
       "WrongTemplate.vue:19:4 TS2345",
     ],
   );
+});
+
+test("Oxlint finds the same as `pure-program check`, apart from errors of TypeScript", async () => {
+  const cwd = `${import.meta.dirname}/..`;
+  const output = await new Promise((resolve) => {
+    execFile(process.execPath, ["node_modules/oxlint/bin/oxlint", "--format", "json"], { cwd }, (_, output) => resolve(output));
+  });
+  const found = JSON.parse(output).diagnostics.filter(({ code }) => code === "pure-program(check)");
+  const places = found.map(({ filename, message, labels: [{ span }] }) => {
+    // Oxlint cannot show places in templates, so the message has those.
+    const [, line = span.line, column = span.column] = /^Line (\d+), column (\d+): /.exec(message) ?? [];
+    return `${basename(filename)}:${line}:${column} ${/\[([\w-]+)\]$/.exec(message)[1]}`;
+  });
+  const expected = (await check()).filter(({ ruleId }) => ruleId !== "types").map((problem) => `${placeOf(problem)} ${problem.ruleId}`);
+  assert.ok(expected.length > 0);
+  assert.deepEqual(places.sort(), expected.sort());
 });

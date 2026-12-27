@@ -31,4 +31,3 @@ These cases are known, but not yet supported:
 - Functions that a component receives as a prop and calls during its render are not checked. Class components are checked only [where they are rendered](../frameworks/react.md#rendered-components).
 - Refs that are initialized on first use, as in `if (ref.current === null) ref.current = create()`, are reported, although React allows them.
 - In a class, `this.list.push(item)` is accepted only for a private field, `#list`, that always contains an array created by the object.
-- The Oxlint plugin cannot follow calls, because Oxlint does not provide type information to plugins.

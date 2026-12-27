@@ -50,6 +50,7 @@ export default defineConfig({
           { text: "Platforms", link: "/guide/platforms" },
           { text: "Gradual adoption", link: "/guide/adopting" },
           { text: "Editors", link: "/guide/editors" },
+          { text: "Oxlint", link: "/guide/oxlint" },
           { text: "ESLint", link: "/guide/eslint" },
           { text: "WebAssembly", link: "/guide/webassembly" },
         ],

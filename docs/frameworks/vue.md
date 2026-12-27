@@ -70,9 +70,13 @@ How a `.vue` file is checked depends on the part of the file:
 
 Scripts without `lang="ts"` are checked only for type errors and effects.
 
+## Oxlint
+
+The [Oxlint plugin](../guide/oxlint.md) reads the same config, so it needs no other settings for Vue. Oxlint shows errors only in scripts. An error in a template appears at the start of the first script, with its line and column in the message. Files without a script are not checked.
+
 ## ESLint
 
-To show errors in the editor, set up the [language server](../guide/editors.md#vue-and-other-file-types), or use the ESLint config `configs.vue` with the Vue parser:
+To show errors in the editor with ESLint, use the ESLint config `configs.vue` with the Vue parser:
 
 ```js
 // eslint.config.js

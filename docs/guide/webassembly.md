@@ -27,7 +27,7 @@ yarn add -D @pure-program/checker-wasm
 
 :::
 
-The commands and the ESLint plugin use the package if it is installed. No option is needed. To return to the native program, remove the package.
+The commands and the plugins for ESLint and Oxlint use the package if it is installed. No option is needed. To return to the native program, remove the package.
 
 The native program is an optional dependency, so package managers still download it. They omit it if you install without optional dependencies.
 
