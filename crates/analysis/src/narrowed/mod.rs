@@ -64,6 +64,7 @@ pub struct NarrowedFile<'a> {
 /// A value, and the calls and waits that may have changed it.
 struct Doubted<'a> {
     reference: Reference<'a>,
+    scope: Node<'a>,
     is_fixed: bool,
     changes: Vec<(Node<'a>, Change<'a>)>,
 }
@@ -130,6 +131,7 @@ impl<'a> Analysis<'a> {
             .into_iter()
             .map(|reference| Doubted {
                 is_fixed: self.context.is_fixed(&reference),
+                scope: scope_of(reference.node),
                 reference,
                 changes: vec![],
             })
@@ -231,16 +233,17 @@ impl<'a> Analysis<'a> {
         undone: impl FnOnce(&[&Reference<'a>]) -> Vec<Option<Change<'a>>>,
     ) {
         let scope = scope_of(call);
-        let is_later = |reference: &Reference<'a>| {
+        let is_later = |each: &Doubted<'a>| {
+            let reference = &each.reference;
             let node = reference.node;
             // In a function that is written after the call, only checks of variables still count.
-            (scope_of(node) == scope || node.is(K::Identifier) && is_within(node, scope))
+            (each.scope == scope || node.is(K::Identifier) && is_within(node, scope))
                 && is_before(reference.root, call)
                 && can_follow(node, call, scope)
         };
         let mut later: Vec<_> = doubted
             .iter_mut()
-            .filter(|each| !each.is_fixed && is_later(&each.reference))
+            .filter(|each| !each.is_fixed && is_later(each))
             .collect();
         if later.is_empty() {
             return;

@@ -3,6 +3,7 @@
 //! Each rule is a file in `rules`, and knows nothing about the others or about who asked.
 //! [`run`] is the command `pure-program check`, and [`generate()`] is `pure-program generate`.
 
+mod ahead;
 mod cache;
 mod check;
 mod command;

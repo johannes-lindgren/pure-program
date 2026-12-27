@@ -5,13 +5,15 @@
 //! memory back, and if it fails, the others still get their effects.
 
 #[cfg(not(target_os = "wasi"))]
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 #[cfg(not(target_os = "wasi"))]
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+#[cfg(not(target_os = "wasi"))]
+use std::sync::{MutexGuard, PoisonError};
 use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
@@ -235,15 +237,23 @@ pub fn content_of(
 }
 
 /// Lets another process read these files of a library.
-pub fn read_apart(input: &Value, files: &[&String]) -> Result<Described, String> {
-    ask_apart(input, json!({ "describe": files }))
+pub fn read_apart(
+    input: &Value,
+    files: &[&String],
+    processes: Option<&Processes>,
+) -> Result<Described, String> {
+    ask_apart(input, json!({ "describe": files }), processes)
 }
 
 /// Lets another process do a task, which answers in JSON.
-pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result<Answer, String> {
+pub fn ask_apart<Answer: DeserializeOwned>(
+    input: &Value,
+    task: Value,
+    processes: Option<&Processes>,
+) -> Result<Answer, String> {
     let mut input = input.clone();
     input["generate"]["task"] = task;
-    let output = generate_apart(&input.to_string())?;
+    let output = generate_apart(&input.to_string(), processes)?;
     let stopped = |_| "reading it stopped too early".to_owned();
     let answer: Value = serde_json::from_slice(&output).map_err(stopped)?;
     match answer.get("error").and_then(Value::as_str) {
@@ -252,14 +262,61 @@ pub fn ask_apart<Answer: DeserializeOwned>(input: &Value, task: Value) -> Result
     }
 }
 
+/// Processes that stop when nobody needs their answers any more.
+#[derive(Default)]
+pub struct Processes(#[cfg(not(target_os = "wasi"))] Mutex<Running>);
+
+#[cfg(not(target_os = "wasi"))]
+#[derive(Default)]
+struct Running {
+    all: Vec<Arc<Mutex<Child>>>,
+    is_over: bool,
+}
+
+#[cfg(not(target_os = "wasi"))]
+impl Processes {
+    fn add(&self, process: &Arc<Mutex<Child>>) {
+        let mut running = lock(&self.0);
+        if running.is_over {
+            let _ = lock(process).kill();
+        } else {
+            running.all.push(process.clone());
+        }
+    }
+
+    fn remove(&self, process: &Arc<Mutex<Child>>) {
+        let all = &mut lock(&self.0).all;
+        all.retain(|other| !Arc::ptr_eq(other, process));
+    }
+
+    pub fn stop(&self) {
+        let mut running = lock(&self.0);
+        running.is_over = true;
+        for process in running.all.drain(..) {
+            // It can be done already.
+            let _ = lock(&process).kill();
+        }
+    }
+}
+
 #[cfg(target_os = "wasi")]
-fn generate_apart(input: &str) -> Result<Vec<u8>, String> {
+impl Processes {
+    pub fn stop(&self) {}
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(target_os = "wasi")]
+fn generate_apart(input: &str, _processes: Option<&Processes>) -> Result<Vec<u8>, String> {
     Ok(pure_typescript::generate_apart(input).unwrap_or_default())
 }
 
 /// What this program prints with `--generate` and this input.
 #[cfg(not(target_os = "wasi"))]
-fn generate_apart(input: &str) -> Result<Vec<u8>, String> {
+fn generate_apart(input: &str, processes: Option<&Processes>) -> Result<Vec<u8>, String> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?;
     let mut process = Command::new(program)
         .arg("--generate")
@@ -269,15 +326,26 @@ fn generate_apart(input: &str) -> Result<Vec<u8>, String> {
         .spawn()
         .map_err(|error| error.to_string())?;
     let mut stdin = process.stdin.take().expect("it was asked for");
+    let mut stdout = process.stdout.take().expect("it was asked for");
+    let process = Arc::new(Mutex::new(process));
+    if let Some(processes) = processes {
+        processes.add(&process);
+    }
     // If it stopped before it read this, what it answers says why.
     let _ = stdin.write_all(input.as_bytes());
     drop(stdin);
-    let output = process.wait_with_output();
-    let output = output.map_err(|error| error.to_string())?;
-    if output.stdout.is_empty() {
-        return Err(format!("reading it stopped too early ({})", output.status));
+    let mut output = vec![];
+    // This ends when the process does. Until then, nothing has the lock, so that it can be stopped.
+    let read = stdout.read_to_end(&mut output);
+    if let Some(processes) = processes {
+        processes.remove(&process);
     }
-    Ok(output.stdout)
+    let status = lock(&process).wait().map_err(|error| error.to_string())?;
+    read.map_err(|error| error.to_string())?;
+    if output.is_empty() {
+        return Err(format!("reading it stopped too early ({status})"));
+    }
+    Ok(output)
 }
 
 /// What one thread needs to describe libraries.
@@ -393,7 +461,7 @@ impl Describer<'_> {
     ) -> Result<Vec<(&'l str, Made)>, String> {
         let start = Instant::now();
         let files = outdated.iter().map(|each| &each.module.resolved_file_name);
-        let mut answer = read_apart(self.input, &files.collect::<Vec<_>>())?;
+        let mut answer = read_apart(self.input, &files.collect::<Vec<_>>(), None)?;
         let id = package_id_of(outdated[0].module);
         let mut entries = vec![];
         for (made, each) in std::mem::take(&mut answer.entry_points)

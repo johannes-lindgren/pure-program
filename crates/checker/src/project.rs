@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::thread;
 
+use indexmap::IndexMap;
 use pure_analysis::{
     Analysis, Context, Generator, Location, Room, Settings, Worker, folder_of, has_other_extension,
-    join,
+    imports_in, join,
 };
 use pure_correctness::{Correctness, WRONG_DECLARATION};
 use pure_typescript::{
@@ -21,6 +22,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::ahead::Ahead;
 use crate::cache::{Cache, CacheOptions};
 use crate::check::check_file;
 use crate::config::Selector;
@@ -228,6 +230,21 @@ impl<'a> Project<'a> {
             .filter(is_checked)
             .cloned()
             .collect()
+    }
+
+    /// What these files import that can be a library, each with the first file that has it. From
+    /// another folder, the same path can lead to another version, which is only read when it is needed.
+    fn library_imports(&self, names: &[String]) -> IndexMap<&'a str, &'a str> {
+        let mut found = IndexMap::new();
+        let files = names.iter().filter_map(|name| self.program.file(name));
+        for file in files.filter(|file| is_code(&file.file_name) || file.written.is_some()) {
+            for specifier in imports_in(file) {
+                if !specifier.starts_with('.') {
+                    found.entry(specifier).or_insert(&*file.file_name);
+                }
+            }
+        }
+        found
     }
 
     fn check(&self, file_name: &str, declarations: &Declarations) -> Result<Vec<Problem>, String> {
@@ -649,7 +666,21 @@ fn check_once(
                     };
                     Ok((errors, project.take_files(&taken, &names, &declarations)?))
                 };
-                let mut problems = thread::scope(|scope| {
+                // Without other threads, a plan does the same.
+                let can_read = others > 0 && !own.is_frozen && !cfg!(target_os = "wasi");
+                let ahead = cache
+                    .filter(|_| can_read)
+                    .map(|cache| (cache, Arc::new(Ahead::default())));
+                let imports = ahead.as_ref().map(|_| project.library_imports(&names));
+                let imports = &imports.unwrap_or_default();
+                let problems = thread::scope(|scope| {
+                    let _ending = ahead.as_ref().map(|(cache, ahead)| {
+                        let read = move || cache.read_ahead(ahead, input, imports, others + 1);
+                        if spawn_deep(scope, read).is_ok() {
+                            cache.read_with(Some(ahead));
+                        }
+                        ahead.ending()
+                    });
                     let work = |index: usize| {
                         let worker = Worker {
                             index,
@@ -707,7 +738,11 @@ fn check_once(
                     let mut problems = project.to_problems(setup_errors);
                     problems.extend(found);
                     Ok::<_, String>(problems)
-                })?;
+                });
+                if let Some((cache, _)) = ahead {
+                    cache.read_with(None);
+                }
+                let mut problems = problems?;
                 problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
                 Ok(ProjectResult {
                     problems,

@@ -1,10 +1,11 @@
 //! Follows a value through the code: what is put in it, and what copies it.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use pure_typescript::{Node, SyntaxKind as K, Type};
-use rustc_hash::FxHashSet;
+use rustc_hash::FxHashMap;
 
 use super::Passed;
 use super::places::{Step, is_list, is_map, is_set, needs, parts_of, types_at};
@@ -322,31 +323,110 @@ impl<'a> Context<'a> {
 
     /// What happens to a value that starts here, also in the functions that it is passed to.
     pub fn facts_from(self, start: Start<'a>) -> Vec<Rc<Followed<'a>>> {
+        let memory = &self.shared.widened;
+        let first = memory.starts.id_of(start);
         let mut found: Vec<Rc<Followed<'a>>> = vec![];
-        let mut next = VecDeque::from([start]);
-        let mut seen = FxHashSet::default();
-        while let Some(start) = next.pop_front() {
-            if !seen.insert(start.clone()) {
-                continue;
-            }
+        let mut next = VecDeque::from([first]);
+        let mut seen = memory.seen.take();
+        seen.clear();
+        seen.insert(first);
+        while let Some(id) = next.pop_front() {
             // Many calls get to the same functions, so what is known about each is kept.
-            let known = &self.shared.widened.followed;
-            let followed = known.get(start.clone(), || {
-                (!self.is_out_of_time()).then(|| Rc::new(Search::run(self, &start)))
-            });
-            if let Some(followed) = followed {
-                next.extend(followed.next.iter().cloned());
-                found.push(followed);
+            if let Some(followed) = self.followed_from(id) {
+                next.extend(
+                    followed
+                        .next
+                        .iter()
+                        .copied()
+                        .filter(|&next| seen.insert(next)),
+                );
+                if !followed.facts.is_empty() {
+                    found.push(followed);
+                }
             }
         }
+        memory.seen.replace(seen);
         found
+    }
+
+    /// `None` if there is no time left to find out.
+    fn followed_from(self, id: StartId) -> Option<Rc<Followed<'a>>> {
+        let memory = &self.shared.widened;
+        let settled = memory.settled.borrow().get(id as usize).cloned().flatten();
+        if settled.is_some() {
+            return settled;
+        }
+        let followed = memory.followed.get(id, || {
+            let start = memory.starts.with_id(id);
+            (!self.is_out_of_time()).then(|| Rc::new(Search::run(self, &start)))
+        })?;
+        if memory.followed.settled(&id).is_some() {
+            let mut settled = memory.settled.borrow_mut();
+            let count = settled.len().max(id as usize + 1);
+            settled.resize(count, None);
+            settled[id as usize] = Some(followed.clone());
+        }
+        Some(followed)
+    }
+}
+
+/// A number for a [`Start`], since comparing the places of many of them takes long.
+type StartId = u32;
+
+#[derive(Default)]
+pub struct Starts<'a> {
+    ids: RefCell<FxHashMap<Start<'a>, StartId>>,
+    all: RefCell<Vec<Start<'a>>>,
+}
+
+impl<'a> Starts<'a> {
+    fn id_of(&self, start: Start<'a>) -> StartId {
+        let mut all = self.all.borrow_mut();
+        *self
+            .ids
+            .borrow_mut()
+            .entry(start)
+            .or_insert_with_key(|start| {
+                all.push(start.clone());
+                StartId::try_from(all.len() - 1).expect("there are not that many")
+            })
+    }
+
+    fn with_id(&self, id: StartId) -> Start<'a> {
+        self.all.borrow()[id as usize].clone()
+    }
+}
+
+/// A set of numbers that is emptied often.
+#[derive(Default)]
+pub struct Seen {
+    /// For each number, the round in which it was added last.
+    rounds: Vec<u32>,
+    round: u32,
+}
+
+impl Seen {
+    fn clear(&mut self) {
+        self.round = self.round.checked_add(1).unwrap_or_else(|| {
+            self.rounds.clear();
+            1
+        });
+    }
+
+    /// `false` if it was there already.
+    fn insert(&mut self, id: StartId) -> bool {
+        let place = id as usize;
+        if place >= self.rounds.len() {
+            self.rounds.resize(place + 1, 0);
+        }
+        std::mem::replace(&mut self.rounds[place], self.round) != self.round
     }
 }
 
 /// What happens to a value in one function, and where it goes from there.
 pub struct Followed<'a> {
     pub facts: Vec<Fact<'a>>,
-    next: Vec<Start<'a>>,
+    next: Vec<StartId>,
 }
 
 struct Search<'a> {
@@ -368,7 +448,14 @@ impl<'a> Search<'a> {
             search.follow(used, start.state.clone());
         }
         let Search { facts, next, .. } = search;
-        Followed { facts, next }
+        let mut ids: Vec<StartId> = vec![];
+        for next in next {
+            let id = context.shared.widened.starts.id_of(next);
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        Followed { facts, next: ids }
     }
 
     fn uses_of(&self, root: Root<'a>) -> Vec<Node<'a>> {
