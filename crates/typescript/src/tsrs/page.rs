@@ -12,14 +12,12 @@ use tsrs_contentmapper::{
     DiagnosticDirectivePolicy, DiagnosticDirectives, Error, Host, Mapper, OptionDiagnostic,
     Project, ProjectSpec, ProtocolJson, Request, Timings, TransformResult, TransformResultFiles,
 };
+use tsrs_core::json::Value;
 use tsrs_core::{Locale, TextRange, alloc_str, json};
 use tsrs_diagnostics::Category;
 
 use crate::sandbox;
 use crate::session::{Engine, Session};
-
-/// What the errors of the mapper are shown with.
-const SOURCE: &str = "vue";
 
 /// There is one mapper, whatever the `tsconfig.json` names, and it has no options.
 pub(super) struct PageMappers;
@@ -38,6 +36,7 @@ fn range(start: i64, end: i64) -> Result<TextRange, Error> {
 
 fn directives_of(
     directives: &DiagnosticDirectives,
+    source: &'static str,
 ) -> Result<Vec<MappedDiagnosticDirective>, Error> {
     let unused = &directives.unused_expect_directive_diagnostics;
     let mut result = vec![];
@@ -47,7 +46,7 @@ fn directives_of(
             original_range: range(directive.original_start, original_end)?,
             virtual_range: range(directive.virtual_start, directive.virtual_end)?,
             policy: MappedDiagnosticDirectivePolicy::Ignore,
-            source: SOURCE,
+            source,
             ..MappedDiagnosticDirective::default()
         };
         if directive.policy == DiagnosticDirectivePolicy::EXPECT {
@@ -69,6 +68,14 @@ fn transform(request: &Request<'_>) -> Result<TransformResultFiles, Error> {
         .to_string();
     let answer = sandbox::transform(&question).ok_or_else(|| error("the content mapper failed"))?;
     let answer = json::unmarshal(&answer).map_err(error)?;
+    // The protocol gives this once, before the first file. It is shown with the errors of the mapper.
+    let source = match &answer {
+        Value::Object(members) => match members.get("diagnosticSource") {
+            Some(Value::String(source)) => alloc_str(source),
+            _ => return Err(error("the content mapper has no name")),
+        },
+        _ => return Err(error("the content mapper gave no object")),
+    };
     let TransformResult {
         mapped_output: output,
         diagnostics,
@@ -80,7 +87,7 @@ fn transform(request: &Request<'_>) -> Result<TransformResultFiles, Error> {
         Ok(new_external_diagnostic(
             None,
             place,
-            SOURCE,
+            source,
             Category::Error,
             found.code,
             text,
@@ -90,7 +97,7 @@ fn transform(request: &Request<'_>) -> Result<TransformResultFiles, Error> {
         mappings: Some(tsrs_spanmap::from_tuples(&output.mappings).map_err(error)?),
         diagnostics: diagnostics.collect::<Result<_, Error>>()?,
         diagnostic_directives: match &output.diagnostic_directives {
-            Some(directives) => directives_of(directives)?,
+            Some(directives) => directives_of(directives, source)?,
             None => vec![],
         },
         text: output.text,

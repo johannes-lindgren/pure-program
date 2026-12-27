@@ -78,6 +78,7 @@ const startMapper: StartMapper = (folder, readFile, ask) => {
     const span = (positions: Uint32Array, start: number, length: number): [number, number] => [positions[start]!, positions[start + length]! - positions[start]!];
     return {
       ...result,
+      diagnosticSource: "vue",
       mappings: result.mappings.map(([start, length, originalStart, originalLength, ...rest]) => [...span(virtual, start, length), ...span(original, originalStart, originalLength), ...rest]),
       diagnostics: result.diagnostics?.map((diagnostic) => {
         const [start, length] = span(original, diagnostic.start, diagnostic.length);

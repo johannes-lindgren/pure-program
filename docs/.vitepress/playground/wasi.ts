@@ -102,7 +102,7 @@ export interface Result {
 
 /** Asks TypeScript inside the checker something, through its API. */
 type Ask = (method: string, payload: Uint8Array) => Uint8Array;
-/** Starts a content mapper, which translates files to TypeScript. The result is the one of the protocol, with positions in bytes. */
+/** Starts a content mapper, which translates files to TypeScript. The result is the one of the protocol, with positions in bytes, and with its `diagnosticSource`. */
 export type StartMapper = (folder: string, readFile: (path: string) => string | undefined, ask: Ask) => (name: string, content: string) => object;
 
 type Open = { path: string; position: number };
