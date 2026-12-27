@@ -44,6 +44,8 @@ const PARTS: usize = 32;
 struct Record {
     parts: [Mutex<Known>; PARTS],
     is_incomplete: AtomicBool,
+    /// Programs that ran, and for which nobody recorded yet what they depend on.
+    unknown_programs: AtomicUsize,
 }
 
 static CURRENT: LazyLock<RwLock<Option<Arc<Record>>>> = LazyLock::new(RwLock::default);
@@ -72,6 +74,20 @@ pub fn is_recording() -> bool {
 pub fn give_up() {
     if let Some(record) = current() {
         record.is_incomplete.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Before another program starts that can read files itself. The result does not count another time until
+/// [`end_program`] says that everything is recorded that this program depends on.
+pub(crate) fn start_program() {
+    if let Some(record) = current() {
+        record.unknown_programs.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn end_program() {
+    if let Some(record) = current() {
+        record.unknown_programs.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -255,7 +271,9 @@ impl Recording {
 
     /// `None` if the result depends on something else too.
     pub fn finish(self) -> Option<Answers> {
-        if self.0.is_incomplete.load(Ordering::Relaxed) {
+        if self.0.is_incomplete.load(Ordering::Relaxed)
+            || self.0.unknown_programs.load(Ordering::Relaxed) > 0
+        {
             return None;
         }
         let parts = self.0.parts.iter();

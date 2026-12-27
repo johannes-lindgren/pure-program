@@ -747,6 +747,9 @@ fn check_once(
                 if let Some((cache, _)) = ahead {
                     cache.read_with(None);
                 }
+                if let Some(shared) = shared {
+                    shared.record_mappers();
+                }
                 let mut problems = problems?;
                 problems.sort_by(|a, b| (&a.file_name, a.start).cmp(&(&b.file_name, b.start)));
                 Ok(ProjectResult {

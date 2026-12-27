@@ -3,6 +3,7 @@
 
 mod answers;
 pub(crate) mod host;
+mod mapper_files;
 #[cfg(all(target_os = "wasi", not(target_feature = "atomics")))]
 mod page;
 mod project;

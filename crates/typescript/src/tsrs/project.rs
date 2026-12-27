@@ -20,6 +20,7 @@ use super::host::{ConfigHost, Host, MadeTexts, Texts, files_with};
 use super::resolutions::Resolutions;
 use crate::ast::File;
 use crate::program::Resolution;
+use crate::record::is_recording;
 use crate::stack::spawn_deep;
 use crate::system::to_slashes;
 
@@ -255,6 +256,27 @@ impl SharedProject {
             read: AtomicUsize::default(),
             groups: vec![vec![]],
         })))
+    }
+
+    /// Records what content mappers read themselves. Without this, the result of a check with some does not count
+    /// another time. It has to come after the check.
+    pub fn record_mappers(&self) {
+        if !is_recording() {
+            return;
+        }
+        let sources = self.0.program.get_source_files().iter();
+        let mapped = sources.filter(|source| source.is_content_mapped());
+        // That can work the next time, for example if it took too long.
+        if mapped
+            .clone()
+            .any(|source| source.is_content_mapper_failure_stub())
+        {
+            return;
+        }
+        let folders = mapped
+            .map(|source| tspath::get_directory_path(source.file_name()).to_string())
+            .collect();
+        self.0.host.record_mappers(&folders);
     }
 
     /// How many threads can use it at once.
