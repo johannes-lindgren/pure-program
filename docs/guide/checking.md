@@ -97,7 +97,7 @@ When the check needs the effects of a library function, it analyses the JavaScri
 
 ## Repeated checks
 
-The command stores the result for each project. If nothing has changed since then, the next run reports the stored result without checking the project again, usually in less than 0.1 seconds.
+The command stores the result for each project. If nothing has changed since then, the next run reports the stored result without checking the project again, usually in about 0.1 seconds.
 
 A stored result is valid only if every file and directory that the check read is unchanged, including `tsconfig.json` files, the config, and the code of libraries. Files are compared by their contents, not by their modification dates. If a project has any change, all its files are checked again.
 
