@@ -51,7 +51,7 @@ fn doubt_words(doubt: &Doubt) -> &'static str {
 
 impl RequirePure {
     fn check_value<'a>(&self, node: Node<'a>, context: &FileContext<'_, 'a>) {
-        if is_property_name(node) || is_callee(node) {
+        if is_property_name(node) || is_callee(node) || is_html_tag(node) {
             return;
         }
         for required in context.purity.tags_lost_at(node) {
@@ -156,6 +156,20 @@ fn content_of(comment: &str) -> &str {
 fn is_property_name(node: Node) -> bool {
     node.parent()
         .is_some_and(|parent| parent.is(K::PropertyAssignment) && parent.name() == Some(node))
+}
+
+/// The `div` of `<div>`. It is not a variable, and TypeScript would look for one with a similar name.
+fn is_html_tag(node: Node) -> bool {
+    node.is(K::Identifier)
+        && node
+            .text()
+            .starts_with(|letter: char| letter.is_ascii_lowercase())
+        && node.parent().is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                K::JsxOpeningElement | K::JsxSelfClosingElement | K::JsxClosingElement
+            ) && parent.tag_name() == node
+        })
 }
 
 fn is_callee(node: Node) -> bool {

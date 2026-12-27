@@ -3,8 +3,9 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use tsrs_api::{Handler, Response, SessionOptions};
 use tsrs_contentmapper::ProcessSpawner;
@@ -13,9 +14,9 @@ use tsrs_vfs::bundled;
 use crate::ast::{File, Node};
 use crate::channel::{Channel, Files};
 use crate::generated::SyntaxKind;
-use crate::memory::Memory;
 use crate::program::{Diagnostic, ResolvedModule, Store};
 use crate::short_numbers::with_short_numbers;
+use crate::table::Table;
 use crate::tsrs::files_over;
 
 /// Which TypeScript answers.
@@ -39,6 +40,9 @@ struct SessionData {
     /// Programs ask tsrs in another way, so it only starts here if there is a question that is not about one.
     connection: OnceCell<Connection>,
     count: Cell<usize>,
+    resolved: RefCell<Arc<ResolvedModules>>,
+    /// Whether it sees other files than those on the disk.
+    has_files: bool,
 }
 
 enum Connection {
@@ -49,17 +53,28 @@ enum Connection {
 impl Session {
     /// Starts TypeScript. Relative paths are from `folder`.
     pub fn start(engine: &Engine, folder: &str) -> Result<Self, String> {
-        Self::create(engine, folder, false, None)
+        Self::create(engine, folder, false, None, Arc::default())
     }
 
     /// The same, but the project may choose packages that TypeScript runs, which are content mappers.
     pub fn start_with_external_code(engine: &Engine, folder: &str) -> Result<Self, String> {
-        Self::create(engine, folder, true, None)
+        Self::create(engine, folder, true, None, Arc::default())
     }
 
-    /// Starts another one, which sees other files.
+    /// Starts another one, which sees other files. Among those that share, all have to see the same ones.
     pub fn with_files(&self, files: Box<dyn Files>) -> Result<Self, String> {
-        Self::create(&self.0.engine, &self.0.folder, false, Some(files))
+        Self::create(
+            &self.0.engine,
+            &self.0.folder,
+            false,
+            Some(files),
+            self.0.resolved.borrow().clone(),
+        )
+    }
+
+    /// From now on, uses what other threads find out about imports. They have to see the same files.
+    pub fn share(&self, resolved: &Arc<ResolvedModules>) {
+        self.0.resolved.replace(resolved.clone());
     }
 
     fn create(
@@ -67,14 +82,17 @@ impl Session {
         folder: &str,
         runs_external_code: bool,
         files: Option<Box<dyn Files>>,
+        resolved: Arc<ResolvedModules>,
     ) -> Result<Self, String> {
         let session = Self(Rc::new(SessionData {
             engine: engine.clone(),
             folder: folder.to_owned(),
             runs_external_code,
+            has_files: files.is_some(),
             files: RefCell::new(files),
             connection: OnceCell::new(),
             count: Cell::new(0),
+            resolved: RefCell::new(resolved),
         }));
         if matches!(engine, Engine::Official(_)) {
             session.connection()?;
@@ -193,7 +211,25 @@ pub fn import_mode(specifier: Node) -> u32 {
 pub struct Resolver {
     session: Session,
     id: u64,
-    known: Memory<(String, String, Option<u32>), Option<ResolvedModule>>,
+    known: Table<ModuleKey, Option<ResolvedModule>>,
+    /// What all threads know.
+    shared: Arc<KnownModules>,
+}
+
+/// The folder where an import is, what it imports, and the mode.
+type ModuleKey = (String, String, Option<u32>);
+type KnownModules = Mutex<FxHashMap<ModuleKey, Arc<OnceLock<Option<ResolvedModule>>>>>;
+
+/// What threads find out about imports for each other. For each, TypeScript has to look for files.
+#[derive(Default)]
+pub struct ResolvedModules {
+    /// By the options, and whether these are for a session with other files.
+    by_options: Mutex<FxHashMap<(String, bool), Arc<KnownModules>>>,
+}
+
+/// What a thread leaves behind if it stops still counts, since each change is complete.
+fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Resolver {
@@ -204,10 +240,14 @@ impl Resolver {
             &serde_json::json!({ "compilerOptions": options }).to_string(),
         )?;
         let id = serde_json::from_slice(&answer).map_err(|error| error.to_string())?;
+        let resolved = session.0.resolved.borrow();
+        let key = (options.to_string(), session.0.has_files);
+        let shared = lock(&resolved.by_options).entry(key).or_default().clone();
         Ok(Self {
             session: session.clone(),
             id,
-            known: Memory::default(),
+            known: Table::default(),
+            shared,
         })
     }
 
@@ -223,10 +263,21 @@ impl Resolver {
         struct Answer {
             resolved_module: Option<ResolvedModule>,
         }
-        self.known.get((folder.to_owned(), specifier.to_owned(), mode), || {
+        let key = (folder.to_owned(), specifier.to_owned(), mode);
+        let ask = || {
             let question = serde_json::json!({ "resolver": self.id, "moduleName": specifier, "containingDirectory": folder, "resolutionMode": mode });
-            let answer = self.session.request("resolveModuleName", &question.to_string()).unwrap_or_else(|error| panic!("{error}"));
-            serde_json::from_slice::<Answer>(&answer).unwrap_or_else(|error| panic!("{error}")).resolved_module
+            let answer = self
+                .session
+                .request("resolveModuleName", &question.to_string())
+                .unwrap_or_else(|error| panic!("{error}"));
+            serde_json::from_slice::<Answer>(&answer)
+                .unwrap_or_else(|error| panic!("{error}"))
+                .resolved_module
+        };
+        self.known.get(key.clone(), || {
+            let cell = lock(&self.shared).entry(key).or_default().clone();
+            // Other threads that need the same one wait here, and the rest goes on.
+            cell.get_or_init(ask).clone()
         })
     }
 }

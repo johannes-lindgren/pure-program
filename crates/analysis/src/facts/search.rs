@@ -15,7 +15,7 @@ use crate::mapped::is_added_by_mapper;
 use crate::ownership::is_deferred;
 use crate::reads::access_of;
 use crate::syntax::{
-    assignment_targets, decorators_of, is_call, is_class_like, is_javascript,
+    assignment_targets, decorators_of, is_call, is_class_like, is_javascript, is_only_type,
     is_property_or_element, unwrap,
 };
 
@@ -184,6 +184,9 @@ impl<'a, 'f> Search<'a, 'f> {
         // Defining a function does not run it. It gets its own facts when called.
         // The same goes for a class, except for its static parts.
         let kind = node.kind();
+        if is_only_type(kind) {
+            return;
+        }
         if self.is_on_import() && !self.context.runs_on_import(node) {
             return;
         }

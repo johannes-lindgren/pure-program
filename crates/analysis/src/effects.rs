@@ -7,10 +7,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use pure_core::{Effect, Outside};
 use rustc_hash::FxHashMap;
+use serde::de::value::MapDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -699,16 +701,57 @@ pub struct LibraryEffects {
     pub platform: Option<Platforms>,
     pub dependencies: IndexMap<String, String>,
     pub files: IndexMap<String, ReadFiles>,
+    /// If it is read as it is needed, `functions` has none.
+    #[serde(skip)]
+    pub(crate) unread: Option<UnreadFunctions>,
+}
+
+/// A program calls few of the functions of a library, and a library can have thousands.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct UnreadFunctions {
+    content: Arc<Value>,
+    read: RefCell<FxHashMap<String, Rc<FunctionEffects>>>,
+}
+
+impl UnreadFunctions {
+    fn get(&self, name: &str) -> Option<Rc<FunctionEffects>> {
+        if let Some(known) = self.read.borrow().get(name) {
+            return Some(known.clone());
+        }
+        let entry = FunctionEffects::deserialize(self.content["functions"].get(name)?);
+        let entry = Rc::new(entry.expect("it was checked before"));
+        self.read
+            .borrow_mut()
+            .insert(name.to_owned(), entry.clone());
+        Some(entry)
+    }
 }
 
 impl LibraryEffects {
+    /// Reads only what is needed of a declaration without mistakes. Threads can share the `content`.
+    pub fn from_checked(content: Arc<Value>) -> Result<Self, serde_json::Error> {
+        let fields = content.as_object().into_iter().flatten();
+        let others = fields
+            .filter(|(name, _)| *name != "functions")
+            .map(|(name, value)| (name.as_str(), value));
+        let library = Self::deserialize(MapDeserializer::new(others))?;
+        let read = RefCell::default();
+        Ok(Self {
+            unread: Some(UnreadFunctions { content, read }),
+            ..library
+        })
+    }
+
     /// Whether `pure-program generate` made it, and not a person.
     pub fn is_made(&self) -> bool {
         self.checker.is_some()
     }
 
-    pub fn function(&self, name: &str) -> Option<&Rc<FunctionEffects>> {
-        self.functions.as_ref()?.get(name)
+    pub fn function(&self, name: &str) -> Option<Rc<FunctionEffects>> {
+        match &self.unread {
+            Some(unread) => unread.get(name),
+            None => self.functions.as_ref()?.get(name).cloned(),
+        }
     }
 }
 

@@ -1200,7 +1200,7 @@ impl SyntaxKind {
     }
 
     /// The parts that a node can have, in the order in which they are sent.
-    pub(crate) fn parts(self) -> &'static [Part] {
+    pub(crate) const fn parts(self) -> &'static [Part] {
         match self {
             SyntaxKind::QualifiedName => &[Part::Left, Part::Right],
             SyntaxKind::ComputedPropertyName => &[Part::Expression],

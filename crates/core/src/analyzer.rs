@@ -1,14 +1,13 @@
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    iter,
-};
+use std::{collections::VecDeque, iter};
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{Effect, Effects, FunctionFacts, FunctionId, Host};
 
 /// Finds the effects of functions, analyzing each function at most once.
 pub struct Analyzer<H> {
     host: H,
-    answers: HashMap<FunctionId, Answer>,
+    answers: FxHashMap<FunctionId, Answer>,
     /// Those that are not kept. See [`Host::is_kept`].
     others: Vec<FunctionId>,
 }
@@ -39,7 +38,7 @@ impl<H: Host> Analyzer<H> {
     pub fn new(host: H) -> Self {
         Self {
             host,
-            answers: HashMap::new(),
+            answers: FxHashMap::default(),
             others: Vec::new(),
         }
     }
@@ -54,7 +53,7 @@ impl<H: Host> Analyzer<H> {
             host: &self.host,
             done: &mut self.answers,
             others: &mut self.others,
-            depth: HashMap::new(),
+            depth: FxHashMap::default(),
             open: Vec::new(),
         };
         walk.visit(function)?;
@@ -86,7 +85,7 @@ impl<H: Host> Analyzer<H> {
             return Ok(Vec::new());
         }
         // From each function that was reached, back to the one that called it.
-        let mut callers = HashMap::from([(function, None)]);
+        let mut callers = FxHashMap::from_iter([(function, None)]);
         let mut queue = VecDeque::from([function]);
         while let Some(reached) = queue.pop_front() {
             let answer = &self.answers[&reached];
@@ -121,10 +120,10 @@ impl<H: Host> Analyzer<H> {
 /// seen, so they stay `open` until the walk is back at the first of them.
 struct Walk<'a, H> {
     host: &'a H,
-    done: &'a mut HashMap<FunctionId, Answer>,
+    done: &'a mut FxHashMap<FunctionId, Answer>,
     others: &'a mut Vec<FunctionId>,
     /// Position in `open` of each open function.
-    depth: HashMap<FunctionId, usize>,
+    depth: FxHashMap<FunctionId, usize>,
     /// Functions without a final answer yet, with their effects as far as known.
     open: Vec<(FunctionId, Answer)>,
 }
@@ -235,8 +234,8 @@ impl<H: Host> Walk<'_, H> {
 }
 
 /// The functions of a circle that an error can leave.
-fn throwing_in(circle: &[(FunctionId, Answer)]) -> HashSet<FunctionId> {
-    let mut throwing: HashSet<_> = circle
+fn throwing_in(circle: &[(FunctionId, Answer)]) -> FxHashSet<FunctionId> {
+    let mut throwing: FxHashSet<_> = circle
         .iter()
         .filter(|(_, answer)| answer.effects.contains(&Effect::Throws))
         .map(|&(id, _)| id)
@@ -244,7 +243,7 @@ fn throwing_in(circle: &[(FunctionId, Answer)]) -> HashSet<FunctionId> {
     if throwing.is_empty() {
         return throwing;
     }
-    let mut callers: HashMap<FunctionId, Vec<FunctionId>> = HashMap::new();
+    let mut callers: FxHashMap<FunctionId, Vec<FunctionId>> = FxHashMap::default();
     for (caller, answer) in circle {
         for callee in answer.callees.iter().filter(|callee| !callee.is_caught) {
             callers.entry(callee.id).or_default().push(*caller);

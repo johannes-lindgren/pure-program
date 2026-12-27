@@ -58,25 +58,33 @@ fn is_text(value: &Value) -> bool {
 
 /// An effect can have any name, but `unknow` is a mistake, and so is `mutates` without telling what.
 fn is_name(value: &Value) -> bool {
-    let letters = |name: &str| -> String {
-        name.to_lowercase()
-            .chars()
-            .filter(char::is_ascii_lowercase)
-            .collect()
+    let Some(name) = value.as_str() else {
+        return false;
     };
-    let is_similar =
-        |name: &str, effect: &str| distance(&letters(name), &letters(effect)) <= effect.len() / 5;
-    value.as_str().is_some_and(|name| {
-        !name.is_empty()
-            && !name.contains(|letter: char| letter.is_whitespace() || ",()".contains(letter))
-            && EFFECTS
-                .iter()
-                .map(effect_name)
-                .all(|effect| effect == name || !is_similar(name, &effect))
-            && !["mutates", "escapes"]
-                .iter()
-                .any(|effect| is_similar(name, effect))
-    })
+    let names = EFFECTS.iter().map(effect_name);
+    // Nearly all files only have these, very many times.
+    if names.clone().any(|effect| effect == name) {
+        return true;
+    }
+    if name.is_empty()
+        || name.contains(|letter: char| letter.is_whitespace() || ",()".contains(letter))
+    {
+        return false;
+    }
+    let letters = letters_of(name);
+    let is_similar = |effect: &str| {
+        let most = effect.len() / 5;
+        letters.len().abs_diff(effect.len()) <= most
+            && distance(&letters, &letters_of(effect)) <= most
+    };
+    !names
+        .chain(["mutates".into(), "escapes".into()])
+        .any(|effect| is_similar(&effect))
+}
+
+fn letters_of(name: &str) -> String {
+    let small = name.to_lowercase();
+    small.chars().filter(char::is_ascii_lowercase).collect()
 }
 
 fn is_effect(value: &Value) -> bool {
@@ -353,14 +361,14 @@ fn is_about_parameter(mistake: &str) -> bool {
 }
 
 /// Checks a declaration, where `whose` is what to call it in an error.
-pub fn parse_library_effects(value: Value, whose: &str) -> Result<LibraryEffects, String> {
+pub fn parse_library_effects(value: &Value, whose: &str) -> Result<LibraryEffects, String> {
     let reject = |mistake: &str, name: &str| {
         let hint = hint_for(mistake);
         Err(format!(
             "{whose}: {mistake} is missing or not valid{name}{hint}"
         ))
     };
-    let Value::Object(fields) = &value else {
+    let Value::Object(fields) = value else {
         return reject("it", "");
     };
     let is_made = fields.contains_key("checker");
@@ -409,7 +417,7 @@ pub fn parse_library_effects(value: Value, whose: &str) -> Result<LibraryEffects
     {
         return reject(missing, "");
     }
-    serde_json::from_value(value).map_err(|error| format!("{whose}: {error}"))
+    LibraryEffects::deserialize(value).map_err(|error| format!("{whose}: {error}"))
 }
 
 #[cfg(test)]
@@ -418,7 +426,8 @@ mod tests {
 
     fn parse(functions: &str) -> Result<LibraryEffects, String> {
         let text = format!(r#"{{ "functions": {{ "f": {functions} }} }}"#);
-        parse_library_effects(serde_json::from_str(&text).expect("it is JSON"), "x")
+        let content = serde_json::from_str(&text).expect("it is JSON");
+        parse_library_effects(&content, "x")
     }
 
     #[test]
@@ -442,8 +451,35 @@ mod tests {
     }
 
     #[test]
+    fn knows_all_names() {
+        for name in [
+            "sideEffect",
+            "throws",
+            "readsMutable",
+            "readsReactive",
+            "unknown",
+            "log",
+            "network",
+        ] {
+            assert!(is_name(&name.into()), "{name}");
+        }
+        for name in [
+            "",
+            "a b",
+            "Throws",
+            "throw",
+            "thorws",
+            "reads-mutable",
+            "mutate",
+            "escapes",
+        ] {
+            assert!(!is_name(&name.into()), "{name}");
+        }
+    }
+
+    #[test]
     fn does_not_read_other_formats() {
         let old = serde_json::json!({ "checker": "1", "format": 8, "other": true });
-        assert_eq!(parse_library_effects(old, "x").unwrap().format, Some(-1));
+        assert_eq!(parse_library_effects(&old, "x").unwrap().format, Some(-1));
     }
 }

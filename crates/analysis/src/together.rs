@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use pure_typescript::{Node, Program, apart};
+use pure_typescript::{Node, Program, ResolvedModules, apart};
 
 use crate::callees::{MembersInFiles, WritesInFiles};
 use crate::effect_files::Generator;
@@ -38,6 +38,7 @@ pub struct Together {
     pub other_files: Parts<Vec<UsesInFile>>,
     pub writes: Search<WritesInFiles>,
     pub members: Search<MembersInFiles>,
+    pub modules: Arc<ResolvedModules>,
 }
 
 /// One of the threads.

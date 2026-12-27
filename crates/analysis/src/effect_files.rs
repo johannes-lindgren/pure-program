@@ -366,13 +366,13 @@ impl EffectFiles {
                 let installed =
                     self.review(library, entry.reviewed.as_ref(), specifier, from_file)?;
                 let entry = if installed.is_some() {
-                    &self.unknown
+                    self.unknown.clone()
                 } else {
                     entry
                 };
                 Some(Written {
                     installed,
-                    ..Written::of(entry.clone())
+                    ..Written::of(entry)
                 })
             })
         };
@@ -627,7 +627,7 @@ impl EffectFiles {
             if let (Value::Object(all), Value::Object(own)) = (&mut all, read_json(&file)?) {
                 all.extend(own);
             }
-            let made = parse_library_effects(all, &file)?;
+            let made = parse_library_effects(&all, &file)?;
             return match self.outdated(&made, &file, library) {
                 Some(what) => unbuilt(&what, format!("build `{package}` again"), None),
                 None => Ok(Some(Found::Described(Rc::new(made)))),
@@ -885,9 +885,9 @@ impl EffectFiles {
             .find_map(|name| library.function(&name))?;
         // One that a person changed can leave something out.
         if entry.reviewed.is_none() {
-            return Some(entry.clone());
+            return Some(entry);
         }
-        let Completed { entry, .. } = self.entries.complete(entry, entry.generated.as_ref());
+        let Completed { entry, .. } = self.entries.complete(&entry, entry.generated.as_ref());
         Some(entry)
     }
 }

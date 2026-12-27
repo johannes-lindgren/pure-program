@@ -39,7 +39,7 @@ pub const TYPES: &str = "types";
 const TIME_LIMIT: f64 = 300_000.0;
 
 /// What one worker does at a time.
-const CHUNK: usize = 16;
+const CHUNK: usize = 4;
 /// Starting a worker takes about as long as checking this many files.
 const WORTH_IT: usize = 150;
 /// Bytes. Each has a type checker of its own, and everything that it learned about the project.
@@ -134,6 +134,7 @@ fn with_project<Answer>(
 ) -> Result<Answer, String> {
     let input = read_input(input)?;
     let session = input.start_typescript()?;
+    session.share(&worker.together.modules);
     let (own_store, own_room);
     // At the end, the memory goes back with the process, which is faster than piece by piece.
     let (store, room): (&Store, &Room) = if is_last {

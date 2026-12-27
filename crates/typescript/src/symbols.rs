@@ -13,8 +13,8 @@ use tsrs_core::stringutil::js_string_for_json;
 use crate::ast::Node;
 use crate::generated::symbol_flags;
 use crate::javascript::{declaration_in, flags_of, is_placeholder};
-use crate::memory::Memory;
 use crate::program::{Program, location, parse, raw_node};
+use crate::table::Table;
 use crate::tsrs::{in_order, sort};
 use crate::types::Type;
 use crate::wire::{FileReference, Handle, Reference, SymbolId, SymbolResponse};
@@ -34,7 +34,7 @@ struct Sent<'a> {
 }
 
 enum Origin<'a> {
-    Sent(Sent<'a>),
+    Sent(Box<Sent<'a>>),
     /// In the memory of tsrs.
     Direct(P<RawSymbol>),
 }
@@ -49,19 +49,29 @@ pub(crate) struct SymbolData<'a> {
     flags: OnceCell<u32>,
     found_declarations: OnceCell<Vec<Node<'a>>>,
     found_value_declaration: OnceCell<Option<Node<'a>>>,
+    parent: OnceCell<Option<Symbol<'a>>>,
+    r#type: OnceCell<Type<'a>>,
+    rare: OnceCell<Box<RareSymbolData<'a>>>,
+}
+
+/// What most symbols are never asked for. There are very many symbols.
+#[derive(Default)]
+struct RareSymbolData<'a> {
     exports: OnceCell<SymbolTable<'a>>,
     members: OnceCell<SymbolTable<'a>>,
-    parent: OnceCell<Option<Symbol<'a>>>,
     aliased: OnceCell<Symbol<'a>>,
     final_aliased: OnceCell<Symbol<'a>>,
     nearest_aliased: OnceCell<Option<Symbol<'a>>>,
-    r#type: OnceCell<Type<'a>>,
     declared_type: OnceCell<Type<'a>>,
     module_exports: OnceCell<Vec<Symbol<'a>>>,
     qualified_name: OnceCell<String>,
 }
 
 impl<'a> SymbolData<'a> {
+    fn rare(&self) -> &RareSymbolData<'a> {
+        self.rare.get_or_init(Box::default)
+    }
+
     pub fn new(
         program: &'a Program<'a>,
         response: SymbolResponse<'_>,
@@ -84,7 +94,13 @@ impl<'a> SymbolData<'a> {
             parent_id: response.parent.map(|parent| parent.id()),
         };
         let name = response.name.into();
-        Self::with(program, Origin::Sent(sent), id, name, response.flags)
+        Self::with(
+            program,
+            Origin::Sent(Box::new(sent)),
+            id,
+            name,
+            response.flags,
+        )
     }
 
     pub fn direct(program: &'a Program<'a>, raw: P<RawSymbol>) -> Self {
@@ -115,16 +131,9 @@ impl<'a> SymbolData<'a> {
             flags: OnceCell::new(),
             found_declarations: OnceCell::new(),
             found_value_declaration: OnceCell::new(),
-            exports: OnceCell::new(),
-            members: OnceCell::new(),
             parent: OnceCell::new(),
-            aliased: OnceCell::new(),
-            final_aliased: OnceCell::new(),
-            nearest_aliased: OnceCell::new(),
             r#type: OnceCell::new(),
-            declared_type: OnceCell::new(),
-            module_exports: OnceCell::new(),
-            qualified_name: OnceCell::new(),
+            rare: OnceCell::new(),
         }
     }
 }
@@ -347,7 +356,7 @@ impl<'a> Symbol<'a> {
 
     /// What a module exports, and the static members of a class.
     pub fn exports(self) -> &'a SymbolTable<'a> {
-        self.0.exports.get_or_init(|| {
+        self.0.rare().exports.get_or_init(|| {
             let found = self.direct_symbols(|checker, raw| {
                 let found = raw.exports().map(|table| table.values());
                 in_order(checker, raw, found.unwrap_or_default())
@@ -358,7 +367,7 @@ impl<'a> Symbol<'a> {
 
     /// The members of a class or an interface.
     pub fn members(self) -> &'a SymbolTable<'a> {
-        self.0.members.get_or_init(|| {
+        self.0.rare().members.get_or_init(|| {
             let found = self.direct_symbols(|checker, raw| {
                 let found = raw.members().map(|table| table.values());
                 in_order(checker, raw, found.unwrap_or_default())
@@ -388,19 +397,20 @@ impl<'a> Symbol<'a> {
     }
 
     pub(crate) fn is_aliased_known(self) -> bool {
-        self.0.aliased.get().is_some()
+        let rare = self.0.rare.get();
+        rare.is_some_and(|rare| rare.aliased.get().is_some())
     }
 
     pub(crate) fn know_aliased(self, target: Symbol<'a>) {
-        let _ = self.0.aliased.set(target);
+        let _ = self.0.rare().aliased.set(target);
     }
 
     pub(crate) fn know_nearest_aliased(self, target: Option<Symbol<'a>>) {
-        let _ = self.0.nearest_aliased.set(target);
+        let _ = self.0.rare().nearest_aliased.set(target);
     }
 
     fn raw_aliased(self) -> Symbol<'a> {
-        *self.0.aliased.get_or_init(|| {
+        *self.0.rare().aliased.get_or_init(|| {
             if let Some(raw) = self.raw() {
                 let program = self.program();
                 let found = program
@@ -415,7 +425,7 @@ impl<'a> Symbol<'a> {
 
     /// What an import or export finally stands for.
     pub fn aliased(self) -> Symbol<'a> {
-        *self.0.final_aliased.get_or_init(|| {
+        *self.0.rare().final_aliased.get_or_init(|| {
             let found = self.raw_aliased();
             // TypeScript stops at `module.exports = other`. If there are two of those, the first says nothing about the other.
             let is_other = found != self
@@ -428,7 +438,7 @@ impl<'a> Symbol<'a> {
 
     /// The same, but only one step.
     pub fn nearest_aliased(self) -> Option<Symbol<'a>> {
-        *self.0.nearest_aliased.get_or_init(|| {
+        *self.0.rare().nearest_aliased.get_or_init(|| {
             if let Some(raw) = self.raw() {
                 let program = self.program();
                 let found = program
@@ -456,7 +466,7 @@ impl<'a> Symbol<'a> {
 
     /// The type that a class, an interface or a type alias stands for.
     pub fn declared_type(self) -> Type<'a> {
-        *self.0.declared_type.get_or_init(|| {
+        *self.0.rare().declared_type.get_or_init(|| {
             if let Some(raw) = self.raw() {
                 return self
                     .program()
@@ -483,12 +493,12 @@ impl<'a> Symbol<'a> {
                 &format!(r#"{},"location":{}"#, self.field(), location(node)),
             )
         };
-        Memory::get(&program.types_of_symbols_at, (self, node), ask)
+        Table::get(&program.types_of_symbols_at, (self, node), ask)
     }
 
     /// Everything that a module exports, also with `export * from`.
     pub fn module_exports(self) -> &'a [Symbol<'a>] {
-        self.0.module_exports.get_or_init(|| {
+        self.0.rare().module_exports.get_or_init(|| {
             let found = self.direct_symbols(|checker, raw| {
                 let mut found = checker.get_exports_of_module_exported(raw);
                 sort(checker, &mut found);
@@ -505,12 +515,15 @@ impl<'a> Symbol<'a> {
     /// The name with those of the modules and namespaces around it.
     pub fn qualified_name(self) -> &'a str {
         let method = "getFullyQualifiedName";
-        self.0.qualified_name.get_or_init(|| match self.raw() {
-            Some(raw) => {
-                let direct = self.program().direct();
-                direct.with(|checker| checker.get_fully_qualified_name_exported(raw))
-            }
-            None => parse(method, &self.program().ask(method, &self.field())),
-        })
+        self.0
+            .rare()
+            .qualified_name
+            .get_or_init(|| match self.raw() {
+                Some(raw) => {
+                    let direct = self.program().direct();
+                    direct.with(|checker| checker.get_fully_qualified_name_exported(raw))
+                }
+                None => parse(method, &self.program().ask(method, &self.field())),
+            })
     }
 }

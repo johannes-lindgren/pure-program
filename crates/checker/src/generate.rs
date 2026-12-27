@@ -447,7 +447,7 @@ impl Describer<'_> {
         }
         let entry = |(specifier, content): (&'l str, Map<String, Value>)| {
             let content = Value::Object(content);
-            let library = pure_analysis::parse_library_effects(content.clone(), specifier)?;
+            let library = pure_analysis::parse_library_effects(&content, specifier)?;
             let content = content.into();
             let is_new = true;
             Ok((specifier, (Entry { content, is_new }, library)))

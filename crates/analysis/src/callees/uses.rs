@@ -18,7 +18,7 @@ use crate::context::Context;
 use crate::effects::Place;
 use crate::syntax::{
     arguments_of, assignment_targets, decorators_of, function_around, is_call, is_function_literal,
-    is_indirect, is_property_or_element, is_within, unwrap,
+    is_indirect, is_only_type, is_property_or_element, is_within, unwrap,
 };
 
 /// Something that a function can do with a parameter, or with what is in it.
@@ -237,6 +237,17 @@ impl<'a> Context<'a> {
     }
 
     fn does(self, declaration: Node<'a>, key: Wanted<'a>) -> bool {
+        // Most functions only do what is in their own code, and then there is no need to remember more. In a
+        // circle, what is known of that code can still change.
+        let context = self.context_of(declaration.file);
+        if let Some(uses) = context.data().callees.uses.uses.settled(&declaration) {
+            if uses.called.iter().any(|&other| key.has(other)) {
+                return true;
+            }
+            if uses.more.is_complete_for(key) {
+                return false;
+            }
+        }
         let known = &self.data().callees.uses.calls;
         known.get_with_others((declaration, key), || self.finds_use(declaration, key))
     }
@@ -499,6 +510,16 @@ impl<'a> Context<'a> {
 }
 
 impl<'a> MoreUses<'a> {
+    /// Whether other functions do nothing with this.
+    fn is_complete_for(&self, key: Wanted<'a>) -> bool {
+        self.functions.borrow().is_empty()
+            && !self
+                .passed_on
+                .borrow()
+                .iter()
+                .any(|passed| passed.keys.iter().any(|&each| key.has(each)))
+    }
+
     // Finding out more about these can add others, so nothing stays borrowed.
     fn each_function(&self, mut run: impl FnMut(Node<'a>)) {
         let mut index = 0;
@@ -968,6 +989,9 @@ impl<'a> Search<'a> {
     }
 
     fn visit(&mut self, node: Node<'a>) {
+        if is_only_type(node.kind()) {
+            return;
+        }
         let context = self.context;
         let is_other_function = node.kind().is_function_like()
             && node != self.declaration
