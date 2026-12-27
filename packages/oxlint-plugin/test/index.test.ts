@@ -100,4 +100,4 @@ test("shows errors in an editor, also in what is not saved", async () => {
   } finally {
     server.kill();
   }
-}, 60_000);
+});
