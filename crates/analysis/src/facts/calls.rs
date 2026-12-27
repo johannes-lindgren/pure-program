@@ -273,6 +273,7 @@ impl<'a> Search<'a, '_> {
         }
         let changed = builtin
             .as_ref()
+            .filter(|builtin| !builtin.needs_state() || !context.is_bound_to_reg_exp(callee))
             .map(|builtin| objects_at(node, &builtin.mutates, builtin.rest))
             .unwrap_or_default();
         let is_inherits = function.is_some_and(|target| context.is_inherits(target.declaration));

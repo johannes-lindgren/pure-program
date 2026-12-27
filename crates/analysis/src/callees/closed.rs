@@ -25,7 +25,7 @@ use super::{FunctionTarget, Target, Value, is_global_getter, is_name_of_property
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
-use crate::ownership::{is_deferred, is_pattern_target};
+use crate::ownership::{is_deferred, is_pattern_target, is_without_prototype};
 use crate::syntax::{
     arguments_of, callee_of, find_ancestor, is_class_like, is_function_literal, is_indirect,
     is_property_or_element, is_string_literal_like, optional_expression, outermost, unwrap,
@@ -115,6 +115,9 @@ pub struct ClosedMemory<'a> {
 
 /// If a call can run more functions than this, some of them do something that is not known anyway.
 const MOST_FUNCTIONS: usize = 50;
+
+/// How many names to follow to where an object was created.
+const MOST_STEPS: u32 = 5;
 
 impl ClosedMemory<'_> {
     pub(super) fn is_searching(&self) -> bool {
@@ -1458,7 +1461,7 @@ impl<'a> Context<'a> {
     }
 
     /// Whether a name is used in the code that runs.
-    fn takes(self, name: &str) -> bool {
+    pub(super) fn takes(self, name: &str) -> bool {
         let known = &self.data().callees.closed.names_in_use;
         let names = known.get(|| {
             let names = self
@@ -1586,7 +1589,7 @@ impl<'a> Context<'a> {
     fn has_own_key(self, access: Node<'a>) -> bool {
         let object = unwrap(access.expression());
         let key = unwrap(access.argument_expression());
-        if self.is_written_before(access, object, key) {
+        if self.is_written_before(access, object, key) || self.has_no_prototype(object, 0) {
             return true;
         }
         let is_same = |other: Node<'a>| {
@@ -1628,6 +1631,59 @@ impl<'a> Context<'a> {
         match around.kind() {
             K::ForInStatement => is_same(around.expression()),
             K::ForOfStatement => is_keys(around.expression()),
+            _ => false,
+        }
+    }
+
+    /// Whether an object only has what this code puts in it, because it always comes from `Object.create(null)`.
+    fn has_no_prototype(self, object: Node<'a>, depth: u32) -> bool {
+        let is_one = |value: Node<'a>| self.has_no_prototype(value, depth + 1);
+        let node = unwrap(object);
+        if depth > MOST_STEPS {
+            return false;
+        }
+        if is_property_or_element(node) {
+            let exports = unwrap(node.expression());
+            let values = Some(exports)
+                .filter(|&exports| self.is_exports(exports))
+                .and_then(|exports| self.values_in_exports(exports, self.accessed_name(node)?));
+            return values
+                .is_some_and(|values| !values.is_empty() && values.into_iter().all(is_one));
+        }
+        if !node.is(K::Identifier) {
+            return is_without_prototype(node) && !self.takes("setPrototypeOf");
+        }
+        let variable = self.symbol_of(node).and_then(Symbol::value_declaration);
+        let Some(variable) = variable.filter(|&variable| {
+            variable.name().is_some_and(|name| name.is(K::Identifier))
+                && !self.has_assignments(variable)
+        }) else {
+            return false;
+        };
+        match variable.kind() {
+            K::VariableDeclaration => {
+                self.keeps_initial_value(variable) && variable.initializer().is_some_and(is_one)
+            }
+            K::Parameter => {
+                let function = variable.outer();
+                let is_plain = variable.dot_dot_dot_token().is_none()
+                    && variable.initializer().is_none()
+                    && !self.uses_arguments(function);
+                let passes_one = |run: RunBy<'a>| {
+                    let RunBy::Call(call) = run else {
+                        return false;
+                    };
+                    let arguments = arguments_of(call);
+                    let index = function.parameters().position(variable);
+                    let is_clear = !is_indirect(call)
+                        && !call.is(K::TaggedTemplateExpression)
+                        && !arguments.iter().any(|each| each.is(K::SpreadElement));
+                    let argument = index.and_then(|index| arguments.get(index));
+                    is_clear && argument.is_some_and(|&argument| is_one(argument))
+                };
+                let mut runs = self.runs_of(function).peekable();
+                is_plain && runs.peek().is_some() && runs.all(passes_one)
+            }
             _ => false,
         }
     }
@@ -1775,6 +1831,17 @@ impl<'a> Context<'a> {
         }
     }
 
+    /// Whether this is `require("./data.json")`, which gives data without functions.
+    fn is_json(self, call: Node<'a>) -> bool {
+        let require = unwrap(call.expression());
+        let path = call.arguments().first();
+        require.is(K::Identifier)
+            && require.text() == "require"
+            && path
+                .is_some_and(|path| is_string_literal_like(path) && path.text().ends_with(".json"))
+            && !self.has_own_require(call)
+    }
+
     /// Whether a value is no function, whatever else it is.
     fn gives_no_function(self, node: Node<'a>) -> bool {
         match node.kind() {
@@ -1791,6 +1858,7 @@ impl<'a> Context<'a> {
             | K::PostfixUnaryExpression
             | K::TemplateExpression => true,
             K::Identifier if node.text() == "undefined" => true,
+            K::CallExpression if self.is_json(node) => true,
             K::BinaryExpression => !matches!(
                 node.operator(),
                 K::EqualsToken

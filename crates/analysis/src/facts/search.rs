@@ -222,7 +222,9 @@ impl<'a, 'f> Search<'a, 'f> {
         }
         if let Some(required) = required_by(node) {
             self.add_import(required, true);
-            return;
+            if !self.context.has_own_require(node) {
+                return;
+            }
         }
         if !is_added_by_mapper(node) {
             self.visit_own_effects(node);

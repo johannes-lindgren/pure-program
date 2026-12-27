@@ -6,6 +6,7 @@ export const commonJs = {
   "lib/run.js": `exports.run=function(o){return o.go()}; exports.reg=[]; exports.fire=function(){exports.reg.forEach(function(f){f()})}; exports.box={}; exports.apply=function(f){return f.apply(null,[].slice.call(arguments,1))};`,
   "lib/lazy.js": `globalThis.hit=1; exports.x=1;`,
   "lib/given.js": `exports.id=function(x){return x}; exports.over=function(o){return Object.assign({},o)}; exports.each=function(l,f){for(var i=0;i<l.length;i++)f(l[i],i)}; exports.emit=function(l){l.slice().map(function(f){return f&&f()})}; exports.put=function(o,k,v){o[k]=v;return o}; exports.inv=function(f){return f.apply(void 0,[].slice.call(arguments,1))}; exports.curry=function(f){return function(){return f.apply(this,arguments)}};`,
+  "lib/data.json": `{"text/a":{"extensions":["a","b"]},"text/c":{"source":"iana"}}`,
   "lib/bad.js": `exports.go=function(){globalThis.hit=1};`,
 };
 
@@ -688,6 +689,29 @@ const L=require("./lib/given"); var s=new Set([1]).add(fx); L.each([[...s][1]],f
 var s=new Set([1]).add(fx); [1].some([...s][1]);
 const L=require("./lib/given"); var s=new Set([1]).add(fx); L.inv([...s][1],1);
 var s=new Set([1]).add(fx); JSON.parse("[1]",[...s][1]);
+exports.start=function(){this.box=globalThis.console}; exports.box={}; exports.start(); exports.box.a=1
+({a:exports.box}={a:globalThis.console}); exports.box.a=1
+[exports.box]=[globalThis.console]; exports.box.a=1
+exports.box={}; exports.box&&=globalThis.console; exports.box.a=1
+exports.box={}; module.exports.box=globalThis.console; exports.box.a=1
+module.exports=()=>{}; module.exports.box=globalThis.console; module.exports.box.a=1
+module.exports={box:globalThis.console}; module.exports.box.a=1
+module.exports={start(){this.box=globalThis.console}}; module.exports.box={}; module.exports.start(); module.exports.box.a=1
+module.exports=()=>{}; module.exports.box={}; Object.assign(module.exports,{box:globalThis.console}); module.exports.box.a=1
+module.exports={}; module.exports.box={}; const m=module; m.exports.box=globalThis.console; module.exports.box.a=1
+module.exports=function f(){f.box=globalThis.console}; module.exports.box={}; module.exports(); module.exports.box.a=1
+const test=RegExp.prototype.test.bind(/a/); test({toString(){fx(); return ""}})
+let test=RegExp.prototype.test.bind(/a/); test=fx; test("a")
+const push=Array.prototype.push.bind(console); push(1)
+const r=/a/; r.exec=()=>{fx(); return null}; const test=RegExp.prototype.test.bind(r); test("a")
+const db=require("./lib/data.json"); const t=Object.create(null); Object.keys(db).forEach(k=>{t[k+"x"]={slice(){fx()}}}); Object.keys(db).forEach(k=>{t[k+"x"].slice()})
+const db=require("./lib/data.json"); const t=Object.create(null); Object.setPrototypeOf(t,{ax:{slice(){fx()}}}); Object.keys(db).forEach(k=>{t[k+"x"].slice()})
+const go=(t,k)=>{t[k].slice()}; const t=Object.create(null); t.a="a"; for(const k of Object.keys(t))go(t,k); go({a:{slice:fx}},"a")
+const go=o=>o.random(); exports.x=go(Math)
+const go=o=>o.slice(0); exports.x=go(new SharedArrayBuffer(8))
+(function(require){require("./lib/data.json").slice()})(()=>({slice:fx}))
+(function(require){require("./lib/bad").concat()})(()=>({concat:fx}))
+(function(require){require("./lib/bad")})(fx)
 `.trim().split("\n");
 
 /** Nothing of this can be seen outside. */
@@ -711,4 +735,11 @@ const own={a:1}; module.exports=new Proxy(own,{ownKeys(){return ["a"]}})
 const L=require("./lib/given"); const s=[1,2]; s[0]=3; s.push(4); L.each([s[0],s.length],function(n){return n+1})
 const L=require("./lib/given"); const m=new Map([[1,1]]); m.set(1,2); L.each([m.get(1)],function(n){return n+1})
 const L=require("./lib/given"); const n=[1,2].reduce(function(a,x){return a+x},0); L.each([n],function(n){return n+1})
+module.exports=()=>{}; module.exports.sync=()=>{}; module.exports.sync.exists=1
+module.exports={}; module.exports.box={}; module.exports.box.a=1
+exports.lookup=name=>name; exports.box=Object.create(null); exports.x=exports.lookup("a"); exports.box.a=1
+exports=module.exports={}; exports.box={}; exports.box.a=1
+const test=RegExp.prototype.test.bind(/^[a-z]$/u); exports.x=test("a")
+const db=require("./lib/data.json"); exports.types=Object.create(null); fill(exports.types); function fill(types){Object.keys(db).forEach(function(type){const all=db[type].extensions; if(!all)return; for(let i=0;i<all.length;i++)types[all[i]]=pick(all[i],types[all[i]],type)})} function pick(key,a,b){return exports.types[key]?.slice(0,4)==="text"?a:b}
+const extname=require("path").extname; const t=Object.create(null); for(const k of ["a","b"])t[k]=k; exports.x=t.a.slice(0,1); exports.of=path=>extname("x."+path)
 `.trim().split("\n");

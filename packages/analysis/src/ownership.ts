@@ -524,6 +524,29 @@ const isShared = (value: ts.Expression): boolean => {
   return !(ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isNewExpression(node) || ts.isLiteralExpression(node));
 };
 
+const givingExports = new WeakMap<ts.SourceFile, boolean>();
+
+/** Whether a function can change the exports with `this`, as after `exports.start()`. */
+const givesExportsAsThis = (file: ts.SourceFile): boolean => {
+  let known = givingExports.get(file);
+  if (known === undefined) {
+    let isCalled = false;
+    let hasThis = false;
+    const visit = (node: ts.Node): void => {
+      hasThis ||= node.kind === ts.SyntaxKind.ThisKeyword;
+      if (ts.isCallExpression(node)) {
+        const callee = unwrap(node.expression);
+        isCalled ||= isPropertyOrElement(callee) && isExports(unwrap(callee.expression));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+    known = isCalled && hasThis;
+    givingExports.set(file, known);
+  }
+  return known;
+};
+
 /**
  * Whether what is inside an object is new too: with a name, that property, and
  * otherwise any of them. This needs to know everything that was ever put in the
@@ -536,7 +559,9 @@ const ownersInside = (question: Question, object: ts.Expression, at: ts.Node, ke
   // `exports.Dates || (exports.Dates = {})`
   if (isExports(variable) && typeof key === "string" && run === variable.getSourceFile() && !sharesExports(run)) {
     const values = exportedBy(run).get(key);
-    return values && allOwners(question, values);
+    // `[exports.Dates] = given` and `exports.Dates ||= given` leave the target itself, which tells nothing.
+    const isClear = values?.every((value) => !(ts.isPropertyAccessExpression(value) && isExports(unwrap(value.expression)) && value.name.text === key));
+    return values && isClear && !givesExportsAsThis(run) ? allOwners(question, values) : undefined;
   }
   // `(mod = { exports: {} }).exports`
   const literal = ts.isBinaryExpression(variable) && variable.operatorToken.kind === ts.SyntaxKind.EqualsToken ? unwrap(variable.right) : undefined;

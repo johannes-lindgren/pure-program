@@ -303,6 +303,12 @@ fn global_name_of(name: &str) -> String {
 }
 
 impl Builtin {
+    /// Whether this only changes regular expressions with the flag `g` or `y`.
+    pub fn needs_state(&self) -> bool {
+        let is_it = |purer: &Purer| purer.when == "the regular expression has no g or y flag";
+        self.unless.iter().any(is_it)
+    }
+
     /// Whether it can throw for arguments of the right type. An assignment to a frozen object throws too, and no type tells that.
     pub fn may_throw(&self) -> bool {
         self.throws.is_some()
@@ -607,6 +613,35 @@ impl<'a> Context<'a> {
                 .is_some_and(|value| self.is_stateless_reg_exp(value)),
             _ => false,
         }
+    }
+
+    /// Whether this is `RegExp.prototype.test.bind(/^[a-z]$/)`, with a regular expression that
+    /// nothing else has and that no call changes.
+    pub fn binds_stateless_reg_exp(self, node: Node<'a>) -> bool {
+        node.is(K::CallExpression)
+            && !node.arguments().is_empty()
+            && node.arguments().iter().enumerate().all(|(index, this)| {
+                index == 0
+                    && unwrap(this).is(K::RegularExpressionLiteral)
+                    && self.is_stateless_reg_exp(this)
+            })
+            && {
+                let bind = unwrap(node.expression());
+                is_property_or_element(bind) && self.accessed_name(bind) == Some("bind")
+            }
+    }
+
+    /// Whether a variable always has what that gives.
+    pub fn is_bound_to_reg_exp(self, function: Node<'a>) -> bool {
+        let name = unwrap(function);
+        name.is(K::Identifier)
+            && self
+                .symbol_of(name)
+                .and_then(|symbol| symbol.value_declaration())
+                .filter(|declaration| declaration.is(K::VariableDeclaration))
+                .filter(|&declaration| self.keeps_initial_value(declaration))
+                .and_then(Node::initializer)
+                .is_some_and(|value| self.binds_stateless_reg_exp(unwrap(value)))
     }
 }
 

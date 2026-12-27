@@ -43,12 +43,8 @@ impl<'a> Question<'a> {
         };
         if let Some(name) = name {
             // `exports.Dates || (exports.Dates = {})`
-            if context.is_exports(variable)
-                && run == variable.file.root()
-                && !context.shares_exports(variable.file)
-            {
-                let exported = context.exported_by(run);
-                return self.all_owners(exported.get(name)?.iter().copied());
+            if context.is_exports(variable) && run == variable.file.root() {
+                return self.owners_in_exports(variable, name);
             }
             // `(mod = { exports: {} }).exports`
             let literal = Some(variable)

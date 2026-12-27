@@ -12,5 +12,8 @@
   ],
   "old": [
     "src/main.ts:6 `Date.now` runs as soon as this file is imported, and it reads the clock (src/main.ts:6). Importing a file should only define things. Move this into a function, and call it where it is needed."
+  ],
+  "deprecated": [
+    "src/wrong.ts:7 `createStore` is deprecated: **We recommend using the `configureStore` method of the `@reduxjs/toolkit` package**, which replaces `createStore`."
   ]
 }
