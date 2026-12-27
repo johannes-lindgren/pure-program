@@ -10,10 +10,6 @@ const NOT_PROVEN = new Set([
   "constructor and descriptions: ctor other",
   "own clear: y2",
   "own clear: y3",
-  "instance: f",
-  "own field: fn own list",
-  "own field: proto list",
-  "starts empty: n4",
 ]);
 
 test.each(effectsOfAll(pure))("%s", (name, effects) => {

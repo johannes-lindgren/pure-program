@@ -60,14 +60,19 @@ impl<'a> Context<'a> {
 
     fn evaluate_node(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
         let value = self.evaluate_open(node, env);
-        if !self.is_closed()
-            || self.is_searching()
-            || !value.targets.iter().any(Target::is_unresolved)
-        {
+        if !self.is_closed() || self.is_searching() {
+            return value;
+        }
+        let may_be_replaced = self.may_be_replaced_in_made(node, &value);
+        if !may_be_replaced && !value.targets.iter().any(Target::is_unresolved) {
             return value;
         }
         let Some(named) = self.followed(node) else {
-            return value;
+            return if may_be_replaced {
+                Value::unresolved()
+            } else {
+                value
+            };
         };
         // What is known is a part of that, unless it comes with what it keeps.
         let is_known = |target: &&Target<'a>| !target.is_unresolved();
@@ -100,6 +105,7 @@ impl<'a> Context<'a> {
     pub fn value_in_code(self, node: Node<'a>, env: Option<&Environment<'a>>) -> Value<'a> {
         if (is_property_or_element(node) && self.is_replaced_by_others(node))
             || self.is_of_any_key(node)
+            || self.is_replaced_part(node)
         {
             return Value::unresolved();
         }

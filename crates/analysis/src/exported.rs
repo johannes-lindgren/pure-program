@@ -518,11 +518,12 @@ pub fn describe_import(
     Ok(import.to_json())
 }
 
-/// Whether only what is unknown is in the way of an import without effects. Finding out more takes
-/// longest for large libraries, of which most have a side effect anyway.
+/// Whether more can be found out about an import with these effects. What is a side effect may turn
+/// out to be a change of an object that the import made itself. Effects with a name stay.
 fn is_unsettled(effects: &[Effect]) -> bool {
     let mut actions = effects.iter().filter(|effect| is_action(effect)).peekable();
-    actions.peek().is_some() && actions.all(|effect| *effect == Effect::Unknown)
+    actions.peek().is_some()
+        && actions.all(|effect| matches!(effect, Effect::Unknown | Effect::SideEffect))
 }
 
 /// The JavaScript of a package from npm, with the packages that it uses.

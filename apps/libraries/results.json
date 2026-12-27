@@ -79,6 +79,7 @@
     "valibot",
     "xstate",
     "yallist",
+    "yup",
     "zustand"
   ],
   "sideEffect": {
@@ -112,7 +113,6 @@
     "lodash.isequal": "calls process.binding"
   },
   "notProven": {
-    "yup": "property-expr has a class in the old style of JavaScript, for which TypeScript 7 has no types",
     "fp-ts": "functions that behave differently for each number of arguments, with functions inside of what they get",
     "ramda": "calls methods that it looks up by name, on arguments without a type",
     "effect": "runs its own schemas and layers on import, through functions that are looked up by name",

@@ -8,7 +8,8 @@ use crate::builtins::objects_at;
 use crate::callees::{AccessorKind, Target, Targets};
 use crate::context::Context;
 use crate::syntax::{
-    assignment_targets, is_class_like, is_indirect, is_javascript, is_property_or_element, unwrap,
+    assignment_targets, is_class_like, is_indirect, is_javascript, is_property_or_element,
+    member_name, unwrap,
 };
 
 pub struct HiddenFunction<'a> {
@@ -489,23 +490,36 @@ impl<'a> Context<'a> {
             let targets = self.callee_of(node, None).targets;
             called.extend(targets.iter().filter_map(Target::declaration));
         }
+        // `Object.defineProperty.call(Object, box, "size", { get })`
+        let is_through_call = node.is(K::CallExpression)
+            && is_indirect(node)
+            && member_name(unwrap(node.expression())) == "call";
+        if is_through_call {
+            let function = unwrap(node.expression()).expression();
+            let targets = self.evaluate(function, None).targets;
+            called.extend(targets.iter().filter_map(Target::declaration));
+        }
+        let arguments: Vec<_> = node
+            .arguments()
+            .iter()
+            .skip(usize::from(is_through_call))
+            .collect();
         let mut found = vec![];
         for declaration in called {
             if declaration.body().is_some() {
                 continue;
             }
-            let arguments = node.arguments();
             match &*self.name_of(declaration) {
                 "ObjectConstructor.defineProperty" | "Reflect.defineProperty" => {
                     if let (Some(object), Some(key), Some(description)) =
-                        (arguments.get(0), arguments.get(1), arguments.get(2))
+                        (arguments.first(), arguments.get(1), arguments.get(2))
                     {
-                        found.extend(self.descriptors_of_one(object, key, description));
+                        found.extend(self.descriptors_of_one(*object, *key, *description));
                     }
                 }
                 "ObjectConstructor.defineProperties" | "ObjectConstructor.create" => {
                     let descriptions = arguments.get(1).into_iter();
-                    found.extend(descriptions.flat_map(|each| self.descriptors_of_all(each)));
+                    found.extend(descriptions.flat_map(|each| self.descriptors_of_all(*each)));
                 }
                 _ => {}
             }

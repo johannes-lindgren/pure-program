@@ -8,11 +8,16 @@ use super::outside::Named;
 use super::search::Search;
 use super::targets::Use;
 use crate::builtins::objects_at;
-use crate::callees::{Environment, RunBy, Target, Value, extended_by, list_changed_by, passed_at};
+use crate::callees::{
+    Environment, RunBy, Target, Value, extended_by, list_changed_by, passed_at,
+    takes_this_for_callback,
+};
 use crate::context::Context;
+use crate::effects::Place;
 use crate::ownership::object_of_call;
 use crate::syntax::{
-    arguments_of, callee_of, is_class_like, is_function_literal, is_indirect, unwrap,
+    arguments_of, callee_of, is_class_like, is_function_literal, is_indirect,
+    is_property_or_element, outermost, unwrap,
 };
 
 impl<'a> Context<'a> {
@@ -25,6 +30,17 @@ impl<'a> Context<'a> {
 impl<'a> Search<'a, '_> {
     /// Whether this run may change an object.
     pub fn is_own(&self, expression: Node<'a>) -> bool {
+        let is_receiver = || {
+            let access = outermost(expression).outer();
+            is_property_or_element(access)
+                && unwrap(access.expression()) == unwrap(expression)
+                && outermost(access).outer().is(K::CallExpression)
+                && unwrap(callee_of(outermost(access).outer())) == access
+        };
+        self.is_own_in_run(expression) || self.context.is_change_of_made(expression, is_receiver())
+    }
+
+    fn is_own_in_run(&self, expression: Node<'a>) -> bool {
         let Self {
             context,
             declaration,
@@ -233,7 +249,26 @@ impl<'a> Search<'a, '_> {
                 reactive.and_then(|reactive| reactive.functions.as_ref()),
             );
         if !is_later {
-            self.add_passed(node, &value, given);
+            // If only what an import runs tells what is called, that also tells what it calls.
+            let is_known = value
+                .targets
+                .iter()
+                .all(|target| target.function().is_some());
+            let followed = if context.is_closed() && !is_known {
+                context.followed(callee)
+            } else {
+                None
+            };
+            let of_library = followed.map(|followed| {
+                // What the others call is found in their own code, which this kind of analysis follows.
+                let has_no_code = |target: &&Target<'a>| {
+                    let declaration = target.declaration();
+                    declaration.is_none_or(|called| called.body().is_none())
+                };
+                let targets = followed.targets.iter().filter(has_no_code).cloned();
+                Value::new(targets.collect::<Vec<_>>(), followed.captured.clone())
+            });
+            self.add_passed(node, of_library.as_ref().unwrap_or(&value), given);
         }
     }
 
@@ -362,6 +397,36 @@ impl<'a> Search<'a, '_> {
         self.add_callees(&kept, callee, &Circumstances::default(), Some(used));
     }
 
+    /// Whether this is `list.forEach(set.add, set)`, for a set that this run may change.
+    fn is_run_on_own(
+        &self,
+        node: Node<'a>,
+        value: &Value<'a>,
+        argument: Node<'a>,
+        target: &Target<'a>,
+    ) -> bool {
+        let context = self.context;
+        let builtin_for = |target: &Target<'a>| {
+            let function = target.function().filter(|function| !function.is_bound)?;
+            (function.declaration.body().is_none()
+                && context.is_standard_library(function.declaration))
+            .then(|| context.builtin_of(function.declaration))?
+        };
+        let takes_object = |target: &Target<'a>| {
+            builtin_for(target).is_some_and(|builtin| takes_this_for_callback(&builtin.name))
+        };
+        let [first, object] = arguments_of(node)[..] else {
+            return false;
+        };
+        first == argument
+            && !object.is(K::SpreadElement)
+            && !is_indirect(node)
+            && !value.targets.is_empty()
+            && value.targets.iter().all(takes_object)
+            && builtin_for(target).is_some_and(|builtin| builtin.mutates == [Place::This])
+            && self.is_changeable(object)
+    }
+
     /// Adds what the function that is called runs of what it gets.
     fn add_passed(&mut self, node: Node<'a>, value: &Value<'a>, given: Option<&Environment<'a>>) {
         let context = self.context;
@@ -428,7 +493,16 @@ impl<'a> Search<'a, '_> {
                     holders: (!is_itself).then_some(&*holders),
                     ..as_callback
                 };
-                self.add_callees(std::slice::from_ref(target), argument, &plain, Some(used));
+                let circumstances = Circumstances {
+                    is_on_own_object: self.is_run_on_own(node, value, argument, target),
+                    ..Circumstances::default()
+                };
+                self.add_callees(
+                    std::slice::from_ref(target),
+                    argument,
+                    &circumstances,
+                    Some(used),
+                );
             }
         }
     }
