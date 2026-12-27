@@ -1,6 +1,6 @@
 # Commands
 
-The package installs one program, `pure-program`, with four commands.
+The package installs one program, `pure-program`, with five commands.
 
 ## `pure-program check`
 
@@ -19,6 +19,10 @@ The package installs one program, `pure-program`, with four commands.
 | `--help` | Prints the usage |
 
 The exit code is 1 if there are problems, and 2 if the check could not run.
+
+## `pure-program lsp`
+
+Starts a [language server](../guide/editors.md) on the standard input and output. Editors run this command themselves. `--stdio` is accepted, and has no effect.
 
 ## `pure-program generate`
 

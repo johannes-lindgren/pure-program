@@ -212,6 +212,19 @@ fn text_of(problem: &Problem, folder: &str) -> String {
     }
 }
 
+/// A problem with its details, which an editor can show at the places that they are about.
+fn for_linter(problem: &Problem) -> Value {
+    let mut value = json!(problem);
+    if let Some(details) = &problem.details {
+        value["details"] = json!({
+            "text": details.text,
+            "help": details.help,
+            "related": problem.related().collect::<Vec<_>>(),
+        });
+    }
+    value
+}
+
 /// The input, with what the arguments add to it.
 fn with_options(input: &str, options: &Options) -> Result<String, String> {
     let mut input: Value = serde_json::from_str(input).map_err(|error| error.to_string())?;
@@ -411,7 +424,8 @@ fn check(
     }
     let all = once_per_library(problems.into_values().collect());
     if own.is_for_linter {
-        print(&json!({ "files": files, "problems": all }).to_string());
+        let problems: Vec<_> = all.iter().map(for_linter).collect();
+        print(&json!({ "files": files, "problems": problems }).to_string());
     } else if options.is_sarif {
         print(&sarif(&all, &own.descriptions).to_string());
     } else {

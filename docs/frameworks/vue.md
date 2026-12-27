@@ -72,7 +72,7 @@ Scripts without `lang="ts"` are checked only for type errors and effects.
 
 ## ESLint
 
-To show errors in the editor, use the ESLint config `configs.vue` with the Vue parser:
+To show errors in the editor, set up the [language server](../guide/editors.md#vue-and-other-file-types), or use the ESLint config `configs.vue` with the Vue parser:
 
 ```js
 // eslint.config.js

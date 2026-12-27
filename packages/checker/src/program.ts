@@ -1,5 +1,5 @@
 /** Finds the checker, and starts it. There is a package for each system, and one with WebAssembly, which runs on all of them. */
-import { spawnSync, type SpawnSyncReturns, type StdioOptions } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns, type StdioOptions } from "node:child_process";
 import { createRequire } from "node:module";
 
 /** The folders that the checker uses, with everything inside. Only the one in WebAssembly is held to it. */
@@ -36,4 +36,14 @@ export const startChecker = (args: readonly string[], input: string, access: Acc
   const result = spawnSync(program, [...first, ...args], { input, stdio, encoding: "utf8", maxBuffer: 2 ** 30 });
   if (result.error) throw result.error;
   return result;
+};
+
+/** Runs the checker while other code goes on. What it prints about its progress goes to the standard error output. */
+export const startCheckerInBackground = (args: readonly string[], input: string, access: Access): ChildProcess => {
+  const [program, ...first] = findProgram(access);
+  const child = spawn(program, [...first, ...args], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  // If it ends early, that shows in its exit code.
+  child.stdin.on("error", () => {});
+  child.stdin.end(input);
+  return child;
 };

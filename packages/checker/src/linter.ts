@@ -24,10 +24,29 @@ export interface LinterProblem {
   end: number;
 }
 
-interface Result {
+/** From 1, in UTF-16 code units. */
+interface Lines {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}
+
+/** What the checker prints with `isForLinter`. */
+export interface LinterResult {
   /** All files that were checked. */
   files: string[];
-  problems: (LinterProblem & { fileName: string })[];
+  problems: (LinterProblem &
+    Lines & {
+      fileName: string;
+      /** The parts of the message, if it has any. */
+      details?: {
+        /** Without the other places and the help. */
+        text: string;
+        help: string | null;
+        related: { message: string; place: Lines & { fileName: string } }[];
+      };
+    })[];
 }
 
 /** What is known about each file of a project. Each answer is given once. */
@@ -59,16 +78,16 @@ const RULES = { "allowed-effects": false, "pure-modules": false, "require-pure":
 /** What TypeScript says is about its own command. */
 const NO_EXTERNAL_CODE = "The `tsconfig.json` names content mappers, which are packages with code that TypeScript has to run. Allow that with `runExternalCode: true` in `settings[\"pure-program\"]` of the config of ESLint, or in `pure-program.config.ts`";
 
-const run = ({ tsconfig, runsExternalCode }: Place, file?: { name: string; text: string }): Result => {
+const run = ({ tsconfig, runsExternalCode }: Place, file?: { name: string; text: string }): LinterResult => {
   const folder = dirname(tsconfig);
   const only = file && { texts: { [file.name]: file.text }, files: [file.name] };
   const config = { settings: { root: folder }, check: [{ rules: RULES }], folder };
   const { code, output } = runChecker([tsconfig], { folder, config, isForLinter: true, runsExternalCode, ...only }, "pipe");
   if (code === 2) throw new Error(!runsExternalCode && output.includes("--runExternalCode") ? NO_EXTERNAL_CODE : output.trim());
-  return JSON.parse(output) as Result;
+  return JSON.parse(output) as LinterResult;
 };
 
-const sorted = ({ files, problems }: Result): Whole["byFile"] => {
+const sorted = ({ files, problems }: LinterResult): Whole["byFile"] => {
   const byFile = new Map(files.map((name): [string, LinterProblem[]] => [name, []]));
   for (const problem of problems) {
     // Something about the project counts for all of its files.
@@ -95,7 +114,7 @@ const isFirst = (folder: string): boolean => {
  * With `--concurrency`, ESLint runs in threads that know nothing of each other.
  * One of them checks the project, and leaves the result for the others in a file.
  */
-const shared = (place: Place): Result => {
+const shared = (place: Place): LinterResult => {
   const start = Math.floor(Date.now() - process.uptime() * 1000);
   const user = process.getuid?.() ?? 0;
   const folder = join(tmpdir(), `pure-program-${user}-${process.pid}`);
@@ -137,7 +156,7 @@ const shared = (place: Place): Result => {
     }
     Atomics.wait(signal, 0, 0, 50);
   }
-  return JSON.parse(readFileSync(result, "utf8")) as Result;
+  return JSON.parse(readFileSync(result, "utf8")) as LinterResult;
 };
 
 const projects = new Map<string, Project>();

@@ -49,6 +49,7 @@ export default defineConfig({
           { text: "Check a project", link: "/guide/checking" },
           { text: "Platforms", link: "/guide/platforms" },
           { text: "Gradual adoption", link: "/guide/adopting" },
+          { text: "Editors", link: "/guide/editors" },
           { text: "ESLint", link: "/guide/eslint" },
           { text: "WebAssembly", link: "/guide/webassembly" },
         ],
