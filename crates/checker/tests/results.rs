@@ -31,6 +31,10 @@ impl Repository {
     }
 
     fn run(&self, args: &[&str]) -> String {
+        self.run_for(args, false)
+    }
+
+    fn run_for(&self, args: &[&str], is_for_linter: bool) -> String {
         let folder = &self.folder;
         let input = json!({
             "folder": folder,
@@ -40,6 +44,7 @@ impl Repository {
                 "check": [{ "rules": { "typescript-options": false } }],
             },
             "results": format!("{folder}/kept"),
+            "isForLinter": is_for_linter,
         });
         let args: Vec<_> = args.iter().map(|&arg| arg.to_owned()).collect();
         let mut output = String::new();
@@ -121,6 +126,15 @@ fn keeps_results_until_something_changes() {
     // Other arguments have results of their own.
     check(&["--no-ignores"]);
     assert!(repository.run(&[]).contains(MARK));
+
+    // So does a linter, which gets no type errors.
+    let output = repository.run_for(&[], true);
+    assert!(
+        !output.contains(MARK) && !output.contains("TS2352") && output.contains("no-assertion")
+    );
+    assert!(repository.run(&[]).contains(MARK));
+    repository.mark();
+    assert!(repository.run_for(&[], true).contains(MARK));
 
     // What is damaged does not count.
     for entry in fs::read_dir(format!("{}/kept", repository.folder)).expect("there is one") {

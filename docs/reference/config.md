@@ -1,6 +1,6 @@
 # Configuration
 
-`pure-program check` and the ESLint plugin both read `pure-program.config.ts`. The file is required, because it names the [platform](../guide/platforms.md) of the code.
+`pure-program check` and the plugins for Oxlint and ESLint read `pure-program.config.ts`. The file is required, because it names the [platform](../guide/platforms.md) of the code.
 
 ```ts
 import effects from "@repo/effects";

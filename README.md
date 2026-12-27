@@ -58,7 +58,7 @@ src/cart.ts:5:22 This function must be `@pure`, but it calls `discount` → `Dat
 src/cart.ts:7:45 Nothing checks that this has the type `User`. Check it in code, or give the value the right type where it is made. [no-assertion]
 ```
 
-There are settings for [React](https://johannes-lindgren.github.io/pure-program/frameworks/react) and [Vue](https://johannes-lindgren.github.io/pure-program/frameworks/vue), and an [ESLint plugin](https://johannes-lindgren.github.io/pure-program/guide/eslint) for editors.
+There are settings for [React](https://johannes-lindgren.github.io/pure-program/frameworks/react) and [Vue](https://johannes-lindgren.github.io/pure-program/frameworks/vue), and plugins for [Oxlint](https://johannes-lindgren.github.io/pure-program/guide/oxlint) and [ESLint](https://johannes-lindgren.github.io/pure-program/guide/eslint), which show errors in editors.
 
 The documentation has an example for [every rule](https://johannes-lindgren.github.io/pure-program/correctness/).
 

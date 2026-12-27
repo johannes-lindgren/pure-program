@@ -38,7 +38,7 @@ impl Results {
     /// `None` if nobody wants that, or if the result depends on more than files.
     pub fn of(input: &Input, text: &str, can_ignore: bool) -> Option<Self> {
         let folder = input.results.clone()?;
-        let is_whole = input.texts.is_empty() && input.files.is_none() && !input.is_for_linter;
+        let is_whole = input.texts.is_empty() && input.files.is_none();
         if input.uses_official || !is_whole {
             return None;
         }
@@ -50,6 +50,7 @@ impl Results {
             can_ignore,
             input.runs_external_code,
             input.is_frozen,
+            input.is_for_linter,
             System::is_case_sensitive(),
         ];
         Some(Self {
