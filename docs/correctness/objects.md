@@ -26,6 +26,22 @@ const removeFirst = () => {
 
 See also [`no-array-delete`](https://typescript-eslint.io/rules/no-array-delete) in typescript-eslint.
 
+## `no-deprecated`
+
+The author of the code has marked it with `@deprecated`, usually because it is unsafe or will be removed. The error includes the reason, if there is one. Imports are not reported, only uses.
+
+```ts
+// Incorrect
+const query = escape("a b");
+```
+
+```ts
+// Correct
+const query = encodeURIComponent("a b");
+```
+
+See also [`no-deprecated`](https://typescript-eslint.io/rules/no-deprecated) in typescript-eslint.
+
 ## `no-for-in-array`
 
 `for...in` gives the indices as strings, and includes inherited properties. Use `for...of`.
@@ -91,6 +107,22 @@ var count = 1;
 // Correct
 const count = 1;
 ```
+
+## `require-array-sort-compare`
+
+Without a comparison function, `sort` and `toSorted` compare values as strings, so `10` comes before `2`. Arrays of strings are accepted.
+
+```ts
+// Incorrect
+const sorted = [1, 10, 2].toSorted();
+```
+
+```ts
+// Correct
+const sorted = [1, 10, 2].toSorted((a, b) => a - b);
+```
+
+See also [`require-array-sort-compare`](https://typescript-eslint.io/rules/require-array-sort-compare) in typescript-eslint.
 
 ## `unbound-method`
 

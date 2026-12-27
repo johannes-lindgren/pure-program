@@ -12,6 +12,7 @@ const listOf = (byRule) => Object.entries(byRule).flatMap(([rule, cases]) => cas
 const NOT_IN_TEMPLATES = {
   "typescript-options": "is about the `tsconfig.json`",
   "no-implied-eval": "`setTimeout` and `Function` are type errors in a template",
+  "switch-exhaustiveness-check": "a template has no statements, and the function of an event is short",
   "prefer-promise-reject-errors": "`Promise` is a type error in a template",
 };
 

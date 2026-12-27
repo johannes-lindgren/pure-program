@@ -98,11 +98,15 @@ impl<'c, 'a> Check<'c, 'a> {
             Visit::Continue
         });
         self.type_guards();
+        self.deprecated();
     }
 
     fn look_at(&self, node: Node<'a>) {
         match node.kind() {
-            K::Identifier => self.any_value(node),
+            K::Identifier => {
+                self.any_value(node);
+                self.primitive_constructor(node);
+            }
             K::PropertyAccessExpression | K::ElementAccessExpression => {
                 self.any_use(node);
                 self.any_value(node);
@@ -121,6 +125,8 @@ impl<'c, 'a> Check<'c, 'a> {
                 self.rejection_of_call(node);
                 self.catch_callback(node);
                 self.unnecessary_condition_in_call(node);
+                self.loose_condition_in_call(node);
+                self.sorted_as_text(node);
                 self.unnecessary_optional_chain(node);
                 self.claimed_type(node);
                 self.enum_arguments(node);
@@ -170,6 +176,7 @@ impl<'c, 'a> Check<'c, 'a> {
             }
             K::ForInStatement => self.for_in(node),
             K::ForOfStatement => self.for_await(node),
+            K::SwitchStatement => self.missing_cases(node),
             K::CaseClause => {
                 self.compared_case(node);
                 self.enum_case(node);
@@ -261,6 +268,10 @@ impl<'c, 'a> Check<'c, 'a> {
         let operator = node.operator_token().kind();
         self.compared(node, operator);
         self.logical(node, operator);
+        self.replaced_values(node, operator);
+        if matches!(operator, K::AmpersandAmpersandToken | K::BarBarToken) {
+            self.loose_condition(node.left());
+        }
         self.enum_comparison(node, operator);
         if matches!(operator, K::PlusToken | K::PlusEqualsToken) {
             self.text_of_object_in_sum(node);
@@ -275,7 +286,10 @@ impl<'c, 'a> Check<'c, 'a> {
     fn prefix(&self, node: Node<'a>) {
         match node.operator() {
             K::MinusToken => self.negated(node),
-            K::ExclamationToken => self.promise_as_condition(node.operand(), true),
+            K::ExclamationToken => {
+                self.promise_as_condition(node.operand(), true);
+                self.loose_condition(node.operand());
+            }
             K::PlusPlusToken | K::MinusMinusToken => self.enum_mutation(node.operand(), node),
             _ => {}
         }

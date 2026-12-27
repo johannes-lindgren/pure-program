@@ -123,7 +123,7 @@ export const typeCases = {
     { script: shop("names, log"), template: `<p @click="names.length > 0 && log(1)" />` },
   ],
   "no-confusing-void-expression": [
-    { script: shop("log"), template: `<p :title="String(«log(1)»)" />` },
+    { script: shop("log"), template: `<p :title="[«log(1)»].join()" />` },
     { script: `import SaveButton from "./SaveButton.vue";\n${shop("log")}`, template: `<SaveButton @save="log(1)" />` },
     { script: shop("log"), template: `<p @click="log(1)" @focus="() => log(1)" @blur="() => { log(1); }" />` },
   ],
@@ -131,9 +131,23 @@ export const typeCases = {
     { script: `import UserSlot from "./UserSlot.vue";`, template: `<UserSlot><template #default="{ name = «'x'», nickname = 'y' }">{{ name }} {{ nickname }}</template></UserSlot>` },
   ],
   "no-base-to-string": [
-    { script: shop("user"), template: `<p>{{ String(«user») }}</p>` },
+    { script: shop("user"), template: `<p>{{ «user».toString() }}</p>` },
     // Vue shows an object as JSON.
-    { script: shop("user, names, text"), template: `<p>{{ user }} {{ names }} {{ String(text) }}</p>` },
+    { script: shop("user, names, text"), template: `<p>{{ user }} {{ names }} {{ text.toString() }}</p>` },
+  ],
+  "no-primitive-constructor": [
+    { script: shop("text, names"), template: `<p :title="«String(text)»">{{ names.filter(«Boolean») }} {{ «Number(text)» }}</p>` },
+    { script: `import SaveButton from "./SaveButton.vue";\ndefineProps({ size: Number });`, template: `<SaveButton />{{ size }}` },
+  ],
+  "no-deprecated": [
+    { script: `const save = {\n  /** @deprecated */\n  now: (): void => {},\n  later: (): void => {},\n};`, template: `<p @click="save.«now»()" @focus="save.later()" />` },
+  ],
+  "prefer-nullish-coalescing": [
+    { script: shop("optional"), template: `<p :title="optional «||» 'none'">{{ optional ?? "none" }}</p>` },
+    { script: shop("optional, text"), template: `<p v-if="optional || text" />` },
+  ],
+  "require-array-sort-compare": [
+    { script: shop("names"), template: `<p :title="[1, 2].«toSorted»().join()">{{ names.toSorted() }}</p>` },
   ],
   "restrict-template-expressions": [
     { script: shop("optional"), template: "<p>{{ `${«optional»}` }}</p>" },

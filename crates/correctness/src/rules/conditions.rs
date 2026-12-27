@@ -152,6 +152,7 @@ impl<'a> Check<'_, 'a> {
     /// The condition of `if (...)` or `... ? a : b`.
     pub fn condition(&self, node: Node<'a>) {
         self.promise_as_condition(node, true);
+        self.loose_condition(node);
         self.always_same(inside(node));
     }
 
@@ -161,6 +162,7 @@ impl<'a> Check<'_, 'a> {
         let is_meant = matches!(node.kind(), K::TrueKeyword | K::FalseKeyword)
             || node.is(K::NumericLiteral) && matches!(node.text(), "0" | "1");
         if !is_meant {
+            self.loose_condition(node);
             self.always_same(node);
         }
     }

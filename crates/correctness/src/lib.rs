@@ -45,6 +45,12 @@ pub const WRONG_DECLARATION: &str = "no-wrong-declaration";
 /// A check that seems to be unnecessary can be needed if a function changed the value.
 pub const UNNECESSARY_CONDITION: &str = "no-unnecessary-condition";
 
+/// Reports much code that works, such as `if (name)`.
+const STRICT_BOOLEAN_EXPRESSIONS: &str = "strict-boolean-expressions";
+
+/// Those that are only on if the config names them.
+pub const OFF_BY_DEFAULT: &[&str] = &[STRICT_BOOLEAN_EXPRESSIONS];
+
 /// The names of all errors.
 pub const NAMES: &[&str] = &[
     "await-thenable",
@@ -54,6 +60,7 @@ pub const NAMES: &[&str] = &[
     "no-base-to-string",
     "no-confusing-void-expression",
     "no-declare",
+    "no-deprecated",
     "no-duplicate-enum-values",
     "no-empty-object-type",
     "no-floating-promises",
@@ -66,6 +73,7 @@ pub const NAMES: &[&str] = &[
     "no-misused-spread",
     "no-mixed-enums",
     "no-non-null",
+    "no-primitive-constructor",
     "no-ts-comment",
     UNNECESSARY_CONDITION,
     "no-unsafe-any",
@@ -89,11 +97,15 @@ pub const NAMES: &[&str] = &[
     "no-wrapper-object-types",
     WRONG_DECLARATION,
     "only-throw-error",
+    "prefer-nullish-coalescing",
     "prefer-promise-reject-errors",
     "related-getter-setter-pairs",
+    "require-array-sort-compare",
     "restrict-plus-operands",
     "restrict-template-expressions",
     "return-await",
+    STRICT_BOOLEAN_EXPRESSIONS,
+    "switch-exhaustiveness-check",
     "unbound-method",
     "use-unknown-in-catch-callback-variable",
 ];

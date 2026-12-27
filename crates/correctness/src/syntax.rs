@@ -37,6 +37,18 @@ pub fn is_call_or_new(node: Node<'_>) -> bool {
     matches!(node.kind(), K::CallExpression | K::NewExpression)
 }
 
+/// The call that a value is an argument of, and its position, as in `list.map(Number)`.
+pub fn argument_position<'a>(node: Node<'a>) -> Option<(Node<'a>, usize)> {
+    let (outer, part) = around(node);
+    if !is_call_or_new(outer) {
+        return None;
+    }
+    outer
+        .arguments()
+        .position(part)
+        .map(|position| (outer, position))
+}
+
 /// A function in an expression.
 pub fn is_function_value(node: Node<'_>) -> bool {
     matches!(node.kind(), K::ArrowFunction | K::FunctionExpression)

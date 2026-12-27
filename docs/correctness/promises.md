@@ -137,7 +137,7 @@ const result = fetchName().catch((error) => "unknown");
 
 ```ts
 // Correct
-const result = fetchName().catch((error: unknown) => String(error));
+const result = fetchName().catch((error: unknown) => (error instanceof Error ? error.message : "Unknown"));
 ```
 
 See also [`use-unknown-in-catch-callback-variable`](https://typescript-eslint.io/rules/use-unknown-in-catch-callback-variable) in typescript-eslint.

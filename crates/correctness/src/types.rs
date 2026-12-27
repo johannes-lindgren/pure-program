@@ -35,6 +35,11 @@ pub fn any_has(r#type: Type<'_>, flags: u32) -> bool {
         || r#type.is_union() && r#type.types().iter().any(|part| part.has_flags(flags))
 }
 
+/// The same, also for the parts of an intersection.
+pub fn any_part_has(r#type: Type<'_>, flags: u32) -> bool {
+    all_parts(r#type).any(|part| part.has_flags(flags))
+}
+
 /// Whether one of the parts of unions and intersections is meant.
 pub fn some_part<'a>(r#type: Type<'a>, is_meant: &impl Fn(Type<'a>) -> bool) -> bool {
     if r#type.is_union_or_intersection() {

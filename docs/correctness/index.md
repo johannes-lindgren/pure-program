@@ -2,7 +2,7 @@
 
 Each error ends with the name of its rule, such as `[no-assertion]`. In ESLint, the names have the prefix `pure-program/`. To disable a rule or suppress an error, see [Check a project](../guide/checking.md#configure-rules).
 
-All rules are enabled by default, except `pure-modules`.
+All rules are enabled by default, except `pure-modules` and `strict-boolean-expressions`.
 
 ## Effects
 
@@ -72,6 +72,16 @@ These rules report promises and errors that can go unhandled or lose information
 | [`prefer-promise-reject-errors`](./promises.md#prefer-promise-reject-errors) | Rejections with a value that is not an error |
 | [`use-unknown-in-catch-callback-variable`](./promises.md#use-unknown-in-catch-callback-variable) | Untyped errors in `.catch()` |
 
+## Overlooked values
+
+These rules report code that handles some values of a type, and treats the others in a way that is easy to miss.
+
+| Rule | Reports |
+| --- | --- |
+| [`switch-exhaustiveness-check`](./overlooked-values.md#switch-exhaustiveness-check) | `switch` statements that miss a member of a union |
+| [`prefer-nullish-coalescing`](./overlooked-values.md#prefer-nullish-coalescing) | `\|\|` that also replaces `0`, `""`, or `false` |
+| [`strict-boolean-expressions`](./overlooked-values.md#strict-boolean-expressions) | Conditions that are also false for `0` or `""`. Off by default |
+
 ## Ineffective code
 
 These rules report code that has no effect, which usually indicates a mistake.
@@ -90,6 +100,7 @@ These rules report conversions that JavaScript performs without an error, but wi
 | Rule | Reports |
 | --- | --- |
 | [`no-base-to-string`](./operators.md#no-base-to-string) | Objects converted to `[object Object]` |
+| [`no-primitive-constructor`](./operators.md#no-primitive-constructor) | `Boolean`, `Number`, and `String` as functions or with `new` |
 | [`no-unsafe-unary-minus`](./operators.md#no-unsafe-unary-minus) | Negation of a value that is not a number |
 | [`restrict-plus-operands`](./operators.md#restrict-plus-operands) | `+` with operands of different types |
 | [`restrict-template-expressions`](./operators.md#restrict-template-expressions) | Unreadable values in template literals |
@@ -105,6 +116,8 @@ These rules report operations on objects that TypeScript accepts, but that can b
 | [`no-implied-eval`](./objects.md#no-implied-eval) | Strings that are run as code |
 | [`no-misused-spread`](./objects.md#no-misused-spread) | Spreads that lose data |
 | [`no-var`](./objects.md#no-var) | `var` |
+| [`no-deprecated`](./objects.md#no-deprecated) | Use of something marked `@deprecated` |
+| [`require-array-sort-compare`](./objects.md#require-array-sort-compare) | `sort()` on values that are not strings |
 | [`unbound-method`](./objects.md#unbound-method) | Methods used without their object |
 | [`no-unsafe-mutation`](./wider-types.md) | Values passed as a wider type to code that mutates them |
 | [`no-unsafe-spread`](./wider-types.md) | Hidden properties that a spread copies over others |
@@ -125,7 +138,7 @@ These rules report enums whose values are ambiguous, and values that do not belo
 
 ## Disable correctness rules
 
-Every rule outside "Effects" and "Project" is a correctness rule. Use `correctness` to disable all of them. Within an entry, the name of a rule takes precedence:
+Every rule outside "Effects" and "Project" is a correctness rule. Use `correctness` to disable all of them. `correctness: true` does not enable `strict-boolean-expressions`, which must be named. Within an entry, the name of a rule takes precedence:
 
 ```ts
 { files: "src/old", rules: { "no-any": false } },
@@ -138,7 +151,10 @@ The correctness rules include those of typescript-eslint's `strict-type-checked`
 
 - `no-confusing-void-expression` accepts `return log(value)` in a function that returns nothing.
 - `no-empty-object-type` accepts an empty interface that extends another.
+- `prefer-nullish-coalescing` applies only where `||` and `??` give different results, and accepts a logical "or" of two booleans.
 - `restrict-template-expressions` accepts numbers.
 - `return-await` applies only where it changes which errors are handled.
+- `strict-boolean-expressions` also reports numbers and strings that cannot be missing.
+- `switch-exhaustiveness-check` accepts a `default` in place of the missing cases.
 
-Purely stylistic rules are not included, such as `no-deprecated`, `no-namespace`, `no-unnecessary-type-arguments`, and `require-await`.
+Purely stylistic rules are not included, such as `no-namespace`, `no-unnecessary-type-arguments`, and `require-await`.

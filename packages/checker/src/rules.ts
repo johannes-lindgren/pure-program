@@ -32,7 +32,7 @@ export interface PureModules {
   scripts?: readonly Script[];
 }
 
-/** With `false`, a rule is off. The names of errors about [correctness](./correctness.ts) are rules too, and all of them are on. */
+/** With `false`, a rule is off. The names of errors about [correctness](./correctness.ts) are rules too, and are on, apart from `strict-boolean-expressions`. */
 export interface Rules extends Partial<Record<CorrectnessError, boolean>> {
   /** Which functions may have which effects. An empty list only checks what is passed to functions of libraries. */
   "allowed-effects"?: readonly Allowed[] | boolean;
@@ -45,7 +45,7 @@ export interface Rules extends Partial<Record<CorrectnessError, boolean>> {
   "pure-modules"?: PureModules | boolean;
   /** Functions with a tag such as `@pure` must be what that says. */
   "require-pure"?: boolean;
-  /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. This stands for all errors about that. One with an entry of its own goes by that. */
+  /** Code that TypeScript accepts, but that is probably a mistake, such as `value as Type`. This stands for all errors about that, apart from `strict-boolean-expressions`, which only runs if it has an entry of its own. One with an entry of its own goes by that. */
   correctness?: boolean;
   /** The project must have the options of TypeScript without which it accepts code that can fail. `files` is about its `tsconfig.json`. */
   "typescript-options"?: boolean;
