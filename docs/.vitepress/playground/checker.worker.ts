@@ -3,7 +3,7 @@ import { Checker, type Problem } from "./checker.ts";
 
 export type Request =
   | { kind: "load"; url: string; /** By path in `node_modules`. */ libraries: Readonly<Record<string, string>> }
-  | { kind: "check"; id: number; files: Readonly<Record<string, string>> };
+  | { kind: "check"; id: number; files: Readonly<Record<string, string>>; /** What code with Vue needs, the first time. */ vue: Readonly<Record<string, string>> | undefined };
 
 export type Answer = { kind: "progress"; loaded: number; total: number } | { kind: "ready" } | { kind: "checked"; id: number; problems: Problem[]; milliseconds: number } | { kind: "failed"; message: string };
 
@@ -48,6 +48,7 @@ addEventListener("message", async ({ data }: MessageEvent<Request>) => {
   try {
     if (data.kind === "load") return await load(data.url, data.libraries);
     if (checker === undefined) return;
+    if (data.vue !== undefined) checker.add((await import("./vue.ts")).framework, data.vue);
     const start = performance.now();
     const problems = checker.check(data.files);
     answer({ kind: "checked", id: data.id, problems, milliseconds: performance.now() - start });

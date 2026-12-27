@@ -2,6 +2,7 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
+import { vue } from "@codemirror/lang-vue";
 import { bracketMatching, indentOnInput, syntaxHighlighting } from "@codemirror/language";
 import { setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { EditorState, type Text } from "@codemirror/state";
@@ -35,7 +36,6 @@ export const createEditor = (parent: HTMLElement, onChange: (name: string, text:
     indentOnInput(),
     bracketMatching(),
     closeBrackets(),
-    javascript({ typescript: true }),
     syntaxHighlighting(classHighlighter),
     // Tab leaves the editor, so that the page works with a keyboard.
     keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap]),
@@ -44,6 +44,7 @@ export const createEditor = (parent: HTMLElement, onChange: (name: string, text:
       if (update.docChanged) onChange(current, update.state.doc.toString());
     }),
   ];
+  const languageOf = (name: string) => (name.endsWith(".vue") ? vue() : javascript({ typescript: true }));
   const view = new EditorView({ parent });
 
   const mark = (): void => {
@@ -66,7 +67,7 @@ export const createEditor = (parent: HTMLElement, onChange: (name: string, text:
   return {
     open,
     replace: (files) => {
-      states = new Map(Object.entries(files).map(([name, doc]) => [name, EditorState.create({ doc, extensions })]));
+      states = new Map(Object.entries(files).map(([name, doc]) => [name, EditorState.create({ doc, extensions: [languageOf(name), extensions] })]));
       problems = [];
       current = "";
     },

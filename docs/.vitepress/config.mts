@@ -24,6 +24,8 @@ export default defineConfig({
       };
     },
   },
+  // Without this, the worker of the playground could not load parts of its code later.
+  vite: { worker: { format: "es" } },
   // The README shows these, so they have the newest results too.
   buildEnd: ({ outDir }) => {
     for (const [name, picture] of picturesOf(benchmark.load())) writeFileSync(join(outDir, name), picture);
