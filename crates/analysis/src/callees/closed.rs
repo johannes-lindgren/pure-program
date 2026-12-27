@@ -25,6 +25,7 @@ use super::{FunctionTarget, Target, Value, is_global_getter, is_name_of_property
 use crate::builtins::Returns;
 use crate::context::Context;
 use crate::effects::Place;
+use crate::inherited::is_inherited;
 use crate::ownership::{is_deferred, is_pattern_target, is_without_prototype};
 use crate::syntax::{
     arguments_of, callee_of, find_ancestor, is_class_like, is_function_literal, is_indirect,
@@ -872,11 +873,15 @@ impl<'a> Search<'a> {
                     return Some(());
                 }
                 if !described.is(K::ObjectLiteralExpression) {
-                    return None;
+                    return self.add_any_description();
                 }
                 for property in described.properties().iter() {
                     let own = property.name().and_then(|own| context.name_written(own));
                     if own.is_some_and(|own| name.is_some_and(|name| own != name)) {
+                        continue;
+                    }
+                    if property.is(K::SpreadAssignment) {
+                        self.add_any_description()?;
                         continue;
                     }
                     if !property.is(K::PropertyAssignment) {
@@ -903,6 +908,13 @@ impl<'a> Search<'a> {
         }
     }
 
+    /// What a property is of which the description comes from somewhere else.
+    fn add_any_description(&mut self) -> Option<()> {
+        self.add_name("value")?;
+        self.part.results.push((Key::Named("get"), None));
+        Some(())
+    }
+
     /// What a property is that is described by `{ value: run }` or `{ get: () => run }`.
     fn add_described(&mut self, description: Node<'a>) -> Option<()> {
         let node = unwrap(description);
@@ -911,8 +923,7 @@ impl<'a> Search<'a> {
         }
         if let Some(always) = self.initial_value_of(node) {
             // Something can be put in it later.
-            self.add_name("value")?;
-            self.part.results.push((Key::Named("get"), None));
+            self.add_any_description()?;
             return self.add_described(always);
         }
         if !node.is(K::ObjectLiteralExpression) {
@@ -1044,6 +1055,14 @@ impl<'a> Search<'a> {
                     return self.add_stored();
                 }
                 context.has_own_key(node).then_some(())?;
+                if let Some(functions) = context.functions_in_fixed_list(node.expression()) {
+                    for function in functions {
+                        if context.runs_in_import(function) {
+                            self.add_function(function);
+                        }
+                    }
+                    return Some(());
+                }
                 self.add_any_property()
             }
             K::ElementAccessExpression
@@ -1589,7 +1608,10 @@ impl<'a> Context<'a> {
     fn has_own_key(self, access: Node<'a>) -> bool {
         let object = unwrap(access.expression());
         let key = unwrap(access.argument_expression());
-        if self.is_written_before(access, object, key) || self.has_no_prototype(object, 0) {
+        if self.is_written_before(access, object, key)
+            || self.has_no_prototype(object, 0)
+            || self.gets_own_names(key)
+        {
             return true;
         }
         let is_same = |other: Node<'a>| {
@@ -1633,6 +1655,54 @@ impl<'a> Context<'a> {
             K::ForOfStatement => is_keys(around.expression()),
             _ => false,
         }
+    }
+
+    /// Whether all calls in the import pass a text for this parameter that is not the name of
+    /// something that all objects have: `load("./a.js")` for `(id) => modules[id]()`.
+    fn gets_own_names(self, key: Node<'a>) -> bool {
+        let is_plain = |parameter: &Node<'a>| {
+            parameter.is(K::Parameter)
+                && parameter.dot_dot_dot_token().is_none()
+                && parameter.initializer().is_none()
+                && parameter.name().is_some_and(|name| name.is(K::Identifier))
+                && !self.has_assignments(*parameter)
+                && !self.uses_arguments(parameter.outer())
+        };
+        let found = Some(key)
+            .filter(|key| key.is(K::Identifier))
+            .and_then(|key| self.symbol_of(key)?.value_declaration())
+            .filter(is_plain)
+            .and_then(|parameter| {
+                let function = parameter.outer();
+                Some((function, function.parameters().position(parameter)?))
+            });
+        let Some((function, index)) = found else {
+            return false;
+        };
+        let gets_own = |run: RunBy<'a>| match run {
+            RunBy::Call(call) => {
+                let arguments = arguments_of(call);
+                !call.is(K::TaggedTemplateExpression)
+                    && !is_indirect(call)
+                    && !arguments.iter().any(|each| each.is(K::SpreadElement))
+                    && arguments
+                        .get(index)
+                        .and_then(|&argument| self.constant_name(argument))
+                        .is_some_and(|name| {
+                            name.starts_with(|first: char| first.is_ascii_digit())
+                                || (!is_inherited(name)
+                                    && !self.built_in_names().contains_key(name))
+                        })
+            }
+            // Its own calls of what it got are there too.
+            RunBy::Passed(by) => self
+                .shared
+                .import_runs
+                .as_ref()
+                .is_some_and(|runs| !runs.assumed.unclear.contains(&by)),
+            RunBy::BuiltIn | RunBy::Other => false,
+        };
+        self.runs_of(function).all(gets_own)
     }
 
     /// Whether an object only has what this code puts in it, because it always comes from `Object.create(null)`.

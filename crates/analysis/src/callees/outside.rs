@@ -54,7 +54,8 @@ impl<'a> Context<'a> {
                     .is_none()
             }
             K::PropertyAccessExpression | K::ElementAccessExpression => {
-                matches!(self.accessed_name(node), Some("caller" | "callee"))
+                (matches!(self.accessed_name(node), Some("caller" | "callee"))
+                    && !outermost(node).outer().is(K::ExpressionStatement))
                     || self.is_member_from_outside(node)
             }
             K::CallExpression | K::NewExpression | K::TaggedTemplateExpression => {
@@ -105,10 +106,18 @@ impl<'a> Context<'a> {
             .iter()
             .any(|declaration| declaration.file.is_declaration_file());
         if is_built_in && node.text() == "eval" {
-            return true;
+            // As a value, it is a function that can do anything.
+            return outermost(node).outer().is(K::CallExpression);
         }
         if is_built_in && node.text() == "Proxy" {
-            return traps_of(node.outer()).is_none();
+            let parent = outermost(node).outer();
+            let place = if parent.is(K::ConditionalExpression) {
+                parent
+            } else {
+                node
+            };
+            let is_put_in_object = outermost(place).outer().is(K::PropertyAssignment);
+            return !is_put_in_object && traps_of(node.outer()).is_none();
         }
         let is_open =
             |name: Node<'a>| self.is_global_object(name) || self.is_open_object(self.type_at(name));

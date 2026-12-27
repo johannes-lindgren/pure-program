@@ -374,6 +374,13 @@ impl<'a> Facts<'a> {
                 !rest.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '_')
             })
         };
+        if matches!(name.code(), "Symbol.iterator" | "Symbol.asyncIterator")
+            && name.is(K::PropertyAccessExpression)
+            && self.is_free(name.expression())
+            && !self.may_take_away("Symbol", name)
+        {
+            return Some("symbol");
+        }
         if self.is_standard_member(name) && !is_symbol() {
             return Some("function");
         }

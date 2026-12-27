@@ -516,6 +516,17 @@ impl<'a> Context<'a> {
         {
             return None;
         }
+        let value = self.evaluate(applied, env);
+        // `bind` runs nothing, whatever it gets, and what it gives is not known.
+        let is_bind = !value.targets.is_empty()
+            && value.targets.iter().all(|target| {
+                matches!(target, Target::Function(bind)
+                    if self.is_standard_library(bind.declaration)
+                        && self.name_of(bind.declaration).ends_with("Function.bind"))
+            });
+        if is_bind {
+            return Some(value.bound());
+        }
         // It does not show which arguments those are, so nothing in them may be a function.
         let has_functions = given.iter().any(|&argument| {
             !self.functions_inside(argument, env).is_empty()
@@ -524,7 +535,6 @@ impl<'a> Context<'a> {
         if has_functions {
             return None;
         }
-        let value = self.evaluate(applied, env);
         let is_known = value
             .targets
             .iter()

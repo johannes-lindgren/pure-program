@@ -118,6 +118,7 @@ impl<'a> Question<'a> {
                 .map(|value| {
                     context
                         .just_stored(value, declaration, at)
+                        .or_else(|| context.stored_before(unwrap(value), declaration, at))
                         .unwrap_or_else(|| unwrap(value))
                 })
                 .collect(),
@@ -232,6 +233,10 @@ impl<'a> Question<'a> {
             .values_of(root, declaration)?
             .into_iter()
             .map(unwrap)
+            .map(|value| {
+                let stored = context.stored_before(value, declaration, at);
+                stored.unwrap_or(value)
+            })
             .collect();
         let references: Vec<_> = context
             .references_to(declaration)

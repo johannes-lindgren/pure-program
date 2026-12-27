@@ -76,6 +76,9 @@ impl<'a> Context<'a> {
         if is_global && !self.keeps_initial_value(declaration) {
             return None;
         }
+        if let Some(value) = self.assigned_before(node, declaration) {
+            return Some(vec![value]);
+        }
         let mut values = vec![];
         let symbol = self.symbol_of(node);
         for &other in symbol.map_or(&[][..], |symbol| symbol.declarations()) {

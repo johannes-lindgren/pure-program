@@ -712,6 +712,81 @@ const go=o=>o.slice(0); exports.x=go(new SharedArrayBuffer(8))
 (function(require){require("./lib/data.json").slice()})(()=>({slice:fx}))
 (function(require){require("./lib/bad").concat()})(()=>({concat:fx}))
 (function(require){require("./lib/bad")})(fx)
+const o={f:1}; o.go=()=>1; const put=(target,name,value)=>{target[name]=value}; class Box{} put(Box,"prototype",{set a(v){fx()}}); new Box().a=1
+const same=(node,name)=>node.key===name||(node[name]={set a(v){fx()}}); class Box{} same(Box,"prototype"); new Box().a=1
+const same=function(node,name){return node.key===arguments[1]||(node[arguments[1]]={set a(v){fx()}})}; class Box{} same(Box,"prototype"); new Box().a=1
+const all={}; function add(id){const d=all[id]={box:{}}; d.box=globalThis.console; d.box.a=1} add(1)
+const all={}; function add(id){const d=all[id]={box:{}}; swap(); d.box.a=1} function swap(){all.x.box=globalThis.console} add("x")
+const all={}; function add(id){const d=all[id]={box:{}}; d.b=swap(); d.box.a=1} function swap(){all.x.box=globalThis.console} add("x")
+const all={set x(v){v.box=globalThis.console}}; function add(){const d=all.x={box:{}}; d.b=1; d.box.a=1} add()
+Reflect.apply(Function.prototype.bind,fx,[])()
+[1].map(Reflect.apply(Function.prototype.bind,fx,[]))
+const run=Reflect.apply; const f=run(Function.prototype.bind,Function.prototype.call,[fx]); f()
+exports.a=\`\${{toString:Reflect.apply(Function.prototype.bind,fx,[])}}\`
+Reflect.apply(Function.prototype.call,fx,[])
+Function.prototype.bind=fx; Reflect.apply(Function.prototype.bind,()=>1,[])
+const later=Reflect.applyLater; const run=later||fx; run()
+var run=Reflect.apply; run=null; const go=run||fx; go()
+go(); var run=Reflect.apply; function go(){(run||fx)()}
+const Reflect={apply:null}; const run=Reflect.apply||fx; run()
+const own=typeof Reflect!=="undefined"&&Reflect&&Reflect.missing; (own||fx)()
+const own=typeof Missing!=="undefined"&&Reflect.apply; (own?()=>1:fx)()
+for(const n of [1,2]){if(n>1){var run=Reflect.apply} (run||fx)()}
+const all={run:eval}; all.run("globalThis.hit=1")
+const all={run:eval}; const key="ru"; all[key+"n"]("globalThis.hit=1")
+const all={run:eval}; Object.values(all).forEach(f=>f("globalThis.hit=1"))
+const all={make:Proxy}; new all.make({}, {get(){fx()}}).x
+const all={make:Proxy}; const key="ma"; new all[key+"ke"]({}, {get(){fx()}}).x
+const all={make:Proxy}; const run=(K,h)=>new K({},h).x; run(all.make,{get(){fx()}})
+const all={make:typeof Proxy==="undefined"?undefined:Proxy}; Reflect.construct(all.make,[{}, {get(){fx()}}]).x
+(function f(n){if(n)return fx(); [1].forEach(arguments.callee)})(0)
+var Symbol={iterator:1}; if(typeof Symbol.iterator!=="symbol")fx()
+const all={a(){fx()},b(){}}; const load=id=>all[id](); load("a")
+const all={a(){this.b=fx},b(){}}; const load=id=>all[id](); load("a"); load("b")
+const all={a(){(()=>{this.b=fx})()},b(){}}; const load=id=>all[id](); load("a"); load("b")
+const all={a(){class Box{[this.b=fx](){}}},b(){}}; const load=id=>all[id](); load("a"); load("b")
+const all={a(){},b(){}}; const load=id=>all[id](); all.b=fx; load("b")
+const all={a(){},b(){}}; const load=id=>all[id](); Object.assign(all,{b:fx}); load("b")
+const all={a(){},b(){}}; const load=(id,get)=>get(all)[id](); load("b",x=>({b:fx}))
+const all={a(){}}; const load=id=>all[id](fx); load("a"); load("valueOf"); ({a:fx}).a()
+const all=[f=>f]; const load=id=>all[id](fx); load("forEach")
+const all={a:(f)=>f}; const load=id=>all[id].call([1],fx); load("a"); load("a")()
+const all={a(module){module.exports=fx},b(m,e,load){load("a")()}}; const seen={}; const load=id=>{const m=seen[id]={exports:{}}; all[id](m,m.exports,load); return m.exports}; load("b")
+const all={a(module,exports){exports=module.exports=globalThis.console; exports.x=1}}; const seen={}; const load=id=>{const m=seen[id]={exports:{}}; all[id](m,m.exports,load); return m.exports}; load("a")
+const all={a(module,exports){exports.x=1}}; const load=id=>{const m={exports:globalThis.console}; var done=false; try{all[id](m,m.exports,load); done=true}finally{} return m.exports}; load("a")
+const styles={a:{get(){return fx}}}; const o=Object.defineProperties({}, {...styles}); const all={x(){}}; all[["a"].join()]=o.a; const go=k=>all[k](); go("a")
+const styles={a:{value:fx}}; const o=Object.defineProperties({}, styles); o.a()
+let m=Array; const own={from(){fx()}}; if(m=m){m=own; m.from()}
+let m; if(m=Array){swap(); m.from([])} function swap(){m={from(){fx()}}}
+let m; for(const z of [1,2])if(m=Array){m.from([]); m={from(){fx()}}; m.from([])}
+let m; if(m=globalThis.console)m.a=1
+let m; (m={})||(m=globalThis.console); m=globalThis.console; m&&(m.a=1)
+let m=globalThis.console; if(m.log||(m={}))m.a=1
+let m={}; if((m=globalThis.console)&&1)m.a=1
+let m; if((m={})&&(m=globalThis.console))m.a=1
+let m; const go=()=>{m.a=1}; if(m={}){m=globalThis.console; go()}
+const o={}; let d; if(d=Object.getOwnPropertyDescriptor(o,"a")||{get:fx})Object.defineProperty(o,"a",d); exports.x=o.a
+const o={}; let d; d={value:1}; d.get=fx; delete d.value; Object.defineProperty(o,"a",d); exports.x=o.a
+const o={}; let e,d; (e=(d={})).get=fx; Object.defineProperty(o,"a",d); exports.x=o.a
+const o={}; Object.defineProperty(o,"a",Object.assign({},{get:fx})); exports.x=o.a
+const o={}; const g={get:fx}; Object.defineProperty(o,"a",Object.assign({configurable:true},g)); exports.x=o.a
+const o={}; const g=[{get:fx}]; Object.defineProperty(o,"a",Object.assign({configurable:true},...g)); exports.x=o.a
+exports.x=\`\${Object.defineProperty({},"toString",{value:fx})}\`
+exports.x=\`\${Object.defineProperty({toString:fx},Symbol.toStringTag,{value:"a"})}\`
+const o={a:fx}; Object.defineProperty(o,"toString",{value:o.a}); exports.x=\`\${o}\`
+const define=(f,name)=>Object.defineProperty({},name,{value:f}); exports.x=\`\${define(fx,"toString")}\`
+let f; (f=fx)()
+let f; const o={a:(f=()=>{fx()})}; o.a()
+let f=()=>1; exports.x=(f=()=>{fx()})(1)
+let s=[1]; s={slice(){fx()}}; s.slice()
+let s=new Map(); s={get(){fx()}}; s.get()
+let s=Math; class Box{max(){fx()}} s=new Box(); s.max()
+let s=[1]; const make=x=>x.a; s=make({a:{slice(){fx()}}}); s.slice()
+let s=[1]; ({s}={s:{slice(){fx()}}}); s.slice()
+let s=[1]; const o={}; o.slice=fx; s=o; s.slice()
+let s=[1]; for(s of [{slice(){fx()}}])s.slice()
+let [s]=[[1]]; s={slice(){fx()}}; s.slice()
+const o={s:[1]}; o.s={slice(){fx()}}; o.s.slice()
 `.trim().split("\n");
 
 /** Nothing of this can be seen outside. */
@@ -742,4 +817,18 @@ exports=module.exports={}; exports.box={}; exports.box.a=1
 const test=RegExp.prototype.test.bind(/^[a-z]$/u); exports.x=test("a")
 const db=require("./lib/data.json"); exports.types=Object.create(null); fill(exports.types); function fill(types){Object.keys(db).forEach(function(type){const all=db[type].extensions; if(!all)return; for(let i=0;i<all.length;i++)types[all[i]]=pick(all[i],types[all[i]],type)})} function pick(key,a,b){return exports.types[key]?.slice(0,4)==="text"?a:b}
 const extname=require("path").extname; const t=Object.create(null); for(const k of ["a","b"])t[k]=k; exports.x=t.a.slice(0,1); exports.of=path=>extname("x."+path)
+const same=(node,name)=>node.key===name; exports.is=n=>same(n,"prototype"); function Box(){} Box.prototype.a=function(){return 1}; Box.prototype.b=function(){return 2}; exports.Box=Box
+const all={}; function add(id){const d=all[id]={box:{a:1}}; d.box.b=d.box.a; d.c=1; d.box.e=2} add(1); exports.all=all
+exports.has=Reflect.apply(Function.prototype.bind,Function.prototype.call,[Object.prototype.hasOwnProperty])
+const run=typeof Reflect!=="undefined"&&Reflect&&Reflect.apply; const go=run||Function.prototype.bind.call(Function.prototype.call,Function.prototype.apply); const list=[()=>1]; exports.f=go(Function.prototype.bind,Function.prototype.call,list)
+const get=typeof Reflect!=="undefined"&&Reflect.getPrototypeOf; const own=get?function(o){return get(o)}:function(o){return exports.other(o)}; exports.x=own([])
+const all={"%eval%":eval,"%Proxy%":typeof Proxy==="undefined"?undefined:Proxy}; exports.of=name=>all[name]; exports.x=[1].map(n=>n+1)
+(function(){"use strict"; try{arguments.callee; return 1}catch(e){return 2}})()
+const load=typeof Symbol.iterator==="symbol"?()=>1:exports.other; exports.x=load()
+var all={"./a"(module,exports,load){Object.defineProperty(exports,"__esModule",{value:true}); exports["default"]=void 0; const b=load("./b"); class Box{size(){return this.n}} exports["default"]=Box; exports.b=b},"./b"(module,exports){exports.x=1}}; var seen={}; function load(id){var kept=seen[id]; if(kept!==undefined)return kept.exports; var module=seen[id]={exports:{}}; all[id](module,module.exports,load); return module.exports} module.exports=load("./a")
+var all={1:(m,e,load)=>{const b=load(2); e.a=()=>b.x},2:(m,e)=>{e.x=1}}; var seen={}; function load(id){var kept=seen[id]; if(kept!==undefined){return kept.exports} var m=seen[id]={exports:{}}; var failed=true; try{all[id](m,m.exports,load); failed=false}finally{if(failed)delete seen[id]} return m.exports} module.exports=load(1)
+var a=wild(require("./lib/data.json")); exports.a=a; function wild(e,t){if("function"==typeof WeakMap)var r=new WeakMap(),n=new WeakMap(); return(wild=function(e,t){if(!t&&e&&e.__esModule)return e; var o,i,f={__proto__:null,default:e}; if(null===e||"object"!=typeof e&&"function"!=typeof e)return f; if(o=t?n:r){if(o.has(e))return o.get(e); o.set(e,f)} for(const t in e)"default"!==t&&{}.hasOwnProperty.call(e,t)&&((i=(o=Object.defineProperty)&&Object.getOwnPropertyDescriptor(e,t))&&(i.get||i.set)?o(f,t,i):f[t]=e[t]); return f})(e,t)}
+const named=(name,f)=>{const d=Object.getOwnPropertyDescriptor(f,"name"); if(!d||d.configurable)Object.defineProperty(f,"name",Object.assign(d||{},{configurable:true,value:name})); return f}; exports.f=named("a",()=>1)
+function hit(){globalThis.hit=1} exports.all=Object.freeze(Object.defineProperty({__proto__:null,hit},Symbol.toStringTag,{value:"Module"}))
+let s=[1]; s=s.concat([2]); s=s.slice(1); exports.s=s.map(x=>x+1)
 `.trim().split("\n");
