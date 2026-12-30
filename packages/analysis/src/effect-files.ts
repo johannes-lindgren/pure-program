@@ -1,15 +1,15 @@
 /**
  * Finds what an import leads to in `effects` of the config.
  *
- * What a person wrote there goes before what `pure-program generate` made, and only
- * the latter has to fit what is installed. A package of the repository that has a
- * build step names its own files in `exports`.
+ * What a person wrote there goes before what `pure-program generate` made. The latter
+ * has to fit the code that is installed, whatever its version is. A package of the
+ * repository that has a build step names its own files in `exports`.
  */
 import { realpathSync } from "node:fs";
 import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
-import { digestOf } from "./digest.js";
+import { digestOf, digestOfAll } from "./digest.js";
 import { complete, effectsOfEntry, FORMAT, hasVersions, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
@@ -47,9 +47,7 @@ const follow = (library: ts.ResolvedModuleFull, path: string, options: ts.Compil
 export const staleness = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, target: Target): string | undefined => {
   const other = otherWay(made, target);
   if (other) return other;
-  const { name, version = "" } = packageIdOf(library);
-  if (name !== made.package || version !== made.version) return `was described for \`${made.package}\` ${made.version} instead of ${version}`;
-  const change = changes(made, library, options, name);
+  const change = changes(made, library, options);
   return change && `was described ${change}`;
 };
 
@@ -59,32 +57,48 @@ const outdated = (made: MadeEffects, effectFile: string, library: ts.ResolvedMod
   if (other) return other;
   const { ".": own, ...files } = made.files;
   if (!own || digestOf(effectFile, own.names) !== own.digest) return "was made from other source files";
-  const change = changes({ ...made, files }, library, options, "");
+  const change = changedCode({ ...made, files }, library, options, "");
   return change && `was described ${change}`;
 };
 
-/** What is different from when a declaration was made, in the library and in what it uses. */
-const changes = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, name: string): string | undefined => {
-  for (const [path, version] of Object.entries(made.dependencies)) {
+/**
+ * What is different from when a declaration was made, in the code of the library and of
+ * what it uses. Their versions do not matter, but tell people what changed.
+ */
+const changes = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions): string | undefined => {
+  const { name } = packageIdOf(library);
+  return name === made.package ? changedCode(made, library, options, name) : `for \`${made.package}\` instead of \`${name}\``;
+};
+
+const changedCode = (made: MadeEffects, library: ts.ResolvedModuleFull, options: ts.CompilerOptions, own: string): string | undefined => {
+  const versionAt = (path: string): string | undefined => {
     const found = follow(library, path, options);
-    const installed = (found && packageIdOf(found).version) ?? "";
-    if (!found || installed !== version) return `with \`${path}\` ${version} instead of ${installed || "none"}`;
+    return found && (packageIdOf(found).version ?? "");
+  };
+  for (const [path, version] of Object.entries(made.dependencies)) {
+    // If none of its files were read, only its version can tell that something changed.
+    if (Object.hasOwn(made.files, path)) continue;
+    const installed = versionAt(path);
+    if (installed !== version) return `with \`${path}\` ${version} instead of ${installed || "none"}`;
   }
   for (const [path, { digest, names }] of Object.entries(made.files)) {
     const found = follow(library, path, options);
-    if (!found || digestOf(found.resolvedFileName, names) !== digest) return `with other files of \`${path === "." ? name : path}\` than those that are installed`;
+    if (found && digestOf(found.resolvedFileName, names) === digest) continue;
+    const [name, version = ""] = path === "." ? [own, made.version] : [path, made.dependencies[path]];
+    const installed = versionAt(path);
+    if (installed === undefined) return `with \`${name}\` ${version} instead of none`;
+    return installed === version ? `with other files of \`${name}\` than those that are installed` : `with the code of \`${name}\` ${version}, which is not the same in ${installed || "none"}`;
   }
   return undefined;
 };
 
-/** The declaration for the version that is installed, or if there is none, the first. */
+/** The declaration for the code that is installed. If there is none, it is the one for that version, or the first. */
 export const installedOf = (declared: VersionedEffects, specifier: string, fromFile: string, options: ts.CompilerOptions, target: Target): LibraryEffects => {
   if (!hasVersions(declared)) return declared;
   const library = findLibrary(specifier, fromFile, options);
-  const same = library ? declared.filter(({ version }) => version === packageIdOf(library).version) : [];
-  // The same version can be there with other versions of what it uses.
-  const fitting = library && same.length > 1 ? same.find((one) => isMade(one) && staleness(one, library, options, target) === undefined) : undefined;
-  return fitting ?? same[0] ?? declared[0]!;
+  if (!library) return declared[0]!;
+  const { version: installed } = packageIdOf(library);
+  return declared.find((one) => isMade(one) && staleness(one, library, options, target) === undefined) ?? declared.find(({ version }) => version === installed) ?? declared[0]!;
 };
 
 /** What a declaration that was made has for an import. */
@@ -116,11 +130,11 @@ const missing = (library: string, what: string, todo: string, message = `The eff
   missing: { library, message: `${message} ${todo[0]!.toUpperCase()}${todo.slice(1)}.` },
 });
 
-/** An entry that a person wrote. One for another version makes the function unknown. */
+/** An entry that a person wrote. One for other code makes the function unknown. */
 export interface Written<Entry> {
   entry: Entry;
-  /** The version that is installed, if the entry is for another one. */
-  installed?: string;
+  /** What it was reviewed for, compared with what is installed, if that is something else. */
+  outdated?: string;
   /** What it does not say, if that is not known either. */
   missing?: readonly string[];
   /** The import path for which `pure-program generate` can find that. */
@@ -196,6 +210,13 @@ const createDeclarations = (layers: readonly Libraries[]) => {
   };
 };
 
+const remember = <Key extends object, Answer>(known: WeakMap<Key, Map<string, Answer>>, key: Key, place: string, find: () => Answer): Answer => {
+  const answers = known.get(key) ?? new Map<string, Answer>();
+  known.set(key, answers);
+  if (!answers.has(place)) answers.set(place, find());
+  return answers.get(place)!;
+};
+
 const UNKNOWN: FunctionEffects & ImportEffects = { effects: ["unknown"] };
 
 export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers: readonly Libraries[], target: Target): EffectFiles => {
@@ -203,17 +224,27 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
   const withEffects: ts.CompilerOptions = { ...options, resolveJsonModule: true, customConditions: [...options.customConditions!, "effects"] };
   const declarations = createDeclarations(layers);
   const found = new Map<string, Found | undefined>();
-  const installedIn = (declared: readonly VersionedEffects[], specifier: string, fromFile: string): LibraryEffects[] => declared.map((one) => installedOf(one, specifier, fromFile, options, target));
+  // Finding out which one fits takes a look at each file that was read.
+  const installed = new WeakMap<VersionedEffects, Map<string, LibraryEffects>>();
+  const installedIn = (declared: readonly VersionedEffects[], specifier: string, fromFile: string): LibraryEffects[] =>
+    declared.map((one) => (hasVersions(one) ? remember(installed, one, `${dirname(fromFile)}\n${specifier}`, () => installedOf(one, specifier, fromFile, options, target)) : one));
+  const changed = new WeakMap<LibraryEffects, Map<string, string | undefined>>();
+  const changesIn = (made: MadeEffects, library: ts.ResolvedModuleFull): string | undefined => remember(changed, made, library.resolvedFileName, () => changes(made, library, options));
 
-  /** The entry if a person wrote it, and for this version. */
+  /** The entry if a person wrote it, and for this code. */
   const writtenIn = <T extends WrittenEffects | ImportEffects>(library: LibraryEffects, entry: T | undefined, specifier: string, fromFile: string): Written<T | typeof UNKNOWN> | undefined => {
     if (entry === undefined) return undefined;
     const reviewed = entry.reviewed || (isMade(library) ? undefined : (library.version ?? "*"));
     if (reviewed === undefined) return undefined;
-    const isAnyVersion = reviewed === "*";
-    const found = isAnyVersion ? undefined : findLibrary(specifier, fromFile, options);
-    const installed = (found && packageIdOf(found).version) ?? "none";
-    return isAnyVersion || reviewed === installed ? { entry } : { entry: UNKNOWN, installed };
+    if (reviewed === "*") return { entry };
+    const found = findLibrary(specifier, fromFile, options);
+    const installed = (found && packageIdOf(found).version) || "none";
+    const isVersion = typeof reviewed === "string";
+    const isAboutThis = isVersion ? reviewed === installed || (isMade(library) && reviewed === library.version) : isMade(library) && digestOfAll(library.files) === reviewed.digest;
+    if (!isAboutThis && isVersion) return { entry: UNKNOWN, outdated: `another version than ${installed}` };
+    // Without the files that were read, there is only the version.
+    const isSameCode = !isMade(library) || (found !== undefined && changesIn(library, found) === undefined);
+    return isAboutThis && isSameCode ? { entry } : { entry: UNKNOWN, outdated: `other code than that of ${installed}, which is installed` };
   };
 
   /** What people wrote about a function, with what counts most first. The next one tells what that leaves out. */

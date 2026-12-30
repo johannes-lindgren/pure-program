@@ -127,7 +127,7 @@ impl FunctionEffects {
                     .map(|all| inside(all, ValueEffects::to_json)),
             ),
             ("optional", self.optional.map(Value::from)),
-            ("reviewed", self.reviewed.as_deref().map(Value::from)),
+            ("reviewed", self.reviewed.as_ref().map(to_value)),
             (
                 "generated",
                 self.generated.as_ref().map(|each| each.to_json()),
@@ -150,7 +150,7 @@ impl ImportEffects {
                 "reasons",
                 (!self.reasons.is_empty()).then(|| reasons(&self.reasons)),
             ),
-            ("reviewed", self.reviewed.as_deref().map(Value::from)),
+            ("reviewed", self.reviewed.as_ref().map(to_value)),
         ])
     }
 }

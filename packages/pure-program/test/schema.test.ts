@@ -72,6 +72,9 @@ test.each<[boolean, object]>([
   [false, { math: { import: { effects: ["timer"], reasons: ["calls `setInterval`"] } } }],
   [false, { math: { platform: ["deno"] } }],
   [false, { clsx: withoutPackage }],
+  [true, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a" } } } } }],
+  [false, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1" } } } } }],
+  [false, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a", date: "2026" } } } } }],
 ])("%j: %j", (isRight, effects) => {
   expect(isAccepted(effects)).toBe(isRight);
   expect(isValid(effects), JSON.stringify(isValid.errors)).toBe(isRight);

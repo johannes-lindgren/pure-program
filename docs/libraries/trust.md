@@ -31,8 +31,10 @@ The declaration of a function has these fields:
 | `effects` | [All effects](./callbacks.md#effects), such as `["network", "throws", mutates(param(0))]`. Empty for a pure function |
 | `params` | [How the function uses callbacks](./callbacks.md#parameters) |
 | `returns` | [What it returns](./callbacks.md#returned-values), if that is a function, a promise, an object with functions, or an argument |
-| `reviewed` | The version that you reviewed |
+| `reviewed` | The version that you reviewed, or `"*"` for all versions |
 | `optional: true` | Some versions of the library do not have this function |
+
+In a [generated declaration](./index.md#corrections), `reviewed` stands for the code of that version, and also applies to other versions with the same code. A declaration that you write from scratch contains no digests, so its version must match the installed one exactly. Without a version, it applies to all.
 
 Omitted fields are taken from the generated declaration. If there is none, they are unknown.
 

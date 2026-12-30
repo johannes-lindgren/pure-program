@@ -16,6 +16,7 @@ use serde::de::value::MapDeserializer;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::digest::digest_of_all;
 use crate::platform::Platforms;
 
 /// An argument of a function, by its position.
@@ -239,7 +240,7 @@ pub struct FunctionEffects {
     /// The position of the parameter that takes all further arguments.
     pub rest: Option<usize>,
     pub returns: Option<ValueEffects>,
-    pub reviewed: Option<String>,
+    pub reviewed: Option<Reviewed>,
     pub optional: Option<bool>,
     /// What `pure-program generate` found for the same function.
     pub generated: Option<Rc<FunctionEffects>>,
@@ -652,6 +653,18 @@ pub struct Reason {
     pub line: usize,
 }
 
+/// The code that a person checked an entry for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Reviewed {
+    /// A version, or `"*"` for all of them. In a declaration that was made, a version stands for the code
+    /// that the declaration is about.
+    Version(String),
+    /// The digest of that code, by [`LibraryEffects::digest`]. The version is only there for people.
+    #[serde(rename_all = "camelCase")]
+    Code { version: String, digest: String },
+}
+
 /// What importing a module does.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct ImportEffects {
@@ -663,7 +676,7 @@ pub struct ImportEffects {
     #[serde(default)]
     pub reasons: Vec<Reason>,
     #[serde(default)]
-    pub reviewed: Option<String>,
+    pub reviewed: Option<Reviewed>,
 }
 
 impl ImportEffects {
@@ -740,6 +753,13 @@ impl LibraryEffects {
             unread: Some(UnreadFunctions { content, read }),
             ..library
         })
+    }
+
+    /// Of all the code that it is about, if it was made.
+    pub fn digest(&self) -> Option<String> {
+        let files = self.files.iter();
+        let digests = files.map(|(path, files)| (path.as_str(), files.digest.as_str()));
+        (!self.files.is_empty()).then(|| digest_of_all(digests))
     }
 
     /// Whether `pure-program generate` made it, and not a person.

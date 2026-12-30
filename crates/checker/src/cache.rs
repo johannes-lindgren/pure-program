@@ -316,6 +316,10 @@ impl Cache {
     }
 
     fn read(&self, files: &EffectFiles, name: &str, library: &ResolvedModule) -> Option<Value> {
+        // Nobody else has what is only in this cache.
+        if self.is_frozen && !self.is_committed() {
+            return None;
+        }
         let text = System::read_file(&join(&self.options.folder, name))?;
         // One that is damaged is made again.
         let content: Value = serde_json::from_str(&text).ok()?;

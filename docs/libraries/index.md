@@ -2,28 +2,12 @@
 
 An effect file describes the effects of a package, as a `.d.ts` file describes its types.
 
-## Analysis during a check
-
-`pure-program check` generates effect files automatically for the libraries that it needs. It reads the installed JavaScript, not the `.d.ts` files. Errors in a library are not reported, only their consequences for your code.
-
-Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such a file, name it [in the config](./trust.md).
-
-The files are cached in the `node_modules` directory of the package that is checked. Each contains a digest of the analysed code, so a changed or patched library is analysed again. The results of [`no-wrong-declaration`](../correctness/wrong-declarations.md) are stored in the same directory.
-
-To commit the files instead, set a directory in [`pure-program.config.ts`](../reference/config.md):
-
-```ts
-export default defineConfig({ effects: { platform: browser }, effectsFolder: "./effects" });
-```
-
-In CI, use `pure-program check --frozen`. Missing or outdated files are then errors, and nothing is written.
-
 ## Generate effect files
 
-The ESLint plugin does not analyse libraries, so it needs effect files in the config. In a monorepo, they also save time for `check`, which otherwise analyses a library once for each package that uses it.
+Generate the effect files, commit them, and require in CI that they are [up to date](#check-the-files-in-ci). Changes in the effects of a library are then visible in code review. The ESLint plugin requires these files, because it does not analyse libraries. In a monorepo, they also save time for `check`, which otherwise analyses a library once for each package that uses it.
 
 ```sh
-pnpm pure-program generate dayjs --out packages/effects
+pnpm pure-program generate --all --out packages/effects
 ```
 
 The command writes three files:
@@ -58,15 +42,32 @@ pnpm pure-program generate --all   # Every imported library in `dependencies` th
 
 `--all` covers the root package and all workspace packages, as listed in `pnpm-workspace.yaml` or under `workspaces` in `package.json`.
 
-Commit the files. They refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `PackageEffects` and `LibraryEffects` from `pure-program`.
+The files refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `PackageEffects` and `LibraryEffects` from `pure-program`.
 
 To import the package in the ESLint config, use `import effects from "@repo/effects" with { type: "json" }`.
 
+## Check the files in CI
+
+With `--frozen`, `check` reports missing and outdated entries as errors, and writes nothing:
+
+```sh
+pnpm pure-program check --frozen
+```
+
+It considers only the libraries whose effects the check needs, and ignores the [cache](#analysis-during-a-check).
+
+After an update of dependencies, run `pure-program generate --all`, and commit the result. Do not run it in a `postinstall` script: CI would then renew the files before `check --frozen` compares them.
+
 ## Updates
 
-An entry applies only to the exact version of the library and its dependencies, and to the files that were analysed. After an update or a patch, the entry is outdated, and an error says so. Run `pure-program generate --all` to renew outdated entries.
+Each entry contains digests of the code that was analysed, in the library and in its dependencies. The digests determine whether the entry applies to the installed code:
 
-If packages in the repository use different versions of a library, its entry contains a declaration for each. The version installed for the importing package applies.
+- A new version with the same code needs no update, so one entry can apply to several versions.
+- Any change to the analysed code makes the entry outdated, even if the version is the same, as with a patch. An error says so, and `pure-program generate --all` renews the entry.
+
+The digests also cover the fields of `package.json` that determine which file an import loads, such as `exports`. The versions in an entry are for information, and can be older than the installed ones. There is one exception: if no file of a dependency was analysed, its version must match.
+
+If packages in the repository use versions of a library with different code, its entry contains a declaration for each. The one that matches the code installed for the importing package applies.
 
 ## Corrections
 
@@ -76,7 +77,29 @@ If the analysis is wrong or incomplete, correct it [in the config](./trust.md), 
 "format": { "effects": [], "reviewed": "1.11.13" }
 ```
 
-`generate` keeps such entries and stores its own result under `generated`, which supplies the fields that you omit. The entry becomes outdated with the next version. Use `"reviewed": "*"` to apply it to every version.
+The correction applies to the code that the entry describes. `generate` keeps it, and stores its own result under `generated`, which supplies the fields that you omit. It also replaces the version with the digest of the reviewed code:
+
+```json
+"reviewed": { "version": "1.11.13", "digest": "sha256-…" }
+```
+
+When the code of the library or its dependencies changes, the correction is outdated, and `generate` lists it. Review it again, and set `reviewed` to the installed version. Use `"reviewed": "*"` to apply it to all code.
+
+## Analysis during a check
+
+Without effect files, `pure-program check` analyses the libraries that it needs. It reads the installed JavaScript, not the `.d.ts` files. Errors in a library are not reported, only their consequences for your code.
+
+Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such a file, name it [in the config](./trust.md).
+
+The results are cached in the `node_modules` directory of the package that is checked, and apply as long as the analysed code is unchanged. The results of [`no-wrong-declaration`](../correctness/wrong-declarations.md) are stored in the same directory.
+
+If you use only `check`, you can commit these results instead of generating the files. Set a directory in [`pure-program.config.ts`](../reference/config.md):
+
+```ts
+export default defineConfig({ effects: { platform: browser }, effectsFolder: "./effects" });
+```
+
+`check` then writes the files there, and `check --frozen` requires them.
 
 ## Development code
 

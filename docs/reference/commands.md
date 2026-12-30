@@ -10,7 +10,7 @@ The package installs one program, `pure-program`, with five commands.
 | --- | --- |
 | `--workers <number>` | Number of threads in addition to the first. The default depends on the number of files and the computer |
 | `--no-ignores` | Reports [suppression comments](../guide/adopting.md#forbid-suppressions) as errors |
-| `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#analysis-during-a-check) as errors, and writes nothing |
+| `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#check-the-files-in-ci) as errors, and writes nothing |
 | `--no-cache` | Checks all projects, including those with a [stored result](../guide/checking.md#repeated-checks) |
 | `--runExternalCode` | Permits [content mappers](../frameworks/content-mappers.md), which run code from packages |
 | `--tsc` | Uses the [official TypeScript 7.1](../guide/checking.md#typescript-version), which is slower |

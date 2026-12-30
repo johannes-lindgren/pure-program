@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platforms, Settings, Target,
-    compare_declarations, describe_import, describe_library, describe_source, folder_of, join,
-    package_id_of, package_name_of, relative,
+    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platforms, Reviewed,
+    Settings, Target, compare_declarations, describe_import, describe_library, describe_source,
+    folder_of, join, package_id_of, package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::de::DeserializeOwned;
@@ -175,21 +175,77 @@ fn is_reviewed(entry: &Value) -> bool {
     entry.get("reviewed").is_some()
 }
 
+/// What an entry was about before, and what it is about now.
+struct Renewed {
+    old: LibraryEffects,
+    /// Whether the code that the old one was about is still what is installed.
+    is_same_code: bool,
+    digest: Option<String>,
+}
+
+impl Renewed {
+    fn of(
+        files: &EffectFiles,
+        old: &Value,
+        module: &ResolvedModule,
+        made: &Map<String, Value>,
+    ) -> Self {
+        // One of another format says what it was about in the same way.
+        let origin = |entry: &dyn Fn(&str) -> Value| {
+            let names = ["package", "version", "dependencies", "files"];
+            let fields = names.map(|name| (name.to_owned(), entry(name)));
+            let known = fields.into_iter().filter(|(_, value)| !value.is_null());
+            LibraryEffects::deserialize(Value::Object(known.collect())).unwrap_or_default()
+        };
+        let old = origin(&|name| old[name].clone());
+        let made = origin(&|name| made.get(name).cloned().unwrap_or_default());
+        Self {
+            is_same_code: old.digest().is_some() && files.changes(&old, module).is_none(),
+            digest: made.digest(),
+            old,
+        }
+    }
+
+    /// Names the code that a person looked at, since the entry can be about other code now.
+    fn reviewed(&self, reviewed: &Value) -> Value {
+        let Ok(known) = Reviewed::deserialize(reviewed) else {
+            return reviewed.clone();
+        };
+        let before = self.old.digest();
+        let (version, digest) = match known {
+            Reviewed::Version(version) if self.old.version.as_ref() == Some(&version) => {
+                (version, before.clone())
+            }
+            Reviewed::Version(_) => return reviewed.clone(),
+            Reviewed::Code { version, digest } => (version, Some(digest)),
+        };
+        // The files that are read can be others, although all of them are the same as before.
+        let is_current = self.is_same_code && digest == before;
+        let digest = if is_current { &self.digest } else { &digest };
+        match digest {
+            Some(digest) => json!({ "version": version, "digest": digest }),
+            None => reviewed.clone(),
+        }
+    }
+}
+
 /// Keeps what a person wrote, next to what was found, which is for what they left out.
-fn with_reviewed(mut made: Map<String, Value>, old: Option<&Value>) -> Map<String, Value> {
-    let Some(old) = old else { return made };
+fn with_reviewed(made: &mut Map<String, Value>, old: &Value, renewed: &Renewed) {
     if is_reviewed(&old["import"]) {
-        made["import"] = old["import"].clone();
+        let mut own = old["import"].clone();
+        own["reviewed"] = renewed.reviewed(&own["reviewed"]);
+        made["import"] = own;
     }
     let functions = made["functions"].as_object_mut().expect("it is an object");
     for (name, entry) in old["functions"].as_object().into_iter().flatten() {
         let Value::Object(entry) = entry else {
             continue;
         };
-        if !entry.contains_key("reviewed") {
+        let Some(reviewed) = entry.get("reviewed") else {
             continue;
-        }
+        };
         let mut own = entry.clone();
+        own.insert("reviewed".to_owned(), renewed.reviewed(reviewed));
         own.shift_remove("generated");
         if let Some(generated) = functions.get(name) {
             own.insert("generated".to_owned(), generated.clone());
@@ -197,7 +253,6 @@ fn with_reviewed(mut made: Map<String, Value>, old: Option<&Value>) -> Map<Strin
         functions.insert(name.clone(), own.into());
     }
     functions.sort_keys();
-    made
 }
 
 /// Whether nothing is known about a function, if a person changed the entry or not.
@@ -432,11 +487,13 @@ impl Describer<'_> {
                 added.push((&**specifier, old.swap_remove(current)));
                 continue;
             }
-            // What a person wrote about another version is kept, but it does not count until they look again.
+            // What a person wrote about other code is kept, but it does not count until they look again.
             let version = package_id_of(module).version;
-            let is_same =
-                |(_, old): &(Entry, LibraryEffects)| old.version.as_ref() == Some(&version);
-            let position = old.iter().position(is_same).unwrap_or(0);
+            let has_same_code = |(_, old): &Made| self.finder.files.changes(old, module).is_none();
+            let is_same = |(_, old): &Made| old.version.as_ref() == Some(&version);
+            let position = old.iter().position(has_same_code);
+            let position = position.or_else(|| old.iter().position(is_same));
+            let position = position.unwrap_or(0);
             outdated.push(Outdated {
                 specifier,
                 module,
@@ -468,15 +525,18 @@ impl Describer<'_> {
             .into_iter()
             .zip(outdated)
         {
-            let old = each.old.as_ref().map(|old| &*old.content);
-            let made = with_reviewed(made, old);
-            let content = content_of(
-                &self.finder.files,
+            let files = &self.finder.files;
+            let mut content = content_of(
+                files,
                 (each.specifier, each.module),
                 &answer,
                 made,
                 (self.version, self.target),
             )?;
+            if let Some(old) = &each.old {
+                let renewed = Renewed::of(files, &old.content, each.module, &content);
+                with_reviewed(&mut content, &old.content, &renewed);
+            }
             entries.push((each.specifier, content));
         }
 
@@ -501,15 +561,26 @@ impl Describer<'_> {
                     .to_owned(),
             );
         }
-        let is_expired = |entry: &Value| {
-            let reviewed = entry.get("reviewed");
-            reviewed.is_some_and(|reviewed| reviewed != "*" && *reviewed != *id.version)
-        };
-        let expired = functions.iter().filter(|(_, entry)| is_expired(entry));
-        let expired: Vec<_> = expired.map(|(name, _)| name.as_str()).collect();
+        let mut expired = vec![];
+        for (specifier, content) in &entries {
+            let whole = Value::Object(content.clone());
+            let digest = pure_analysis::parse_library_effects(&whole, specifier)?.digest();
+            let is_expired = |entry: &Value| match Reviewed::deserialize(&entry["reviewed"]) {
+                Ok(Reviewed::Version(version)) => version != "*" && version != id.version,
+                Ok(Reviewed::Code { digest: own, .. }) => Some(own) != digest,
+                Err(_) => false,
+            };
+            if is_expired(&content["import"]) {
+                expired.push("import");
+            }
+            let functions = content["functions"].as_object().into_iter().flatten();
+            let functions = functions.filter(|(_, entry)| is_expired(entry));
+            expired.extend(functions.map(|(name, _)| name.as_str()));
+        }
         if !expired.is_empty() {
             lines.push(format!(
-                "  Written by hand for another version, so check and change \"reviewed\": {}",
+                "  Written by hand for other code, so check these, and then set \"reviewed\" to \"{}\": {}",
+                id.version,
                 expired.join(", ")
             ));
         }
@@ -571,9 +642,9 @@ fn find_libraries(
         let entries = index.entries(specifier, &task.out)?;
         for module in found {
             let version = Some(package_id_of(&module).version);
-            let is_described = entries
-                .iter()
-                .any(|(_, library)| library.version == version);
+            let is_described = entries.iter().any(|(_, library)| {
+                library.version == version || finder.files.staleness(library, &module).is_none()
+            });
             if is_described || !used.contains_key(specifier) {
                 libraries.add(specifier, module);
             }

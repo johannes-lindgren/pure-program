@@ -56,7 +56,7 @@ pub use effect_files::{
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;
 pub use effects::{
-    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, declared_name, effect_name,
+    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, Reviewed, declared_name, effect_name,
     effect_named, is_action, is_allowed,
 };
 pub use explain::{

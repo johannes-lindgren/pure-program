@@ -112,6 +112,14 @@ export interface PromiseEffects {
   effects: readonly "throws"[];
 }
 
+/**
+ * A version, or `"*"` for all of them. In a declaration that `pure-program generate`
+ * made, a version stands for the code that the declaration is about. When that
+ * changes, the command writes the digest of the code that was reviewed instead.
+ * With a digest, the version is only there for people.
+ */
+export type Reviewed = string | { version: string; digest: string };
+
 /** What a function does. In an entry that `pure-program generate` made, what is left out does not happen. */
 export interface FunctionEffects {
   /**
@@ -131,11 +139,11 @@ export interface FunctionEffects {
   /** What it returns. Without this, that is not known. */
   returns?: ValueEffects;
   /**
-   * The version of the library that a person checked this entry for. It does not
-   * count for other versions. With `"*"`, it does. In a file that was made by
+   * The code of the library that a person checked this entry for. It does not
+   * count for other code. With `"*"`, it does. In a file that was made by
    * `pure-program generate`, only entries with this are kept.
    */
-  reviewed?: string;
+  reviewed?: Reviewed;
 }
 
 /**
@@ -203,7 +211,7 @@ export interface ImportEffects {
   /** At most one for each effect. */
   reasons?: readonly Reason[];
   /** The same as for a function. */
-  reviewed?: string;
+  reviewed?: Reviewed;
 }
 
 /** What is behind one import path. */
@@ -385,6 +393,8 @@ const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
   inside: optional(namesOf(isParameter)),
 };
 
+const isReviewed: Check = (value) => isText(value) || (isRecord(value) && Object.keys(value).length === 2 && isText(value["version"]) && isText(value["digest"]));
+
 const FIELDS: Record<keyof WrittenEffects, Check> = {
   effects: optional(isEffects),
   params: optional(positionsOf(isParameter)),
@@ -392,7 +402,7 @@ const FIELDS: Record<keyof WrittenEffects, Check> = {
   passesOnInside: isPlaces,
   rest: optional(isPosition),
   returns: optional(isValue),
-  reviewed: optional(isText),
+  reviewed: optional(isReviewed),
   optional: isFlag,
   generated: optional((value) => findMistake(value, FIELDS) ?? findGap(value as WrittenEffects) ?? true),
 };
@@ -418,7 +428,7 @@ const isReason: Check = (value) => {
   return isEffectOutside(effect) === true && findMistake(place, { text: isText, file: isText, line: isPosition }) === undefined;
 };
 
-const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reasons: optional(listOf(isReason)), reviewed: optional(isText) };
+const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reasons: optional(listOf(isReason)), reviewed: optional(isReviewed) };
 
 const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   package: optional(isText),
@@ -705,7 +715,10 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
   const library = value as LibraryEffects;
   for (const [name, entry] of Object.entries(library.functions ?? {})) {
     reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
+    // It names no files, so nothing has this digest.
+    reject(!isMade(library) && isRecord(entry.reviewed) ? "reviewed" : undefined, ` in the entry for ${name}`);
   }
+  reject(!isMade(library) && isRecord(library.import?.reviewed) ? "import.reviewed" : undefined);
   if (isMade(library)) {
     for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }

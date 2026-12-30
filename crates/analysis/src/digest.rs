@@ -1,5 +1,6 @@
 //! Tells whether the files of a package are still those that were analyzed. The
-//! version alone does not: a package can be patched, linked, or changed by hand.
+//! version does not: a package can be patched, linked, or changed by hand, and a new
+//! version can have the same code.
 
 use pure_typescript::{Memory, System};
 use serde_json::Value;
@@ -92,6 +93,13 @@ impl Digests {
         let all = serde_json::to_string(&parts).ok()?;
         Some(format!("sha256-{}", sha256(&all)))
     }
+}
+
+/// One digest for the files of a library and of what it uses, by the imports that lead there.
+pub fn digest_of_all<'d>(digests: impl IntoIterator<Item = (&'d str, &'d str)>) -> String {
+    let mut all: Vec<_> = digests.into_iter().collect();
+    all.sort_unstable();
+    format!("sha256-{}", sha256(&serde_json::json!(all).to_string()))
 }
 
 /// Tells later whether these files are still the same. They are named from the package that `entry` belongs to.

@@ -37,6 +37,30 @@
     ]
   },
   "definitions": {
+    "reviewed": {
+      "description": "A version, or \"*\" for all of them. In a file that was generated, a version stands for the code in `files`. When that changes, `pure-program generate` writes the digest of the code that was reviewed instead. Then the version is only there for people.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "digest"
+          ]
+        }
+      ]
+    },
     "place": {
       "description": "The position of an argument, starting with 0, or \"this\".",
       "anyOf": [
@@ -513,8 +537,12 @@
           ]
         },
         "reviewed": {
-          "description": "The version of the library that a person checked this entry for. It does not count for other versions. With \"*\", it does. `pure-program generate` writes over an entry without this.",
-          "type": "string"
+          "description": "The code of the library that a person checked this entry for. It does not count for other code. `pure-program generate` writes over an entry without this.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/reviewed"
+            }
+          ]
         },
         "optional": {
           "description": "Not every version of the library has this function.",
@@ -603,8 +631,12 @@
               }
             },
             "reviewed": {
-              "description": "The version that a person checked this for, or \"*\".",
-              "type": "string"
+              "description": "The code that a person checked this for.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/reviewed"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -627,7 +659,7 @@
           "type": "string"
         },
         "version": {
-          "description": "The version of the library.",
+          "description": "The version of the library. In a file that was generated, it is only there for people: `files` tells whether the entry counts.",
           "type": "string"
         },
         "checker": {
@@ -656,7 +688,7 @@
           "uniqueItems": true
         },
         "dependencies": {
-          "description": "The versions of other packages that it uses.",
+          "description": "The versions of other packages that it uses. If `files` has a package too, that tells whether the entry counts.",
           "type": "object",
           "additionalProperties": {
             "type": "string"

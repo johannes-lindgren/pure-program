@@ -509,14 +509,14 @@ impl<'a> Context<'a> {
         let is_known = made.is_some();
         let other = others
             .iter()
-            .filter(|other| other.installed.is_none())
+            .filter(|other| other.outdated.is_none())
             .rfold(made, |made, other| {
                 Some(entries.complete(&other.entry, made.as_ref()).entry)
             });
         let Completed { entry, missing } = entries.complete(&first.entry, other.as_ref());
         Some(Written {
             entry,
-            installed: first.installed.clone(),
+            outdated: first.outdated.clone(),
             to_generate: specifier.filter(|_| !missing.is_empty() && !is_known),
             missing,
         })
@@ -871,14 +871,14 @@ fn is_global_declaration(declaration: Node) -> bool {
 /// What is wrong with an entry of a person, in words that go after "which".
 fn problem_in<Entry>(written: &Written<Entry>, effects: &[Effect]) -> Option<String> {
     let Written {
-        installed,
+        outdated,
         missing,
         to_generate,
         ..
     } = written;
-    if let Some(installed) = installed {
+    if let Some(outdated) = outdated {
         return Some(format!(
-            "was reviewed for another version than {installed}: check its entry in `effects` of the config"
+            "was reviewed for {outdated}: check its entry in `effects` of the config"
         ));
     }
     if !missing.is_empty() {
