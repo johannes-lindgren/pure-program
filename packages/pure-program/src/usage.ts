@@ -6,7 +6,7 @@ const HELP = `Usage: pure-program check [<folder or tsconfig.json>...]
        pure-program lsp
        pure-program generate <folder or library...> [--out <folder>] [--tsc]
        pure-program generate --all [--out <folder>] [--tsc]
-       pure-program convert <file...> [--out <file>]
+       pure-program convert <folder or file...> [--out <file>]
        pure-program strip [<folder or file>...]
 
 Writes effect files, which say what the functions of a package do besides
@@ -23,12 +23,11 @@ returning a value. ESLint then reads those instead of the code.
                                  that have a file already, if it is out of date.
 
   --out <folder>  Where the files for libraries go, such as packages/effects.
-                  Not needed once pure-program.config.ts uses the file there.
+                  Not needed once pure-program.config.ts names it.
   --tsc           Uses the official TypeScript 7.1, which is slower, instead
                   of the one that is built in.
 
-  pure-program convert effects/index.json
-                                 Writes effects/index.d.pts, with the same
+  pure-program convert effects   Writes effects/index.d.pts, with the same
                                  declarations as signatures, for you to read.
                                  Nothing else reads it, so do not commit it.
   pure-program strip src         Writes ordinary TypeScript next to each .pts file

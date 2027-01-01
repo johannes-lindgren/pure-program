@@ -1,14 +1,19 @@
 /** The JSON Schema says the same about a file as the checks of the command do. */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { checkEffects, type PackageEffects } from "@pure-program/analysis";
 import { Ajv } from "ajv";
 import { expect, test } from "vitest";
 import { escapes, global, mutates, param, thisObject, variable } from "../src/index.js";
 
-const read = (path: string) => JSON.parse(readFileSync(join(import.meta.dirname, path), "utf8"));
-const isValid = new Ajv({ allowUnionTypes: true }).compile(read("../effects.schema.json"));
-const generated = read("../../effects/index.json");
+const read = (path: string) => JSON.parse(readFileSync(resolve(import.meta.dirname, path), "utf8"));
+const ajv = new Ajv({ allowUnionTypes: true }).addSchema(read("../effects.schema.json"), "effects.schema.json");
+const isValid = ajv.getSchema("effects.schema.json")!;
+const isValidFile = ajv.compile(read("../library.schema.json"));
+const files = join(import.meta.dirname, "../../effects");
+const readOnly = (specifier: string) => read(join(files, specifier, readdirSync(join(files, specifier)).find((name) => name.endsWith(".json"))!));
+const libraries = Object.fromEntries(["clsx", "react", "react-dom/client", "vue"].map((specifier) => [specifier, readOnly(specifier)]));
+const generated = Object.fromEntries(Object.entries(libraries).map(([specifier, { $schema: _, ...library }]) => [specifier, library]));
 
 const isAccepted = (effects: unknown): boolean => {
   try {
@@ -22,10 +27,12 @@ const isAccepted = (effects: unknown): boolean => {
 test("accepts what the command wrote", () => {
   expect(isValid(generated), JSON.stringify(isValid.errors)).toBe(true);
   expect(isAccepted(generated)).toBe(true);
+  for (const library of Object.values(libraries)) expect(isValidFile(library), JSON.stringify(isValidFile.errors)).toBe(true);
+  expect(isValidFile({ ...libraries["clsx"], functions: { clsx: { effect: [] } } })).toBe(false);
 });
 
 const entry = (entry: object): object => ({ math: { functions: { add: entry } } });
-const { package: _, ...withoutPackage } = generated.clsx;
+const { package: _, ...withoutPackage } = generated["clsx"];
 
 test.each<[boolean, object]>([
   [true, entry({ effects: [] })],
@@ -72,9 +79,9 @@ test.each<[boolean, object]>([
   [false, { math: { import: { effects: ["timer"], reasons: ["calls `setInterval`"] } } }],
   [false, { math: { platform: ["deno"] } }],
   [false, { clsx: withoutPackage }],
-  [true, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a" } } } } }],
-  [false, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1" } } } } }],
-  [false, { clsx: { ...generated.clsx, functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a", date: "2026" } } } } }],
+  [true, { clsx: { ...generated["clsx"], functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a" } } } } }],
+  [false, { clsx: { ...generated["clsx"], functions: { clsx: { effects: [], reviewed: { version: "2.1.1" } } } } }],
+  [false, { clsx: { ...generated["clsx"], functions: { clsx: { effects: [], reviewed: { version: "2.1.1", digest: "sha256-a", date: "2026" } } } } }],
 ])("%j: %j", (isRight, effects) => {
   expect(isAccepted(effects)).toBe(isRight);
   expect(isValid(effects), JSON.stringify(isValid.errors)).toBe(isRight);

@@ -1,12 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { EFFECTS, isKnown, isNamed, type Effect } from "@pure-program/core/effects";
 import ts from "@pure-program/typescript";
 import { isOfPlatform, mistakeInGlobal, DEFAULT_NAMES } from "./catalog.js";
-import { changesOf, readConfigFile, readRunOptions, rootOf, withoutPlatform } from "./config.js";
+import { changesOf, EffectsInFiles, foldersOfEffects, readEffectFolder, readLibraryFile } from "./effect-folder.js";
+import { readConfigFile, readRunOptions, rootOf, withoutPlatform } from "./config.js";
 import { isPlatformName, type PlatformNames } from "./platform-names.js";
 import { differenceOf, isLikePlatform, type Platform } from "./platforms.js";
-import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type PackageEffects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type PlatformEffects, type Libraries } from "./effects.js";
+import { hasLimitIn, isMade, isRecord, parseGlobalEffects, parseLibraryEffects, versionsOf, type DeclaredEffect, type PackageEffects, type FunctionEffects, type ParameterEffects, type ValueEffects, type GlobalEffects, type PlatformEffects, type Libraries, type VersionedEffects } from "./effects.js";
 import { bodyOf } from "./syntax.js";
 
 /**
@@ -81,13 +83,15 @@ export interface Effects {
    */
   globals?: GlobalEffects;
   /**
-   * What libraries do, by import path. Most of it comes from an effects package,
-   * which `pure-program generate` writes, and the rest is what you take on trust:
-   * `{ ...effects, dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`.
+   * What libraries do, by import path:
+   * `{ dayjs: { functions: { "Dayjs.add": { effects: [] } } } }`.
    *
-   * It can also be the path of a `.json` file, from the folder of the config,
-   * or a list of paths and objects, in which a later one goes before those
-   * that come before it: `[effects, "./effects/react.json"]`.
+   * It can also be the folder that `pure-program generate` writes, as a path from
+   * the folder of the config or as the name of a package, such as `"@repo/effects"`.
+   * Of that, only the files of libraries that your code uses are read. The path of
+   * a `.json` file with declarations by import path works too, and so does a list, in
+   * which a later item goes before those that come before it:
+   * `["@repo/effects", { dayjs: { functions: { "Dayjs.add": { effects: [] } } } }]`.
    */
   packages?: PackageEffects | string | readonly (PackageEffects | string)[];
 }
@@ -132,7 +136,7 @@ export interface Settings extends ParsedSettings {
 /** What `effects` has functions under that are not from a module. No import path can be like this. */
 export const GLOBALS = "declare global";
 
-const known = new WeakMap<object, { cwd: string; file: unknown; changed: string; settings: Settings }>();
+const known = new WeakMap<object, { cwd: string; file: unknown; files: readonly string[]; changed: string; settings: Settings }>();
 
 /**
  * Adds the settings of ESLint to those in the config file. Each rule asks for
@@ -141,18 +145,21 @@ const known = new WeakMap<object, { cwd: string; file: unknown; changed: string;
 export const readSettings = (all: Readonly<Record<string, unknown>>, cwd: string): Settings => {
   const file = readConfigFile(cwd);
   const last = known.get(all);
-  const changed = changesOf(effectFilesIn(all["pure-program"], cwd));
-  if (last?.cwd === cwd && last.file === file && last.changed === changed) return last.settings;
+  if (last?.cwd === cwd && last.file === file && last.changed === changesOf(last.files) && !effectsInFilesOf(last.settings).some(({ isOutdated }) => isOutdated)) return last.settings;
   const { value } = splitLinterSettings(all);
   const own = parseSettings(value, `settings["pure-program"]`, cwd);
   const settings: Settings = { ...combine(file, own), root: rootOf(cwd) };
   if (!settings.platform) throw new Error(withoutPlatform(cwd));
   const names = namesIn(settings);
   // Otherwise, a typing error would only show as an error about something else.
-  for (const effect of parametersIn(settings).flatMap(({ effects = [] }) => effects)) {
-    if (typeof effect === "string" && !isKnown(effect) && !names.has(effect)) throw new Error(`An entry in \`effects\` allows a callback to have the effect "${effect}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...names].join(", ")}`);
-  }
-  known.set(all, { cwd, file, changed, settings });
+  const allowed = parametersIn(settings).flatMap(({ effects = [] }) => effects);
+  const mistake = names.check((named) => {
+    const effect = allowed.find((effect) => typeof effect === "string" && !isKnown(effect) && !named.has(effect));
+    return effect && `An entry in \`effects\` allows a callback to have the effect "${effect as string}", but nothing in the settings has it. These exist: ${[...EFFECTS, ...named].join(", ")}`;
+  });
+  if (mistake !== undefined) throw new Error(mistake);
+  const files = [...effectFilesIn(all["pure-program"], cwd), ...(own.effects ?? []).flatMap(foldersOfEffects)];
+  known.set(all, { cwd, file, files, changed: changesOf(files), settings });
   return settings;
 };
 
@@ -214,15 +221,54 @@ const merge = (first: unknown, second: unknown): unknown => {
   return Object.fromEntries([...keys].map((key) => [key, merge(first[key], second[key])]));
 };
 
+/** The names of effects. The files of libraries can have more, but hardly ever do, so they are only read for a name that nothing else has. */
+export interface EffectNames {
+  /** Looks for a mistake, which has to be one with all names there are. */
+  check<Mistake>(find: (names: ReadonlySet<string>) => Mistake | undefined): Mistake | undefined;
+}
+
 /** All names that effects have: those of the built-ins, and those in the settings. What a callback may do does not add a name. */
-export const namesIn = (settings: ParsedSettings): ReadonlySet<string> => {
-  const names = namesOfSettings.get(settings) ?? findNames(settings);
+export const namesIn = (settings: ParsedSettings): EffectNames => {
+  const names = namesOfSettings.get(settings) ?? createNames(settings);
   namesOfSettings.set(settings, names);
   return names;
 };
 
-const namesOfSettings = new WeakMap<ParsedSettings, ReadonlySet<string>>();
+const namesOfSettings = new WeakMap<ParsedSettings, EffectNames>();
 
+const createNames = (settings: ParsedSettings): EffectNames => {
+  const known = findNames(settings);
+  const inFiles = effectsInFilesOf(settings).flatMap(({ files }) => files);
+  let all: ReadonlySet<string> | undefined;
+  return {
+    check: (find) => {
+      const mistake = find(known);
+      if (mistake === undefined || inFiles.length === 0) return mistake;
+      all ??= new Set([...known, ...inFiles.flatMap(namesInFile)]);
+      return find(all);
+    },
+  };
+};
+
+const namesInFile = (fileName: string): readonly string[] => {
+  try {
+    return [...findNames({ effects: [{ "": readLibraryFile(fileName) }] })];
+  } catch {
+    // A mistake in it is reported where it is used.
+    return [];
+  }
+};
+
+/** The libraries that have files of their own, which are not read before something needs them. */
+export const effectsInFilesOf = (settings: ParsedSettings): readonly EffectsInFiles[] => {
+  const known = inFilesOfSettings.get(settings) ?? (settings.effects ?? []).flatMap((layer) => Object.values(layer)).filter((library) => library instanceof EffectsInFiles);
+  inFilesOfSettings.set(settings, known);
+  return known;
+};
+
+const inFilesOfSettings = new WeakMap<ParsedSettings, readonly EffectsInFiles[]>();
+
+/** Without what is in files of libraries. */
 const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   const { effects = [], globals = {} } = settings;
   const platforms = platformsOf(settings);
@@ -230,7 +276,7 @@ const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   const names = new Set<string>(Object.values(DEFAULT_NAMES));
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(visit);
-    if (!isRecord(value)) return;
+    if (!isRecord(value) || value instanceof EffectsInFiles) return;
     for (const [key, item] of Object.entries(value)) {
       if (key === "effects" && limits.has(value)) continue;
       if (key === "effects" && Array.isArray(item)) for (const effect of (item as DeclaredEffect[]).filter((effect): effect is Effect => typeof effect === "string" && isNamed(effect))) names.add(effect);
@@ -241,6 +287,7 @@ const findNames = (settings: ParsedSettings): ReadonlySet<string> => {
   return names;
 };
 
+/** Without what is in files of libraries. */
 const parametersIn = (settings: ParsedSettings): readonly ParameterEffects[] => {
   const known = parametersOfSettings.get(settings) ?? findParameters(settings);
   parametersOfSettings.set(settings, known);
@@ -252,7 +299,7 @@ const parametersOfSettings = new WeakMap<ParsedSettings, readonly ParameterEffec
 const findParameters = (settings: ParsedSettings): readonly ParameterEffects[] =>
   [...platformsOf(settings).flatMap(({ effects }) => effects), ...(settings.effects ?? [])]
     .flatMap((libraries) => Object.values(libraries))
-    .flatMap(versionsOf)
+    .flatMap((library) => (library instanceof EffectsInFiles ? [] : versionsOf(library)))
     .flatMap(({ functions = {} }) => Object.values(functions))
     .flatMap(parametersOf);
 
@@ -272,11 +319,12 @@ const withInner = (parameter: ParameterEffects): readonly ParameterEffects[] => 
   ...Object.values(parameter.inside ?? {}).flatMap(withInner),
 ];
 
-/** Whether some callback may only have some effects. */
-export const hasLimit = (settings: ParsedSettings): boolean => parametersIn(settings).some(({ effects, promise }) => effects !== undefined || promise !== undefined);
+/** Whether some callback may only have some effects, or whether that is not known. */
+export const hasLimit = (settings: ParsedSettings): boolean => effectsInFilesOf(settings).length > 0 || parametersIn(settings).some(({ effects, promise }) => effects !== undefined || promise !== undefined);
 
 /** Whether that goes for functions that are inside of something that is passed, or for promises. */
 export const hasLimitInside = (settings: ParsedSettings): boolean => {
+  if (effectsInFilesOf(settings).length > 0) return true;
   const all = parametersIn(settings);
   // What a function returns is not something that a call passes.
   const returned = new Set(all.flatMap(({ returns }) => (returns ? withInner(returns) : [])));
@@ -285,9 +333,32 @@ export const hasLimitInside = (settings: ParsedSettings): boolean => {
 
 const listOfPackages = (packages: unknown): readonly unknown[] => (packages === undefined ? [] : Array.isArray(packages) ? packages : [packages]);
 
+const isFilePath = (item: string): boolean => /\.(?:json|d\.pts)$/.test(item);
+
+const namedIn = (settings: unknown): readonly string[] =>
+  isRecord(settings) && isRecord(settings.effects) ? listOfPackages(settings.effects.packages).filter((item) => typeof item === "string") : [];
+
 /** The full paths of the files that settings name. */
 export const effectFilesIn = (settings: unknown, folder: string): string[] =>
-  isRecord(settings) && isRecord(settings.effects) ? listOfPackages(settings.effects.packages).flatMap((item) => (typeof item === "string" ? [resolve(folder, item)] : [])) : [];
+  namedIn(settings).filter(isFilePath).map((item) => resolve(folder, item));
+
+/** The full paths of the folders with effects that settings name, without packages that are not installed. */
+export const effectFoldersIn = (settings: unknown, folder: string): string[] =>
+  namedIn(settings).filter((item) => !isFilePath(item)).flatMap((item) => effectFolderAt(item, folder) ?? []);
+
+/** Where a folder is, by its path or the name of a package, which Node.js finds. */
+const effectFolderAt = (name: string, folder: string): string | undefined => {
+  if (name.startsWith(".") || isAbsolute(name)) return resolve(folder, name);
+  const [, packageName = name, path = ""] = /^((?:@[^/]+\/)?[^/]+)\/?(.*)$/.exec(name) ?? [];
+  const { resolve: find } = createRequire(join(folder, "_"));
+  try {
+    return join(dirname(find(`${packageName}/package.json`)), path);
+  } catch {
+    // The `exports` of a package can leave that file out.
+    const found = find.paths(packageName)?.map((place) => join(place, packageName)).find((place) => existsSync(place));
+    return found && join(found, path);
+  }
+};
 
 /** Throws an error if there is a mistake in declarations. */
 export const checkEffects = (packages: PackageEffects, source: string, folder: string): void => {
@@ -321,7 +392,6 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
     );
   const readFile = (path: string): PackageEffects => {
     if (path.endsWith(".d.pts")) fail(`.effects.packages names the file "${path}", but a .d.pts file is only for people to read. Name the .json file that it was made from`);
-    if (!path.endsWith(".json")) fail(`.effects.packages names the file "${path}", but only a .json file can be named. Import another one instead`);
     const fileName = resolve(folder, path);
     if (!existsSync(fileName)) fail(`.effects.packages names the file "${path}", which does not exist`);
     const text = readFileSync(fileName, "utf8").replace(/^\uFEFF/, "");
@@ -331,8 +401,16 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
       throw new Error(`${path} cannot be read: ${(error as Error).message}`);
     }
   };
+  const readFolder = (name: string): Libraries => {
+    const path = effectFolderAt(name, folder);
+    if (path === undefined) return fail(`.effects.packages names the package "${name}", which is not installed. The path of a folder starts with "./"`);
+    const found = statSync(path, { throwIfNoEntry: false });
+    if (!found) fail(`.effects.packages names the folder "${name}", which does not exist`);
+    if (!found?.isDirectory()) fail(`.effects.packages names the file "${name}", but only a folder or a .json file can be named. Import another one instead`);
+    return readEffectFolder(path);
+  };
   const readLibraries = (value: Record<string, unknown>, where: string): Libraries => {
-    const read = (library: unknown, name: string): Libraries[string] => {
+    const read = (library: unknown, name: string): VersionedEffects | false => {
       if (library === false) return false;
       if (!Array.isArray(library)) return parseLibraryEffects(library, name);
       const versions = library.map((version, index) => parseLibraryEffects(version, `${name}[${index}]`));
@@ -398,8 +476,9 @@ export const parseSettings = (value: unknown = {}, source: string, folder: strin
   const { platform, globals, packages, ...otherEffects } = effects ?? {};
   rejectOthers(otherEffects, ".effects");
   const layers = listOfPackages(packages).map((item, index) => {
+    if (typeof item === "string" && !isFilePath(item)) return readFolder(item);
     const all = typeof item === "string" ? readFile(item) : item;
-    if (!isRecord(all)) return fail(".effects.packages must give a declaration for each import path, or name a .json file");
+    if (!isRecord(all)) return fail(".effects.packages must give a declaration for each import path, or name a folder or a .json file");
     // An editor uses `$schema` in a JSON file.
     const { $schema: _, ...libraries } = all;
     return readLibraries(libraries, typeof item === "string" ? item : `${source}.effects.packages${Array.isArray(packages) ? `[${index}]` : ""}`);

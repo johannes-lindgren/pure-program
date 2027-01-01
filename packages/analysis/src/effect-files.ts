@@ -10,6 +10,7 @@ import { dirname, relative } from "node:path";
 import { isAction, type Effect } from "@pure-program/core";
 import ts from "@pure-program/typescript";
 import { digestOf, digestOfAll } from "./digest.js";
+import { EffectsInFiles } from "./effect-folder.js";
 import { complete, effectsOfEntry, FORMAT, hasVersions, isMade, parseLibraryEffects, type EntryPoint, type Libraries, type FunctionEffects, type ImportEffects, type LibraryEffects, type MadeEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
 import type { Target } from "./resolve.js";
 import { findLibrary, installedAt, libraryOptions, packageIdOf, type Reference } from "./library-source.js";
@@ -181,8 +182,8 @@ const createDeclarations = (layers: readonly Libraries[]) => {
     return { layer, byName: new Map(keys.map((key) => [withoutNode(key), key])), patterns: keys.filter((key) => key.includes("*")).reverse(), paths: keys.filter((key) => !key.includes("*")) };
   });
   const listed = new Map<string, readonly VersionedEffects[]>();
-  const find = (keysIn: (layer: (typeof all)[number]) => readonly string[]): VersionedEffects[] => {
-    const found: VersionedEffects[] = [];
+  const find = (keysIn: (layer: (typeof all)[number]) => readonly string[]): (VersionedEffects | EffectsInFiles)[] => {
+    const found: (VersionedEffects | EffectsInFiles)[] = [];
     for (const layer of all) {
       for (const key of keysIn(layer)) {
         const library = layer.layer[key]!;
@@ -192,19 +193,30 @@ const createDeclarations = (layers: readonly Libraries[]) => {
     }
     return found;
   };
+  /** For one that has a mistake, there is nothing. */
+  const read = (found: readonly (VersionedEffects | EffectsInFiles)[]): VersionedEffects[] =>
+    found.flatMap((one): VersionedEffects[] => (!(one instanceof EffectsInFiles) ? [one] : one.versions.length > 0 ? [one.versions] : []));
+  const findFor = (specifier: string) => {
+    const name = withoutNode(specifier);
+    return find(({ byName, patterns }) => [...(byName.has(name) && !name.includes("*") ? [byName.get(name)!] : []), ...patterns.filter((key) => fits(key, specifier))]);
+  };
   return {
     isEmpty: all.every(({ byName }) => byName.size === 0),
     /** Those for an import path. */
     for: (specifier: string): readonly VersionedEffects[] => {
       const known = listed.get(specifier);
       if (known) return known;
-      const name = withoutNode(specifier);
-      const found = find(({ byName, patterns }) => [...(byName.has(name) && !name.includes("*") ? [byName.get(name)!] : []), ...patterns.filter((key) => fits(key, specifier))]);
+      const found = read(findFor(specifier));
       listed.set(specifier, found);
       return found;
     },
+    /** What is wrong with the files of one of them. */
+    mistakeFor: (specifier: string): string | undefined => {
+      for (const one of findFor(specifier)) if (one instanceof EffectsInFiles && "mistake" in one.read) return one.read.mistake;
+      return undefined;
+    },
     /** Those for a file of the project. */
-    forFile: (fileName: string): readonly VersionedEffects[] => find(({ layer }) => (Object.hasOwn(layer, fileName) ? [fileName] : [])),
+    forFile: (fileName: string): readonly VersionedEffects[] => read(find(({ layer }) => (Object.hasOwn(layer, fileName) ? [fileName] : []))),
     /** The other import paths of a package that have one. */
     pathsOf: (packageName: string): string[] => [...new Set(all.flatMap(({ paths }) => paths.filter((key) => key.startsWith(`${packageName}/`))))],
   };
@@ -240,7 +252,7 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     const found = findLibrary(specifier, fromFile, options);
     const installed = (found && packageIdOf(found).version) || "none";
     const isVersion = typeof reviewed === "string";
-    const isAboutThis = isVersion ? reviewed === installed || (isMade(library) && reviewed === library.version) : isMade(library) && digestOfAll(library.files) === reviewed.digest;
+    const isAboutThis = isVersion ? reviewed === installed || (isMade(library) && reviewed === library.version) : isMade(library) && digestOfAll(library) === reviewed.digest;
     if (!isAboutThis && isVersion) return { entry: UNKNOWN, outdated: `another version than ${installed}` };
     // Without the files that were read, there is only the version.
     const isSameCode = !isMade(library) || (found !== undefined && changesIn(library, found) === undefined);
@@ -266,6 +278,8 @@ export const createEffectFiles = (main: ts.CompilerOptions, root: string, layers
     if (library && !library.isExternalLibraryImport) return undefined;
     if (library && isInRepo(library.resolvedFileName, root)) return findInExports(specifier, fromFile, library);
 
+    const mistake = declarations.mistakeFor(specifier);
+    if (mistake !== undefined) throw new Error(mistake);
     const made = installedIn(declarations.for(specifier), specifier, fromFile).find(isMade);
     const command = `run \`pure-program generate ${specifier}\``;
     if (!made) {

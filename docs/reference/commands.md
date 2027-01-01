@@ -31,9 +31,9 @@ Writes [effect files](../libraries/index.md).
 | Argument | Description |
 | --- | --- |
 | A path, such as `.` | Writes the files named in the [`exports` of that package](../libraries/your-packages.md) |
-| Names, such as `dayjs react-dom/client` | Writes an entry for each [library](../libraries/index.md#generate-effect-files) |
-| `--all` | Writes missing entries, and renews outdated ones |
-| `--out <folder>` | Output directory, if the config does not refer to the file yet |
+| Names, such as `dayjs react-dom/client` | Writes files for each [library](../libraries/index.md#generate-effect-files) |
+| `--all` | Writes missing files, replaces outdated ones, and deletes [unused ones](../libraries/index.md#generate-effect-files) |
+| `--out <folder>` | Output directory, if the config does not name it yet |
 | `--tsc` | Uses the official TypeScript 7.1 |
 | `--help` | Prints the usage |
 

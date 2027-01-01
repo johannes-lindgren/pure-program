@@ -4,8 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use indexmap::IndexSet;
-use pure_analysis::relative;
+use pure_analysis::{EffectNames, relative};
 use pure_correctness::{Errors, NAMES, OFF_BY_DEFAULT};
 use serde_json::{Map, Value};
 
@@ -19,7 +18,7 @@ use crate::rules::pure_modules::PureModules;
 use crate::rules::require_pure::RequirePure;
 
 /// The names that the settings give to effects.
-pub type Names = IndexSet<String>;
+pub type Names = EffectNames;
 
 /// What rules need to read their options.
 pub struct Given<'g> {
@@ -300,10 +299,12 @@ impl Selector {
 mod tests {
     use serde_json::{Value, json};
 
+    use indexmap::IndexSet;
+
     use super::{Names, Selector};
 
     fn select(check: Option<&Value>) -> Result<Selector, String> {
-        let names = Names::from_iter(["react:hook".to_owned()]);
+        let names = Names::from(IndexSet::from(["react:hook".to_owned()]));
         Selector::new(check, "/app", &names)
     }
 

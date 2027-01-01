@@ -10,45 +10,46 @@ Generate the effect files, commit them, and require in CI that they are [up to d
 pnpm pure-program generate --all --out packages/effects
 ```
 
-The command writes three files:
+The command writes a directory for each import path, and in it a file for each version of the library:
 
 ```
-packages/effects/index.json      The effects of each library, by import path
-packages/effects/index.d.ts      Type declarations
+packages/effects/clsx/2.1.1-85cac341.json
+packages/effects/react-dom/client/19.3.1-f5b48d77.json
 packages/effects/package.json    A package named `@repo/effects`, which you can rename
 ```
 
-Import the package in [`pure-program.config.ts`](../reference/config.md):
+The name of a file contains the version and the start of a digest of the [analysed code](#updates). `generate` deletes files that no installed version uses, unless you [corrected](#corrections) a library that is not installed any more.
+
+Name the package in [`pure-program.config.ts`](../reference/config.md):
 
 ```ts
-import effects from "@repo/effects";
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ effects: { platform: browser, packages: effects } });
+export default defineConfig({ effects: { platform: browser, packages: "@repo/effects" } });
 ```
 
-If the repository has only one package, use `--out effects`, and refer to the file by its path:
+Node.js resolves the name from the directory of the config. The checker finds the files of a library by its import path, so it opens only those of libraries whose effects it needs.
+
+If the repository has only one package, use `--out effects`, and refer to the directory by its path:
 
 ```ts
-export default defineConfig({ effects: { platform: browser, packages: "./effects/index.json" } });
+export default defineConfig({ effects: { platform: browser, packages: "./effects" } });
 ```
 
-Afterwards, `--out` is not needed, because the command finds the files through the config:
+Afterwards, `--out` is not needed, because the command finds the directory through the config:
 
 ```sh
 pnpm pure-program generate dayjs   # One library, or an import path such as react-dom/client
-pnpm pure-program generate --all   # Every imported library in `dependencies` that has no entry or an outdated one
+pnpm pure-program generate --all   # Every imported library in `dependencies` that has no file or an outdated one
 ```
 
 `--all` covers the root package and all workspace packages, as listed in `pnpm-workspace.yaml` or under `workspaces` in `package.json`.
 
-The files refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, or build them in TypeScript with the types `PackageEffects` and `LibraryEffects` from `pure-program`.
-
-To import the package in the ESLint config, use `import effects from "@repo/effects" with { type: "json" }`.
+The files refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, with a [declaration](./trust.md) of one version of a library in each.
 
 ## Check the files in CI
 
-With `--frozen`, `check` reports missing and outdated entries as errors, and writes nothing:
+With `--frozen`, `check` reports missing and outdated files as errors, and writes nothing:
 
 ```sh
 pnpm pure-program check --frozen
@@ -60,24 +61,24 @@ After an update of dependencies, run `pure-program generate --all`, and commit t
 
 ## Updates
 
-Each entry contains digests of the code that was analysed, in the library and in its dependencies. The digests determine whether the entry applies to the installed code:
+Each file contains digests of the code that was analysed, in the library and in its dependencies. The digests determine whether the file applies to the installed code:
 
-- A new version with the same code needs no update, so one entry can apply to several versions.
-- Any change to the analysed code makes the entry outdated, even if the version is the same, as with a patch. An error says so, and `pure-program generate --all` renews the entry.
+- A new version with the same code needs no update, so one file can apply to several versions.
+- Any change to the analysed code makes the file outdated, even if the version is the same, as with a patch. An error says so, and `pure-program generate --all` replaces it.
 
-The digests also cover the fields of `package.json` that determine which file an import loads, such as `exports`. The versions in an entry are for information, and can be older than the installed ones. There is one exception: if no file of a dependency was analysed, its version must match.
+The digests also cover the fields of `package.json` that determine which file an import loads, such as `exports`. The version in the name of a file, and those inside, are for information. They can be older than the installed ones. There is one exception: if no file of a dependency was analysed, its version must match.
 
-If packages in the repository use versions of a library with different code, its entry contains a declaration for each. The one that matches the code installed for the importing package applies.
+If packages in the repository use versions of a library with different code, the directory of the library contains a file for each. The one that matches the code installed for the importing package applies.
 
 ## Corrections
 
-If the analysis is wrong or incomplete, correct it [in the config](./trust.md), or edit the entry and add the version that you reviewed:
+If the analysis is wrong or incomplete, correct it [in the config](./trust.md), or edit the file and add the version that you reviewed:
 
 ```json
 "format": { "effects": [], "reviewed": "1.11.13" }
 ```
 
-The correction applies to the code that the entry describes. `generate` keeps it, and stores its own result under `generated`, which supplies the fields that you omit. It also replaces the version with the digest of the reviewed code:
+The correction applies to the code that the file describes, and does not change the name of the file. `generate` keeps it, and stores its own result under `generated`, which supplies the fields that you omit. It also replaces the version with the digest of the reviewed code:
 
 ```json
 "reviewed": { "version": "1.11.13", "digest": "sha256-…" }
@@ -89,7 +90,7 @@ When the code of the library or its dependencies changes, the correction is outd
 
 Without effect files, `pure-program check` analyses the libraries that it needs. It reads the installed JavaScript, not the `.d.ts` files. Errors in a library are not reported, only their consequences for your code.
 
-Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such a file, name it [in the config](./trust.md).
+Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such effects, declare them [in the config](./trust.md).
 
 The results are cached in the `node_modules` directory of the package that is checked, and apply as long as the analysed code is unchanged. The results of [`no-wrong-declaration`](../correctness/wrong-declarations.md) are stored in the same directory.
 

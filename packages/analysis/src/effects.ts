@@ -3,6 +3,7 @@
  * `effects` in the config has this for each library, and `pure-program generate`
  * writes it.
  */
+import type { EffectsInFiles } from "./effect-folder.js";
 import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
@@ -274,7 +275,7 @@ export type PlatformEffects = Readonly<Record<string, Pick<FunctionEffects, "eff
 export type VersionedEffects = LibraryEffects | readonly LibraryEffects[];
 
 /** Declarations by import path, after they were checked. */
-export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
+export type Libraries = Readonly<Record<string, VersionedEffects | EffectsInFiles | false>>;
 
 /**
  * Declarations by import path, exactly as in the import: `react/jsx-runtime` is

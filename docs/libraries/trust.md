@@ -8,17 +8,21 @@ Declare the actual effects of these functions under `effects.packages` in [`pure
 const PURE = { effects: [] };
 
 effects: {
-  packages: {
-    ...effects,
-    // The import only
-    "some-library": { import: { effects: [] } },
-    // The import and all functions
-    "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
-    // Individual functions. A method is prefixed with its class. A class name stands for the constructor
-    dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
-  },
+  packages: [
+    "@repo/effects",
+    {
+      // The import only
+      "some-library": { import: { effects: [] } },
+      // The import and all functions
+      "chroma-js": { import: { effects: [] }, functions: { "*": PURE } },
+      // Individual functions. A method is prefixed with its class. A class name stands for the constructor
+      dayjs: { import: { effects: [] }, functions: { default: PURE, "Dayjs.add": PURE } },
+    },
+  ],
 },
 ```
+
+The first item is the package with the [generated files](./index.md#generate-effect-files). Without those, `packages` can be a single object.
 
 These declarations are trusted, so they must be correct. Callbacks are still checked: `sortBy(items, log)` is impure if `log` is.
 
@@ -53,13 +57,22 @@ An entry applies to one import path: `react` does not include `react/jsx-runtime
 
 ## Change part of a library
 
-An entry replaces the generated one completely. To change only some functions, use `withChanges`:
+In an array, an entry changes only what it contains. Everything else comes from the items before it:
 
 ```ts
-import { defineConfig, withChanges } from "pure-program";
+effects: {
+  packages: ["@repo/effects", { "fp-ts/function": { functions: { flow: { effects: [] } } } }],
+},
+```
+
+In an object, an entry replaces another one with the same key completely. To change part of an object that you share between projects, use `withChanges`:
+
+```ts
+import { shared } from "./shared-effects";
+import { withChanges } from "pure-program";
 
 effects: {
-  packages: { ...effects, "fp-ts/function": withChanges(effects["fp-ts/function"], { functions: { flow: { effects: [] } } }) },
+  packages: { ...shared, dayjs: withChanges(shared.dayjs, { functions: { "Dayjs.add": { effects: [] } } }) },
 },
 ```
 

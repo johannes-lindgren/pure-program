@@ -568,6 +568,9 @@
       "description": "What one import path of a library does.",
       "type": "object",
       "properties": {
+        "$schema": {
+          "type": "string"
+        },
         "import": {
           "description": "What importing it does.",
           "type": "object",

@@ -3,6 +3,7 @@ import { EFFECTS } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import { global, nameOfEffect, mutates as changing } from "./effects.js";
 import { distance } from "./spelling.js";
+import type { EffectNames } from "./trust.js";
 
 /** What goes before a list is resolved: a place can still be the name of a parameter. */
 export interface WrittenList {
@@ -69,8 +70,9 @@ export const resolveList = (list: WrittenList, parameters: readonly (string | un
 };
 
 /** An effect that nothing has is a mistake in the name. */
-export const mistakeIn = (list: EffectList, named: ReadonlySet<string>): string | undefined => {
-  if (list.mistake !== undefined) return list.mistake;
+export const mistakeIn = (list: EffectList, names: EffectNames): string | undefined => list.mistake ?? names.check((named) => nameMistakeIn(list, named));
+
+const nameMistakeIn = (list: EffectList, named: ReadonlySet<string>): string | undefined => {
   const known = [...EFFECTS, ...named];
   const unknown = list.names.find((name) => !known.includes(name) && !isChange(name));
   if (unknown === undefined) return undefined;

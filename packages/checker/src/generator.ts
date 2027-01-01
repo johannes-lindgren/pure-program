@@ -6,7 +6,7 @@ import { accessTo } from "./access.js";
 import { startChecker, type Access } from "./program.js";
 import { typescriptFolder, withExpressions, type Config, type Input } from "./run.js";
 
-/** Libraries from npm, for which there is one file with everything. */
+/** Libraries from npm, which have a file for each version in one folder. */
 export interface LibraryTask {
   root: string;
   /** The folders of the packages to look in. */

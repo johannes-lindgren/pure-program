@@ -1,5 +1,6 @@
 //! The settings, and whether a function or type is in one of their lists.
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::{IndexMap, IndexSet};
@@ -10,6 +11,7 @@ use serde_json::Value;
 
 use crate::builtins::DEFAULT_NAMES;
 use crate::context::Context;
+use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
     DeclaredEffect, FunctionEffects, LibraryEffects, ParameterEffects, Same, ValueEffects,
 };
@@ -70,9 +72,47 @@ pub struct Reactive {
 /// The declarations of a library, with one for each version of it that a repository has.
 pub type Versions = Rc<[Rc<LibraryEffects>]>;
 
+/// What is declared for an import path.
+#[derive(Clone, Debug)]
+pub enum Declared {
+    Here(Versions),
+    /// In files with these full paths, one for each version. They are only read if something needs them.
+    InFiles(Rc<[String]>),
+}
+
+/// The field of an object that stands for files. No declaration has it.
+const FILES_FIELD: &str = "inFiles";
+
 /// Declarations by import path. `None` takes back what came before.
 #[derive(Clone, Debug, Default)]
-pub struct Libraries(pub IndexMap<String, Option<Versions>>);
+pub struct Libraries(pub IndexMap<String, Option<Declared>>);
+
+impl Libraries {
+    /// Those that are not in files of their own.
+    fn here(&self) -> impl Iterator<Item = &Rc<LibraryEffects>> {
+        let all = self
+            .0
+            .values()
+            .flatten()
+            .filter_map(|declared| match declared {
+                Declared::Here(versions) => Some(versions.iter()),
+                Declared::InFiles(_) => None,
+            });
+        all.flatten()
+    }
+
+    fn files(&self) -> impl Iterator<Item = &String> {
+        let all = self
+            .0
+            .values()
+            .flatten()
+            .filter_map(|declared| match declared {
+                Declared::Here(_) => None,
+                Declared::InFiles(files) => Some(files.iter()),
+            });
+        all.flatten()
+    }
+}
 
 impl<'de> Deserialize<'de> for Libraries {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -80,6 +120,12 @@ impl<'de> Deserialize<'de> for Libraries {
         let libraries = all.into_iter().map(|(key, value)| {
             let versions = match value {
                 Value::Bool(false) => return Ok((key, None)),
+                Value::Object(mut fields) if fields.contains_key(FILES_FIELD) => {
+                    let files = fields.remove(FILES_FIELD).unwrap_or_default();
+                    let files: Vec<String> =
+                        serde_json::from_value(files).map_err(serde::de::Error::custom)?;
+                    return Ok((key, Some(Declared::InFiles(files.into()))));
+                }
                 Value::Array(versions) => versions,
                 library => vec![library],
             };
@@ -87,7 +133,8 @@ impl<'de> Deserialize<'de> for Libraries {
                 .into_iter()
                 .map(|version| LibraryEffects::deserialize(version).map(Rc::new));
             let versions = versions.collect::<Result<_, _>>();
-            Ok((key, Some(versions.map_err(serde::de::Error::custom)?)))
+            let versions = versions.map_err(serde::de::Error::custom)?;
+            Ok((key, Some(Declared::Here(versions))))
         });
         libraries.collect::<Result<_, _>>().map(Self)
     }
@@ -220,29 +267,37 @@ impl Settings {
         }
     }
 
-    /// Everything that is said about functions that are passed to a library.
+    /// Whether some libraries have files of their own, which are not read before something needs them.
+    fn has_files(&self) -> bool {
+        self.effects
+            .iter()
+            .any(|layer| layer.files().next().is_some())
+    }
+
+    /// Everything that is said about functions that are passed to a library, without what is in files of their own.
     fn parameters(&self) -> Vec<Rc<ParameterEffects>> {
         let mut found = vec![];
-        for library in self.effects.iter().flat_map(|layer| layer.0.values()) {
-            let versions = library.iter().flat_map(|versions| versions.iter());
-            for entry in versions.flat_map(|library| &library.functions) {
-                for entry in entry.values() {
-                    add_parameters(entry, &mut found);
-                }
+        for library in self.effects.iter().flat_map(Libraries::here) {
+            for entry in library.functions.iter().flat_map(IndexMap::values) {
+                add_parameters(entry, &mut found);
             }
         }
         found
     }
 
-    /// Whether some callback may only have some effects.
+    /// Whether some callback may only have some effects, or whether that is not known.
     pub fn has_limit(&self) -> bool {
-        self.parameters()
-            .iter()
-            .any(|parameter| parameter.effects.is_some() || parameter.promise.is_some())
+        let has = |parameter: &Rc<ParameterEffects>| {
+            parameter.effects.is_some() || parameter.promise.is_some()
+        };
+        self.has_files() || self.parameters().iter().any(has)
     }
 
     /// Whether that goes for functions that are inside of something that is passed, or for promises.
     pub fn has_limit_inside(&self) -> bool {
+        if self.has_files() {
+            return true;
+        }
         let all = self.parameters();
         // What a function returns is not something that a call passes.
         let mut returned = vec![];
@@ -266,36 +321,96 @@ impl Settings {
     }
 
     /// All names that effects have: those of the built-ins, and those in the settings. What a callback may do does not add a name.
-    pub fn names(&self) -> IndexSet<String> {
-        let mut names: IndexSet<String> = DEFAULT_NAMES.iter().map(|&name| name.into()).collect();
-        let mut add = |effects: &[DeclaredEffect]| {
-            for effect in effects {
-                if let DeclaredEffect::Named(Effect::Named(name)) = effect {
-                    names.insert(name.clone());
-                }
-            }
-        };
-        for library in self.effects.iter().flat_map(|layer| layer.0.values()) {
-            for library in library.iter().flat_map(|versions| versions.iter()) {
-                if let Some(import) = &library.import {
-                    let effects: Vec<_> = import
-                        .effects
-                        .iter()
-                        .cloned()
-                        .map(DeclaredEffect::Named)
-                        .collect();
-                    add(&effects);
-                }
-                for entry in library.functions.iter().flat_map(IndexMap::values) {
-                    visit_effects(entry, &mut add);
-                }
-            }
+    pub fn names(&self) -> EffectNames {
+        let mut known: IndexSet<String> = DEFAULT_NAMES.iter().map(|&name| name.into()).collect();
+        for library in self.effects.iter().flat_map(Libraries::here) {
+            add_names_in(library, &mut known);
         }
         for entry in self.globals.values() {
-            add(&entry.effects);
+            add_names(&entry.effects, &mut known);
         }
-        names
+        EffectNames {
+            known,
+            files: self
+                .effects
+                .iter()
+                .flat_map(Libraries::files)
+                .cloned()
+                .collect(),
+            all: OnceCell::new(),
+        }
     }
+}
+
+/// The names of effects. The files of libraries can have more, but hardly ever do, so they are only read for a name that nothing else has.
+pub struct EffectNames {
+    known: IndexSet<String>,
+    files: Vec<String>,
+    all: OnceCell<IndexSet<String>>,
+}
+
+impl From<IndexSet<String>> for EffectNames {
+    fn from(known: IndexSet<String>) -> Self {
+        Self {
+            known,
+            files: vec![],
+            all: OnceCell::new(),
+        }
+    }
+}
+
+impl EffectNames {
+    /// Looks for a mistake, which has to be one with all names there are.
+    pub fn check<Mistake>(
+        &self,
+        find: impl Fn(&IndexSet<String>) -> Option<Mistake>,
+    ) -> Option<Mistake> {
+        let mistake = find(&self.known)?;
+        if self.files.is_empty() {
+            return Some(mistake);
+        }
+        find(self.all.get_or_init(|| {
+            let mut all = self.known.clone();
+            for file in &self.files {
+                // A mistake in it is reported where it is used.
+                if let Ok(library) = read_library_file(file) {
+                    add_names_in(&library, &mut all);
+                }
+            }
+            all
+        }))
+    }
+}
+
+fn add_names(effects: &[DeclaredEffect], names: &mut IndexSet<String>) {
+    for effect in effects {
+        if let DeclaredEffect::Named(Effect::Named(name)) = effect {
+            names.insert(name.clone());
+        }
+    }
+}
+
+fn add_names_in(library: &LibraryEffects, names: &mut IndexSet<String>) {
+    for effect in library.import.iter().flat_map(|import| &import.effects) {
+        if let Effect::Named(name) = effect {
+            names.insert(name.clone());
+        }
+    }
+    for entry in library.functions.iter().flat_map(IndexMap::values) {
+        visit_effects(entry, &mut |effects| add_names(effects, names));
+    }
+}
+
+/// Reads a file about one version of a library.
+pub fn read_library_file(file_name: &str) -> Result<LibraryEffects, String> {
+    let text = System::read_file(file_name).ok_or_else(|| format!("{file_name} cannot be read"))?;
+    let mut content: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("{file_name} cannot be read: {error}"))?;
+    if let Value::Object(fields) = &mut content {
+        // An editor uses it.
+        fields.shift_remove("$schema");
+    }
+    parse_library_effects(&content, file_name)
 }
 
 fn visit_effects(entry: &FunctionEffects, add: &mut impl FnMut(&[DeclaredEffect])) {

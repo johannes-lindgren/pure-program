@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ahead::Ahead;
-use crate::effect_index::write_lines;
+use crate::effect_folder::write_lines;
 use crate::generate::{ask_apart, content_of, read_apart, workers_for};
 use crate::project::{Input, read_input};
 

@@ -759,7 +759,11 @@ impl LibraryEffects {
     pub fn digest(&self) -> Option<String> {
         let files = self.files.iter();
         let digests = files.map(|(path, files)| (path.as_str(), files.digest.as_str()));
-        (!self.files.is_empty()).then(|| digest_of_all(digests))
+        // Of some dependencies, no file was read.
+        let others = self.dependencies.iter();
+        let others = others.filter(|(path, _)| !self.files.contains_key(*path));
+        let versions = others.map(|(path, version)| (path.as_str(), version.as_str()));
+        (!self.files.is_empty()).then(|| digest_of_all(digests.chain(versions)))
     }
 
     /// Whether `pure-program generate` made it, and not a person.

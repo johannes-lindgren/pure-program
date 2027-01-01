@@ -1,13 +1,14 @@
 /** Reads `pure-program.config.ts`, which the command and the ESLint plugin share. */
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { compileFunction } from "node:vm";
 import ts from "@pure-program/typescript";
+import { changesOf, foldersOfEffects } from "./effect-folder.js";
 import { isRecord } from "./effects.js";
 import { isLikePlatform, namesOf } from "./platforms.js";
 import { targetOf, type Target } from "./resolve.js";
-import { combine, effectFilesIn, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
+import { combine, effectFilesIn, effectFoldersIn, effectsInFilesOf, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
 
 /** Settings, and what goes for the whole run. */
 export interface SharedConfig extends PuritySettings {
@@ -84,17 +85,16 @@ const read = (folder: string): ReadConfig | undefined => {
   if (known) {
     if (now - known.checked < CHECK_EVERY) return known;
     known.checked = now;
-    if (known.changed === changesOf(known.config.files)) return known;
+    if (known.changed === changesOf(known.config.files) && !effectsInFilesOf(known.settings).some(({ isOutdated }) => isOutdated)) return known;
   }
   const { value, files } = loadConfig(fileName);
   const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
   const settings = parseConfig(config.value, fileName);
+  config.files.push(...(settings.effects ?? []).flatMap(foldersOfEffects));
   const found = { config, changed: changesOf(config.files), checked: now, settings, run: runOptionsIn(value, fileName) };
   configs.set(fileName, found);
   return found;
 };
-
-export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
 
 /** What to start from, and then what is in the file itself. */
 const configsIn = (value: unknown): unknown[] => {
@@ -143,7 +143,7 @@ export const withoutPlatform = (folder: string): string => {
 };
 
 /** What the command has to know, also if the config imports something that is not there yet or has a mistake. */
-export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; target: Target } => {
+export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; effectFolders: readonly string[]; target: Target } => {
   const fileName = findConfig(folder);
   if (!fileName) throw new Error(withoutPlatform(folder));
   const { value, files } = loadConfig(fileName, true);
@@ -155,7 +155,8 @@ export const readForCommand = (folder: string): { fileName?: string; files: read
   const names = isLikePlatform(first) ? namesOf(first) : undefined;
   if (!names) throw new Error(withoutPlatform(folder));
   const named = partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)));
-  return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };
+  const effectFolders = [...new Set(partsOf(value).flatMap((part) => effectFoldersIn(part, dirname(fileName))))];
+  return { fileName, files: [...files, ...named], effectFolders, target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };
 };
 
 /**

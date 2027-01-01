@@ -1,7 +1,7 @@
 /** Writes the effects of libraries from npm. */
 import { readForCommand, rootOf } from "@pure-program/analysis/config";
 import { runGenerator } from "@pure-program/checker";
-import { findOut, finish, schemaFor } from "./effects-package.js";
+import { finish, schemaFor } from "./effects-package.js";
 import { VERSION } from "./version.js";
 import { foldersOf, readPackage, type Print } from "./workspace.js";
 
@@ -24,8 +24,8 @@ export const generateLibraries = ({ folder: start, names, isAll, out: givenOut, 
   const folder = start.replaceAll("\\", "/");
   const root = rootOf(folder);
   if (!readPackage(root)) throw new Error(`There is no package.json in ${root}`);
-  const { fileName: config, files, target } = readForCommand(folder);
-  const [found, ...others] = findOut(files);
+  const { fileName: config, effectFolders, target } = readForCommand(folder);
+  const [found, ...others] = effectFolders;
   const out = (givenOut ?? (others.length === 0 ? found : undefined))?.replaceAll("\\", "/");
   if (out === undefined) throw new Error(`Say where the files go, such as --out ${foldersOf(root).length > 1 ? "packages/effects" : "effects"}`);
 

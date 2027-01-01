@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::cache::Cache;
-use crate::effect_index::{Entry, INDEX, Index, write_lines};
+use crate::effect_folder::{Entry, Folder, write_lines};
 use crate::installed::{Finder, Libraries, Library};
 use crate::project::{Input, read_input};
 
@@ -406,7 +406,7 @@ fn generate_apart(input: &str, processes: Option<&Processes>) -> Result<Vec<u8>,
 /// What one thread needs to describe libraries.
 struct Describer<'t> {
     finder: Finder<'t>,
-    index: &'t Index,
+    effects: &'t Folder,
     task: &'t Libs,
     version: &'t str,
     target: Target,
@@ -446,9 +446,9 @@ impl Describer<'_> {
             }
         }
         if group.has_failed {
-            // If a version of a library failed, what the file already has for that stays.
+            // If a version of a library failed, the file that it already has stays.
             for (specifier, made) in &mut group.entries {
-                let others = self.index.others(specifier, made);
+                let others = self.effects.others(specifier, made);
                 made.extend(others);
             }
         }
@@ -475,7 +475,7 @@ impl Describer<'_> {
                 entry.checker.as_deref() == Some(self.version)
                     && self.finder.files.staleness(entry, module).is_none()
             };
-            let mut old = self.index.entries(specifier, &self.task.out)?;
+            let mut old = self.effects.entries(specifier)?;
             if known
                 .get(&**specifier)
                 .is_some_and(|known| known.iter().any(fits))
@@ -602,13 +602,13 @@ pub fn workers_for(memory: u64, libraries: usize) -> usize {
     cores.min(most).min(libraries).max(1)
 }
 
-/// Which libraries to describe. Those that are up to date are among them.
+/// Which libraries to describe, and import paths that are described but not installed. Libraries that are up to date are among the first ones.
 fn find_libraries(
     finder: &Finder,
-    index: &Index,
+    effects: &Folder,
     task: &Libs,
-    print: &mut dyn FnMut(&str),
-) -> Result<Vec<Vec<Library>>, String> {
+) -> Result<(Vec<Vec<Library>>, Vec<String>), String> {
+    let mut unused = vec![];
     let mut libraries = Libraries::default();
     for specifier in &task.names {
         let found = finder.installed(specifier);
@@ -622,7 +622,7 @@ fn find_libraries(
         }
     }
     if !task.is_all {
-        return Ok(libraries.by_name());
+        return Ok((libraries.by_name(), unused));
     }
     let used = finder.used(&task.folders)?;
     for (specifier, modules) in &used {
@@ -630,16 +630,13 @@ fn find_libraries(
             libraries.add(specifier, module.clone());
         }
     }
-    for specifier in index.described() {
+    for specifier in effects.described() {
         let found = finder.installed(specifier);
         if found.is_empty() {
-            print(&format!(
-                "{specifier} is not installed any more, so you can delete its entry in {}",
-                relative(&task.root, &join(&task.out, INDEX))
-            ));
+            unused.push(specifier.to_owned());
         }
         // A version that was asked for by name can be for tests, which do not count as use.
-        let entries = index.entries(specifier, &task.out)?;
+        let entries = effects.entries(specifier)?;
         for module in found {
             let version = Some(package_id_of(&module).version);
             let is_described = entries.iter().any(|(_, library)| {
@@ -650,7 +647,7 @@ fn find_libraries(
             }
         }
     }
-    Ok(libraries.by_name())
+    Ok((libraries.by_name(), unused))
 }
 
 fn generate_libraries(
@@ -661,26 +658,39 @@ fn generate_libraries(
     input: &Value,
     print: &mut dyn FnMut(&str),
 ) -> Result<Outcome, String> {
-    let mut index = Index::read(&task.out)?;
+    let mut effects = Folder::read(&task.out)?;
     // What is installed can be different for each folder.
     let folders: IndexSet<_> = [&own.folder].into_iter().chain(&task.folders).collect();
     let folders: Vec<_> = folders.into_iter().cloned().collect();
-    let groups = {
+    let (groups, unused) = {
         let session = own.start_typescript()?;
         let finder = Finder::new(&session, &task.root, &folders, target);
-        find_libraries(&finder, &index, task, print)?
+        find_libraries(&finder, &effects, task)?
     };
     let mut outcome = Outcome::default();
     if groups.is_empty() {
         print("Your code imports no libraries from npm that are listed in dependencies.");
         return Ok(outcome);
     }
+    // If nothing is installed, that says nothing about what is used.
+    for specifier in &unused {
+        if effects.remove(specifier)? {
+            outcome.has_changed = true;
+            print(&format!(
+                "{specifier} is not installed any more, so its files were deleted"
+            ));
+        } else {
+            print(&format!(
+                "{specifier} is not installed any more, but its files have changes by hand. Delete them yourself if you do not need those"
+            ));
+        }
+    }
 
     let next = AtomicUsize::new(0);
     // What is read from it cannot be shared.
     let text = input.to_string();
     let (sender, receiver) = mpsc::channel();
-    let before = index.clone();
+    let before = effects.clone();
     let first_error = Mutex::new(None);
     std::thread::scope(|scope| {
         let count = workers_for(own.memory, groups.len());
@@ -691,7 +701,7 @@ fn generate_libraries(
                 let session = read_input(&text)?.start_typescript()?;
                 let describer = Describer {
                     finder: Finder::new(&session, &task.root, &folders, target),
-                    index: &before,
+                    effects: &before,
                     task,
                     version,
                     target,
@@ -736,7 +746,7 @@ fn generate_libraries(
                 let all = || group.entries.values().flatten();
                 outcome.has_entries |= all().next().is_some();
                 outcome.has_changed |= all().any(|entry| entry.is_new);
-                outcome.has_changed |= index.write(&task.out, &task.schema, group.entries)?;
+                outcome.has_changed |= effects.write(&task.schema, group.entries)?;
                 written += 1;
             }
         }

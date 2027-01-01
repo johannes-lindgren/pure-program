@@ -37,13 +37,13 @@ test("counts what only runs in development if the config says so", async () => {
   expect(await repo.lint("src/main.ts")).toEqual([]);
   expect(generate()).toBe("Every effect file is up to date.");
 
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects }, productionOnly: false };` });
+  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects" }, productionOnly: false };` });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described with `productionOnly: true`. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("which calls `console.log`")]);
 
   // Files from before these were noted down say less than they should.
-  repo.write({ "effects/index.json": repo.read("effects/index.json").replace(/"format": \d+/, '"format": 3, "other": true') });
+  repo.write({ [repo.effectFile("warns")]: repo.read(repo.effectFile("warns")).replace(/"format": \d+/, '"format": 3, "other": true') });
   expect(await repo.lint("src/main.ts")).toEqual([expect.stringContaining("was described by another version of pure-program. Run `pure-program generate warns`.")]);
   expect(generate()).toContain("effects: warns 1.0.0");
 });

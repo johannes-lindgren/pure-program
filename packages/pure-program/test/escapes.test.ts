@@ -47,7 +47,7 @@ const repo = createRepo({
 
 describe("generate", () => {
   repo.generate("keeper", "box");
-  const { keeper, box } = repo.json("effects/index.json") as Record<"keeper" | "box", LibraryEffects>;
+  const { keeper, box } = repo.effects() as Record<"keeper" | "box", LibraryEffects>;
   const placesOf = (name: string, library = keeper): unknown[] => library.functions![name]!.effects!.filter(isAboutArgument);
 
   test.each(functions)("%s: %s", (name, _, __, effects) => {

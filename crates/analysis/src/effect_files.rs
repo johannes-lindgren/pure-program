@@ -22,7 +22,7 @@ use crate::effects::{
 use crate::library_source::{Reference, is_script_name};
 use crate::paths::{find_package_file, folder_of, installed_at, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
-use crate::trust::{Libraries, Settings, Versions};
+use crate::trust::{Declared, Libraries, Settings, Versions, read_library_file};
 
 /// The name of the package in an import such as `@scope/name/part`.
 pub fn package_name_of(specifier: &str) -> Option<&str> {
@@ -163,6 +163,8 @@ struct Declarations {
     listed: Memory<String, Rc<[Versions]>>,
     /// The files of the project and of packages, with whether there is something about them.
     has: Memory<String, bool>,
+    /// What is in files of their own, by the path of the first one, or what is wrong with those.
+    read: Memory<String, Result<Versions, String>>,
 }
 
 impl Declarations {
@@ -172,42 +174,67 @@ impl Declarations {
 
     fn find<'l>(
         &'l self,
-        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Versions>>,
-    ) -> Rc<[Versions]> {
-        self.layers
-            .iter()
-            .flat_map(keys_in)
-            .map_while(Option::clone)
-            .collect()
+        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Declared>>,
+    ) -> impl Iterator<Item = Result<Versions, String>> {
+        let found = self.layers.iter().flat_map(keys_in);
+        found
+            .map_while(Option::as_ref)
+            .map(|declared| self.read(declared))
     }
 
-    /// Those for an import path.
+    fn read(&self, declared: &Declared) -> Result<Versions, String> {
+        let files = match declared {
+            Declared::Here(versions) => return Ok(versions.clone()),
+            Declared::InFiles(files) => files,
+        };
+        let Some(first) = files.first() else {
+            return Err("it has no files".to_owned());
+        };
+        self.read.get(first.clone(), || {
+            let versions = files
+                .iter()
+                .map(|file| read_library_file(file).map(Rc::new));
+            versions.collect()
+        })
+    }
+
+    /// Those for an import path. One that has a mistake is left out, and [`Self::mistake_in`] tells about it.
     fn of(&self, specifier: &str) -> Rc<[Versions]> {
         self.listed.get(specifier.to_owned(), || {
-            let name = without_node(specifier);
-            self.find(|layer| {
-                let exact = layer
-                    .0
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| without_node(key) == name && !name.contains('*'));
-                let patterns = layer
-                    .0
-                    .iter()
-                    .rev()
-                    .filter(|(key, _)| key.contains('*') && fits(key, specifier));
-                exact
-                    .into_iter()
-                    .chain(patterns)
-                    .map(|(_, library)| library)
-                    .collect()
-            })
+            self.all_of(specifier).filter_map(Result::ok).collect()
+        })
+    }
+
+    fn mistake_in(&self, specifier: &str) -> Option<String> {
+        self.all_of(specifier).find_map(Result::err)
+    }
+
+    fn all_of(&self, specifier: &str) -> impl Iterator<Item = Result<Versions, String>> {
+        let name = without_node(specifier);
+        self.find(move |layer| {
+            let exact = layer
+                .0
+                .iter()
+                .rev()
+                .find(|(key, _)| without_node(key) == name && !name.contains('*'));
+            let patterns = layer
+                .0
+                .iter()
+                .rev()
+                .filter(|(key, _)| key.contains('*') && fits(key, specifier));
+            exact
+                .into_iter()
+                .chain(patterns)
+                .map(|(_, library)| library)
+                .collect()
         })
     }
 
     /// Those for a file of the project.
     fn of_file(&self, file_name: &str) -> Rc<[Versions]> {
         self.find(|layer| layer.0.get(file_name).into_iter().collect())
+            .filter_map(Result::ok)
+            .collect()
     }
 
     /// Whether there are any for a file or its package.
@@ -283,6 +310,7 @@ impl EffectFiles {
                 layers: settings.effects.iter().rev().cloned().collect(),
                 listed: Memory::default(),
                 has: Memory::default(),
+                read: Memory::default(),
             },
             with_effects: scripts.with_options(with_effects),
             scripts,
@@ -303,6 +331,11 @@ impl EffectFiles {
     /// The JavaScript that an import leads to.
     pub fn find_library(&self, specifier: &str, from_file: &str) -> Option<ResolvedModule> {
         self.scripts.resolve(specifier, from_file, None)
+    }
+
+    /// The declarations that the settings have for an import path. `None` if its files have a mistake, which is reported where it is used.
+    pub fn versions_in(&self, declared: &Declared) -> Option<Versions> {
+        self.declarations.read(declared).ok()
     }
 
     /// The declaration for the code that is installed. If there is none, it is the one for
@@ -564,6 +597,9 @@ impl EffectFiles {
                 is_unusable: false,
             }))
         };
+        if let Some(mistake) = self.declarations.mistake_in(specifier) {
+            return Err(mistake);
+        }
         let declared = self.declarations.of(specifier);
         let made = declared
             .iter()

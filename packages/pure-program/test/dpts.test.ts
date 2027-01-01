@@ -58,9 +58,9 @@ describe("a file", () => {
 
   test("has to exist, and to be a .json file", async () => {
     await expect(problems("", "other.json")).rejects.toThrow(`names the file "other.json", which does not exist`);
-    await expect(problems("", "src/main.ts")).rejects.toThrow("only a .json file can be named");
+    await expect(problems("", "./src/main.ts")).rejects.toThrow("only a folder or a .json file can be named");
     await expect(problems("", "box.d.pts")).rejects.toThrow("a .d.pts file is only for people to read");
-    await expect(problems("", [3])).rejects.toThrow("or name a .json file");
+    await expect(problems("", [3])).rejects.toThrow("or name a folder or a .json file");
   }, 60_000);
 });
 
@@ -89,15 +89,15 @@ describe("convert", () => {
   test("writes generated files as signatures, with the names from the types", () => {
     const repo = createBox();
     repo.generate("box");
-    expect(repo.run(["convert", "effects/index.json"])).toEqual({ code: 0, output: "Wrote effects/index.d.pts" });
+    expect(repo.run(["convert", "effects"])).toEqual({ code: 0, output: "Wrote effects/index.d.pts" });
     const text = repo.read("effects/index.d.pts");
     expect(text).toContain("load(id");
     expect(text).toContain("withLock(run: (release");
 
     // After a change, it writes over what it wrote.
-    const { box, ...others } = repo.json("effects/index.json");
-    repo.write({ "effects/index.json": { ...others, box: { ...box, functions: { ...box.functions, load: { effects: ["network"], reviewed: "1.0.0" } } } } });
-    expect(repo.run(["convert", "effects/index.json"]).code).toBe(0);
+    const box = repo.json(repo.effectFile("box"));
+    repo.write({ [repo.effectFile("box")]: { ...box, functions: { ...box.functions, load: { effects: ["network"], reviewed: "1.0.0" } } } });
+    expect(repo.run(["convert", "effects"]).code).toBe(0);
     expect(repo.read("effects/index.d.pts")).toContain(`load(id) ⊨ { effects: ["network"], reviewed: "1.0.0" }`);
 
     expect(repo.run(["convert", "effects/index.d.pts"])).toMatchObject({ code: 1, output: expect.stringContaining("is only for people to read") });

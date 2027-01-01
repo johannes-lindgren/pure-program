@@ -2,11 +2,10 @@
 
 use std::rc::Rc;
 
-use indexmap::IndexSet;
 use pure_analysis::{
-    AcceptedImport, Analysis, EFFECTS, Explanation, Location, Missing, NarrowedFile, PromiseFrom,
-    RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action, is_allowed,
-    meaning_of, mistake_in,
+    AcceptedImport, Analysis, EFFECTS, EffectNames, Explanation, Location, Missing, NarrowedFile,
+    PromiseFrom, RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action,
+    is_allowed, meaning_of, mistake_in,
 };
 use pure_core::{Effect, Outside};
 use pure_typescript::{File, Node, SyntaxKind as K};
@@ -121,7 +120,7 @@ pub struct Purity<'a> {
     /// Reasons name files from there.
     folder: String,
     /// The names that the settings give to effects, such as `react:hook`.
-    pub named_effects: IndexSet<String>,
+    pub named_effects: EffectNames,
     has_limit: bool,
     has_limit_inside: bool,
 }
@@ -303,12 +302,12 @@ impl<'a> Purity<'a> {
 
     /// The tags in a file that are at a place where they mean something, and what is wrong with each.
     pub fn tags(&self, file: &'a File) -> Vec<(Tagged<'a>, Option<String>)> {
-        let named: Vec<_> = self.named_effects.iter().cloned().collect();
         let tagged = self.analysis.context.tagged_in(file).into_iter();
         tagged
             .map(|tagged| {
                 let list = tagged.requirement.list.as_ref();
-                let mistake = list.and_then(|list| mistake_in(list, &named));
+                let mistake =
+                    list.and_then(|list| self.named_effects.check(|named| mistake_in(list, named)));
                 (tagged, mistake)
             })
             .collect()

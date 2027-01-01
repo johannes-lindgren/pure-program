@@ -9,7 +9,7 @@ mod check;
 mod command;
 mod config;
 mod declarations;
-mod effect_index;
+mod effect_folder;
 mod effect_names;
 mod generate;
 mod glob;
