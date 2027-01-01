@@ -98,7 +98,7 @@ const typical = writeCheckConfig(`import { browser, componentsAndHooks, defineCo
 export default defineConfig({
   extends: [react],
   effects: { platform: browser },
-  check: [{ rules: { "allowed-effects": [componentsAndHooks], "no-wrong-declaration": false } }],
+  check: [{ rules: { "allowed-effects": [componentsAndHooks], "no-wrong-declaration": false, "no-wrong-effects": false } }],
 });
 `);
 const everything = writeCheckConfig(`import { browser, componentsAndHooks, defineConfig, react, reactImports } from "pure-program";

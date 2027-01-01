@@ -41,6 +41,8 @@ pub const UNSAFE_NARROWING: &str = "no-unsafe-narrowing";
 pub const UNSAFE_SPREAD: &str = "no-unsafe-spread";
 /// This one needs the code of libraries.
 pub const WRONG_DECLARATION: &str = "no-wrong-declaration";
+/// This one too, if a library says what it does.
+pub const WRONG_EFFECTS: &str = "no-wrong-effects";
 
 /// A check that seems to be unnecessary can be needed if a function changed the value.
 pub const UNNECESSARY_CONDITION: &str = "no-unnecessary-condition";
@@ -96,6 +98,7 @@ pub const NAMES: &[&str] = &[
     "no-var",
     "no-wrapper-object-types",
     WRONG_DECLARATION,
+    WRONG_EFFECTS,
     "only-throw-error",
     "prefer-nullish-coalescing",
     "prefer-promise-reject-errors",

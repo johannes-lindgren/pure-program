@@ -135,7 +135,10 @@ impl<'t> Finder<'t> {
                     let library = self.files.find_library(&specifier, file_name);
                     let Some(library) = library.filter(|library| {
                         let path = &library.resolved_file_name;
-                        is_script_name(path) && !is_in_repo(path, self.root)
+                        is_script_name(path)
+                            && !is_in_repo(path, self.root)
+                            // It already says what it does.
+                            && !self.files.is_shipped(&specifier, file_name, library)
                     }) else {
                         continue;
                     };

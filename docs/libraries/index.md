@@ -90,7 +90,7 @@ When the code of the library or its dependencies changes, the correction is outd
 
 Without effect files, `pure-program check` analyses the libraries that it needs. It reads the installed JavaScript, not the `.d.ts` files. Errors in a library are not reported, only their consequences for your code.
 
-Effects that a package from npm declares for itself are ignored, because a package could otherwise disable the check for its own code. To trust such effects, declare them [in the config](./trust.md).
+A package can [provide its own effect files](./your-packages.md), which `check` and the ESLint plugin use instead. `generate --all` omits such packages.
 
 The results are cached in the `node_modules` directory of the package that is checked, and apply as long as the analysed code is unchanged. The results of [`no-wrong-declaration`](../correctness/wrong-declarations.md) are stored in the same directory.
 

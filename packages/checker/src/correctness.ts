@@ -1,4 +1,4 @@
-/** What each error of `crates/correctness` is about. ESLint has a rule for each, apart from `no-wrong-declaration`. */
+/** What each error of `crates/correctness` is about. ESLint has a rule for each, apart from `no-wrong-declaration` and `no-wrong-effects`. */
 export const CORRECTNESS_ERRORS = {
   "await-thenable": "Disallow awaiting a value that is not a promise",
   "no-any": "Disallow the type `any`",
@@ -43,6 +43,7 @@ export const CORRECTNESS_ERRORS = {
   "no-var": "Disallow `var`",
   "no-wrapper-object-types": "Disallow types such as `String` instead of `string`",
   "no-wrong-declaration": "Disallow using something from a library that is not what its `.d.ts` file says",
+  "no-wrong-effects": "Disallow using something from a library that has effects which its own effect file leaves out",
   "only-throw-error": "Disallow throwing a value that is not an error",
   "prefer-nullish-coalescing": "Disallow `value || other` where that also replaces a value such as `0`",
   "prefer-promise-reject-errors": "Disallow rejecting a promise with a value that is not an error",

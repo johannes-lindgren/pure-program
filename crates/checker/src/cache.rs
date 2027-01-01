@@ -11,7 +11,7 @@ use std::time::Instant;
 use indexmap::IndexMap;
 use pure_analysis::{
     Compared, EffectFiles, Generator, Import, LibraryEffects, Mismatch, NotGenerated, Platform,
-    Platforms, Settings, Target, digest_of, folder_of, installed_at, is_script_name, join,
+    Platforms, Purpose, Settings, Target, digest_of, folder_of, installed_at, is_script_name, join,
     options_for, package_id_of, parse_library_effects, relative,
 };
 use pure_typescript::{ResolvedModule, System, forget, give_up, is_recording, spawn_deep};
@@ -27,6 +27,8 @@ use crate::project::{Input, read_input};
 #[serde(rename_all = "camelCase")]
 pub struct CacheOptions {
     pub folder: String,
+    /// The same, for what is never under version control.
+    pub own_folder: String,
     /// The version of this program.
     pub version: String,
     /// Whether the config names the folder. Then its files can be under version control.
@@ -37,7 +39,24 @@ pub struct CacheOptions {
 type Answer = Result<Arc<Value>, Option<String>>;
 
 /// By import path, and by the file that it leads to, since a library can be installed more than once.
-type Known = HashMap<(String, String), Entry>;
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Question {
+    specifier: String,
+    script: String,
+    purpose: Purpose,
+}
+
+impl Question {
+    fn new(specifier: &str, library: &ResolvedModule, purpose: Purpose) -> Self {
+        Self {
+            specifier: specifier.to_owned(),
+            script: library.resolved_file_name.clone(),
+            purpose,
+        }
+    }
+}
+
+type Known = HashMap<Question, Entry>;
 
 struct Entry {
     /// The project that asked first.
@@ -86,7 +105,7 @@ impl DeclaredImport {
 }
 
 /// Import paths, with the JavaScript that they lead to. The order does not depend on threads.
-pub type Plan = IndexMap<(String, String), ResolvedModule>;
+pub type Plan = IndexMap<Question, ResolvedModule>;
 
 /// What a thread leaves behind if it stops still counts, since each change is complete.
 fn lock<Content>(mutex: &Mutex<Content>) -> MutexGuard<'_, Content> {
@@ -181,11 +200,11 @@ impl Cache {
             let settings = Settings::for_libraries(self.target);
             let options = options_for(self.target);
             let files = EffectFiles::new(&session, &options, &settings, self.target);
-            while let Some(((specifier, _), library)) =
+            while let Some((question, library)) =
                 plan.get_index(next.fetch_add(1, Ordering::Relaxed))
             {
                 // If that fails, the check asks again, and tells why.
-                let _ = self.answer_for(&files, specifier, library);
+                let _ = self.answer_for(&files, question, library);
             }
             Ok(())
         };
@@ -230,11 +249,12 @@ impl Cache {
                 EffectFiles::new(&session, &options_for(self.target), &settings, self.target);
             for (&specifier, from_file) in imports {
                 let is_missing = |library: &ResolvedModule| {
-                    let name = file_name_of(specifier, self.target.platforms);
+                    let question = Question::new(specifier, library, Purpose::Describe);
                     library.is_external_library_import
                         && is_script_name(&library.resolved_file_name)
                         && installed_at(&library.resolved_file_name).is_some()
-                        && self.read(&files, &name, library).is_none()
+                        && !files.is_shipped(specifier, from_file, library)
+                        && self.read(&files, &question, library).is_none()
                 };
                 let library = files.find_library(specifier, from_file);
                 if let Some(library) = library.filter(is_missing) {
@@ -249,15 +269,19 @@ impl Cache {
         *lock(&self.ahead) = ahead.cloned();
     }
 
-    fn answer_for(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> Answer {
-        let key = (specifier.to_owned(), library.resolved_file_name.clone());
+    fn answer_for(
+        &self,
+        files: &EffectFiles,
+        question: &Question,
+        library: &ResolvedModule,
+    ) -> Answer {
         let project = self.project.load(Ordering::Relaxed);
         let mut known = lock(&self.known);
         let new = || Entry {
             project,
             answer: Arc::default(),
         };
-        let entry = known.entry(key).or_insert_with(new);
+        let entry = known.entry(question.clone()).or_insert_with(new);
         let mut earlier = None;
         if entry.project != project && is_recording() {
             earlier = entry.answer.get().cloned();
@@ -267,8 +291,8 @@ impl Cache {
         drop(known);
         // Other threads that need the same library wait here, and the rest goes on.
         let find = || match earlier {
-            Some(answer) => self.confirm(files, specifier, library, answer),
-            None => self.find(files, specifier, library).map(Arc::new),
+            Some(answer) => self.confirm(files, question, library, answer),
+            None => self.find(files, question, library).map(Arc::new),
         };
         cell.get_or_init(find).clone()
     }
@@ -277,12 +301,11 @@ impl Cache {
     fn confirm(
         &self,
         files: &EffectFiles,
-        specifier: &str,
+        question: &Question,
         library: &ResolvedModule,
         earlier: Answer,
     ) -> Answer {
-        let name = file_name_of(specifier, self.target.platforms);
-        match self.read(files, &name, library) {
+        match self.read(files, question, library) {
             Some(content) => Ok(Arc::new(content)),
             None => {
                 // This cannot be written, or it failed. It takes too long to do that for each project.
@@ -295,32 +318,45 @@ impl Cache {
     }
 
     /// Whether the plan has this library now, so that nothing is known about it yet.
-    fn is_planned(&self, files: &EffectFiles, specifier: &str, library: &ResolvedModule) -> bool {
+    fn is_planned(
+        &self,
+        files: &EffectFiles,
+        question: &Question,
+        library: &ResolvedModule,
+    ) -> bool {
         let mut plan = lock(&self.plan);
         let Some(plan) = plan.as_mut() else {
             return false;
         };
-        let key = (specifier.to_owned(), library.resolved_file_name.clone());
-        let is_known = lock(&self.known).contains_key(&key)
-            || self
-                .read(
-                    files,
-                    &file_name_of(specifier, self.target.platforms),
-                    library,
-                )
-                .is_some();
+        let is_known = lock(&self.known).contains_key(question)
+            || self.read(files, question, library).is_some();
         if !is_known {
-            plan.insert(key, library.clone());
+            plan.insert(question.clone(), library.clone());
         }
         !is_known
     }
 
-    fn read(&self, files: &EffectFiles, name: &str, library: &ResolvedModule) -> Option<Value> {
+    /// Nobody commits what this finds out about a package that describes itself.
+    fn folder_for(&self, purpose: Purpose) -> &str {
+        match purpose {
+            Purpose::Describe => &self.options.folder,
+            Purpose::Replace | Purpose::Compare => &self.options.own_folder,
+        }
+    }
+
+    fn read(
+        &self,
+        files: &EffectFiles,
+        question: &Question,
+        library: &ResolvedModule,
+    ) -> Option<Value> {
         // Nobody else has what is only in this cache.
-        if self.is_frozen && !self.is_committed() {
+        let is_shared = question.purpose == Purpose::Describe && self.is_committed();
+        if self.is_frozen && !is_shared {
             return None;
         }
-        let text = System::read_file(&join(&self.options.folder, name))?;
+        let name = &file_name_of(&question.specifier, self.target.platforms);
+        let text = System::read_file(&join(self.folder_for(question.purpose), name))?;
         // One that is damaged is made again.
         let content: Value = serde_json::from_str(&text).ok()?;
         let made = parse_library_effects(&content, name).ok()?;
@@ -332,10 +368,11 @@ impl Cache {
     fn make(
         &self,
         files: &EffectFiles,
-        specifier: &str,
-        name: &str,
+        question: &Question,
         library: &ResolvedModule,
     ) -> Result<Value, String> {
+        let specifier = &*question.specifier;
+        let folder = self.folder_for(question.purpose);
         let file = &library.resolved_file_name;
         let ahead = lock(&self.ahead).clone();
         let read = ahead.and_then(|ahead| ahead.read(file));
@@ -348,7 +385,12 @@ impl Cache {
         let made = answer.entry_points.pop().ok_or("it has no exports")?;
         let made_by = (&*self.options.version, self.target);
         let content = content_of(files, (specifier, library), &answer, made, made_by)?;
-        let saved = write(&self.options.folder, name, &(write_lines(&content) + "\n"));
+        if self.is_frozen {
+            give_up();
+            return Ok(content.into());
+        }
+        let name = &file_name_of(specifier, self.target.platforms);
+        let saved = write(folder, name, &(write_lines(&content) + "\n"));
         let mut line = format!(
             "Read the code of {specifier} {} ({:.1} s)",
             package_id_of(library).version,
@@ -359,14 +401,13 @@ impl Cache {
         }
         if let Err(error) = saved {
             line += &format!(
-                ". The next check has to do that again, because {} cannot be written: {error}",
-                self.options.folder
+                ". The next check has to do that again, because {folder} cannot be written: {error}"
             );
         }
         // The problems go to the standard output.
         eprintln!("{line}");
         // From now on, the result depends on that file, and on those of the library.
-        if is_recording() && self.read(files, name, library).is_none() {
+        if is_recording() && self.read(files, question, library).is_none() {
             give_up();
         }
         Ok(content.into())
@@ -375,22 +416,31 @@ impl Cache {
     fn find(
         &self,
         files: &EffectFiles,
-        specifier: &str,
+        question: &Question,
         library: &ResolvedModule,
     ) -> Result<Value, Option<String>> {
-        let name = &file_name_of(specifier, self.target.platforms);
-        if let Some(content) = self.read(files, name, library) {
+        if let Some(content) = self.read(files, question, library) {
             return Ok(content);
         }
-        if self.is_frozen {
+        // To compare a package with its own file needs nothing that somebody has to commit.
+        if self.is_frozen && question.purpose != Purpose::Compare {
             return Err(None);
         }
-        let content = self.make(files, specifier, name, library);
-        if content.is_err() {
+        let content = self.make(files, question, library);
+        if let Err(error) = &content {
             give_up();
+            // Nothing else tells that, because what the package says counts anyway.
+            if question.purpose == Purpose::Compare {
+                eprintln!(
+                    "The effect file of {} was not compared with its code: {error}",
+                    question.specifier
+                );
+            }
         }
         content
-            .and_then(|content| parse_library_effects(&content, specifier).map(|_| content))
+            .and_then(|content| {
+                parse_library_effects(&content, &question.specifier).map(|_| content)
+            })
             .map_err(Some)
     }
 }
@@ -571,21 +621,23 @@ impl Generator for Cache {
         files: &EffectFiles,
         specifier: &str,
         library: &ResolvedModule,
+        purpose: Purpose,
     ) -> Result<LibraryEffects, NotGenerated> {
-        if self.is_planned(files, specifier, library) {
+        let question = &Question::new(specifier, library, purpose);
+        if self.is_planned(files, question, library) {
             return Err(NotGenerated {
                 reason: None,
                 todo: None,
             });
         }
         let made = self
-            .answer_for(files, specifier, library)
+            .answer_for(files, question, library)
             .and_then(|content| {
                 // `find` has looked for mistakes.
                 LibraryEffects::from_checked(content)
                     .map_err(|error| Some(format!("{specifier}: {error}")))
             });
-        let is_committed = self.is_frozen && self.options.is_chosen;
+        let is_committed = self.is_frozen && self.options.is_chosen && purpose == Purpose::Describe;
         made.map_err(|reason| NotGenerated {
             reason,
             todo: is_committed.then(|| {

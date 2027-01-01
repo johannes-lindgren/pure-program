@@ -34,7 +34,7 @@ export interface Input {
   /** Whether TypeScript may start the content mappers that a `tsconfig.json` names, which runs code of packages. */
   runsExternalCode?: boolean;
   /** Where to keep the effects of libraries that the checker works out itself. Without it, a library that has none is an error. */
-  cache?: { folder: string; version: string; isChosen: boolean };
+  cache?: { folder: string; ownFolder: string; version: string; isChosen: boolean };
   /** Where to keep the results of checks, so that a project in which nothing changed is not checked again. */
   results?: string;
 }

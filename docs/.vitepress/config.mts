@@ -105,7 +105,7 @@ export default defineConfig({
           { text: "Effect files", link: "/libraries/" },
           { text: "Override effects", link: "/libraries/trust" },
           { text: "Describe functions", link: "/libraries/callbacks" },
-          { text: "Packages in a monorepo", link: "/libraries/your-packages" },
+          { text: "Your own packages", link: "/libraries/your-packages" },
           { text: "Package survey", link: "/libraries/popular" },
         ],
       },

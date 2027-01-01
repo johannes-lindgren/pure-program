@@ -8,7 +8,7 @@ Code that the checker cannot follow is an error. However, the checker relies on 
 - Property names built at run time: with the key `__defineGetter__`, `items[key]()` calls a method that every object inherits. This is detected if the name occurs in the code, but not if it is concatenated, as in `"__define" + "Getter__"`. Most methods of arrays and functions, such as `push` and `call`, are always considered.
 - Modified built-ins, such as a replaced `Array.prototype.map`, if the code that modifies them is not checked.
 - Errors that types do not show: reading a property of `undefined` under a wrong type, writing to a frozen object, and infinite recursion.
-- Incorrect [`effects`](../libraries/trust.md) in the config.
+- Incorrect [`effects`](../libraries/trust.md) in the config, and incorrect [effect files of packages](../libraries/your-packages.md#verify-effects) where the code of the package cannot be followed.
 - Functions inside data of the type `any` or `unknown`, if an array of such data is passed to a function that calls them.
 - Functions typed as something else, such as `{ length: number }`, that come from a field, a destructured object, or a reassigned variable, and are then called as `any`.
 
@@ -18,7 +18,9 @@ Some built-in functions depend on the environment, such as `toLocaleString` on t
 
 ## Untrusted code
 
-For libraries, the checker reads the installed JavaScript. Tags in `.d.ts` files and [effects that a package declares for itself](../libraries/index.md#analysis-during-a-check) are ignored, so a package cannot declare itself pure. Code that runs text, such as `eval`, is never pure.
+For libraries, the checker reads the installed JavaScript, and ignores tags in `.d.ts` files. Code that runs text, such as `eval`, is never pure.
+
+A package can [provide its own effect files](../libraries/your-packages.md), which are trusted. `check` reports an effect that such a file omits and that the analysis finds, but not an effect that the analysis cannot determine. A package can therefore declare itself pure if its code cannot be followed.
 
 However, the cases listed above also apply to libraries, and hostile code can use them to hide an effect. The checker also does not see code that runs during installation. It can reveal unexpected effects in a dependency, but it does not replace a sandbox.
 

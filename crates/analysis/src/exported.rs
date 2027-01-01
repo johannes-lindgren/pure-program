@@ -369,24 +369,23 @@ impl Sources {
     fn add_library(&mut self, context: Context, specifier: Node) {
         let name = specifier.text();
         let from_file = &specifier.file.file_name;
-        match context.shared.effect_files.known(name, from_file) {
-            Some(Known::Own(file)) => {
-                self.files.insert(file);
-            }
-            Some(Known::Installed(effects, version)) => {
-                let path_of = |path: &str| match path {
-                    "." => name.to_owned(),
-                    path => format!("{name} > {path}"),
-                };
-                self.dependencies.insert(name.to_owned(), version);
-                for (path, version) in &effects.dependencies {
-                    self.dependencies.insert(path_of(path), version.clone());
-                }
-                for (path, files) in &effects.files {
-                    self.libraries.insert(path_of(path), files.clone());
-                }
-            }
-            None => {}
+        let Some(known) = context.shared.effect_files.known(name, from_file) else {
+            return;
+        };
+        let Known {
+            effects,
+            version,
+            files,
+        } = known;
+        self.dependencies.insert(name.to_owned(), version);
+        self.libraries
+            .extend(files.map(|files| (name.to_owned(), files)));
+        let path_of = |path: &str| format!("{name} > {path}");
+        for (path, version) in &effects.dependencies {
+            self.dependencies.insert(path_of(path), version.clone());
+        }
+        for (path, files) in effects.files.iter().filter(|(path, _)| *path != ".") {
+            self.libraries.insert(path_of(path), files.clone());
         }
     }
 

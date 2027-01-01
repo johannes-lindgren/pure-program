@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { CORRECTNESS_ERRORS, correctnessOf, DESCRIPTIONS, mayRunExternalCode, OFF_BY_DEFAULT, TYPESCRIPT_OPTIONS, type CorrectnessError, type LinterProblem } from "@pure-program/checker";
 import type { TSESLint } from "@typescript-eslint/utils";
 
-/** This one reads the code of all libraries, which only the command does. */
-const OF_COMMAND = "no-wrong-declaration";
+/** These read the code of libraries, which only the command does. */
+const OF_COMMAND = ["no-wrong-declaration", "no-wrong-effects"] as const;
 
-type RuleName = Exclude<CorrectnessError, typeof OF_COMMAND> | typeof TYPESCRIPT_OPTIONS;
+type RuleName = Exclude<CorrectnessError, (typeof OF_COMMAND)[number]> | typeof TYPESCRIPT_OPTIONS;
 type MessageId = "found";
 type Context = Readonly<TSESLint.RuleContext<MessageId, []>>;
 
@@ -76,7 +76,7 @@ const createRule = (name: RuleName): TSESLint.RuleModule<MessageId> => ({
   }),
 });
 
-const NAMES = [...Object.keys(CORRECTNESS_ERRORS).filter((name) => name !== OF_COMMAND), TYPESCRIPT_OPTIONS] as RuleName[];
+const NAMES = [...Object.keys(CORRECTNESS_ERRORS).filter((name) => !OF_COMMAND.some((other) => other === name)), TYPESCRIPT_OPTIONS] as RuleName[];
 
 export const correctnessRules = Object.fromEntries(NAMES.map((name) => [name, createRule(name)])) as Record<RuleName, TSESLint.RuleModule<MessageId>>;
 

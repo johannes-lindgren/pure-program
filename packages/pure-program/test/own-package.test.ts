@@ -41,7 +41,7 @@ each([1], (n) => console.log(n));`,
 
 test("lint waits for the build, and then uses its files", async () => {
   const repo = createMonorepo();
-  expect((await repo.lint("src/main.ts"))[0]).toBe("1: `dates` has no effect file yet. Build `dates` first. The code here imports `dates` (src/main.ts:1).");
+  expect((await repo.lint("src/main.ts"))[0]).toBe("1: `dates` has no effect file yet. Build `dates` first, or run `pure-program generate dates`. The code here imports `dates` (src/main.ts:1).");
 
   expect(repo.run(["generate", "."], "packages/dates")).toEqual({
     code: 0,
@@ -86,7 +86,7 @@ test("has to be built again if something changed that the effects depend on", as
   });
   repo.generate("math");
   const build = (): void => expect(repo.run(["generate", "."], "packages/dates")).toMatchObject({ code: 0 });
-  const isOutdated = async (): Promise<boolean> => (await repo.lint("src/main.ts")).some((problem) => problem.includes("The effect file of `dates` is out of date") && problem.includes("Build `dates` again."));
+  const isOutdated = async (): Promise<boolean> => (await repo.lint("src/main.ts")).some((problem) => problem.includes("The effect file of `dates` is out of date") && problem.includes("Build `dates` again"));
   build();
   expect(Object.keys(repo.json("packages/dates/dist/index.effects.json").files)).toEqual([".", "math"]);
   expect(repo.json("packages/dates/dist/index.effects.json").files["."].names).toEqual(["src/clock.ts", "src/floor.ts", "src/index.ts"]);

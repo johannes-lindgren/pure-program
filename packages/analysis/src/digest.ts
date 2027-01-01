@@ -50,7 +50,7 @@ const resolutionIn = (text: string): string => {
 const slashed = (path: string): string => path.replaceAll("\\", "/");
 
 /** The folder of the package that a file is in, also if it is linked. */
-const folderOf = (fileName: string): string => {
+export const packageFolderOf = (fileName: string): string => {
   const installed = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/s.exec(slashed(fileName))?.[0];
   if (installed !== undefined) return installed;
   for (let folder = dirname(slashed(fileName)); ; folder = dirname(folder)) {
@@ -73,7 +73,7 @@ export const digestOfAll = ({ files, dependencies }: { files: Readonly<Record<st
 
 /** For the file that an import leads to, and the files that were read. Undefined if one of them does not exist. */
 export const digestOf = (entry: string, names: readonly string[]): string | undefined => {
-  const folder = folderOf(entry);
+  const folder = packageFolderOf(entry);
   const parts = [nameIn(folder, entry), digestOfFile(`${folder}/package.json`, resolutionIn) ?? "none"];
   for (const name of names) {
     const digest = digestOfFile(`${folder}/${name}`);

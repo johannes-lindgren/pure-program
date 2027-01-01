@@ -1,0 +1,1 @@
+const a = require("net"), b = fetch("a"); exports.a = a; exports.b = b;

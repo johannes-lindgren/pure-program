@@ -1,0 +1,1 @@
+import { g } from "net"; export const later = () => g(); console.log(1);

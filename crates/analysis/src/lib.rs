@@ -51,7 +51,8 @@ pub use context::{Context, Room};
 pub use declared::{CodePlace, Compared, Import, Mismatch, compare_declarations};
 pub use digest::{digest_of, short_digest};
 pub use effect_files::{
-    EffectFiles, Generator, Missing, NotGenerated, fits, is_in_repo, package_name_of,
+    EffectFiles, Generator, LeftOut, Missing, NotGenerated, Purpose, fits, is_in_repo,
+    package_name_of,
 };
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;

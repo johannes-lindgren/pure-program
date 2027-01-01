@@ -229,14 +229,6 @@ test.each([
   expect(repo.run(["generate", "math"])).toEqual({ code: 1, output: expect.stringContaining(message) });
 }, 60_000);
 
-test("does not trust effect files that come with a package", async () => {
-  const file = { checker: "0.0.0", format: 4, productionOnly: true, platform: ["browser"], import: { effects: [] }, functions: { roll: { effects: [] } } };
-  const repo = createMonorepo(`import { roll } from "math"; roll();`, {
-    ...library("math", "1.0.0", { ...math, "pure.effects.json": file }, { exports: { ".": { types: "./index.d.ts", effects: "./pure.effects.json", default: "./index.js" } } }, "app/node_modules"),
-  });
-  expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
-}, 60_000);
-
 test("what a person wrote wins over what was made, wherever it is", async () => {
   const repo = createMonorepo(`import { roll, add } from "math"; roll(); add(1, 2);`);
   repo.generate("--all");

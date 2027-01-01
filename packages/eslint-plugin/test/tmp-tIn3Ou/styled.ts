@@ -1,0 +1,1 @@
+import "./style.css"; import { f } from "closed"; export const g = f;

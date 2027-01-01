@@ -7,4 +7,5 @@ pub mod forbidden_effects;
 pub mod narrowed;
 pub mod pure_modules;
 pub mod require_pure;
+mod shipped;
 mod widened;
