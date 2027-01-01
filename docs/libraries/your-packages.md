@@ -1,6 +1,8 @@
 # Effects of your own packages
 
-A package that exports its source needs no configuration. A package with a build step names its effect files in `exports`, before `default`:
+A package in a monorepo needs no configuration. If it exports its source, the source is read. If it has a build step, `check` analyses the JavaScript that it exports, as for packages from npm, and caches the result in `node_modules`.
+
+A built package can also name effect files in `exports`, before `default`. They are generated from the source, so they are more accurate, and the ESLint plugin can read them:
 
 ```json
 "exports": {
@@ -21,7 +23,7 @@ The effect files also apply when the package is installed from npm, so users of 
 
 1. An entry for the package [in the config](./trust.md), or an up-to-date [generated file](./index.md), takes precedence.
 2. Otherwise, the effect file of the package applies.
-3. If the package has no effect file, or the file is outdated, `check` analyses the code of the package. The ESLint plugin reports an error, because it does not analyse libraries.
+3. If the package has no effect file, or the file is outdated, `check` analyses the code of the package. The ESLint plugin cannot do this. It reports an error for packages from npm and for outdated files, and follows the code of other packages in the repository, except for classes.
 
 ## Outdated effect files
 

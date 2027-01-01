@@ -1,5 +1,5 @@
 /** Effect files that a package names in its own `exports`. They count in the same way in the repository and from npm. */
-import { cpSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { createRepo, library, type Files } from "./repo.js";
@@ -147,3 +147,38 @@ describe.each(["in the repository", "from npm"])("%s", (place) => {
 });
 
 const lineOf = (problem: string): string => problem.split(":")[0]!;
+
+const withoutFile = (types: string): Files => ({
+  "packages/dates/package.json": { name: "dates", version: "1.0.0", type: "module", exports: { ".": { types, default: "./dist/index.js" } } },
+  "packages/dates/dist/index.js": `export const day = (time) => time / 864e5; export const now = () => Date.now(); export class Box { n = 0; add(x) { this.n += x; } roll() { return Math.random(); } }`,
+  "packages/dates/dist/index.d.ts": `export declare const day: (time: number) => number; export declare const now: () => number; export declare class Box { n: number; add(x: number): void; roll(): number }`,
+  "packages/dates/src/index.ts": `export const day = () => Math.random(); export const now = () => 1; export class Box { add(x: number) { return x; } roll() { return 1; } }`,
+  "src/main.ts": `import { Box, day, now } from "dates";\nday(1);\nnow();\nnew Box().add(1);\nnew Box().roll();`,
+});
+const linesOf = (output: string): string[] => output.split("\n").flatMap((line) => /^src\/main\.ts:(\d+):.*\[pure-modules\]/.exec(line)?.[1] ?? []);
+
+testCheck("a built package without a file is analysed in the repository too", () => {
+  const files = withoutFile("./dist/index.d.ts");
+  const inRepo = createRepo({ ...dates, ...files, ...config(`effectsFolder: "./effects", check: [{ rules: { "pure-modules": {}, correctness: false } }]`) });
+  inRepo.link("dates", "packages/dates");
+  const fromNpm = createRepo({ ...CHECKED, "src/main.ts": files["src/main.ts"]!, ...Object.fromEntries(Object.entries(files).map(([path, content]) => [path.replace("packages/", "node_modules/"), content])) });
+  const check = (root: string, ...args: string[]): string => {
+    let output = "";
+    checkFolder!(args, root, (text) => (output += text));
+    return output.replace(/\(\d.*? s\)/, "");
+  };
+  const output = check(inRepo.root);
+  expect(linesOf(output)).toEqual(["3", "5"]);
+  expect(check(fromNpm.root)).toBe(output);
+  // Nobody has to commit anything about it.
+  expect(existsSync(join(inRepo.root, "effects"))).toBe(false);
+  expect(check(inRepo.root, "--frozen")).toBe(output);
+});
+
+testCheck("the source of a package counts if its types lead there", () => {
+  const repo = createRepo({ ...dates, ...withoutFile("./src/index.ts"), ...CHECKED });
+  repo.link("dates", "packages/dates");
+  let output = "";
+  checkFolder!([], repo.root, (text) => (output += text));
+  expect(linesOf(output)).toEqual(["2"]);
+});

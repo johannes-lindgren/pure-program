@@ -340,7 +340,7 @@ impl Cache {
     fn folder_for(&self, purpose: Purpose) -> &str {
         match purpose {
             Purpose::Describe => &self.options.folder,
-            Purpose::Replace | Purpose::Compare => &self.options.own_folder,
+            Purpose::Replace | Purpose::Own | Purpose::Compare => &self.options.own_folder,
         }
     }
 
@@ -422,8 +422,9 @@ impl Cache {
         if let Some(content) = self.read(files, question, library) {
             return Ok(content);
         }
-        // To compare a package with its own file needs nothing that somebody has to commit.
-        if self.is_frozen && question.purpose != Purpose::Compare {
+        // For these, there is nothing that somebody has to commit.
+        let is_free = matches!(question.purpose, Purpose::Own | Purpose::Compare);
+        if self.is_frozen && !is_free {
             return Err(None);
         }
         let content = self.make(files, question, library);

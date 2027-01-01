@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use indexmap::IndexSet;
 use pure_core::{Effect, Outside};
-use pure_typescript::{Memory, ResolvedModule, Session, System};
+use pure_typescript::{Memory, ResolvedModule, Resolver, Session, System};
 use serde_json::{Map, Value, json};
 
 use crate::digest::{Digests, package_folder_of};
@@ -179,6 +179,8 @@ pub enum Purpose {
     Describe,
     /// The package names a file for that, but it does not fit.
     Replace,
+    /// The package is built in the repository, and names no file.
+    Own,
     /// To find out whether the file of the package is right.
     Compare,
 }
@@ -339,6 +341,8 @@ pub struct EffectFiles {
     digests: Digests,
     /// Without it, a library that has no file is an error.
     generator: Option<Arc<dyn Generator>>,
+    /// Finds what TypeScript reads for an import, which is together with the generator.
+    main: Option<Resolver>,
     found: Memory<(String, String), Option<Found>>,
     /// What packages say about themselves. `None` if they name no file.
     shipped: Memory<(String, String), Option<Result<Shipped, Unfit>>>,
@@ -372,6 +376,7 @@ impl EffectFiles {
             scripts,
             digests: Digests::default(),
             generator: None,
+            main: None,
             found: Memory::default(),
             shipped: Memory::default(),
             compared: Memory::default(),
@@ -381,9 +386,13 @@ impl EffectFiles {
         }
     }
 
-    /// The same, but with something that works out what is missing.
-    pub fn with_generator(self, generator: Option<Arc<dyn Generator>>) -> Self {
-        Self { generator, ..self }
+    /// The same, but with something that works out what is missing. `main` finds what TypeScript reads for an import.
+    pub fn with_generator(self, generator: Option<Arc<dyn Generator>>, main: Resolver) -> Self {
+        Self {
+            generator,
+            main: Some(main),
+            ..self
+        }
     }
 
     /// The JavaScript that an import leads to.
@@ -647,13 +656,11 @@ impl EffectFiles {
         let shipped = library
             .as_ref()
             .and_then(|library| self.shipped(specifier, from_file, library));
-        // The code of these is part of the repository.
         if shipped.is_none()
-            && library
-                .as_ref()
-                .is_some_and(|library| is_in_repo(&library.resolved_file_name, &self.root))
+            && let Some(library) = &library
+            && is_in_repo(&library.resolved_file_name, &self.root)
         {
-            return None;
+            return self.find_built(specifier, from_file, library);
         }
         let problem = |problem| {
             Some(Found::Problem {
@@ -751,6 +758,29 @@ impl EffectFiles {
             return problem(missing(specifier, what, &command, Some(message)));
         };
         problem(missing(specifier, &stale, &command, None))
+    }
+
+    /// What a package of the repository does that names no file, if it is built. Nothing has to be
+    /// done if that is not known: its code is then followed like that of the project, as its source always is.
+    fn find_built(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        library: &ResolvedModule,
+    ) -> Option<Found> {
+        let generator = self.generator.as_ref()?;
+        let folder = folder_of(from_file);
+        let read = self.main.as_ref()?.resolve(specifier, folder, None);
+        // The types can lead to the source, which says more than what was built from it, and is newer.
+        let is_source = read.is_some_and(|read| {
+            let name = &read.resolved_file_name;
+            !is_script_name(name) && !name.ends_with(".json") && !is_declaration_name(name)
+        });
+        if is_source || !is_script_name(&library.resolved_file_name) {
+            return None;
+        }
+        let made = generator.effects_of(self, specifier, library, Purpose::Own);
+        Some(Found::described(Rc::new(made.ok()?)))
     }
 
     /// The declaration in the settings that `pure-program generate` made, whether it fits or not.
@@ -1255,6 +1285,12 @@ fn besides(said: &[Effect], done: Vec<Effect>) -> impl Iterator<Item = Effect> {
                 _ => false,
             }
     })
+}
+
+fn is_declaration_name(file_name: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|extension| file_name.ends_with(extension))
 }
 
 const OTHER_FORMAT: &str = "was described by another version of pure-program";

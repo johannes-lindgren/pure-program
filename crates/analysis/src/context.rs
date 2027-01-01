@@ -209,7 +209,10 @@ impl<'a> Room<'a> {
             main_options: program.options(),
             resolver: Resolver::new(session, program.options())?,
             effect_files: EffectFiles::new(session, &library_options, &settings, target)
-                .with_generator(worker.generator.clone()),
+                .with_generator(
+                    worker.generator.clone(),
+                    Resolver::new(session, program.options())?,
+                ),
             library_options,
             settings,
             packages: PackageNames::default(),
