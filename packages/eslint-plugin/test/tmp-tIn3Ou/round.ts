@@ -1,1 +1,0 @@
-import { back } from "./round2"; import { g } from "net"; export const there = () => back() + g();
