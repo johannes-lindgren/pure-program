@@ -23,6 +23,8 @@ pub struct Entry {
 pub struct Folder {
     path: String,
     libraries: BTreeMap<String, BTreeMap<String, Arc<Value>>>,
+    /// Where files say that their JSON Schema is. That stays, although an install can add a shorter path.
+    schemas: BTreeMap<String, Value>,
 }
 
 const MODULES: &str = "node_modules";
@@ -99,6 +101,7 @@ impl Folder {
         let mut folder = Self {
             path: path.to_owned(),
             libraries: BTreeMap::new(),
+            schemas: BTreeMap::new(),
         };
         // Next to the folders can be other files, such as `package.json`.
         for name in System::entries(path).1 {
@@ -121,7 +124,9 @@ impl Folder {
             let Value::Object(mut content) = content else {
                 return Err(format!("{file_name} must have an object"));
             };
-            content.shift_remove("$schema");
+            if let Some(schema) = content.shift_remove("$schema") {
+                self.schemas.insert(format!("{path}/{file}"), schema);
+            }
             let specifier: Vec<_> = path.split('/').map(decode).collect();
             let library = self.libraries.entry(specifier.join("/")).or_default();
             library.insert(file.clone(), Arc::new(content.into()));
@@ -196,7 +201,11 @@ impl Folder {
             for Entry { content, .. } in entries {
                 let name = file_name_for(&parse_library_effects(&content, &specifier)?);
                 let mut all = Map::new();
-                all.insert("$schema".to_owned(), schema.clone().into());
+                let known = self.schemas.get(&format!("{folder}/{name}")).cloned();
+                all.insert(
+                    "$schema".to_owned(),
+                    known.unwrap_or_else(|| schema.clone().into()),
+                );
                 all.extend(content.as_object().cloned().unwrap_or_default());
                 let path = join(&self.path, &format!("{folder}/{name}"));
                 is_changed |= write_text(&path, &(write_lines(&all) + "\n"))
