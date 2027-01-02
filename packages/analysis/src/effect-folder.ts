@@ -4,17 +4,27 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isRecord, parseLibraryEffects, type LibraryEffects } from "./effects.js";
+import { fileURLToPath } from "node:url";
+import { isRecord, isSource, parseLibraryEffects, type EffectsByVersion, type LibraryEffects } from "./effects.js";
 
-/** What files say about one import path. */
+/** What is known about one import path, of which at least a part is in files. */
 export class EffectsInFiles {
   #known: { read: { versions: readonly LibraryEffects[] } | { mistake: string }; changed: string } | undefined;
 
-  constructor(readonly files: readonly string[]) {}
+  /** The paths of the files, and what is known without one. */
+  constructor(readonly sources: readonly (string | LibraryEffects)[]) {}
+
+  get files(): readonly string[] {
+    return this.sources.filter((source) => typeof source === "string");
+  }
+
+  get inline(): readonly LibraryEffects[] {
+    return this.sources.filter((source) => typeof source !== "string");
+  }
 
   /** A mistake is reported where the library is used. */
   get read(): { versions: readonly LibraryEffects[] } | { mistake: string } {
-    this.#known ??= { changed: changesOf(this.files), read: readAll(this.files) };
+    this.#known ??= { changed: changesOf(this.files), read: readAll(this.sources) };
     return this.#known.read;
   }
 
@@ -29,16 +39,16 @@ export class EffectsInFiles {
 
   /** The checker reads the files itself. */
   toJSON(): object {
-    return { inFiles: this.files };
+    return { inFiles: this.sources };
   }
 }
 
 /** An editor stays open while files change. */
 export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
 
-const readAll = (files: readonly string[]): EffectsInFiles["read"] => {
+const readAll = (sources: readonly (string | LibraryEffects)[]): EffectsInFiles["read"] => {
   try {
-    return { versions: files.map(readLibraryFile) };
+    return { versions: sources.map((source) => (typeof source === "string" ? readLibraryFile(source) : source)) };
   } catch (error) {
     return { mistake: (error as Error).message };
   }
@@ -80,17 +90,34 @@ const foldersIn = function* (folder: string, path = ""): Generator<{ path: strin
   }
 };
 
-const folders = new WeakMap<object, readonly string[]>();
+/** The paths of the effect files in a folder, by import path. */
+export const findEffectFiles = (folder: string): Readonly<Record<string, readonly string[]>> =>
+  Object.fromEntries([...foldersIn(folder)].filter(({ files }) => files.length > 0).map(({ path, files }) => [path.split("/").map(decode).join("/"), files.map((name) => `${path}/${name}`)]));
 
-/** All folders that these effects were found in, since those change when a file is added. */
-export const foldersOfEffects = (libraries: object): readonly string[] => folders.get(libraries) ?? [];
+/** The same, to read them. */
+export const readEffectFolder = (folder: string): Readonly<Record<string, EffectsInFiles>> =>
+  Object.fromEntries(Object.entries(findEffectFiles(folder)).map(([specifier, files]) => [specifier, new EffectsInFiles(files.map((name) => join(folder, name).replaceAll("\\", "/")))]));
 
-/** Finds the files in a folder, by import path. */
-export const readEffectFolder = (folder: string): Readonly<Record<string, EffectsInFiles>> => {
-  const found = [...foldersIn(folder)];
-  const libraries = Object.fromEntries(found.flatMap(({ path, files }): [string, EffectsInFiles][] =>
-    files.length === 0 ? [] : [[path.split("/").map(decode).join("/"), new EffectsInFiles(files.map((name) => join(folder, path, name).replaceAll("\\", "/")))]],
-  ));
-  folders.set(libraries, found.map(({ path }) => join(folder, path)));
-  return libraries;
+/** Checks the sources, without reading the files. */
+export const readByVersion = (library: EffectsByVersion, name: string): EffectsInFiles | readonly LibraryEffects[] => {
+  const readSource = (source: unknown, version: string, name: string): string | LibraryEffects => {
+    if (!isSource(source)) throw new Error(`${name} must be { kind: "file", url } or { kind: "inline", effects }`);
+    const { kind, ...others } = source as { kind: string } & Record<string, unknown>;
+    const field = kind === "file" ? "url" : kind === "inline" ? "effects" : undefined;
+    if (field === undefined) throw new Error(`${name}.kind must be "file" or "inline"`);
+    const unknown = Object.keys(others).find((key) => key !== field);
+    if (unknown !== undefined) throw new Error(`${name} has no option "${unknown}"`);
+    const value = others[field];
+    if (kind === "inline") return parseLibraryEffects(isRecord(value) ? { version, ...value } : value, `${name}.effects`);
+    // The config can run in another context, which has a `URL` of its own.
+    const href = typeof value === "object" && value !== null && "href" in value ? value.href : undefined;
+    if (typeof href !== "string" || !href.startsWith("file:")) throw new Error(`${name}.url must be the URL of a file, such as new URL("./file.json", import.meta.url)`);
+    return fileURLToPath(href).replaceAll("\\", "/");
+  };
+  const sources = Object.entries(library).flatMap(([version, source]) => {
+    const place = `${name}["${version}"]`;
+    return Array.isArray(source) ? source.map((each, index) => readSource(each, version, `${place}[${index}]`)) : [readSource(source, version, place)];
+  });
+  const inline = sources.filter((source) => typeof source !== "string");
+  return inline.length === sources.length ? inline : new EffectsInFiles(sources);
 };

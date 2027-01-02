@@ -1,3 +1,4 @@
+import effects from "@repo/effects";
 import { browser, defineConfig, react } from "pure-program";
 
 export default defineConfig({
@@ -5,7 +6,7 @@ export default defineConfig({
   effects: {
     platform: browser,
     packages: [
-      "@repo/effects",
+      effects,
       {
         "*.css": { import: { effects: [] } },
         mitt: { functions: { default: { effects: [], returns: "new", reviewed: "3.0.1" } } },

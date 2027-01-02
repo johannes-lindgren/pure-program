@@ -3,9 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {
-    "./*": "./*"
-  },
+  "exports": "./index.js",
   "scripts": {
     "generate": "pure-program generate clsx pure-parse react react-dom/client vue"
   },

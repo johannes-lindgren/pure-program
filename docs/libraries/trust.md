@@ -5,11 +5,13 @@ The analysis works well for small functions in plain JavaScript. It often fails 
 Declare the actual effects of these functions under `effects.packages` in [`pure-program.config.ts`](../reference/config.md). Your declarations take precedence over generated ones and apply to all effect rules:
 
 ```ts
+import effects from "@repo/effects";
+
 const PURE = { effects: [] };
 
 effects: {
   packages: [
-    "@repo/effects",
+    effects,
     {
       // The import only
       "some-library": { import: { effects: [] } },
@@ -22,7 +24,7 @@ effects: {
 },
 ```
 
-The first item is the package with the [generated files](./index.md#generate-effect-files). Without those, `packages` can be a single object.
+The first item refers to the [generated files](./index.md#generate-effect-files). Without those, `packages` can be a single object.
 
 These declarations are trusted, so they must be correct. Callbacks are still checked: `sortBy(items, log)` is impure if `log` is.
 
@@ -50,6 +52,7 @@ Some keys and values have a special meaning:
 | `"*.css"`, `"react-dom/*"` | All matching imports |
 | `false` for a library | Removes an earlier declaration, such as one from `extends` |
 | An array for a library | One declaration for each `version` |
+| An object with versions as keys | [One source for each version](#describe-several-versions) |
 
 Unknown fields are errors, and so are entries that do not [match the types](./callbacks.md#validation) of the library.
 
@@ -61,7 +64,7 @@ In an array, an entry changes only what it contains. Everything else comes from 
 
 ```ts
 effects: {
-  packages: ["@repo/effects", { "fp-ts/function": { functions: { flow: { effects: [] } } } }],
+  packages: [effects, { "fp-ts/function": { functions: { flow: { effects: [] } } } }],
 },
 ```
 
@@ -75,6 +78,28 @@ effects: {
   packages: { ...shared, dayjs: withChanges(shared.dayjs, { functions: { "Dayjs.add": { effects: [] } } }) },
 },
 ```
+
+## Describe several versions
+
+An object can list the versions of a library, each with a source of its effects:
+
+```ts
+effects: {
+  packages: {
+    ...effects,
+    dayjs: {
+      ...effects.dayjs,
+      "1.11.13": { kind: "inline", effects: { import: { effects: [] }, functions: { "Dayjs.add": { effects: [] } } } },
+    },
+  },
+},
+```
+
+| Source | Meaning |
+| --- | --- |
+| `{ kind: "file", url }` | A JSON file with the declaration. `url` is a `URL` object, such as `new URL("./dayjs.json", import.meta.url)`. `generate` writes this form |
+| `{ kind: "inline", effects }` | The declaration itself |
+| An array of sources | Several declarations for one version, such as for copies with different dependencies. The one whose digests match the installed code applies |
 
 ## Mutated arguments
 

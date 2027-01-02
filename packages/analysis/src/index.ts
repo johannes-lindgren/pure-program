@@ -38,7 +38,7 @@ export {
   type WrittenEffects,
 } from "./effects.js";
 export { stripPts, STRIPPED } from "./pts.js";
-export { foldersOfEffects, readEffectFolder } from "./effect-folder.js";
+export { EffectsInFiles, findEffectFiles, readEffectFolder } from "./effect-folder.js";
 export { createNames } from "./names.js";
 export { distance } from "./spelling.js";
 export { labelOf, mistakeIn, TAGS, type EffectList, type Requirement, type Tag } from "./effect-list.js";

@@ -10,33 +10,46 @@ Generate the effect files, commit them, and require in CI that they are [up to d
 pnpm pure-program generate --all --out packages/effects
 ```
 
-The command writes a directory for each import path, and in it a file for each version of the library:
+The command writes a directory for each import path, with a file for each version of the library, and a module that refers to these files:
 
 ```
 packages/effects/clsx/2.1.1-85cac341.json
 packages/effects/react-dom/client/19.3.1-f5b48d77.json
+packages/effects/index.js        The effect files, by import path and version
+packages/effects/index.d.ts      Type declarations
 packages/effects/package.json    A package named `@repo/effects`, which you can rename
 ```
 
 The name of a file contains the version and the start of a digest of the [analysed code](#updates). `generate` deletes files that no installed version uses, unless you [corrected](#corrections) a library that is not installed any more.
 
-Name the package in [`pure-program.config.ts`](../reference/config.md):
+Import the package in [`pure-program.config.ts`](../reference/config.md):
 
 ```ts
+import effects from "@repo/effects";
 import { browser, defineConfig } from "pure-program";
 
-export default defineConfig({ effects: { platform: browser, packages: "@repo/effects" } });
+export default defineConfig({ effects: { platform: browser, packages: effects } });
 ```
 
-Node.js resolves the name from the directory of the config. The checker finds the files of a library by its import path, so it opens only those of libraries whose effects it needs.
+The module contains the locations of the files, not the effects. The checker opens only the files of libraries whose effects it needs:
 
-If the repository has only one package, use `--out effects`, and refer to the directory by its path:
+```js
+export default {
+  "clsx": {
+    "2.1.1": { kind: "file", url: new URL("./clsx/2.1.1-85cac341.json", import.meta.url) },
+  },
+};
+```
+
+`generate` replaces the module each time. If it has a merge conflict, run `generate` again. To describe a library yourself, [add to the object](./trust.md) in the config.
+
+If the repository has only one package, use `--out effects`, and import the module by its path:
 
 ```ts
-export default defineConfig({ effects: { platform: browser, packages: "./effects" } });
+import effects from "./effects/index.js";
 ```
 
-Afterwards, `--out` is not needed, because the command finds the directory through the config:
+Afterwards, `--out` is not needed, because the command finds the module through the config:
 
 ```sh
 pnpm pure-program generate dayjs   # One library, or an import path such as react-dom/client
@@ -45,7 +58,7 @@ pnpm pure-program generate --all   # Every imported library in `dependencies` th
 
 `--all` covers the root package and all workspace packages, as listed in `pnpm-workspace.yaml` or under `workspaces` in `package.json`.
 
-The files refer to a [JSON Schema](https://json-schema.org), so editors can validate them. You can also write them by hand, with a [declaration](./trust.md) of one version of a library in each.
+The files refer to a [JSON Schema](https://json-schema.org), so editors can validate them.
 
 ## Check the files in CI
 

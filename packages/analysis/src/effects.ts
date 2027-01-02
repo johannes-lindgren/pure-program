@@ -285,17 +285,40 @@ export type Libraries = Readonly<Record<string, VersionedEffects | EffectsInFile
  * - `false` takes back what came before, such as from `extends`.
  * - A list has several versions of one library, each with its `version`. The one
  *   that is installed counts, or if there is none, the first.
+ * - `pure-program generate` writes an object by version instead, which names the file of each:
+ *   `{ clsx: { "2.1.1": { kind: "file", url: new URL("./clsx.json", import.meta.url) } } }`.
  * - In a path, `*` stands for any text: `{ "*.css": { import: { effects: [] } } }`.
  * - A function of the project itself goes under the path of its file, from the
  *   folder of the config: `{ "src/memo.ts": { functions: { memo: { effects: [] } } } }`.
  */
 export interface PackageEffects {
-  readonly [path: string]: VersionedEffects | false | undefined;
+  readonly [path: string]: VersionedEffects | EffectsByVersion | false | undefined;
+}
+
+/** Where the effects of one version of a library are. `generate` writes the first kind. */
+export type VersionSource =
+  /** A JSON file, such as `new URL("./clsx/2.1.1-85cac341.json", import.meta.url)`. It is only read if something needs it. */
+  | { readonly kind: "file"; readonly url: { readonly href: string } }
+  | { readonly kind: "inline"; readonly effects: LibraryEffects };
+
+/**
+ * The effects of a library, by version. One version can have several sources, for instance
+ * if it was patched. For a file with digests, those say which code it is about, and the
+ * version is for people.
+ */
+export interface EffectsByVersion {
+  readonly [version: string]: VersionSource | readonly VersionSource[];
 }
 
 export const FORMAT = 13;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const isSource = (value: unknown): value is VersionSource => isRecord(value) && typeof value["kind"] === "string";
+
+/** Whether this has the effects of a library by version, as an effects package does. */
+export const isByVersion = (library: unknown): library is EffectsByVersion =>
+  isRecord(library) && Object.values(library).some((source) => isSource(source) || (Array.isArray(source) && source.some(isSource)));
 
 /** Whether `pure-program generate` made it, and not a person. */
 export const isMade = (library: LibraryEffects): library is MadeEffects => library.checker !== undefined;
@@ -740,9 +763,10 @@ export const parseGlobalEffects = (value: Readonly<Record<string, unknown>>, whe
  * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
  * have `reviewed`. In a list, each version is changed.
  *
- *     packages: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
+ *     packages: { ...shared, "fp-ts": withChanges(shared["fp-ts"], { functions: { pipe: { effects: [] } } }) }
  */
 export const withChanges = <Library extends VersionedEffects>(library: Library, changes: Pick<EntryPoint, "import" | "functions">): Library extends readonly unknown[] ? readonly LibraryEffects[] : LibraryEffects => {
+  if (isByVersion(library)) throw new Error("withChanges cannot change effects that are in files. Use a list instead: packages: [effects, { ... }]");
   const changed = hasVersions(library) ? library.map((version) => changeVersion(version, changes)) : changeVersion(library as LibraryEffects, changes);
   return changed as ReturnType<typeof withChanges<Library>>;
 };

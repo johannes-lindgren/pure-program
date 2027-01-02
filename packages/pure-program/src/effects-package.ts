@@ -1,12 +1,53 @@
-/** The package that has the effects of all libraries, in a folder for each. */
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+/** The package that has the effects of all libraries, in a folder for each, and a module that names the files. */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { findEffectFiles } from "@pure-program/analysis";
 import { readForCommand } from "@pure-program/analysis/config";
 import { VERSION } from "./version.js";
 import { addDependencies, addToWorkspace, foldersOf, managerOf, readPackage, type Print } from "./workspace.js";
 
 const NAME = "@repo/effects";
+const INDEX = "index.js";
+const TYPES = "index.d.ts";
 const SCHEMA = "library.schema.json";
+const HEADER = "/* eslint-disable */\n// Made by `pure-program generate`, which replaces it.\n";
+
+const TYPES_TEXT = `${HEADER}import type { EffectsByVersion } from "pure-program";
+
+declare const effects: { readonly [path: string]: EffectsByVersion };
+export default effects;
+`;
+
+const readText = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8").replaceAll("\r\n", "\n") : undefined);
+
+/** The folders of the effects packages among the files that a config is made of. */
+export const findOut = (files: readonly string[]): string[] =>
+  files.filter((name) => /[\\/]index\.js$/.test(name) && readText(name)?.startsWith(HEADER)).map((name) => dirname(name).replaceAll("\\", "/"));
+
+/** A file is called `2.1.1-85cac341.json`. A person can have given one another name. */
+const versionIn = (file: string): string => file.slice(file.lastIndexOf("/") + 1).replace(/(?:-[0-9a-f]{8})?\.json$/, "");
+
+/** Writes the module that names all effect files, by library and version. Returns whether it changed. */
+export const writeIndex = (out: string): boolean => {
+  if (!existsSync(out)) return false;
+  const libraries = Object.entries(findEffectFiles(out)).sort(([a], [b]) => (a < b ? -1 : 1));
+  const lines = libraries.flatMap(([specifier, files]) => {
+    const places = [...new Set(files.map(versionIn))].map((version) => {
+      const all = files.filter((file) => versionIn(file) === version).map((file) => `{ kind: "file", url: new URL(${JSON.stringify(`./${encodeURI(file).replace(/[?#]/g, encodeURIComponent)}`)}, import.meta.url) }`);
+      return `    ${JSON.stringify(version)}: ${all.length === 1 ? all[0] : `[${all.join(", ")}]`},`;
+    });
+    return [`  ${JSON.stringify(specifier)}: {`, ...places, "  },"];
+  });
+  const text = `${HEADER}export default {\n${lines.map((line) => `${line}\n`).join("")}};\n`;
+  return [[INDEX, text], [TYPES, TYPES_TEXT]].map(([name, text]) => {
+    const path = join(out, name!);
+    const old = readText(path);
+    if (old === text) return false;
+    if (old !== undefined && !old.startsWith(HEADER)) throw new Error(`${path} exists already, and this command did not write it. Delete it first, or choose another folder with --out`);
+    writeFileSync(path, text!);
+    return true;
+  }).includes(true);
+};
 
 /** The path from a folder to the JSON Schema in the package `pure-program`, by which an editor explains and checks a file. */
 export const schemaFor = (folder: string): string => {
@@ -24,7 +65,7 @@ export const finish = ({ root, scope, out, config }: { root: string; scope: stri
   const manager = managerOf(root);
   const isNew = readPackage(out) === undefined;
   if (isNew) {
-    writeJson(out, "package.json", { name: NAME, version: "0.0.0", private: true, type: "module", exports: { "./*": "./*" } });
+    writeJson(out, "package.json", { name: NAME, version: "0.0.0", private: true, type: "module", exports: `./${INDEX}` });
   }
 
   const { name = NAME } = readPackage(out) as { name?: string };
@@ -37,12 +78,12 @@ export const finish = ({ root, scope, out, config }: { root: string; scope: stri
     const [, version = `^${VERSION}`] = own.find(([name]) => name === "pure-program") ?? [];
     addDependencies(out, { "pure-program": version as string });
     addDependencies(user, { [name]: manager === "npm" || manager === "yarn 1" ? "*" : "workspace:*" });
-    print(`Now run \`${manager.split(" ")[0]} install\`, so that your packages can find ${name}.`);
+    print(`Now run \`${manager.split(" ")[0]} install\`, so that your packages can import ${name}.`);
   }
-  const isUsed = config !== undefined && readForCommand(dirname(config)).effectFolders.some((folder) => existsSync(folder) && realpathSync(folder) === realpathSync(out));
+  const isUsed = config !== undefined && findOut(readForCommand(dirname(config)).files).includes(out);
   if (!isUsed) {
     const where = relative(root, config ?? join(scope, "pure-program.config.ts")).replaceAll("\\", "/");
-    print(`Then name ${isInWorkspace ? "the package" : "the folder"} in ${where}:\n\nexport default defineConfig({ effects: { …, packages: "${isInWorkspace ? name : `./${path}`}" } });`);
+    print(`Then import them in ${where}:\n\nimport effects from "${isInWorkspace ? name : `./${path}/${INDEX}`}";\n\nexport default defineConfig({ effects: { …, packages: effects } });`);
   }
 };
 

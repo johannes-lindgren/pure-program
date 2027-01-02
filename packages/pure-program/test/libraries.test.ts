@@ -65,8 +65,8 @@ test("lint names the command, and then uses what it wrote", async () => {
 
   const output = repo.generate("--all");
   expect(output).toContain("effects: math 1.0.0");
-  expect(output).toContain("Now run `pnpm install`, so that your packages can find @repo/effects.");
-  expect(output).toContain('export default defineConfig({ effects: { …, packages: "@repo/effects" } });');
+  expect(output).toContain("Now run `pnpm install`, so that your packages can import @repo/effects.");
+  expect(output).toContain('import effects from "@repo/effects";\n\nexport default defineConfig({ effects: { …, packages: effects } });');
 
   const problems = await repo.lintApp();
   expect(problems.map((problem) => problem.split(":")[0])).toEqual(["8", "9", "10", "11"]);
@@ -78,7 +78,7 @@ test("adds a package to the repository", () => {
   expect(repo.json("package.json").devDependencies).toEqual({ "@repo/effects": "workspace:*" });
   expect(repo.json("app/package.json").devDependencies).toEqual({ tool: "^1.0.0" });
   expect(repo.read("pnpm-workspace.yaml")).toBe("# The packages\npackages:\n  - app\n  - effects\n");
-  expect(repo.json("effects/package.json")).toMatchObject({ name: "@repo/effects", private: true, exports: { "./*": "./*" }, devDependencies: { "pure-program": "^0.0.0" } });
+  expect(repo.json("effects/package.json")).toMatchObject({ name: "@repo/effects", private: true, exports: "./index.js", devDependencies: { "pure-program": "^0.0.0" } });
   expect(repo.effects()).toMatchObject({ math: { package: "math", version: "1.0.0", dependencies: { rounding: "2.0.0" } } });
 });
 
@@ -242,9 +242,9 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   repo.generate("--all");
   expect(await repo.lintApp()).toHaveLength(1);
   expect(await repo.lintApp({ effects: { packages: { math: { functions: { roll: { effects: [] } } } } } })).toEqual([]);
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects" }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: { math: false } }, extends: [{ effects: { packages: "./effects" } }] };` });
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: { math: false } }, extends: [{ effects: { packages: effects } }] };` });
   expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
 }, 60_000);
 
@@ -295,7 +295,7 @@ test("works in a repository with one package, with npm", async () => {
     ...library("@scope/math", "1.0.0", { "index.js": "export const one = () => 1;", "index.d.ts": "export declare const one: () => number;" }),
   });
   const output = repo.generate("--all");
-  expect(output).toContain('export default defineConfig({ effects: { …, packages: "./effects" } });');
+  expect(output).toContain('import effects from "./effects/index.js";\n\nexport default defineConfig({ effects: { …, packages: effects } });');
   expect(output).not.toContain("install");
   expect(repo.json("package.json").devDependencies).toBeUndefined();
   expect(repo.read(repo.effectFile("@scope/math"))).toContain(`"one": { "effects": [], "params": { "*": { "runs": "later" } }, "returns": "primitive" }`);
@@ -312,7 +312,7 @@ test("finds the folder again from the config, and leaves out what is not install
   expect(Object.keys(repo.effects())).toEqual(["math", "other"]);
   rmSync(join(repo.root, "app/node_modules/other"), { recursive: true });
   expect(repo.generate("--all")).toBe("other is not installed any more, so its files were deleted");
-  expect(readdirSync(join(repo.root, "effects")).sort()).toEqual(["math", "package.json"]);
+  expect(readdirSync(join(repo.root, "effects")).sort()).toEqual(["index.d.ts", "index.js", "math", "package.json"]);
 
   // What a person wrote cannot be made again.
   edit(repo, "roll", { effects: [], reviewed: "1.0.0" });
@@ -416,7 +416,7 @@ test("has a library twice if it uses other versions of something else", async ()
 test("a package can have files of its own", async () => {
   const repo = createMonorepo(uses, { ...old({ dependencies: { math: "^0.9.0" } }, `import { roll } from "math"; roll();`), ...library("math", "0.9.0", older, {}, "old/node_modules") });
   expect(repo.run(["generate", "--all", "--out", "effects"], "old")).toMatchObject({ code: 0 });
-  repo.write({ "old/pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects" } };` });
+  repo.write({ "old/pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects } };` });
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([]);
   expect(repo.effects("old/effects").math.version).toBe("0.9.0");
   expect(repo.run(["generate", "--all"], "old").output).toBe("Every effect file is up to date.");
