@@ -17,8 +17,10 @@ use crate::builtins::BuiltinMemory;
 use crate::callees::{CalleeMemory, ImportRuns, ProgramCallees, Runs};
 use crate::checker::CheckerMemory;
 use crate::describe::Describer;
-use crate::effect_files::{EffectFiles, Problem, Written};
-use crate::effects::{Completed, FunctionEffects, ImportEffects, Reason, is_action};
+use crate::effect_files::{EffectFiles, LeftOut, Problem, Written};
+use crate::effects::{
+    Completed, FunctionEffects, ImportEffects, LibraryEffects, Reason, is_action,
+};
 use crate::errors::ErrorMemory;
 use crate::escapes::EscapeMemory;
 use crate::facts::is_imported;
@@ -207,7 +209,10 @@ impl<'a> Room<'a> {
             main_options: program.options(),
             resolver: Resolver::new(session, program.options())?,
             effect_files: EffectFiles::new(session, &library_options, &settings, target)
-                .with_generator(worker.generator.clone()),
+                .with_generator(
+                    worker.generator.clone(),
+                    Resolver::new(session, program.options())?,
+                ),
             library_options,
             settings,
             packages: PackageNames::default(),
@@ -444,23 +449,70 @@ impl<'a> Context<'a> {
 
     /// A class can have another name in its file than the one that it is exported with.
     fn method_of(self, expression: Node<'a>) -> Option<Rc<FunctionEffects>> {
+        let (_, library, path) = self.library_method(expression)?;
+        self.shared.effect_files.entry_in(&library, &path)
+    }
+
+    /// The import path that a method of a library comes from, what is known about that, and the name of the method there.
+    fn library_method(
+        self,
+        expression: Node<'a>,
+    ) -> Option<(String, Rc<LibraryEffects>, [String; 2])> {
         let (class, package_name) = self.library_class_of(expression)?;
         let from_file = &expression.file.file_name;
         let files = &self.shared.effect_files;
         files
             .entry_points_of(&package_name, from_file)
-            .iter()
+            .into_iter()
             .find_map(|(specifier, library)| {
                 let exported = self
-                    .exports_of_module(specifier, from_file)
+                    .exports_of_module(&specifier, from_file)
                     .iter()
                     .find(|&&symbol| without_alias(symbol) == class)?;
                 let path = [
                     exported.name().to_owned(),
                     expression.name()?.text().to_owned(),
                 ];
-                files.entry_in(library, &path)
+                files.entry_in(&library, &path)?;
+                Some((specifier, library, path))
             })
+    }
+
+    /// Whether what counts for an import is what the package says about itself.
+    pub fn uses_shipped(self, specifier: Node<'a>) -> bool {
+        let files = &self.shared.effect_files;
+        self.is_from_library(specifier)
+            && files.uses_shipped(specifier.text(), &specifier.file.file_name)
+            && self.find_written_import(specifier, None).is_none()
+    }
+
+    /// What the file of a package leaves out about an import that uses it.
+    pub fn left_out_of_import(self, specifier: Node<'a>) -> Vec<LeftOut> {
+        let files = &self.shared.effect_files;
+        files.left_out(specifier.text(), &specifier.file.file_name, None)
+    }
+
+    /// The same for a function of a package, with the import path and the name of the function.
+    pub fn left_out_of(self, expression: Node<'a>) -> Option<(String, String, Vec<LeftOut>)> {
+        let node = unwrap(expression);
+        let files = &self.shared.effect_files;
+        let (specifier, from_file, path) = match self.reference_to(node) {
+            Some(reference) => (reference.specifier, reference.from_file, reference.path),
+            None => {
+                let (specifier, _, path) = self.library_method(node)?;
+                (specifier, node.file.file_name.clone(), path.to_vec())
+            }
+        };
+        let left_out = files.left_out(&specifier, &from_file, Some(&path));
+        if left_out.is_empty() || self.written_for(node).is_some() {
+            return None;
+        }
+        let name = if path.is_empty() {
+            "default".to_owned()
+        } else {
+            path.join(".")
+        };
+        Some((specifier.to_string(), name, left_out))
     }
 
     fn module_of(self, specifier: &str, from_file: &str) -> Option<Symbol<'a>> {

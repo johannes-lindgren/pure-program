@@ -12,5 +12,5 @@ export const resultsFolderFor = (folder: string): string => `${cacheFolderFor(fo
 /** `folder` is where the command runs, or what the linter checks. */
 export const cacheFor = (folder: string, config: Config | { error: string }): NonNullable<Input["cache"]> => {
   const chosen = "error" in config ? undefined : config.effectsFolder;
-  return { folder: chosen?.replaceAll("\\", "/") ?? cacheFolderFor(folder), version: VERSION, isChosen: chosen !== undefined };
+  return { folder: chosen?.replaceAll("\\", "/") ?? cacheFolderFor(folder), ownFolder: cacheFolderFor(folder), version: VERSION, isChosen: chosen !== undefined };
 };

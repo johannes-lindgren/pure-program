@@ -1,26 +1,27 @@
 //! Finds what an import leads to in `effects` of the config.
 //!
 //! What a person wrote there goes before what `pure-program generate` made. The latter
-//! has to fit the code that is installed, whatever its version is. A package of the repository that has a
-//! build step names its own files in `exports`.
+//! has to fit the code that is installed, whatever its version is. A package can also name files of its
+//! own in `exports`, as it does for its types. It does not matter where the package is installed.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use indexmap::IndexSet;
-use pure_core::Effect;
-use pure_typescript::{Memory, ResolvedModule, Session, System};
+use pure_core::{Effect, Outside};
+use pure_typescript::{Memory, ResolvedModule, Resolver, Session, System};
 use serde_json::{Map, Value, json};
 
 use crate::digest::{Digests, package_folder_of};
 use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
-    Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, Reason,
-    Reviewed, Same, is_action,
+    Completed, DeclaredEffect, EffectMemory, FORMAT, FunctionEffects, ImportEffects,
+    LibraryEffects, Place, ReadFiles, Reason, Reviewed, Same, is_action, is_allowed,
 };
+use crate::explain::meaning_of;
 use crate::library_source::{Reference, is_script_name};
-use crate::paths::{find_package_file, folder_of, installed_at, relative};
+use crate::paths::{folder_of, installed_at, join, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
 use crate::trust::{Declared, Libraries, Settings, Source, Versions, read_library_file};
 
@@ -116,20 +117,72 @@ impl<Entry> Written<Entry> {
 /// What a declaration that was made has for an import.
 #[derive(Clone)]
 enum Found {
-    Described(Rc<LibraryEffects>),
+    Described {
+        library: Rc<LibraryEffects>,
+        /// What goes after "because" if the package names a file of its own that does not fit.
+        unused: Option<String>,
+    },
     Problem {
         problem: Problem,
-        /// Whether a package of the repository was not built, or its file has a mistake.
+        /// Whether the package names a file of its own that does not fit, so that its code must not count either.
         is_unusable: bool,
     },
 }
 
+impl Found {
+    fn described(library: Rc<LibraryEffects>) -> Self {
+        Self::Described {
+            library,
+            unused: None,
+        }
+    }
+}
+
+/// The file that a package names in its `exports`.
+#[derive(Clone)]
+struct Shipped {
+    file: String,
+    library: Rc<LibraryEffects>,
+}
+
+/// Why such a file does not count.
+#[derive(Clone)]
+struct Unfit {
+    /// What goes after "which".
+    what: String,
+    /// The same as a sentence, if the file is not out of date.
+    message: Option<String>,
+    /// Whether the source of the package is there and changed, so that its code is not what it will be.
+    is_source: bool,
+}
+
 /// Where the effects of a library come from.
-pub enum Known {
-    /// The file of another package in the repository.
-    Own(String),
-    /// What was found in a package from npm, and its version.
-    Installed(Rc<LibraryEffects>, String),
+pub struct Known {
+    pub effects: Rc<LibraryEffects>,
+    pub version: String,
+    /// What was read of the library itself. If it has a file of its own, that is the only one.
+    pub files: Option<ReadFiles>,
+}
+
+/// An effect of the code of a library that its own file leaves out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftOut {
+    pub effect: DeclaredEffect,
+    /// For an import, where that happens.
+    pub reason: Option<Reason>,
+}
+
+/// Why something wants to know what the code of a library does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Purpose {
+    /// Nothing else says it.
+    Describe,
+    /// The package names a file for that, but it does not fit.
+    Replace,
+    /// The package is built in the repository, and names no file.
+    Own,
+    /// To find out whether the file of the package is right.
+    Compare,
 }
 
 /// Whether a path fits a key, where `*` stands for any text.
@@ -266,6 +319,7 @@ pub trait Generator: Send + Sync {
         files: &EffectFiles,
         specifier: &str,
         library: &ResolvedModule,
+        purpose: Purpose,
     ) -> Result<LibraryEffects, NotGenerated>;
 }
 
@@ -286,7 +340,13 @@ pub struct EffectFiles {
     digests: Digests,
     /// Without it, a library that has no file is an error.
     generator: Option<Arc<dyn Generator>>,
+    /// Finds what TypeScript reads for an import, which is together with the generator.
+    main: Option<Resolver>,
     found: Memory<(String, String), Option<Found>>,
+    /// What packages say about themselves. `None` if they name no file.
+    shipped: Memory<(String, String), Option<Result<Shipped, Unfit>>>,
+    /// The code of packages that do, to compare it.
+    compared: Memory<(String, String), Option<Rc<LibraryEffects>>>,
     /// What [`changes`](EffectFiles::changes) says about declarations in the settings.
     changed: Memory<(Same<LibraryEffects>, String), Option<String>>,
     unknown: Rc<FunctionEffects>,
@@ -315,16 +375,23 @@ impl EffectFiles {
             scripts,
             digests: Digests::default(),
             generator: None,
+            main: None,
             found: Memory::default(),
+            shipped: Memory::default(),
+            compared: Memory::default(),
             changed: Memory::default(),
             unknown: Rc::new(FunctionEffects::unknown()),
             entries: EffectMemory::default(),
         }
     }
 
-    /// The same, but with something that works out what is missing.
-    pub fn with_generator(self, generator: Option<Arc<dyn Generator>>) -> Self {
-        Self { generator, ..self }
+    /// The same, but with something that works out what is missing. `main` finds what TypeScript reads for an import.
+    pub fn with_generator(self, generator: Option<Arc<dyn Generator>>, main: Resolver) -> Self {
+        Self {
+            generator,
+            main: Some(main),
+            ..self
+        }
     }
 
     /// The JavaScript that an import leads to.
@@ -559,7 +626,7 @@ impl EffectFiles {
     /// Why the way a declaration was made does not fit. `None` if it does.
     fn other_way(&self, made: &LibraryEffects) -> Option<String> {
         if made.format != Some(FORMAT) {
-            return Some("was described by another version of pure-program".to_owned());
+            return Some(OTHER_FORMAT.to_owned());
         }
         if made.production_only != Some(self.target.production_only) {
             let own = made
@@ -576,34 +643,37 @@ impl EffectFiles {
         None
     }
 
-    fn find(&self, specifier: &str, from_file: &str) -> Result<Option<Found>, String> {
-        if package_name_of(specifier).is_none() {
-            return Ok(None);
-        }
+    fn find(&self, specifier: &str, from_file: &str) -> Option<Found> {
+        package_name_of(specifier)?;
         let library = self.find_library(specifier, from_file);
         if let Some(library) = &library {
             // It can be code of the project, such as a path alias.
             if !library.is_external_library_import {
-                return Ok(None);
+                return None;
             }
-            if is_in_repo(&library.resolved_file_name, &self.root) {
-                return self.find_in_exports(specifier, from_file, library);
-            }
+        }
+        let shipped = library
+            .as_ref()
+            .and_then(|library| self.shipped(specifier, from_file, library));
+        if shipped.is_none()
+            && let Some(library) = &library
+            && is_in_repo(&library.resolved_file_name, &self.root)
+        {
+            return self.find_built(specifier, from_file, library);
         }
         let problem = |problem| {
-            Ok(Some(Found::Problem {
+            Some(Found::Problem {
                 problem,
-                is_unusable: false,
-            }))
+                is_unusable: shipped.is_some(),
+            })
         };
         if let Some(mistake) = self.declarations.mistake_in(specifier) {
-            return Err(mistake);
+            return Some(Found::Problem {
+                problem: format!("has an effect file with a mistake: {mistake}").into(),
+                is_unusable: true,
+            });
         }
-        let declared = self.declarations.of(specifier);
-        let made = declared
-            .iter()
-            .map(|versions| self.installed(versions, specifier, from_file))
-            .find(|library| library.is_made());
+        let made = self.made_in_settings(specifier, from_file);
         let stale = made
             .as_ref()
             .zip(library.as_ref())
@@ -612,14 +682,40 @@ impl EffectFiles {
             .as_ref()
             .filter(|_| library.is_some() && stale.is_none())
         {
-            return Ok(Some(Found::Described(made.clone())));
+            return Some(Found::described(made.clone()));
         }
         let mut command = format!("run `pure-program generate {specifier}`");
+        let unfit = match &shipped {
+            Some(Ok(shipped)) => return Some(Found::described(shipped.library.clone())),
+            Some(Err(unfit)) => Some(unfit),
+            None => None,
+        };
+        let build = || {
+            let package = package_name_of(specifier).unwrap_or(specifier);
+            let is_outdated = unfit.is_some_and(|unfit| unfit.message.is_none());
+            format!(
+                "build `{package}`{}",
+                if is_outdated { " again" } else { " first" }
+            )
+        };
+        if let Some(unfit) = unfit.filter(|unfit| unfit.is_source) {
+            return problem(missing(specifier, &unfit.what, &build(), None));
+        }
         if let Some((generator, library)) = self.generator.as_ref().zip(library.as_ref())
             && is_script_name(&library.resolved_file_name)
         {
-            match generator.effects_of(self, specifier, library) {
-                Ok(made) => return Ok(Some(Found::Described(Rc::new(made)))),
+            let purpose = if unfit.is_some() {
+                Purpose::Replace
+            } else {
+                Purpose::Describe
+            };
+            match generator.effects_of(self, specifier, library, purpose) {
+                Ok(made) => {
+                    return Some(Found::Described {
+                        library: Rc::new(made),
+                        unused: unfit.map(|unfit| format!("it {}: {}", unfit.what, build())),
+                    });
+                }
                 Err(NotGenerated { reason, todo }) => {
                     command = todo.unwrap_or(command);
                     if let Some(reason) = reason {
@@ -629,6 +725,15 @@ impl EffectFiles {
                     }
                 }
             }
+        }
+        if let Some(unfit) = unfit {
+            let todo = format!("{}, or {command}", build());
+            return problem(missing(
+                specifier,
+                &unfit.what,
+                &todo,
+                unfit.message.clone(),
+            ));
         }
         if made.is_none() {
             let version = library
@@ -654,106 +759,269 @@ impl EffectFiles {
         problem(missing(specifier, &stale, &command, None))
     }
 
-    /// Why a package of the repository has to be built again. `None` if it does not.
+    /// What a package of the repository does that names no file, if it is built. Nothing has to be
+    /// done if that is not known: its code is then followed like that of the project, as its source always is.
+    fn find_built(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        library: &ResolvedModule,
+    ) -> Option<Found> {
+        let generator = self.generator.as_ref()?;
+        let folder = folder_of(from_file);
+        let read = self.main.as_ref()?.resolve(specifier, folder, None);
+        // The types can lead to the source, which says more than what was built from it, and is newer.
+        let is_source = read.is_some_and(|read| {
+            let name = &read.resolved_file_name;
+            !is_script_name(name) && !name.ends_with(".json") && !is_declaration_name(name)
+        });
+        if is_source || !is_script_name(&library.resolved_file_name) {
+            return None;
+        }
+        let made = generator.effects_of(self, specifier, library, Purpose::Own);
+        Some(Found::described(Rc::new(made.ok()?)))
+    }
+
+    /// The declaration in the settings that `pure-program generate` made, whether it fits or not.
+    fn made_in_settings(&self, specifier: &str, from_file: &str) -> Option<Rc<LibraryEffects>> {
+        let declared = self.declarations.of(specifier);
+        declared
+            .iter()
+            .map(|versions| self.installed(versions, specifier, from_file))
+            .find(|library| library.is_made())
+    }
+
+    /// The file that a package names in `exports`, or why it does not count. `None` if it names none.
+    fn shipped(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        library: &ResolvedModule,
+    ) -> Option<Result<Shipped, Unfit>> {
+        let key = (folder_of(from_file).to_owned(), specifier.to_owned());
+        self.shipped
+            .get(key, || self.find_shipped(specifier, from_file, library))
+    }
+
+    fn find_shipped(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        library: &ResolvedModule,
+    ) -> Option<Result<Shipped, Unfit>> {
+        let script = &library.resolved_file_name;
+        if !is_script_name(script) {
+            return None;
+        }
+        let file = self
+            .with_effects
+            .resolve(specifier, from_file, None)
+            .map(|found| found.resolved_file_name)
+            .filter(|file| file.ends_with(".json") && file != script);
+        let other = |what: &str| Unfit {
+            what: what.to_owned(),
+            message: Some(format!("`{specifier}` {what}.")),
+            is_source: false,
+        };
+        let Some(file) = file else {
+            // Without the file, TypeScript goes on to the next condition.
+            let package = read_json(&join(&package_folder_of(script), "package.json"));
+            let is_named = package.is_ok_and(|package| has_key(&package["exports"], "effects"));
+            return is_named.then(|| Err(other("has no effect file yet")));
+        };
+        let made = read_json(&file).and_then(|content| {
+            // Another version can have fields that are not known here.
+            if content["format"] != json!(FORMAT) {
+                return Ok(Err(OTHER_FORMAT.to_owned()));
+            }
+            let mut all = json!({ "package": "", "version": "", "dependencies": {}, "files": {} });
+            if let (Value::Object(all), Value::Object(own)) = (&mut all, content) {
+                all.extend(own);
+                // An editor uses it.
+                all.shift_remove("$schema");
+            }
+            parse_library_effects(&all, &file).map(Ok)
+        });
+        let made = match made {
+            Ok(Ok(made)) => made,
+            Ok(Err(what)) => {
+                return Some(Err(Unfit {
+                    what,
+                    message: None,
+                    is_source: false,
+                }));
+            }
+            Err(error) => {
+                return Some(Err(other(&format!(
+                    "has an effect file with a mistake: {error}"
+                ))));
+            }
+        };
+        Some(match self.outdated(&made, &file, library) {
+            Some(unfit) => Err(unfit),
+            None => Ok(Shipped {
+                file,
+                library: Rc::new(made),
+            }),
+        })
+    }
+
+    /// Why the file of a package does not fit. `None` if it does.
     fn outdated(
         &self,
         made: &LibraryEffects,
         effect_file: &str,
         library: &ResolvedModule,
-    ) -> Option<String> {
+    ) -> Option<Unfit> {
+        let unfit = |what, is_source| Unfit {
+            what,
+            message: None,
+            is_source,
+        };
         if let Some(other) = self.other_way(made) {
-            return Some(other);
+            return Some(unfit(other, false));
         }
         let mut others = made.clone();
-        let own = others.files.shift_remove(".");
-        if own.is_none_or(|own| self.digests.of(effect_file, &own.names) != Some(own.digest)) {
-            return Some("was made from other source files".to_owned());
+        let Some(own) = others.files.shift_remove(".") else {
+            return Some(unfit(
+                "does not say what it was made from".to_owned(),
+                false,
+            ));
+        };
+        // Packages on npm often leave out their source. Nobody can change it then either.
+        let folder = package_folder_of(effect_file);
+        let mut names = own.names.iter().filter(|name| !name.starts_with("../"));
+        let has_source = names.any(|name| System::file_exists(&join(&folder, name)));
+        if has_source && self.digests.of(effect_file, &own.names) != Some(own.digest) {
+            return Some(unfit("was made from other source files".to_owned(), true));
         }
         self.changed_code(&others, library, "")
-            .map(|change| format!("was described {change}"))
+            .map(|change| unfit(format!("was described {change}"), false))
+    }
+
+    /// Whether a package names a file of its own that fits.
+    pub fn is_shipped(&self, specifier: &str, from_file: &str, library: &ResolvedModule) -> bool {
+        matches!(self.shipped(specifier, from_file, library), Some(Ok(_)))
+    }
+
+    /// The file of a package itself, if that is what counts for an import.
+    fn shipped_for(&self, specifier: &str, from_file: &str) -> Option<(Shipped, ResolvedModule)> {
+        package_name_of(specifier)?;
+        let library = self.find_library(specifier, from_file)?;
+        if !library.is_external_library_import {
+            return None;
+        }
+        let shipped = self.shipped(specifier, from_file, &library)?.ok()?;
+        let made = self.made_in_settings(specifier, from_file);
+        let is_replaced = made.is_some_and(|made| self.staleness(&made, &library).is_none());
+        (!is_replaced).then_some((shipped, library))
+    }
+
+    /// Whether what counts for an import is what the package says about itself.
+    pub fn uses_shipped(&self, specifier: &str, from_file: &str) -> bool {
+        self.shipped_for(specifier, from_file).is_some()
+    }
+
+    /// What the code of a package does, if its own file says what counts for an import. Together with that.
+    fn compared(
+        &self,
+        specifier: &str,
+        from_file: &str,
+    ) -> Option<(Rc<LibraryEffects>, Rc<LibraryEffects>)> {
+        let (shipped, library) = self.shipped_for(specifier, from_file)?;
+        let key = (folder_of(from_file).to_owned(), specifier.to_owned());
+        let code = self.compared.get(key, || {
+            let generator = self.generator.as_ref()?;
+            let made = generator.effects_of(self, specifier, &library, Purpose::Compare);
+            made.ok().map(Rc::new)
+        })?;
+        Some((shipped.library, code))
+    }
+
+    /// The effects of a function in the code of a package, or without a path of an import, that the
+    /// file of the package leaves out.
+    pub fn left_out(
+        &self,
+        specifier: &str,
+        from_file: &str,
+        path: Option<&[String]>,
+    ) -> Vec<LeftOut> {
+        let Some((shipped, code)) = self.compared(specifier, from_file) else {
+            return vec![];
+        };
+        let Some(path) = path else {
+            let (said, done) = (import_effects(&shipped), import_effects(&code));
+            let reasons = code
+                .import
+                .as_ref()
+                .map_or(&[][..], |import| &import.reasons);
+            return besides(&said, done)
+                .map(|effect| LeftOut {
+                    reason: reasons
+                        .iter()
+                        .find(|reason| reason.effect == effect)
+                        .cloned(),
+                    effect: DeclaredEffect::Named(effect),
+                })
+                .collect();
+        };
+        let entries = self
+            .entry_in(&shipped, path)
+            .zip(self.entry_in(&code, path));
+        let Some((said, done)) = entries else {
+            return vec![];
+        };
+        let names = said.names();
+        let changes = done.effects().iter().filter(|effect| {
+            matches!(effect, DeclaredEffect::Mutates(_))
+                && !names.contains(&Effect::Unknown)
+                && !said.effects().iter().any(|other| {
+                    other == *effect || *other == DeclaredEffect::Mutates(Place::Every)
+                })
+        });
+        besides(&names, done.names())
+            .map(DeclaredEffect::Named)
+            .chain(changes.cloned())
+            .map(|effect| LeftOut {
+                effect,
+                reason: None,
+            })
+            .collect()
     }
 
     /// The effects of a library, if something needed them.
     pub fn known(&self, specifier: &str, from_file: &str) -> Option<Known> {
         let key = (folder_of(from_file).to_owned(), specifier.to_owned());
-        let Found::Described(effects) = self.found.known(&key)?? else {
+        let Found::Described { library, .. } = self.found.known(&key)?? else {
             return None;
         };
-        let library = self.find_library(specifier, from_file)?;
-        let is_own = is_in_repo(&library.resolved_file_name, &self.root);
-        let file = is_own
-            .then(|| self.with_effects.resolve(specifier, from_file, None))
-            .flatten();
-        Some(match file {
-            Some(file) => Known::Own(file.resolved_file_name),
-            None => Known::Installed(effects, package_id_of(&library).version),
+        let installed = self.find_library(specifier, from_file)?;
+        let version = package_id_of(&installed).version;
+        let Some((shipped, _)) = self.shipped_for(specifier, from_file) else {
+            return Some(Known {
+                files: library.files.get(".").cloned(),
+                effects: library,
+                version,
+            });
+        };
+        let entry = &installed.resolved_file_name;
+        let names = vec![relative(&package_folder_of(entry), &shipped.file)];
+        let digest = self.digests.of(entry, &names)?;
+        Some(Known {
+            effects: library,
+            version,
+            files: Some(ReadFiles { digest, names }),
         })
-    }
-
-    fn find_in_exports(
-        &self,
-        specifier: &str,
-        from_file: &str,
-        library: &ResolvedModule,
-    ) -> Result<Option<Found>, String> {
-        let unbuilt = |what: &str, todo: String, message: Option<String>| {
-            Ok(Some(Found::Problem {
-                problem: missing(specifier, what, &todo, message),
-                is_unusable: true,
-            }))
-        };
-        let package = package_name_of(specifier).unwrap_or(specifier);
-        let script = &library.resolved_file_name;
-        let file = self
-            .with_effects
-            .resolve(specifier, from_file, None)
-            .map(|found| found.resolved_file_name);
-        if let Some(file) = file.filter(|file| file.ends_with(".json") && file != script) {
-            let mut all = json!({ "package": "", "version": "", "dependencies": {}, "files": {} });
-            if let (Value::Object(all), Value::Object(own)) = (&mut all, read_json(&file)?) {
-                all.extend(own);
-            }
-            let made = parse_library_effects(&all, &file)?;
-            return match self.outdated(&made, &file, library) {
-                Some(what) => unbuilt(&what, format!("build `{package}` again"), None),
-                None => Ok(Some(Found::Described(Rc::new(made)))),
-            };
-        }
-        // Without the file, TypeScript goes on to the next condition.
-        let exports = match find_package_file(folder_of(script)) {
-            Some(file) => read_json(&file)?["exports"].take(),
-            None => Value::Null,
-        };
-        let is_script = [".js", ".cjs", ".mjs"]
-            .iter()
-            .any(|extension| script.ends_with(extension));
-        if !is_script || !has_key(&exports, "effects") {
-            return Ok(None);
-        }
-        let message = format!("`{specifier}` has no effect file yet.");
-        unbuilt(
-            "has no effect file yet",
-            format!("build `{package}` first"),
-            Some(message),
-        )
     }
 
     fn look_up(&self, specifier: &str, from_file: &str) -> Option<Found> {
         let key = (folder_of(from_file).to_owned(), specifier.to_owned());
-        self.found.get(key, || {
-            // A mistake in a file is reported where it is used.
-            self.find(specifier, from_file).unwrap_or_else(|error| {
-                Some(Found::Problem {
-                    problem: format!("has an effect file with a mistake: {error}").into(),
-                    is_unusable: true,
-                })
-            })
-        })
+        self.found.get(key, || self.find(specifier, from_file))
     }
 
     fn described(&self, specifier: &str, from_file: &str) -> Option<Rc<LibraryEffects>> {
         match self.look_up(specifier, from_file)? {
-            Found::Described(library) => Some(library),
+            Found::Described { library, .. } => Some(library),
             Found::Problem { .. } => None,
         }
     }
@@ -900,9 +1168,9 @@ impl EffectFiles {
         from_file: &str,
         path: Option<&[String]>,
     ) -> Option<Problem> {
-        let library = match self.look_up(specifier, from_file)? {
+        let (library, unused) = match self.look_up(specifier, from_file)? {
             Found::Problem { problem, .. } => return Some(problem),
-            Found::Described(library) => library,
+            Found::Described { library, unused } => (library, unused),
         };
         let effects = match path {
             None => import_effects(&library),
@@ -937,10 +1205,16 @@ impl EffectFiles {
         }
         effects
             .contains(&Effect::Unknown)
-            .then(|| format!("is marked as unknown in the effect file of `{specifier}`").into())
+            .then(|| match unused {
+                None => format!("is marked as unknown in the effect file of `{specifier}`"),
+                Some(unused) => format!(
+                    "is unknown from the code of `{specifier}`, whose own effect file is not used, because {unused}"
+                ),
+            })
+            .map(Problem::from)
     }
 
-    /// Whether the effect file of a package is needed but cannot be used: its build did not create it, or it has a mistake.
+    /// Whether the effect file of a package is needed but cannot be used: its build did not create it, or it does not fit.
     pub fn is_unusable(&self, specifier: &str, from_file: &str) -> bool {
         matches!(
             self.look_up(specifier, from_file),
@@ -988,6 +1262,37 @@ fn import_effects(library: &LibraryEffects) -> Vec<Effect> {
         .as_ref()
         .map_or(vec![Effect::Unknown], |import| import.effects.clone())
 }
+
+/// The effects that are not among those that a package says. Types are missing in the code of a library, so
+/// this leaves out what is less certain without them: that it throws, and that it changes something
+/// without a name.
+fn besides(said: &[Effect], done: Vec<Effect>) -> impl Iterator<Item = Effect> {
+    let is_variable = |effect: &Effect| matches!(effect, Effect::Mutates(Outside::Variable { .. }));
+    // A name that the config of the package gives to an effect can stand for any other.
+    let has_own_name = said
+        .iter()
+        .any(|effect| matches!(effect, Effect::Named(name) if meaning_of(name).is_none()));
+    let is_known = !said.contains(&Effect::Unknown) && !has_own_name;
+    // A build can move variables to another file, or give them other names.
+    let changes_variables = said.iter().any(is_variable);
+    done.into_iter().filter(move |effect| {
+        is_known
+            && match effect {
+                Effect::Named(_) | Effect::Mutates(_) => {
+                    !is_allowed(said, effect) && !(changes_variables && is_variable(effect))
+                }
+                _ => false,
+            }
+    })
+}
+
+fn is_declaration_name(file_name: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|extension| file_name.ends_with(extension))
+}
+
+const OTHER_FORMAT: &str = "was described by another version of pure-program";
 
 fn read_json(file_name: &str) -> Result<Value, String> {
     let text = System::read_file(file_name).unwrap_or_default();

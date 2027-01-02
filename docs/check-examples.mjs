@@ -10,7 +10,7 @@ import { COMPILER_OPTIONS, EXAMPLES, LIBRARIES, RULES } from "./.vitepress/playg
 
 const DOCS = import.meta.dirname;
 const COMMAND = join(DOCS, "../packages/pure-program/bin/pure-program.js");
-const HAS_OWN_PAGE = ["no-declare", "no-unsafe-method", "no-unsafe-mutation", "no-unsafe-narrowing", "no-unsafe-property-value", "no-unsafe-spread", "no-unsafe-type-argument", "no-unsafe-type-guard", "no-wrong-declaration"];
+const HAS_OWN_PAGE = ["no-declare", "no-unsafe-method", "no-unsafe-mutation", "no-unsafe-narrowing", "no-unsafe-property-value", "no-unsafe-spread", "no-unsafe-type-argument", "no-unsafe-type-guard", "no-wrong-declaration", "no-wrong-effects"];
 
 const problems = [];
 const examples = globSync("correctness/*.md", { cwd: DOCS }).flatMap((page) =>

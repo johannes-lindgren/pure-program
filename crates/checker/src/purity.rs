@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use pure_analysis::{
-    AcceptedImport, Analysis, EFFECTS, EffectNames, Explanation, Location, Missing, NarrowedFile,
-    PromiseFrom, RequiredTag, Requirement, Tagged, Widened, code_of, effect_name, is_action,
-    is_allowed, meaning_of, mistake_in,
+    AcceptedImport, Analysis, EFFECTS, EffectNames, Explanation, LeftOut, Location, Missing,
+    NarrowedFile, PromiseFrom, RequiredTag, Requirement, Tagged, Widened, code_of, effect_name,
+    is_action, is_allowed, meaning_of, mistake_in,
 };
 use pure_core::{Effect, Outside};
 use pure_typescript::{File, Node, SyntaxKind as K};
@@ -346,6 +346,21 @@ impl<'a> Purity<'a> {
     /// The global variables that a node changes, or what is inside of them, with where it does that.
     pub fn global_changes_at(&self, node: Node<'a>) -> Vec<(Node<'a>, Outside)> {
         self.analysis.global_changes_at(node)
+    }
+
+    /// Whether the effects of an import are those that its package names itself.
+    pub fn uses_shipped(&self, specifier: Node<'a>) -> bool {
+        self.analysis.context.uses_shipped(specifier)
+    }
+
+    /// The effects of an import that the file of its package leaves out.
+    pub fn left_out_of_import(&self, specifier: Node<'a>) -> Vec<LeftOut> {
+        self.analysis.context.left_out_of_import(specifier)
+    }
+
+    /// The same for a function of a package, with the import path and the name of the function.
+    pub fn left_out_of(&self, expression: Node<'a>) -> Option<(String, String, Vec<LeftOut>)> {
+        self.analysis.context.left_out_of(expression)
     }
 
     /// Whether a statement of a module runs when it is imported. Some code of a component runs later.

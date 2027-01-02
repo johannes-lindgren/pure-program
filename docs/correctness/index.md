@@ -41,6 +41,7 @@ These rules report places where TypeScript trusts a type without checking it.
 | [`no-unsafe-type-guard`](./type-guards.md) | Type guards that do not prove their type |
 | [`no-unsafe-type-argument`](./claimed-types.md) | Type arguments that nothing checks, as in `get<User>(url)` |
 | [`no-wrong-declaration`](./wrong-declarations.md) | Use of something from a library that its `.d.ts` file declares incorrectly |
+| [`no-wrong-effects`](../libraries/your-packages.md#verify-effects) | Use of something from a library whose own effect file omits an effect |
 
 ## Misleading types
 

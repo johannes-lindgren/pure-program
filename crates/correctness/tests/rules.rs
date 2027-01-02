@@ -5,7 +5,7 @@ use std::path::Path;
 
 use pure_correctness::{
     Correctness, Errors, NAMES, Problem, UNSAFE_MUTATION, UNSAFE_NARROWING, UNSAFE_SPREAD,
-    WRONG_DECLARATION,
+    WRONG_DECLARATION, WRONG_EFFECTS,
 };
 use pure_typescript::{Engine, Program, Session, Store, find_executable};
 use serde_json::{Value, json};
@@ -2553,6 +2553,7 @@ fn tests_all_errors() {
             UNSAFE_NARROWING,
             UNSAFE_SPREAD,
             WRONG_DECLARATION,
+            WRONG_EFFECTS,
         ])
         .collect();
     assert_eq!(tested.into_iter().collect::<Vec<_>>(), NAMES);
