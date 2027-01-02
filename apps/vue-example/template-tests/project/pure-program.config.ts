@@ -1,7 +1,8 @@
+import effects from "@repo/effects";
 import { browser, defineConfig, vue, vueImports } from "pure-program";
 
 export default defineConfig({
-  extends: [{ effects: { packages: "@repo/effects" } }, vue],
+  extends: [{ effects: { packages: effects } }, vue],
   effects: {
     platform: browser,
     packages: {

@@ -76,8 +76,27 @@ pub type Versions = Rc<[Rc<LibraryEffects>]>;
 #[derive(Clone, Debug)]
 pub enum Declared {
     Here(Versions),
-    /// In files with these full paths, one for each version. They are only read if something needs them.
-    InFiles(Rc<[String]>),
+    /// At least a part is in files, which are only read if something needs them.
+    InFiles(Rc<[Source]>),
+}
+
+/// Where the declaration of one version is.
+#[derive(Clone, Debug)]
+pub enum Source {
+    /// The full path.
+    File(String),
+    Here(Rc<LibraryEffects>),
+}
+
+impl<'de> Deserialize<'de> for Source {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match Value::deserialize(deserializer)? {
+            Value::String(file) => Ok(Self::File(file)),
+            library => LibraryEffects::deserialize(library)
+                .map(|library| Self::Here(library.into()))
+                .map_err(serde::de::Error::custom),
+        }
+    }
 }
 
 /// The field of an object that stands for files. No declaration has it.
@@ -90,27 +109,32 @@ pub struct Libraries(pub IndexMap<String, Option<Declared>>);
 impl Libraries {
     /// Those that are not in files of their own.
     fn here(&self) -> impl Iterator<Item = &Rc<LibraryEffects>> {
-        let all = self
-            .0
-            .values()
-            .flatten()
-            .filter_map(|declared| match declared {
-                Declared::Here(versions) => Some(versions.iter()),
-                Declared::InFiles(_) => None,
+        self.0.values().flatten().flat_map(|declared| {
+            let (here, sources) = match declared {
+                Declared::Here(versions) => (&versions[..], &[][..]),
+                Declared::InFiles(sources) => (&[][..], &sources[..]),
+            };
+            let sources = sources.iter().filter_map(|source| match source {
+                Source::Here(library) => Some(library),
+                Source::File(_) => None,
             });
-        all.flatten()
+            here.iter().chain(sources)
+        })
     }
 
     fn files(&self) -> impl Iterator<Item = &String> {
-        let all = self
+        let sources = self
             .0
             .values()
             .flatten()
-            .filter_map(|declared| match declared {
-                Declared::Here(_) => None,
-                Declared::InFiles(files) => Some(files.iter()),
+            .flat_map(|declared| match declared {
+                Declared::Here(_) => &[][..],
+                Declared::InFiles(sources) => &sources[..],
             });
-        all.flatten()
+        sources.filter_map(|source| match source {
+            Source::File(file) => Some(file),
+            Source::Here(_) => None,
+        })
     }
 }
 
@@ -122,7 +146,7 @@ impl<'de> Deserialize<'de> for Libraries {
                 Value::Bool(false) => return Ok((key, None)),
                 Value::Object(mut fields) if fields.contains_key(FILES_FIELD) => {
                     let files = fields.remove(FILES_FIELD).unwrap_or_default();
-                    let files: Vec<String> =
+                    let files: Vec<Source> =
                         serde_json::from_value(files).map_err(serde::de::Error::custom)?;
                     return Ok((key, Some(Declared::InFiles(files.into()))));
                 }

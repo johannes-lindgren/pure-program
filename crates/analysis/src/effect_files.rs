@@ -23,7 +23,7 @@ use crate::explain::meaning_of;
 use crate::library_source::{Reference, is_script_name};
 use crate::paths::{folder_of, installed_at, join, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
-use crate::trust::{Declared, Libraries, Settings, Versions, read_library_file};
+use crate::trust::{Declared, Libraries, Settings, Source, Versions, read_library_file};
 
 /// The name of the package in an import such as `@scope/name/part`.
 pub fn package_name_of(specifier: &str) -> Option<&str> {
@@ -216,8 +216,8 @@ struct Declarations {
     listed: Memory<String, Rc<[Versions]>>,
     /// The files of the project and of packages, with whether there is something about them.
     has: Memory<String, bool>,
-    /// What is in files of their own, by the path of the first one, or what is wrong with those.
-    read: Memory<String, Result<Versions, String>>,
+    /// What is in files of their own, by path, or what is wrong with those.
+    read: Memory<String, Result<Rc<LibraryEffects>, String>>,
 }
 
 impl Declarations {
@@ -236,19 +236,18 @@ impl Declarations {
     }
 
     fn read(&self, declared: &Declared) -> Result<Versions, String> {
-        let files = match declared {
+        let sources = match declared {
             Declared::Here(versions) => return Ok(versions.clone()),
-            Declared::InFiles(files) => files,
+            Declared::InFiles(sources) => sources,
         };
-        let Some(first) = files.first() else {
-            return Err("it has no files".to_owned());
-        };
-        self.read.get(first.clone(), || {
-            let versions = files
-                .iter()
-                .map(|file| read_library_file(file).map(Rc::new));
-            versions.collect()
-        })
+        let versions = sources.iter().map(|source| match source {
+            Source::Here(library) => Ok(library.clone()),
+            Source::File(file) => {
+                let read = || read_library_file(file).map(Rc::new);
+                self.read.get(file.clone(), read)
+            }
+        });
+        versions.collect()
     }
 
     /// Those for an import path. One that has a mistake is left out, and [`Self::mistake_in`] tells about it.

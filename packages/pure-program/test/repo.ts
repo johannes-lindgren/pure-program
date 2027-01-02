@@ -106,9 +106,9 @@ export const createRepo = (files: Files) => {
     run,
     /** Runs `pure-program generate`, and does what it says is left to do. */
     generate: (...names: string[]): string => {
-      const result = run(["generate", ...names, ...(readFileSync(join(root, CONFIG), "utf8").includes(`"./effects"`) ? [] : ["--out", "effects"])]);
+      const result = run(["generate", ...names, ...(readFileSync(join(root, CONFIG), "utf8").includes("./effects/index.js") ? [] : ["--out", "effects"])]);
       expect(result, result.output).toMatchObject({ code: 0 });
-      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects" } };` });
+      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects } };` });
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */

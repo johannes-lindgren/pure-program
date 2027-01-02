@@ -2,13 +2,14 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { compileFunction } from "node:vm";
 import ts from "@pure-program/typescript";
-import { changesOf, foldersOfEffects } from "./effect-folder.js";
+import { changesOf } from "./effect-folder.js";
 import { isRecord } from "./effects.js";
 import { isLikePlatform, namesOf } from "./platforms.js";
 import { targetOf, type Target } from "./resolve.js";
-import { combine, effectFilesIn, effectFoldersIn, effectsInFilesOf, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
+import { combine, effectFilesIn, effectsInFilesOf, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
 
 /** Settings, and what goes for the whole run. */
 export interface SharedConfig extends PuritySettings {
@@ -90,7 +91,6 @@ const read = (folder: string): ReadConfig | undefined => {
   const { value, files } = loadConfig(fileName);
   const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
   const settings = parseConfig(config.value, fileName);
-  config.files.push(...(settings.effects ?? []).flatMap(foldersOfEffects));
   const found = { config, changed: changesOf(config.files), checked: now, settings, run: runOptionsIn(value, fileName) };
   configs.set(fileName, found);
   return found;
@@ -143,7 +143,7 @@ export const withoutPlatform = (folder: string): string => {
 };
 
 /** What the command has to know, also if the config imports something that is not there yet or has a mistake. */
-export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; effectFolders: readonly string[]; target: Target } => {
+export const readForCommand = (folder: string): { fileName?: string; files: readonly string[]; target: Target } => {
   const fileName = findConfig(folder);
   if (!fileName) throw new Error(withoutPlatform(folder));
   const { value, files } = loadConfig(fileName, true);
@@ -155,8 +155,7 @@ export const readForCommand = (folder: string): { fileName?: string; files: read
   const names = isLikePlatform(first) ? namesOf(first) : undefined;
   if (!names) throw new Error(withoutPlatform(folder));
   const named = partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)));
-  const effectFolders = [...new Set(partsOf(value).flatMap((part) => effectFoldersIn(part, dirname(fileName))))];
-  return { fileName, files: [...files, ...named], effectFolders, target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };
+  return { fileName, files: [...files, ...named], target: targetOf({ ...(productionOnly !== undefined && { productionOnly }), platform: names }) };
 };
 
 /**
@@ -181,8 +180,6 @@ export const loadConfig = (fileName: string, isPartial = false): Config => {
     // Files can import each other in a circle.
     modules.set(fileName, module);
     const text = readFileSync(fileName, "utf8");
-    // This does not exist in CommonJS.
-    if (isScript && /\bimport\.meta\b/.test(text)) return createRequire(fileName)(fileName);
     if (fileName.endsWith(".json")) {
       module.exports = JSON.parse(text);
       return module.exports;
@@ -191,8 +188,11 @@ export const loadConfig = (fileName: string, isPartial = false): Config => {
       fileName,
       compilerOptions: { module: COMMON_JS, target: ES2023, esModuleInterop: true, allowJs: true },
     });
-    const run = compileFunction(outputText, ["exports", "require", "module", "__filename", "__dirname"], { filename: fileName });
-    run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName));
+    // This does not exist in CommonJS. Node.js can load such a file, but would not notice later that it changed.
+    const code = outputText.replace(/\bimport\.meta\b/g, "__importMeta");
+    const meta = { url: pathToFileURL(fileName).href, filename: fileName, dirname: dirname(fileName), resolve: (specifier: string) => pathToFileURL(find(specifier, fileName)).href };
+    const run = compileFunction(code, ["exports", "require", "module", "__filename", "__dirname", "__importMeta"], { filename: fileName });
+    run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName), meta);
     return module.exports;
   };
 

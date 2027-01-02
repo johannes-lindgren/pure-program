@@ -58,9 +58,9 @@ describe("a file", () => {
 
   test("has to exist, and to be a .json file", async () => {
     await expect(problems("", "other.json")).rejects.toThrow(`names the file "other.json", which does not exist`);
-    await expect(problems("", "./src/main.ts")).rejects.toThrow("only a folder or a .json file can be named");
+    await expect(problems("", "./src/main.ts")).rejects.toThrow("can only be the path of a .json file. Import anything else");
     await expect(problems("", "box.d.pts")).rejects.toThrow("a .d.pts file is only for people to read");
-    await expect(problems("", [3])).rejects.toThrow("or name a folder or a .json file");
+    await expect(problems("", [3])).rejects.toThrow("or name a .json file");
   }, 60_000);
 });
 
