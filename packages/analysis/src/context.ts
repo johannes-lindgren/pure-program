@@ -217,7 +217,7 @@ const lookUpEffects = (
   const completeWith = ([first, ...others]: readonly Written<WrittenEffects>[], findMade: () => FunctionEffects | undefined, specifier?: string): Written<FunctionEffects> | undefined => {
     if (!first) return undefined;
     const made = findMade();
-    const other = others.filter(({ installed }) => installed === undefined).reduceRight<FunctionEffects | undefined>((made, { entry }) => complete(entry, made).entry, made);
+    const other = others.filter(({ outdated }) => outdated === undefined).reduceRight<FunctionEffects | undefined>((made, { entry }) => complete(entry, made).entry, made);
     const { entry, missing } = complete(first.entry, other);
     return { ...first, entry, ...(missing.length > 0 && { missing, toGenerate: made ? undefined : specifier }) };
   };
@@ -327,9 +327,9 @@ const lookUpEffects = (
 };
 
 /** What is wrong with an entry of a person, in words that go after "which". */
-const problemIn = ({ entry, installed, missing = [], toGenerate }: Written<FunctionEffects | ImportEffects>): string | undefined => {
+const problemIn = ({ entry, outdated, missing = [], toGenerate }: Written<FunctionEffects | ImportEffects>): string | undefined => {
   const effects = effectsOfEntry(entry);
-  if (installed !== undefined) return `was reviewed for another version than ${installed}: check its entry in \`effects\` of the config`;
+  if (outdated !== undefined) return `was reviewed for ${outdated}: check its entry in \`effects\` of the config`;
   if (missing.length > 0) return `has an entry in \`effects\` of the config that does not say ${missing.map((field) => `\`${field}\``).join(", ")}: add that${toGenerate === undefined ? "" : `, or run \`pure-program generate ${toGenerate}\``}`;
   if (effects.some((effect) => effect !== "unknown" && isAction(effect))) return "has side effects, according to `effects` in the config";
   return effects.includes("unknown") ? "is marked as unknown in `effects` of the config" : undefined;

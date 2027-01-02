@@ -1,7 +1,7 @@
 /** Writes the effects of libraries from npm. */
 import { readForCommand, rootOf } from "@pure-program/analysis/config";
 import { runGenerator } from "@pure-program/checker";
-import { findOut, finish, schemaFor } from "./effects-package.js";
+import { findOut, finish, schemaFor, writeIndex } from "./effects-package.js";
 import { VERSION } from "./version.js";
 import { foldersOf, readPackage, type Print } from "./workspace.js";
 
@@ -36,8 +36,9 @@ export const generateLibraries = ({ folder: start, names, isAll, out: givenOut, 
 
   const task = { root, folders, names, isAll, out, schema: schemaFor(out) };
   const { hasEntries, hasChanged, failed } = runGenerator({ libraries: task }, { folder, target, version: VERSION, usesOfficial }, given);
+  const isIndexNew = writeIndex(out);
   if (hasEntries) finish({ root, scope, out, ...(config?.replaceAll("\\", "/").startsWith(`${scope}/`) && { config }) }, print);
   // The others are ready to use.
   if (failed.length > 0) throw new Error(`There are no new effects for ${failed.join(", ")}`);
-  if (hasEntries && !hasChanged) print("Every effect file is up to date.");
+  if (hasEntries && !hasChanged && !isIndexNew) print("Every effect file is up to date.");
 };

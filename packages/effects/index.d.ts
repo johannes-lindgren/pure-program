@@ -1,11 +1,6 @@
-// Made by `pure-program generate`: the types of index.json.
-import type { LibraryEffects } from "pure-program";
+/* eslint-disable */
+// Made by `pure-program generate`, which replaces it.
+import type { EffectsByVersion } from "pure-program";
 
-declare const effects: {
-  readonly "clsx": LibraryEffects;
-  readonly "pure-parse": LibraryEffects;
-  readonly "react": LibraryEffects;
-  readonly "react-dom/client": LibraryEffects;
-  readonly "vue": LibraryEffects;
-};
+declare const effects: { readonly [path: string]: EffectsByVersion };
 export default effects;

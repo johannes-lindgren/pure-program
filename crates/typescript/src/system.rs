@@ -17,6 +17,12 @@ impl System {
         record::is_folder(path)
     }
 
+    /// The names of the files and of the folders in a folder.
+    pub fn entries(path: &str) -> (Vec<String>, Vec<String>) {
+        let found = record::RecordedDisk.get_accessible_entries(path);
+        (found.files, found.directories)
+    }
+
     pub fn read_bytes(path: &str) -> Option<Vec<u8>> {
         record::read(path)
     }

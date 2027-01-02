@@ -5,6 +5,7 @@ import { codeFilesOf, ownFilesOf } from "./program-files.js";
 import { holdsFunctions } from "./callees.js";
 import { checkerOf } from "./checker.js";
 import { fits, installedOf, packageNameOf } from "./effect-files.js";
+import { EffectsInFiles } from "./effect-folder.js";
 import { escapingIn, isMade, mutatedBy, versionsOf, type FunctionEffects, type LibraryEffects, type ParameterEffects, type ValueEffects, type VersionedEffects, type WrittenEffects } from "./effects.js";
 import { libraryOptions } from "./library-source.js";
 import { targetOf } from "./resolve.js";
@@ -19,12 +20,13 @@ import { packageOf, settingsFor, type ParsedSettings, type Settings } from "./tr
  */
 export const checkShapes = (program: ts.Program, all: Settings): void => {
   const settings = settingsFor(all, program.getCompilerOptions()["configFilePath"] as string | undefined);
-  const written = writtenIn(settings.effects ?? []);
-  if (written.length === 0) return;
   const checker = checkerOf(program);
+  let imports: ReturnType<typeof importsOf> | undefined;
+  const isImported = (key: string): boolean => [...(imports ??= importsOf(program, checker)).keys()].some((specifier) => fits(withoutNode(key), withoutNode(specifier)));
+  const written = writtenIn(settings.effects ?? [], isImported);
+  if (written.length === 0) return;
   const target = targetOf(settings);
   const options = libraryOptions(target, program.getCompilerOptions());
-  let imports: ReturnType<typeof importsOf> | undefined;
 
   for (const { key, declared, library, functions } of written) {
     const own = program.getSourceFile(key);
@@ -64,15 +66,18 @@ const withoutNode = (specifier: string): string => specifier.replace(/^node:/, "
 type Written = { key: string; declared: VersionedEffects; library: LibraryEffects; functions: readonly [string, WrittenEffects][] };
 
 /** What people wrote. What was made comes from the code, which can have more than its types tell. */
-const writtenIn = (layers: NonNullable<ParsedSettings["effects"]>): Written[] => {
+const writtenIn = (layers: NonNullable<ParsedSettings["effects"]>, isImported: (key: string) => boolean): Written[] => {
   const removed = new Set<string>();
   return layers.toReversed().flatMap((layer) =>
-    Object.entries(layer).flatMap(([key, declared]): Written[] => {
+    Object.entries(layer).flatMap(([key, own]): Written[] => {
       if (removed.has(key)) return [];
-      if (declared === false) {
+      if (own === false) {
         removed.add(key);
         return [];
       }
+      // Files about libraries that the program does not import stay closed.
+      if (own instanceof EffectsInFiles && !isImported(key)) return [];
+      const declared = own instanceof EffectsInFiles ? own.versions : own;
       return versionsOf(declared).flatMap((library) => {
         const functions = Object.entries(library.functions ?? {}).filter(([name, entry]) => name !== "*" && (!isMade(library) || entry.reviewed !== undefined));
         return functions.length > 0 ? [{ key, declared, library, functions }] : [];

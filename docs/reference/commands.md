@@ -10,7 +10,7 @@ The package installs one program, `pure-program`, with five commands.
 | --- | --- |
 | `--workers <number>` | Number of threads in addition to the first. The default depends on the number of files and the computer |
 | `--no-ignores` | Reports [suppression comments](../guide/adopting.md#forbid-suppressions) as errors |
-| `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#analysis-during-a-check) as errors, and writes nothing |
+| `--frozen` | Reports missing or outdated [effect files](../libraries/index.md#check-the-files-in-ci) as errors, and writes nothing |
 | `--no-cache` | Checks all projects, including those with a [stored result](../guide/checking.md#repeated-checks) |
 | `--runExternalCode` | Permits [content mappers](../frameworks/content-mappers.md), which run code from packages |
 | `--tsc` | Uses the [official TypeScript 7.1](../guide/checking.md#typescript-version), which is slower |
@@ -31,9 +31,9 @@ Writes [effect files](../libraries/index.md).
 | Argument | Description |
 | --- | --- |
 | A path, such as `.` | Writes the files named in the [`exports` of that package](../libraries/your-packages.md) |
-| Names, such as `dayjs react-dom/client` | Writes an entry for each [library](../libraries/index.md#generate-effect-files) |
-| `--all` | Writes missing entries, and renews outdated ones |
-| `--out <folder>` | Output directory, if the config does not refer to the file yet |
+| Names, such as `dayjs react-dom/client` | Writes files for each [library](../libraries/index.md#generate-effect-files) |
+| `--all` | Writes missing files, replaces outdated ones, and deletes [unused ones](../libraries/index.md#generate-effect-files) |
+| `--out <folder>` | Output directory, if the config does not name it yet |
 | `--tsc` | Uses the official TypeScript 7.1 |
 | `--help` | Prints the usage |
 

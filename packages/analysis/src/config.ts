@@ -1,13 +1,15 @@
 /** Reads `pure-program.config.ts`, which the command and the ESLint plugin share. */
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { compileFunction } from "node:vm";
 import ts from "@pure-program/typescript";
+import { changesOf } from "./effect-folder.js";
 import { isRecord } from "./effects.js";
 import { isLikePlatform, namesOf } from "./platforms.js";
 import { targetOf, type Target } from "./resolve.js";
-import { combine, effectFilesIn, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
+import { combine, effectFilesIn, effectsInFilesOf, parseSettings, type Effects, type ParsedSettings, type PuritySettings } from "./trust.js";
 
 /** Settings, and what goes for the whole run. */
 export interface SharedConfig extends PuritySettings {
@@ -84,7 +86,7 @@ const read = (folder: string): ReadConfig | undefined => {
   if (known) {
     if (now - known.checked < CHECK_EVERY) return known;
     known.checked = now;
-    if (known.changed === changesOf(known.config.files)) return known;
+    if (known.changed === changesOf(known.config.files) && !effectsInFilesOf(known.settings).some(({ isOutdated }) => isOutdated)) return known;
   }
   const { value, files } = loadConfig(fileName);
   const config = { value, files: [...files, ...partsOf(value).flatMap((part) => effectFilesIn(part, dirname(fileName)))] };
@@ -93,8 +95,6 @@ const read = (folder: string): ReadConfig | undefined => {
   configs.set(fileName, found);
   return found;
 };
-
-export const changesOf = (files: readonly string[]): string => files.map((name) => statSync(name, { throwIfNoEntry: false })?.mtimeMs).join();
 
 /** What to start from, and then what is in the file itself. */
 const configsIn = (value: unknown): unknown[] => {
@@ -180,8 +180,6 @@ export const loadConfig = (fileName: string, isPartial = false): Config => {
     // Files can import each other in a circle.
     modules.set(fileName, module);
     const text = readFileSync(fileName, "utf8");
-    // This does not exist in CommonJS.
-    if (isScript && /\bimport\.meta\b/.test(text)) return createRequire(fileName)(fileName);
     if (fileName.endsWith(".json")) {
       module.exports = JSON.parse(text);
       return module.exports;
@@ -190,8 +188,11 @@ export const loadConfig = (fileName: string, isPartial = false): Config => {
       fileName,
       compilerOptions: { module: COMMON_JS, target: ES2023, esModuleInterop: true, allowJs: true },
     });
-    const run = compileFunction(outputText, ["exports", "require", "module", "__filename", "__dirname"], { filename: fileName });
-    run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName));
+    // This does not exist in CommonJS. Node.js can load such a file, but would not notice later that it changed.
+    const code = outputText.replace(/\bimport\.meta\b/g, "__importMeta");
+    const meta = { url: pathToFileURL(fileName).href, filename: fileName, dirname: dirname(fileName), resolve: (specifier: string) => pathToFileURL(find(specifier, fileName)).href };
+    const run = compileFunction(code, ["exports", "require", "module", "__filename", "__dirname", "__importMeta"], { filename: fileName });
+    run(module.exports, (specifier: string) => tryImport(specifier, fileName), module, fileName, dirname(fileName), meta);
     return module.exports;
   };
 

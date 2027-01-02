@@ -3,6 +3,7 @@
  * `effects` in the config has this for each library, and `pure-program generate`
  * writes it.
  */
+import type { EffectsInFiles } from "./effect-folder.js";
 import { EFFECTS, type Effect } from "@pure-program/core/effects";
 import type { Place } from "./catalog.js";
 import type { ReadFiles } from "./digest.js";
@@ -112,6 +113,14 @@ export interface PromiseEffects {
   effects: readonly "throws"[];
 }
 
+/**
+ * A version, or `"*"` for all of them. In a declaration that `pure-program generate`
+ * made, a version stands for the code that the declaration is about. When that
+ * changes, the command writes the digest of the code that was reviewed instead.
+ * With a digest, the version is only there for people.
+ */
+export type Reviewed = string | { version: string; digest: string };
+
 /** What a function does. In an entry that `pure-program generate` made, what is left out does not happen. */
 export interface FunctionEffects {
   /**
@@ -131,11 +140,11 @@ export interface FunctionEffects {
   /** What it returns. Without this, that is not known. */
   returns?: ValueEffects;
   /**
-   * The version of the library that a person checked this entry for. It does not
-   * count for other versions. With `"*"`, it does. In a file that was made by
+   * The code of the library that a person checked this entry for. It does not
+   * count for other code. With `"*"`, it does. In a file that was made by
    * `pure-program generate`, only entries with this are kept.
    */
-  reviewed?: string;
+  reviewed?: Reviewed;
 }
 
 /**
@@ -203,7 +212,7 @@ export interface ImportEffects {
   /** At most one for each effect. */
   reasons?: readonly Reason[];
   /** The same as for a function. */
-  reviewed?: string;
+  reviewed?: Reviewed;
 }
 
 /** What is behind one import path. */
@@ -266,7 +275,7 @@ export type PlatformEffects = Readonly<Record<string, Pick<FunctionEffects, "eff
 export type VersionedEffects = LibraryEffects | readonly LibraryEffects[];
 
 /** Declarations by import path, after they were checked. */
-export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
+export type Libraries = Readonly<Record<string, VersionedEffects | EffectsInFiles | false>>;
 
 /**
  * Declarations by import path, exactly as in the import: `react/jsx-runtime` is
@@ -276,17 +285,40 @@ export type Libraries = Readonly<Record<string, VersionedEffects | false>>;
  * - `false` takes back what came before, such as from `extends`.
  * - A list has several versions of one library, each with its `version`. The one
  *   that is installed counts, or if there is none, the first.
+ * - `pure-program generate` writes an object by version instead, which names the file of each:
+ *   `{ clsx: { "2.1.1": { kind: "file", url: new URL("./clsx.json", import.meta.url) } } }`.
  * - In a path, `*` stands for any text: `{ "*.css": { import: { effects: [] } } }`.
  * - A function of the project itself goes under the path of its file, from the
  *   folder of the config: `{ "src/memo.ts": { functions: { memo: { effects: [] } } } }`.
  */
 export interface PackageEffects {
-  readonly [path: string]: VersionedEffects | false | undefined;
+  readonly [path: string]: VersionedEffects | EffectsByVersion | false | undefined;
+}
+
+/** Where the effects of one version of a library are. `generate` writes the first kind. */
+export type VersionSource =
+  /** A JSON file, such as `new URL("./clsx/2.1.1-85cac341.json", import.meta.url)`. It is only read if something needs it. */
+  | { readonly kind: "file"; readonly url: { readonly href: string } }
+  | { readonly kind: "inline"; readonly effects: LibraryEffects };
+
+/**
+ * The effects of a library, by version. One version can have several sources, for instance
+ * if it was patched. For a file with digests, those say which code it is about, and the
+ * version is for people.
+ */
+export interface EffectsByVersion {
+  readonly [version: string]: VersionSource | readonly VersionSource[];
 }
 
 export const FORMAT = 13;
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const isSource = (value: unknown): value is VersionSource => isRecord(value) && typeof value["kind"] === "string";
+
+/** Whether this has the effects of a library by version, as an effects package does. */
+export const isByVersion = (library: unknown): library is EffectsByVersion =>
+  isRecord(library) && Object.values(library).some((source) => isSource(source) || (Array.isArray(source) && source.some(isSource)));
 
 /** Whether `pure-program generate` made it, and not a person. */
 export const isMade = (library: LibraryEffects): library is MadeEffects => library.checker !== undefined;
@@ -385,6 +417,8 @@ const PARAMETER_FIELDS: Record<keyof ParameterEffects, Check> = {
   inside: optional(namesOf(isParameter)),
 };
 
+const isReviewed: Check = (value) => isText(value) || (isRecord(value) && Object.keys(value).length === 2 && isText(value["version"]) && isText(value["digest"]));
+
 const FIELDS: Record<keyof WrittenEffects, Check> = {
   effects: optional(isEffects),
   params: optional(positionsOf(isParameter)),
@@ -392,7 +426,7 @@ const FIELDS: Record<keyof WrittenEffects, Check> = {
   passesOnInside: isPlaces,
   rest: optional(isPosition),
   returns: optional(isValue),
-  reviewed: optional(isText),
+  reviewed: optional(isReviewed),
   optional: isFlag,
   generated: optional((value) => findMistake(value, FIELDS) ?? findGap(value as WrittenEffects) ?? true),
 };
@@ -418,7 +452,7 @@ const isReason: Check = (value) => {
   return isEffectOutside(effect) === true && findMistake(place, { text: isText, file: isText, line: isPosition }) === undefined;
 };
 
-const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reasons: optional(listOf(isReason)), reviewed: optional(isText) };
+const IMPORT_FIELDS: Record<keyof ImportEffects, Check> = { effects: listOf(isEffectOutside), hidden: optional(listOf(isText)), reasons: optional(listOf(isReason)), reviewed: optional(isReviewed) };
 
 const LIBRARY_FIELDS: Record<keyof LibraryEffects, Check> = {
   package: optional(isText),
@@ -705,7 +739,10 @@ export const parseLibraryEffects = (value: unknown, where: string): LibraryEffec
   const library = value as LibraryEffects;
   for (const [name, entry] of Object.entries(library.functions ?? {})) {
     reject(findMistake(entry, FIELDS) ?? (isMade(library) && entry.reviewed === undefined ? findGap(entry) : undefined), ` in the entry for ${name}`);
+    // It names no files, so nothing has this digest.
+    reject(!isMade(library) && isRecord(entry.reviewed) ? "reviewed" : undefined, ` in the entry for ${name}`);
   }
+  reject(!isMade(library) && isRecord(library.import?.reviewed) ? "import.reviewed" : undefined);
   if (isMade(library)) {
     for (const key of ["package", "version", "productionOnly", "platform", "dependencies", "files", "import", "functions"] as const) reject(library[key] === undefined ? key : undefined);
   }
@@ -726,9 +763,10 @@ export const parseGlobalEffects = (value: Readonly<Record<string, unknown>>, whe
  * keeps the rest. That is also so for what the new entry of a function leaves out. The changes count for every version of the library, unless they
  * have `reviewed`. In a list, each version is changed.
  *
- *     packages: { ...effects, "fp-ts": withChanges(effects["fp-ts"], { functions: { pipe: { effects: [] } } }) }
+ *     packages: { ...shared, "fp-ts": withChanges(shared["fp-ts"], { functions: { pipe: { effects: [] } } }) }
  */
 export const withChanges = <Library extends VersionedEffects>(library: Library, changes: Pick<EntryPoint, "import" | "functions">): Library extends readonly unknown[] ? readonly LibraryEffects[] : LibraryEffects => {
+  if (isByVersion(library)) throw new Error("withChanges cannot change effects that are in files. Use a list instead: packages: [effects, { ... }]");
   const changed = hasVersions(library) ? library.map((version) => changeVersion(version, changes)) : changeVersion(library as LibraryEffects, changes);
   return changed as ReturnType<typeof withChanges<Library>>;
 };

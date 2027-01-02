@@ -1,7 +1,7 @@
 /** Writes effect files as `.d.pts` files, which are easier to read. */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
-import { checkEffects, createNames, findConfig, isMade, loadConfig, rootOf, writeDpts, type PackageEffects, type LibraryEffects } from "@pure-program/analysis";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { checkEffects, createNames, findConfig, isMade, loadConfig, readEffectFolder, rootOf, writeDpts, type PackageEffects, type LibraryEffects } from "@pure-program/analysis";
 import { foldersOf, type Print } from "./workspace.js";
 
 /** By its first line, a file from this command is told apart from one that a person wrote. */
@@ -11,11 +11,12 @@ export const convert = (folder: string, path: string, out: string | undefined, p
   const fileName = resolve(folder, path);
   if (!existsSync(fileName)) throw new Error(`${path} does not exist`);
   if (fileName.endsWith(".d.pts")) throw new Error(`${path} is only for people to read. Change the .json file that it was made from`);
-  const target = out === undefined ? fileName.replace(/\.[^./\\]+$/, ".d.pts") : resolve(folder, out);
+  const isFolder = statSync(fileName).isDirectory();
+  const target = out === undefined ? (isFolder ? join(fileName, "index.d.pts") : fileName.replace(/\.[^./\\]+$/, ".d.pts")) : resolve(folder, out);
   if (!target.endsWith(".d.pts")) throw new Error(`${path} can only be converted to a .d.pts file`);
 
-  const effects = read(fileName);
-  if (isMade(effects as LibraryEffects)) throw new Error(`${path} is about one import path, but does not say which one. Convert the file that has all of them, such as index.json`);
+  const effects = isFolder ? readFolder(fileName) : read(fileName);
+  if (isMade(effects as LibraryEffects)) throw new Error(`${path} is about one import path, but does not say which one. Convert the folder that has all of them`);
   // Paths of the project start there.
   const root = dirname(findConfig(folder) ?? resolve(folder, "_"));
   checkEffects(effects, path, root);
@@ -25,6 +26,18 @@ export const convert = (folder: string, path: string, out: string | undefined, p
   if (existsSync(target) && !readFileSync(target, "utf8").startsWith(HEADER)) throw new Error(`${shown} exists already, and this command did not write it. Delete it first, or choose another file with --out`);
   writeFileSync(target, text);
   print(`Wrote ${shown}`);
+};
+
+const readFolder = (folder: string): PackageEffects => {
+  const libraries = Object.entries(readEffectFolder(folder)).sort(([a], [b]) => (a < b ? -1 : 1));
+  if (libraries.length === 0) throw new Error(`There are no effect files in ${folder}`);
+  return Object.fromEntries(
+    libraries.map(([path, { read }]) => {
+      if ("mistake" in read) throw new Error(read.mistake);
+      const [first, ...others] = read.versions;
+      return [path, others.length === 0 ? first : read.versions];
+    }),
+  ) as PackageEffects;
 };
 
 const read = (fileName: string): PackageEffects => {

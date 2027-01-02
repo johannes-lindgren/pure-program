@@ -49,14 +49,14 @@ mod widened;
 
 pub use context::{Context, Room};
 pub use declared::{CodePlace, Compared, Import, Mismatch, compare_declarations};
-pub use digest::digest_of;
+pub use digest::{digest_of, short_digest};
 pub use effect_files::{
     EffectFiles, Generator, Missing, NotGenerated, fits, is_in_repo, package_name_of,
 };
 pub use effect_list::{EffectList, Requirement, TAGS, Tag, mistake_in};
 pub use effect_mistakes::parse_library_effects;
 pub use effects::{
-    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, declared_name, effect_name,
+    DeclaredEffect, EFFECTS, FORMAT, LibraryEffects, Place, Reviewed, declared_name, effect_name,
     effect_named, is_action, is_allowed,
 };
 pub use explain::{
@@ -75,5 +75,5 @@ pub use resolve::{ScriptResolver, Target, package_id_of};
 pub use spelling::distance;
 pub use tags::{RequiredTag, Tagged, tag_names_in};
 pub use together::Worker;
-pub use trust::Settings;
+pub use trust::{EffectNames, Settings};
 pub use widened::{Harm, Widened};

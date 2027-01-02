@@ -45,7 +45,7 @@ const repo = createRepo({
   }),
 });
 repo.generate("gaps", "dark");
-const generated = `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects } };`;
+const generated = `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects } };`;
 
 const imports = `import { log, parse, fill, run, later, open, make } from "gaps"; import * as dark from "dark"; import * as own from "./own"; export { log, parse, fill, run, later, open, make, dark, own };\n`;
 /** What is wrong with `f`, if it has to be pure. */
@@ -174,14 +174,15 @@ describe("if nothing tells, a function could do anything", () => {
   }, 60_000);
 
   test("in a file that was made", async () => {
-    const old = repo.read("effects/index.json");
-    const change = (entry: string) => repo.write({ "effects/index.json": old.replace(/^( +"log": ).*?(,?)$/m, `$1${entry}$2`) });
+    const file = repo.effectFile("gaps");
+    const old = repo.read(file);
+    const change = (entry: string) => repo.write({ [file]: old.replace(/^( +"log": ).*?(,?)$/m, `$1${entry}$2`) });
     change(`{ "reviewed": "*" }`);
     expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("does not say `effects`")]);
     // What is found is written next to it.
     repo.run(["generate", "gaps"]);
-    expect(repo.read("effects/index.json")).toMatch(/"log": \{ "reviewed": "\*", "generated": \{ "effects": \["log"\]/);
+    expect(repo.read(file)).toMatch(/"log": \{ "reviewed": "\*", "generated": \{ "effects": \["log"\]/);
     expect(await lint(`log(text);`, {})).toEqual([expect.stringContaining("`log`")]);
-    repo.write({ "effects/index.json": old });
+    repo.write({ [file]: old });
   }, 60_000);
 });

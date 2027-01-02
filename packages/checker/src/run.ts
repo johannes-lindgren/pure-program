@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { totalmem } from "node:os";
 import { dirname, join } from "node:path";
-import type { Settings } from "@pure-program/analysis";
+import { EffectsInFiles, type Settings } from "@pure-program/analysis";
 import { accessTo } from "./access.js";
 import { DESCRIPTIONS } from "./correctness.js";
 import { startChecker, startCheckerInBackground, type Access } from "./program.js";
@@ -84,7 +84,11 @@ const prepare = (args: readonly string[], { folder, config, files, texts, ...inp
   };
   const text = JSON.stringify({ ...input, ...paths, typescript: typescriptFolder, memory: totalmem(), descriptions: DESCRIPTIONS }, withExpressions);
   const named = args.filter((arg) => !arg.startsWith("-"));
-  const access = accessTo(folder, "error" in config ? named : [config.folder, ...named], [input.cache?.folder, input.results].filter((folder) => folder !== undefined));
+  // The effects package can be in another repository.
+  const libraries = "error" in config ? [] : (config.settings.effects ?? []).flatMap((layer) => Object.values(layer));
+  const inFolders = new Set(libraries.flatMap((library) => (library instanceof EffectsInFiles ? library.files.map((file) => dirname(file)) : [])));
+  const effectFolders = new Set([...inFolders].map(packageAround));
+  const access = accessTo(folder, "error" in config ? named : [config.folder, ...effectFolders, ...named], [input.cache?.folder, input.results].filter((folder) => folder !== undefined));
   return [text, access];
 };
 

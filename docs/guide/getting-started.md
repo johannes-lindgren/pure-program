@@ -183,6 +183,7 @@ These pages describe the main features:
 - [Gradual adoption](./adopting.md): introduce the tool in an existing project.
 - [Purity](./pure-functions.md): what counts as a side effect.
 - [Rules](../correctness/index.md): unsafe code that TypeScript accepts.
+- [Effect files](../libraries/index.md): commit the effects of libraries, and check them in CI.
 - [React](../frameworks/react.md), and [Vue](../frameworks/vue.md).
 
 ## Build from source

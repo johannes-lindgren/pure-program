@@ -93,7 +93,9 @@ The [`--no-ignores`](./adopting.md#forbid-suppressions) option forbids these com
 
 ## Libraries
 
-When the check needs the effects of a library function, it analyses the JavaScript of that library and caches the result. No setup is required, but the first run takes longer: 12 seconds for 120 libraries on four cores. See [Effect files](../libraries/index.md).
+When the check needs the effects of a library function, it analyses the JavaScript of that library and caches the result. No setup is required, but the first run takes longer: 12 seconds for 120 libraries on four cores.
+
+For projects in version control, generate [effect files](../libraries/index.md), commit them, and run `check --frozen` in CI, which reports missing and outdated files as errors.
 
 ## Repeated checks
 

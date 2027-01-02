@@ -3,6 +3,7 @@ import { EFFECTS, isAction, type Effect } from "@pure-program/core/effects";
 import type ts from "@pure-program/typescript";
 import { fits } from "./effect-files.js";
 import { nameOfEffect, type EffectOutside } from "./effects.js";
+import type { EffectNames } from "./trust.js";
 
 /** The only effects that importing something may have. */
 export interface AcceptedImport {
@@ -105,8 +106,8 @@ export const createAcceptedSearch = ({ effectsOf, factsOf, importedBy, isMissing
 };
 
 /** What is wrong with the names in a list of accepted effects. Otherwise, a typing error would only show as an error about something else, or not at all. */
-export const unknownEffectIn = (effects: readonly string[], named: ReadonlySet<string>): string | undefined => {
+export const unknownEffectIn = (effects: readonly string[], names: EffectNames): string | undefined => names.check((named) => {
   const known = new Set<string>([...EFFECTS, ...named]);
   const unknown = effects.find((effect) => !known.has(effect));
   return unknown === undefined ? undefined : `The rule allows the effect "${unknown}", but nothing in the settings has it. These exist: ${[...known].join(", ")}`;
-};
+});

@@ -1,5 +1,5 @@
 /** Effects packages for libraries from npm. */
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createRepo, library, type Files } from "./repo.js";
@@ -42,12 +42,6 @@ const createMonorepo = (main: string, extra: Files = {}) => {
   });
   return {
     ...repo,
-    /** What the file has, by import path. */
-    effects: (): Record<string, unknown> => {
-      const { $schema, ...effects } = repo.json("effects/index.json");
-      expect($schema).toMatch(/node_modules\/pure-program\/effects\.schema\.json$/);
-      return effects;
-    },
     lintApp: (settings?: object) => repo.lint("src/main.ts", settings, "app"),
   };
 };
@@ -72,7 +66,7 @@ test("lint names the command, and then uses what it wrote", async () => {
   const output = repo.generate("--all");
   expect(output).toContain("effects: math 1.0.0");
   expect(output).toContain("Now run `pnpm install`, so that your packages can import @repo/effects.");
-  expect(output).toContain('import effects from "@repo/effects";');
+  expect(output).toContain('import effects from "@repo/effects";\n\nexport default defineConfig({ effects: { …, packages: effects } });');
 
   const problems = await repo.lintApp();
   expect(problems.map((problem) => problem.split(":")[0])).toEqual(["8", "9", "10", "11"]);
@@ -84,16 +78,16 @@ test("adds a package to the repository", () => {
   expect(repo.json("package.json").devDependencies).toEqual({ "@repo/effects": "workspace:*" });
   expect(repo.json("app/package.json").devDependencies).toEqual({ tool: "^1.0.0" });
   expect(repo.read("pnpm-workspace.yaml")).toBe("# The packages\npackages:\n  - app\n  - effects\n");
-  expect(repo.json("effects/package.json")).toMatchObject({ name: "@repo/effects", private: true, exports: { types: "./index.d.ts", default: "./index.json" }, devDependencies: { "pure-program": "^0.0.0" } });
+  expect(repo.json("effects/package.json")).toMatchObject({ name: "@repo/effects", private: true, exports: "./index.js", devDependencies: { "pure-program": "^0.0.0" } });
   expect(repo.effects()).toMatchObject({ math: { package: "math", version: "1.0.0", dependencies: { rounding: "2.0.0" } } });
 });
 
 test("does nothing if everything is up to date", () => {
   const repo = createMonorepo(uses);
   repo.generate("--all");
-  const before = repo.read("effects/index.json");
+  const before = repo.read(repo.effectFile("math"));
   expect(repo.generate("--all")).toBe("Every effect file is up to date.");
-  expect(repo.read("effects/index.json")).toBe(before);
+  expect(repo.read(repo.effectFile("math"))).toBe(before);
 });
 
 test("tells apart the import paths of a library", async () => {
@@ -111,9 +105,13 @@ test("keeps the paths that were there when another one is added by name", async 
   expect(Object.keys(repo.effects())).toEqual(["math", "math/loud"]);
 }, 60_000);
 
+/** The same library with other code. */
+const changed: Files = { ...math, "index.js": `${math["index.js"] as string}\nexport const more = 1;` };
+const changedRounding: Files = { ...rounding, "index.js": `export const round = (n) => Math.trunc(n);` };
+
 test.each([
-  ["the library", library("math", "1.1.0", math, { exports }, "app/node_modules"), "was described for `math` 1.0.0 instead of 1.1.0"],
-  ["what it uses", library("rounding", "2.0.1", rounding, {}, "app/node_modules"), "was described with `rounding` 2.0.0 instead of 2.0.1"],
+  ["the library", library("math", "1.1.0", changed, { exports }, "app/node_modules"), "was described with the code of `math` 1.0.0, which is not the same in 1.1.0"],
+  ["what it uses", library("rounding", "2.0.1", changedRounding, {}, "app/node_modules"), "was described with the code of `rounding` 2.0.0, which is not the same in 2.0.1"],
   ["the library with the same version", { "app/node_modules/math/index.js": `${math["index.js"] as string}\nconsole.log("patched");` }, "was described with other files of `math` than those that are installed"],
   ["what it uses with the same version", { "app/node_modules/rounding/index.js": `export const round = (n) => { console.log(n); return n; };` }, "was described with other files of `rounding` than those that are installed"],
   ["which file counts", library("rounding", "2.0.0", { ...rounding, "other.js": `console.log("other"); export const round = (n) => n;` }, { module: "other.js" }, "app/node_modules"), "was described with other files of `rounding` than those that are installed"],
@@ -126,6 +124,38 @@ test.each([
   expect(await repo.lintApp()).toEqual([expect.stringContaining(`The effect file of \`math\` is out of date: it ${problem}. Run \`pure-program generate math\`.`)]);
   expect(repo.generate("--all")).toContain("effects: math");
   expect((await repo.lintApp()).filter((problem) => problem.includes("out of date"))).toEqual([]);
+}, 60_000);
+
+test("a file counts for each version with the same code", async () => {
+  const repo = createMonorepo(`import { add, roll } from "math"; add(1, 2); roll();`);
+  repo.generate("--all");
+  edit(repo, "roll", { effects: [], reviewed: "1.0.0" });
+  // This only changes the spaces.
+  repo.generate("--all");
+  const file = repo.effectFile("math");
+  expect(file).toMatch(/^effects\/math\/1\.0\.0-[0-9a-f]{8}\.json$/);
+  const before = repo.read(file);
+  repo.write({ ...library("math", "1.1.0", math, { exports }, "app/node_modules"), ...library("rounding", "3.0.0", rounding, {}, "app/node_modules") });
+  expect(await repo.lintApp()).toEqual([]);
+  expect(repo.generate("--all")).toBe("Every effect file is up to date.");
+  expect(repo.effectFile("math")).toBe(file);
+  expect(repo.read(file)).toBe(before);
+
+  // By name, it is described again, and what a person wrote still counts.
+  repo.generate("math");
+  expect(repo.effects().math).toMatchObject({ version: "1.1.0", dependencies: { rounding: "3.0.0" }, functions: { roll: { reviewed: { version: "1.0.0", digest: expect.stringMatching(/^sha256-/) } } } });
+  expect(await repo.lintApp()).toEqual([]);
+}, 60_000);
+
+test("the version of a package counts if none of its files were read", async () => {
+  const empty = (version: string): Files => library("empty", version, { "index.js": "", "index.d.ts": "export {};" }, { browser: { "./index.js": false } }, "app/node_modules");
+  const repo = createMonorepo(`import { add } from "math"; add(1, 2);`, { ...library("math", "1.0.0", { ...math, "index.js": `import "empty";\n${math["index.js"] as string}` }, { exports }, "app/node_modules"), ...empty("1.0.0") });
+  repo.generate("--all");
+  const { dependencies, files } = repo.effects().math as { dependencies: object; files: object };
+  expect([Object.keys(dependencies), Object.keys(files)]).toEqual([["empty", "rounding"], [".", "rounding"]]);
+  expect(await repo.lintApp()).toEqual([]);
+  repo.write(empty("1.1.0"));
+  expect(await repo.lintApp()).toEqual([expect.stringContaining("was described with `empty` 1.0.0 instead of 1.1.0")]);
 }, 60_000);
 
 test("other files in a package, and how lines end, do not matter", async () => {
@@ -149,11 +179,12 @@ test("reports each library once in a file, unless a comment could hide the other
 }, 60_000);
 
 const edit = (repo: ReturnType<typeof createMonorepo>, name: string, entry: object): void => {
-  const code = repo.read("effects/index.json").replace(new RegExp(`^( +"${name}": ).*?(,?)$`, "m"), `$1${JSON.stringify(entry)}$2`);
-  repo.write({ "effects/index.json": code });
+  const file = repo.effectFile("math");
+  const code = repo.read(file).replace(new RegExp(`^( +"${name}": ).*?(,?)$`, "m"), `$1${JSON.stringify(entry)}$2`);
+  repo.write({ [file]: code });
 };
 
-test("keeps what a person wrote, but only for the version they looked at", async () => {
+test("keeps what a person wrote, but only for the code they looked at", async () => {
   const repo = createMonorepo(`import { roll } from "math"; roll();`);
   repo.generate("--all");
   edit(repo, "roll", { effects: [], reviewed: "1.0.0" });
@@ -161,9 +192,26 @@ test("keeps what a person wrote, but only for the version they looked at", async
   repo.generate("math");
   expect(await repo.lintApp()).toEqual([]);
 
-  repo.write(library("math", "1.1.0", math, { exports }, "app/node_modules"));
-  expect(repo.generate("--all")).toContain(`Written by hand for another version, so check and change "reviewed": roll`);
-  expect(await repo.lintApp()).toEqual([expect.stringContaining("was reviewed for another version than 1.1.0")]);
+  // The version stays the same, as with a patch.
+  repo.write(library("math", "1.0.0", changed, { exports }, "app/node_modules"));
+  expect((await repo.lintApp()).join()).toContain("was reviewed for other code than that of 1.0.0, which is installed");
+  const expired = (version: string): string => `Written by hand for other code, so check these, and then set "reviewed" to "${version}": roll`;
+  expect(repo.generate("--all")).toContain(expired("1.0.0"));
+  expect(await repo.lintApp()).toEqual([expect.stringContaining("was reviewed for other code than that of 1.0.0, which is installed")]);
+  // Making it again does not count as looking at it.
+  expect(repo.generate("math")).toContain(expired("1.0.0"));
+
+  repo.write(library("math", "1.1.0", { ...changed, "index.js": `${changed["index.js"] as string}\nexport const most = 2;` }, { exports }, "app/node_modules"));
+  expect(repo.generate("--all")).toContain(expired("1.1.0"));
+  expect(await repo.lintApp()).toEqual([expect.stringContaining("was reviewed for other code than that of 1.1.0, which is installed")]);
+  edit(repo, "roll", { effects: [], reviewed: "1.1.0" });
+  expect(await repo.lintApp()).toEqual([]);
+
+  // Back to the code that was reviewed first.
+  edit(repo, "roll", { effects: [], reviewed: "*" });
+  repo.write(library("math", "1.0.0", math, { exports }, "app/node_modules"));
+  repo.generate("--all");
+  expect(await repo.lintApp()).toEqual([]);
 }, 60_000);
 
 test.each([
@@ -176,7 +224,7 @@ test.each([
   const repo = createMonorepo(`import { roll } from "math"; roll();`);
   repo.generate("--all");
   edit(repo, "roll", entry);
-  await expect(repo.lintApp()).rejects.toThrow(message);
+  expect((await repo.lintApp()).join()).toContain(message);
   // It does not write over what someone was changing.
   expect(repo.run(["generate", "math"])).toEqual({ code: 1, output: expect.stringContaining(message) });
 }, 60_000);
@@ -194,9 +242,9 @@ test("what a person wrote wins over what was made, wherever it is", async () => 
   repo.generate("--all");
   expect(await repo.lintApp()).toHaveLength(1);
   expect(await repo.lintApp({ effects: { packages: { math: { functions: { roll: { effects: [] } } } } } })).toEqual([]);
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects }, extends: [{ effects: { packages: { math: { functions: { roll: { effects: [] }, add: { effects: ["sideEffect"] } } } } } }] };` });
   expect(await repo.lintApp()).toEqual([expect.stringContaining("`add`")]);
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: { math: false } }, extends: [{ effects: { packages: effects } }] };` });
+  repo.write({ "pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: { math: false } }, extends: [{ effects: { packages: effects } }] };` });
   expect((await repo.lintApp())[0]).toContain("No effects are known for `math` 1.0.0.");
 }, 60_000);
 
@@ -226,17 +274,18 @@ test("goes on with the other libraries if one fails", () => {
   const repo = createMonorepo(`import { add } from "math"; import { x } from "broken"; add(1, x);`, {
     "app/package.json": { name: "app", dependencies: { broken: "1.0.0", math: "1.0.0" } },
     ...library("broken", "1.0.0", { "index.js": "export const x = 1;", "index.d.ts": "export declare const x: number;" }, {}, "app/node_modules"),
-    "effects/index.json": JSON.stringify({ broken: { version: "0.9.0", effects: [] }, other: false }),
+    "effects/broken/0.9.0.json": { version: "0.9.0", effects: [] },
   });
   const { code, output } = repo.run(["generate", "--all", "--out", "effects"]);
   expect(code).toBe(1);
   expect(output).toContain("effects: math 1.0.0");
   expect(output).toContain("Error: There are no new effects for broken");
-  expect(repo.effects()).toMatchObject({ broken: { version: "0.9.0", effects: [] }, math: { version: "1.0.0" }, other: false });
+  expect(repo.json("effects/broken/0.9.0.json")).toEqual({ version: "0.9.0", effects: [] });
+  expect(repo.json(repo.effectFile("math"))).toMatchObject({ version: "1.0.0" });
 
-  repo.write({ "effects/index.json": "{" });
-  expect(repo.run(["generate", "--all", "--out", "effects"])).toEqual({ code: 1, output: expect.stringMatching(/index\.json cannot be read/) });
-  expect(repo.read("effects/index.json")).toBe("{");
+  repo.write({ "effects/broken/0.9.0.json": "{" });
+  expect(repo.run(["generate", "--all", "--out", "effects"])).toEqual({ code: 1, output: expect.stringMatching(/0\.9\.0\.json cannot be read/) });
+  expect(repo.read("effects/broken/0.9.0.json")).toBe("{");
 });
 
 test("works in a repository with one package, with npm", async () => {
@@ -246,14 +295,10 @@ test("works in a repository with one package, with npm", async () => {
     ...library("@scope/math", "1.0.0", { "index.js": "export const one = () => 1;", "index.d.ts": "export declare const one: () => number;" }),
   });
   const output = repo.generate("--all");
-  expect(output).toContain('export default defineConfig({ effects: { …, packages: "./effects/index.json" } });');
+  expect(output).toContain('import effects from "./effects/index.js";\n\nexport default defineConfig({ effects: { …, packages: effects } });');
   expect(output).not.toContain("install");
   expect(repo.json("package.json").devDependencies).toBeUndefined();
-  expect(repo.read("effects/index.json")).toContain(`"one": { "effects": [], "params": { "*": { "runs": "later" } }, "returns": "primitive" }`);
-  expect(repo.read("effects/index.d.ts")).toContain(`readonly "@scope/math": LibraryEffects;`);
-  expect(await repo.lint("src/main.ts")).toEqual([]);
-  // The way that the output shows.
-  repo.write({ "pure-program.config.ts": `import { browser } from "pure-program"; export default { effects: { platform: browser, packages: "./effects/index.json" } };` });
+  expect(repo.read(repo.effectFile("@scope/math"))).toContain(`"one": { "effects": [], "params": { "*": { "runs": "later" } }, "returns": "primitive" }`);
   expect(await repo.lint("src/main.ts")).toEqual([]);
   expect(repo.run(["generate", "--all"]).output).toBe("Every effect file is up to date.");
 }, 60_000);
@@ -266,7 +311,21 @@ test("finds the folder again from the config, and leaves out what is not install
   expect(repo.run(["generate", "--all"], "app")).toMatchObject({ code: 0 });
   expect(Object.keys(repo.effects())).toEqual(["math", "other"]);
   rmSync(join(repo.root, "app/node_modules/other"), { recursive: true });
-  expect(repo.generate("--all")).toBe("other is not installed any more, so you can delete its entry in effects/index.json\nEvery effect file is up to date.");
+  expect(repo.generate("--all")).toBe("other is not installed any more, so its files were deleted");
+  expect(readdirSync(join(repo.root, "effects")).sort()).toEqual(["index.d.ts", "index.js", "math", "package.json"]);
+
+  // What a person wrote cannot be made again.
+  edit(repo, "roll", { effects: [], reviewed: "1.0.0" });
+  rmSync(join(repo.root, "app/node_modules/math"), { recursive: true });
+  repo.write({ ...library("other", "1.0.0", { "index.js": "export const x = 1;" }, {}, "app/node_modules") });
+  expect(repo.generate("other")).toContain("effects: other 1.0.0");
+  expect(repo.generate("--all")).toContain("math is not installed any more, but its files have changes by hand.");
+  expect(Object.keys(repo.effects())).toEqual(["math", "other"]);
+
+  // Before packages are installed, nothing is deleted.
+  rmSync(join(repo.root, "app/node_modules/other"), { recursive: true });
+  repo.generate("--all");
+  expect(Object.keys(repo.effects())).toEqual(["math", "other"]);
 });
 
 const old = (dependencies: object, main: string): Files => ({
@@ -287,23 +346,22 @@ test("one package has several versions of a library", async () => {
   const repo = createMonorepo(main, { ...old({ dependencies: { math: "^0.9.0" } }, main), ...library("math", "0.9.0", older, {}, "old/node_modules") });
   const versions = (): unknown => ([repo.effects().math].flat() as { version: string }[]).map(({ version }) => version);
   repo.generate("--all");
-  expect(versions()).toEqual(["1.0.0", "0.9.0"]);
-  expect(repo.read("effects/index.d.ts")).toContain(`readonly "math": readonly LibraryEffects[];`);
+  expect(versions()).toEqual(["0.9.0", "1.0.0"]);
   expect(linesOf(await repo.lintApp())).toEqual(["3"]);
   expect(linesOf(await repo.lint("src/main.ts", {}, "old"))).toEqual(["2"]);
   expect(repo.generate("--all")).toBe("Every effect file is up to date.");
 
   // It finds both by name too, and keeps what a person wrote about one of them.
-  const { math: both, ...others } = repo.json("effects/index.json");
-  both[1].functions.add = { effects: [], reviewed: "0.9.0" };
-  repo.write({ "effects/index.json": { ...others, math: both } });
+  const [file] = repo.effectFiles("math");
+  const first = repo.json(file!);
+  repo.write({ [file!]: { ...first, functions: { ...first.functions, add: { effects: [], reviewed: "0.9.0" } } } });
   repo.generate("math");
-  expect(repo.effects().math).toMatchObject([{ functions: { add: { effects: [] } } }, { functions: { add: { reviewed: "0.9.0", generated: { effects: ["log"] } } } }]);
+  expect(repo.effects().math).toMatchObject([{ functions: { add: { reviewed: { version: "0.9.0" }, generated: { effects: ["log"] } } } }, { functions: { add: { effects: [] } } }]);
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([]);
   expect(linesOf(await repo.lintApp())).toEqual(["3"]);
 
   // A `.d.pts` file has a block for each.
-  expect(repo.run(["convert", "effects/index.json", "--out", "all.d.pts"]).code).toBe(0);
+  expect(repo.run(["convert", "effects", "--out", "all.d.pts"]).code).toBe(0);
   expect(repo.read("all.d.pts").match(/^module "math" ⊨ \{.*version: "[\d.]+"/gm)).toHaveLength(2);
 
   // One that nothing has any more is left out.
@@ -321,6 +379,23 @@ test("a correction for another version does not have to fit the types", async ()
   await expect(repo.lintApp({ effects: { packages: { math: [{ import: { effects: [] } }] } } })).rejects.toThrow("so it needs the versions of the library");
 }, 60_000);
 
+test("has one entry for several versions with the same code", async () => {
+  const main = `import { add, roll } from "math";\nadd(1, 2);\nroll();`;
+  const repo = createMonorepo(main, { ...old({ dependencies: { math: "^1.1.0" } }, main), ...library("math", "1.1.0", math, { exports }, "old/node_modules"), ...library("rounding", "2.0.0", rounding, {}, "old/node_modules") });
+  repo.generate("--all");
+  expect(repo.effects().math).toMatchObject({ version: "1.1.0" });
+  expect(linesOf(await repo.lintApp())).toEqual(["3"]);
+  expect(linesOf(await repo.lint("src/main.ts", {}, "old"))).toEqual(["3"]);
+  expect(repo.generate("--all")).toBe("Every effect file is up to date.");
+
+  // Of two entries, the code tells which one counts, even if the other has the version that is installed.
+  repo.write(library("math", "0.9.0", older, {}, "old/node_modules"));
+  repo.generate("--all");
+  repo.write({ ...library("math", "0.9.0", math, { exports }, "app/node_modules"), ...library("math", "1.1.0", older, {}, "old/node_modules") });
+  expect(linesOf(await repo.lintApp())).toEqual(["3"]);
+  expect(linesOf(await repo.lint("src/main.ts", {}, "old"))).toEqual(["2"]);
+}, 60_000);
+
 test("has a library twice if it uses other versions of something else", async () => {
   const main = `import { add } from "math";\nadd(1, 2);`;
   const repo = createMonorepo(main, {
@@ -332,7 +407,7 @@ test("has a library twice if it uses other versions of something else", async ()
   // Only for tests, so it has to be asked for.
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([expect.stringContaining("Run `pure-program generate math`")]);
   repo.generate("math");
-  expect(repo.effects().math).toMatchObject([{ dependencies: { rounding: "2.0.0" } }, { dependencies: { rounding: "1.0.0" } }]);
+  expect(repo.effects().math).toHaveLength(2);
   expect(await repo.lintApp()).toEqual([]);
   expect(linesOf(await repo.lint("src/main.ts", {}, "old"))).toEqual(["2"]);
   expect(repo.generate("--all")).toBe("Every effect file is up to date.");
@@ -341,9 +416,9 @@ test("has a library twice if it uses other versions of something else", async ()
 test("a package can have files of its own", async () => {
   const repo = createMonorepo(uses, { ...old({ dependencies: { math: "^0.9.0" } }, `import { roll } from "math"; roll();`), ...library("math", "0.9.0", older, {}, "old/node_modules") });
   expect(repo.run(["generate", "--all", "--out", "effects"], "old")).toMatchObject({ code: 0 });
-  repo.write({ "old/pure-program.config.ts": `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects } };` });
+  repo.write({ "old/pure-program.config.ts": `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects } };` });
   expect(await repo.lint("src/main.ts", {}, "old")).toEqual([]);
-  expect(repo.json("old/effects/index.json").math.version).toBe("0.9.0");
+  expect(repo.effects("old/effects").math.version).toBe("0.9.0");
   expect(repo.run(["generate", "--all"], "old").output).toBe("Every effect file is up to date.");
 }, 60_000);
 

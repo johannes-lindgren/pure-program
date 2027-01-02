@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use indexmap::{IndexMap, IndexSet};
 use pure_analysis::{
-    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platforms, Settings, Target,
-    compare_declarations, describe_import, describe_library, describe_source, folder_of, join,
-    package_id_of, package_name_of, relative,
+    Described, EffectFiles, FORMAT, Generator, Import, LibraryEffects, Platforms, Reviewed,
+    Settings, Target, compare_declarations, describe_import, describe_library, describe_source,
+    folder_of, join, package_id_of, package_name_of, relative,
 };
 use pure_typescript::{ResolvedModule, System, spawn_deep};
 use serde::de::DeserializeOwned;
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::cache::Cache;
-use crate::effect_index::{Entry, INDEX, Index, write_lines};
+use crate::effect_folder::{Entry, Folder, write_lines};
 use crate::installed::{Finder, Libraries, Library};
 use crate::project::{Input, read_input};
 
@@ -175,21 +175,77 @@ fn is_reviewed(entry: &Value) -> bool {
     entry.get("reviewed").is_some()
 }
 
+/// What an entry was about before, and what it is about now.
+struct Renewed {
+    old: LibraryEffects,
+    /// Whether the code that the old one was about is still what is installed.
+    is_same_code: bool,
+    digest: Option<String>,
+}
+
+impl Renewed {
+    fn of(
+        files: &EffectFiles,
+        old: &Value,
+        module: &ResolvedModule,
+        made: &Map<String, Value>,
+    ) -> Self {
+        // One of another format says what it was about in the same way.
+        let origin = |entry: &dyn Fn(&str) -> Value| {
+            let names = ["package", "version", "dependencies", "files"];
+            let fields = names.map(|name| (name.to_owned(), entry(name)));
+            let known = fields.into_iter().filter(|(_, value)| !value.is_null());
+            LibraryEffects::deserialize(Value::Object(known.collect())).unwrap_or_default()
+        };
+        let old = origin(&|name| old[name].clone());
+        let made = origin(&|name| made.get(name).cloned().unwrap_or_default());
+        Self {
+            is_same_code: old.digest().is_some() && files.changes(&old, module).is_none(),
+            digest: made.digest(),
+            old,
+        }
+    }
+
+    /// Names the code that a person looked at, since the entry can be about other code now.
+    fn reviewed(&self, reviewed: &Value) -> Value {
+        let Ok(known) = Reviewed::deserialize(reviewed) else {
+            return reviewed.clone();
+        };
+        let before = self.old.digest();
+        let (version, digest) = match known {
+            Reviewed::Version(version) if self.old.version.as_ref() == Some(&version) => {
+                (version, before.clone())
+            }
+            Reviewed::Version(_) => return reviewed.clone(),
+            Reviewed::Code { version, digest } => (version, Some(digest)),
+        };
+        // The files that are read can be others, although all of them are the same as before.
+        let is_current = self.is_same_code && digest == before;
+        let digest = if is_current { &self.digest } else { &digest };
+        match digest {
+            Some(digest) => json!({ "version": version, "digest": digest }),
+            None => reviewed.clone(),
+        }
+    }
+}
+
 /// Keeps what a person wrote, next to what was found, which is for what they left out.
-fn with_reviewed(mut made: Map<String, Value>, old: Option<&Value>) -> Map<String, Value> {
-    let Some(old) = old else { return made };
+fn with_reviewed(made: &mut Map<String, Value>, old: &Value, renewed: &Renewed) {
     if is_reviewed(&old["import"]) {
-        made["import"] = old["import"].clone();
+        let mut own = old["import"].clone();
+        own["reviewed"] = renewed.reviewed(&own["reviewed"]);
+        made["import"] = own;
     }
     let functions = made["functions"].as_object_mut().expect("it is an object");
     for (name, entry) in old["functions"].as_object().into_iter().flatten() {
         let Value::Object(entry) = entry else {
             continue;
         };
-        if !entry.contains_key("reviewed") {
+        let Some(reviewed) = entry.get("reviewed") else {
             continue;
-        }
+        };
         let mut own = entry.clone();
+        own.insert("reviewed".to_owned(), renewed.reviewed(reviewed));
         own.shift_remove("generated");
         if let Some(generated) = functions.get(name) {
             own.insert("generated".to_owned(), generated.clone());
@@ -197,7 +253,6 @@ fn with_reviewed(mut made: Map<String, Value>, old: Option<&Value>) -> Map<Strin
         functions.insert(name.clone(), own.into());
     }
     functions.sort_keys();
-    made
 }
 
 /// Whether nothing is known about a function, if a person changed the entry or not.
@@ -351,7 +406,7 @@ fn generate_apart(input: &str, processes: Option<&Processes>) -> Result<Vec<u8>,
 /// What one thread needs to describe libraries.
 struct Describer<'t> {
     finder: Finder<'t>,
-    index: &'t Index,
+    effects: &'t Folder,
     task: &'t Libs,
     version: &'t str,
     target: Target,
@@ -391,9 +446,9 @@ impl Describer<'_> {
             }
         }
         if group.has_failed {
-            // If a version of a library failed, what the file already has for that stays.
+            // If a version of a library failed, the file that it already has stays.
             for (specifier, made) in &mut group.entries {
-                let others = self.index.others(specifier, made);
+                let others = self.effects.others(specifier, made);
                 made.extend(others);
             }
         }
@@ -420,7 +475,7 @@ impl Describer<'_> {
                 entry.checker.as_deref() == Some(self.version)
                     && self.finder.files.staleness(entry, module).is_none()
             };
-            let mut old = self.index.entries(specifier, &self.task.out)?;
+            let mut old = self.effects.entries(specifier)?;
             if known
                 .get(&**specifier)
                 .is_some_and(|known| known.iter().any(fits))
@@ -432,11 +487,13 @@ impl Describer<'_> {
                 added.push((&**specifier, old.swap_remove(current)));
                 continue;
             }
-            // What a person wrote about another version is kept, but it does not count until they look again.
+            // What a person wrote about other code is kept, but it does not count until they look again.
             let version = package_id_of(module).version;
-            let is_same =
-                |(_, old): &(Entry, LibraryEffects)| old.version.as_ref() == Some(&version);
-            let position = old.iter().position(is_same).unwrap_or(0);
+            let has_same_code = |(_, old): &Made| self.finder.files.changes(old, module).is_none();
+            let is_same = |(_, old): &Made| old.version.as_ref() == Some(&version);
+            let position = old.iter().position(has_same_code);
+            let position = position.or_else(|| old.iter().position(is_same));
+            let position = position.unwrap_or(0);
             outdated.push(Outdated {
                 specifier,
                 module,
@@ -468,15 +525,18 @@ impl Describer<'_> {
             .into_iter()
             .zip(outdated)
         {
-            let old = each.old.as_ref().map(|old| &*old.content);
-            let made = with_reviewed(made, old);
-            let content = content_of(
-                &self.finder.files,
+            let files = &self.finder.files;
+            let mut content = content_of(
+                files,
                 (each.specifier, each.module),
                 &answer,
                 made,
                 (self.version, self.target),
             )?;
+            if let Some(old) = &each.old {
+                let renewed = Renewed::of(files, &old.content, each.module, &content);
+                with_reviewed(&mut content, &old.content, &renewed);
+            }
             entries.push((each.specifier, content));
         }
 
@@ -501,15 +561,26 @@ impl Describer<'_> {
                     .to_owned(),
             );
         }
-        let is_expired = |entry: &Value| {
-            let reviewed = entry.get("reviewed");
-            reviewed.is_some_and(|reviewed| reviewed != "*" && *reviewed != *id.version)
-        };
-        let expired = functions.iter().filter(|(_, entry)| is_expired(entry));
-        let expired: Vec<_> = expired.map(|(name, _)| name.as_str()).collect();
+        let mut expired = vec![];
+        for (specifier, content) in &entries {
+            let whole = Value::Object(content.clone());
+            let digest = pure_analysis::parse_library_effects(&whole, specifier)?.digest();
+            let is_expired = |entry: &Value| match Reviewed::deserialize(&entry["reviewed"]) {
+                Ok(Reviewed::Version(version)) => version != "*" && version != id.version,
+                Ok(Reviewed::Code { digest: own, .. }) => Some(own) != digest,
+                Err(_) => false,
+            };
+            if is_expired(&content["import"]) {
+                expired.push("import");
+            }
+            let functions = content["functions"].as_object().into_iter().flatten();
+            let functions = functions.filter(|(_, entry)| is_expired(entry));
+            expired.extend(functions.map(|(name, _)| name.as_str()));
+        }
         if !expired.is_empty() {
             lines.push(format!(
-                "  Written by hand for another version, so check and change \"reviewed\": {}",
+                "  Written by hand for other code, so check these, and then set \"reviewed\" to \"{}\": {}",
+                id.version,
                 expired.join(", ")
             ));
         }
@@ -531,13 +602,13 @@ pub fn workers_for(memory: u64, libraries: usize) -> usize {
     cores.min(most).min(libraries).max(1)
 }
 
-/// Which libraries to describe. Those that are up to date are among them.
+/// Which libraries to describe, and import paths that are described but not installed. Libraries that are up to date are among the first ones.
 fn find_libraries(
     finder: &Finder,
-    index: &Index,
+    effects: &Folder,
     task: &Libs,
-    print: &mut dyn FnMut(&str),
-) -> Result<Vec<Vec<Library>>, String> {
+) -> Result<(Vec<Vec<Library>>, Vec<String>), String> {
+    let mut unused = vec![];
     let mut libraries = Libraries::default();
     for specifier in &task.names {
         let found = finder.installed(specifier);
@@ -551,7 +622,7 @@ fn find_libraries(
         }
     }
     if !task.is_all {
-        return Ok(libraries.by_name());
+        return Ok((libraries.by_name(), unused));
     }
     let used = finder.used(&task.folders)?;
     for (specifier, modules) in &used {
@@ -559,27 +630,24 @@ fn find_libraries(
             libraries.add(specifier, module.clone());
         }
     }
-    for specifier in index.described() {
+    for specifier in effects.described() {
         let found = finder.installed(specifier);
         if found.is_empty() {
-            print(&format!(
-                "{specifier} is not installed any more, so you can delete its entry in {}",
-                relative(&task.root, &join(&task.out, INDEX))
-            ));
+            unused.push(specifier.to_owned());
         }
         // A version that was asked for by name can be for tests, which do not count as use.
-        let entries = index.entries(specifier, &task.out)?;
+        let entries = effects.entries(specifier)?;
         for module in found {
             let version = Some(package_id_of(&module).version);
-            let is_described = entries
-                .iter()
-                .any(|(_, library)| library.version == version);
+            let is_described = entries.iter().any(|(_, library)| {
+                library.version == version || finder.files.staleness(library, &module).is_none()
+            });
             if is_described || !used.contains_key(specifier) {
                 libraries.add(specifier, module);
             }
         }
     }
-    Ok(libraries.by_name())
+    Ok((libraries.by_name(), unused))
 }
 
 fn generate_libraries(
@@ -590,26 +658,39 @@ fn generate_libraries(
     input: &Value,
     print: &mut dyn FnMut(&str),
 ) -> Result<Outcome, String> {
-    let mut index = Index::read(&task.out)?;
+    let mut effects = Folder::read(&task.out)?;
     // What is installed can be different for each folder.
     let folders: IndexSet<_> = [&own.folder].into_iter().chain(&task.folders).collect();
     let folders: Vec<_> = folders.into_iter().cloned().collect();
-    let groups = {
+    let (groups, unused) = {
         let session = own.start_typescript()?;
         let finder = Finder::new(&session, &task.root, &folders, target);
-        find_libraries(&finder, &index, task, print)?
+        find_libraries(&finder, &effects, task)?
     };
     let mut outcome = Outcome::default();
     if groups.is_empty() {
         print("Your code imports no libraries from npm that are listed in dependencies.");
         return Ok(outcome);
     }
+    // If nothing is installed, that says nothing about what is used.
+    for specifier in &unused {
+        if effects.remove(specifier)? {
+            outcome.has_changed = true;
+            print(&format!(
+                "{specifier} is not installed any more, so its files were deleted"
+            ));
+        } else {
+            print(&format!(
+                "{specifier} is not installed any more, but its files have changes by hand. Delete them yourself if you do not need those"
+            ));
+        }
+    }
 
     let next = AtomicUsize::new(0);
     // What is read from it cannot be shared.
     let text = input.to_string();
     let (sender, receiver) = mpsc::channel();
-    let before = index.clone();
+    let before = effects.clone();
     let first_error = Mutex::new(None);
     std::thread::scope(|scope| {
         let count = workers_for(own.memory, groups.len());
@@ -620,7 +701,7 @@ fn generate_libraries(
                 let session = read_input(&text)?.start_typescript()?;
                 let describer = Describer {
                     finder: Finder::new(&session, &task.root, &folders, target),
-                    index: &before,
+                    effects: &before,
                     task,
                     version,
                     target,
@@ -665,7 +746,7 @@ fn generate_libraries(
                 let all = || group.entries.values().flatten();
                 outcome.has_entries |= all().next().is_some();
                 outcome.has_changed |= all().any(|entry| entry.is_new);
-                outcome.has_changed |= index.write(&task.out, &task.schema, group.entries)?;
+                outcome.has_changed |= effects.write(&task.schema, group.entries)?;
                 written += 1;
             }
         }

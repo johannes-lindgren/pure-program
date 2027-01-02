@@ -33,7 +33,7 @@ test.runIf(isChecker)("generates the same as with tsrs", () => {
   const effectsWith = (...args: string[]): unknown => {
     const out = `effects-${args.length}`;
     expect(repo.run(["generate", "math", "--out", out, ...args])).toMatchObject({ code: 0 });
-    return repo.json(`${out}/index.json`).math;
+    return repo.effects(out).math;
   };
   const effects = effectsWith();
   expect(effects).toMatchObject({ functions: { roll: { effects: ["random"] } } });

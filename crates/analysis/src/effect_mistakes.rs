@@ -187,10 +187,20 @@ fn is_function_field(key: &str, field: &Value) -> Option<Found> {
     })
 }
 
+/// A version, or the digest of the code with its version.
+fn is_reviewed(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields.len() == 2 && is_text(&value["version"]) && is_text(&value["digest"])
+        }
+        value => is_text(value),
+    }
+}
+
 fn is_entry(value: &Value) -> Found {
     is_shape(value, |key, field| {
         Some(match key {
-            "reviewed" => is_text(field).into(),
+            "reviewed" => is_reviewed(field).into(),
             "optional" => field.is_boolean().into(),
             "generated" => match is_entry(field) {
                 Found::Right => match gap_in(field, true) {
@@ -248,7 +258,7 @@ fn is_library_field(key: &str, field: &Value) -> Option<Found> {
                 "effects" => is_list(field, is_other_effect),
                 "hidden" => is_list(field, is_text),
                 "reasons" => is_list(field, is_reason),
-                "reviewed" => is_text(field).into(),
+                "reviewed" => is_reviewed(field).into(),
                 _ => return None,
             })
         })),
@@ -393,6 +403,10 @@ pub fn parse_library_effects(value: &Value, whose: &str) -> Result<LibraryEffect
     {
         let mistake = match is_entry(entry) {
             Found::Right if is_made && entry.get("reviewed").is_none() => gap_in(entry, true),
+            // It names no files, so nothing has this digest.
+            Found::Right if !is_made && entry["reviewed"].is_object() => {
+                Some("reviewed".to_owned())
+            }
             Found::Right => None,
             Found::Wrong => Some("it".to_owned()),
             Found::At(mistake) => Some(mistake),
@@ -400,6 +414,9 @@ pub fn parse_library_effects(value: &Value, whose: &str) -> Result<LibraryEffect
         if let Some(mistake) = mistake {
             return reject(&mistake, &format!(" in the entry for {name}"));
         }
+    }
+    if !is_made && value["import"]["reviewed"].is_object() {
+        return reject("import.reviewed", "");
     }
     let needed = [
         "package",

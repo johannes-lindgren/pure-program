@@ -11,7 +11,7 @@ export default defineConfig({
   effects: {
     platform: browser,
     globals: { "console.debug": { effects: [] } },
-    packages: { ...effects, "some-library": { import: { effects: [] } } },
+    packages: [effects, { "some-library": { import: { effects: [] } } }],
   },
 });
 ```
@@ -26,7 +26,7 @@ All options except `effects.platform` are optional. Invalid names and values are
 | --- | --- | --- |
 | `effects.platform` | Required | [What the code runs on](../guide/platforms.md): `browser`, `node`, `cloudflare`, a [platform of your own](../guide/platforms.md#change-a-platform), or an object with one entry for each `tsconfig.json` |
 | `effects.globals` | `{}` | [Effects of global functions](../guide/effects.md#custom-effects), by name |
-| `effects.packages` | `{}` | [Effects of libraries](../libraries/trust.md), by import path. An object, the path of a `.json` file, or an array of these, of which the last takes precedence |
+| `effects.packages` | `{}` | [Effects of libraries](../libraries/trust.md), by import path. An object, such as the one that [`generate` writes](../libraries/index.md#generate-effect-files), the path of a `.json` file with such an object, or an array of these, of which the last takes precedence |
 | `extends` | `[]` | Settings to extend, such as `react` and `vue` from `pure-program`, or [your own](../guide/adopting.md) |
 | `check` | `[]` | [Rules](#entries-of-check) for `pure-program check`. Not used by ESLint |
 | `effectsFolder` | A cache in `node_modules` | Directory for [generated effect files](../libraries/index.md#analysis-during-a-check). Not used by ESLint |

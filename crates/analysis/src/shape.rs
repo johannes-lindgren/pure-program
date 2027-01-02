@@ -1,5 +1,6 @@
 //! Compares what a person wrote about a library with its types, because both describe the same functions.
 
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use indexmap::IndexMap;
@@ -16,14 +17,14 @@ use crate::effects::{
 };
 use crate::errors::may_be_promise;
 use crate::syntax::is_javascript;
-use crate::trust::Versions;
+use crate::trust::{Declared, Versions};
 
 /// What a person wrote for an import path. What was made comes from the code, which can have more than its types tell.
 struct Written<'s> {
     key: &'s str,
-    versions: &'s Versions,
-    library: &'s Rc<LibraryEffects>,
-    functions: Vec<(&'s str, &'s FunctionEffects)>,
+    versions: Versions,
+    library: Rc<LibraryEffects>,
+    functions: Vec<(String, Rc<FunctionEffects>)>,
 }
 
 type Mistake = Result<(), String>;
@@ -34,23 +35,27 @@ impl<'a> Context<'a> {
     /// program imports, since other types are not there. A library without types has
     /// nothing to compare with.
     pub fn check_shapes(self) -> Result<(), String> {
-        let mut imports = None;
-        for written in self.written_entries() {
+        let imports = OnceCell::new();
+        let imports = || imports.get_or_init(|| self.modules_imported());
+        let is_imported = |key: &str| {
+            let mut all = imports().keys();
+            all.any(|specifier| fits(without_node(key), without_node(specifier)))
+        };
+        for written in self.written_entries(&is_imported) {
             if let Some(own) = self.program.file(written.key) {
                 let module = self.program.symbol_at(own.root());
                 self.check_entries(&written, written.key, module, &|| vec![own])?;
                 continue;
             }
-            let imports = imports.get_or_insert_with(|| self.modules_imported());
             let mut checked = FxHashSet::default();
-            for (&specifier, &(module, from_file)) in imports.iter() {
+            for (&specifier, &(module, from_file)) in imports() {
                 if !fits(without_node(written.key), without_node(specifier)) {
                     continue;
                 }
                 // The types are those of one version.
                 let files = &self.shared.effect_files;
-                let installed = files.installed(written.versions, specifier, from_file);
-                if !Rc::ptr_eq(&installed, written.library) {
+                let installed = files.installed(&written.versions, specifier, from_file);
+                if !Rc::ptr_eq(&installed, &written.library) {
                     continue;
                 }
                 let file = module.declarations().first().map(|first| first.file.root());
@@ -74,10 +79,11 @@ impl<'a> Context<'a> {
         Ok(())
     }
 
-    fn written_entries(self) -> Vec<Written<'a>> {
+    /// Files about libraries that the program does not import stay closed.
+    fn written_entries(self, is_imported: &dyn Fn(&str) -> bool) -> Vec<Written<'a>> {
         let mut removed = FxHashSet::default();
         let mut found = vec![];
-        for (key, versions) in self
+        for (key, declared) in self
             .settings()
             .effects
             .iter()
@@ -87,8 +93,14 @@ impl<'a> Context<'a> {
             if removed.contains(key.as_str()) {
                 continue;
             }
-            let Some(versions) = versions else {
+            let Some(declared) = declared else {
                 removed.insert(key.as_str());
+                continue;
+            };
+            if matches!(declared, Declared::InFiles(_)) && !is_imported(key) {
+                continue;
+            }
+            let Some(versions) = self.shared.effect_files.versions_in(declared) else {
                 continue;
             };
             for library in versions.iter() {
@@ -99,13 +111,13 @@ impl<'a> Context<'a> {
                     .filter(|(name, entry)| {
                         *name != "*" && (!library.is_made() || entry.reviewed.is_some())
                     })
-                    .map(|(name, entry)| (name.as_str(), &**entry))
+                    .map(|(name, entry)| (name.clone(), entry.clone()))
                     .collect();
                 if !functions.is_empty() {
                     found.push(Written {
                         key,
-                        versions,
-                        library,
+                        versions: versions.clone(),
+                        library: library.clone(),
                         functions,
                     });
                 }
@@ -127,7 +139,7 @@ impl<'a> Context<'a> {
             files,
             declared: None,
         };
-        for &(name, entry) in &written.functions {
+        for (name, entry) in &written.functions {
             let names: Vec<_> = name.split('.').collect();
             let result = match finder.find(&names) {
                 Some(types) => self.in_function(&types, entry, &[]),

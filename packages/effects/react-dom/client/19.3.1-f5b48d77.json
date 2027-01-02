@@ -1,0 +1,33 @@
+{
+  "$schema": "../../node_modules/pure-program/library.schema.json",
+  "package": "react-dom",
+  "version": "19.3.1",
+  "checker": "0.0.0",
+  "format": 13,
+  "productionOnly": true,
+  "platform": ["browser"],
+  "dependencies": {
+    "react": "19.3.1",
+    "scheduler": "0.28.0"
+  },
+  "files": {
+    ".": {
+      "digest": "sha256-Ilmi2T1X2JBEBgHE8kkkbAgxMT09N4cIEWAgJSgCkDI",
+      "names": ["cjs/react-dom-client.production.js", "cjs/react-dom.production.js", "client.js", "index.js"]
+    },
+    "react": {
+      "digest": "sha256-fsl3dhoGRYUqD97wNd6ndVyt5KMo4Vp1k-us1QKggks",
+      "names": ["cjs/react.production.js", "index.js"]
+    },
+    "scheduler": {
+      "digest": "sha256-AKTOK4mUSLeGjQKaisQaleodNbwJL3wwbh_eVNeMTWY",
+      "names": ["cjs/scheduler.production.js", "index.js"]
+    }
+  },
+  "import": { "effects": ["dom", "log", "random", "readsMutable", "sideEffect", "throws", "time", "unknown"], "reasons": [{ "effect": "dom", "text": "calls `window.addEventListener`", "file": "react-dom/cjs/react-dom-client.production.js", "line": 1738 }, { "effect": "log", "text": "calls `console.error`", "file": "react-dom/client.js", "line": 27 }, { "effect": "random", "text": "calls `Math.random`", "file": "react-dom/cjs/react-dom-client.production.js", "line": 1009 }, { "effect": "sideEffect", "text": "assigns to `ReactSharedInternals.S`", "file": "react-dom/cjs/react-dom-client.production.js", "line": 3428 }, { "effect": "time", "text": "calls `localDate.now`", "file": "scheduler/cjs/scheduler.production.js", "line": 68 }, { "effect": "unknown", "text": "uses a function that cannot be traced: `__REACT_DEVTOOLS_GLOBAL_HOOK__.checkDCE`", "file": "react-dom/client.js", "line": 23 }] },
+  "commonJs": true,
+  "functions": {
+    "createRoot": { "effects": ["readsMutable", "sideEffect", "throws", "unknown", { "kind": "mutates", "target": { "kind": "param", "index": 0 } }, { "kind": "escapes", "target": { "kind": "param", "index": 1 } }], "params": { "0": { "runs": "now" }, "*": { "runs": "later" } }, "passesOn": [0], "passesOnInside": [0], "returns": "new" },
+    "hydrateRoot": { "effects": ["readsMutable", "sideEffect", "throws", "time", "timer", "unknown", { "kind": "mutates", "target": { "kind": "param", "index": 0 } }, { "kind": "escapes", "target": { "kind": "param", "index": 0 } }, { "kind": "escapes", "target": { "kind": "param", "index": 1 } }, { "kind": "escapes", "target": { "kind": "param", "index": 2 } }, { "kind": "mutates", "target": { "kind": "global", "name": "Error.prepareStackTrace" } }, { "kind": "mutates", "target": { "kind": "global", "name": "alternate.memoizedState" } }, { "kind": "mutates", "target": { "kind": "global", "name": "alternate.return" } }, { "kind": "mutates", "target": { "kind": "global", "name": "alternate.textContent" } }, { "kind": "mutates", "target": { "kind": "global", "name": "document.*.element.scrollLeft" } }, { "kind": "mutates", "target": { "kind": "global", "name": "document.*.element.scrollTop" } }, { "kind": "mutates", "target": { "kind": "global", "name": "memoizedState.cachePool.pool.refCount" } }, { "kind": "mutates", "target": { "kind": "global", "name": "memoizedState.cachePool.pool.return" } }, { "kind": "mutates", "target": { "kind": "global", "name": "memoizedState.cachePool.pool.sibling.return" } }, { "kind": "mutates", "target": { "kind": "global", "name": "return" } }, { "kind": "mutates", "target": { "kind": "global", "name": "stateNode.__reactInternalSnapshotBeforeUpdate" } }], "params": { "0": { "runs": "now" }, "*": { "runs": "later" } }, "passesOn": [0], "passesOnInside": [0], "returns": "new" }
+  }
+}

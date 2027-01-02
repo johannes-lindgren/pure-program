@@ -1,6 +1,7 @@
 /**
  * Tells whether the files of a package are still those that were analyzed. The
- * version alone does not: a package can be patched, linked, or changed by hand.
+ * version does not: a package can be patched, linked, or changed by hand, and a new
+ * version can have the same code.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -60,6 +61,15 @@ const folderOf = (fileName: string): string => {
 
 /** The path of a file from the folder of a package. It is the same on every computer. */
 const nameIn = (folder: string, fileName: string): string => slashed(relative(folder, fileName));
+
+/** One digest for a library and what it uses, by the imports that lead there. Of some dependencies, no file was read. */
+export const digestOfAll = ({ files, dependencies }: { files: Readonly<Record<string, ReadFiles>>; dependencies: Readonly<Record<string, string>> }): string | undefined => {
+  const digests = Object.entries(files).map(([path, { digest }]) => [path, digest] as const);
+  if (digests.length === 0) return undefined;
+  const all = [...digests, ...Object.entries(dependencies).filter(([path]) => !Object.hasOwn(files, path))];
+  const text = JSON.stringify(all.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
+  return `sha256-${createHash("sha256").update(text).digest("hex")}`;
+};
 
 /** For the file that an import leads to, and the files that were read. Undefined if one of them does not exist. */
 export const digestOf = (entry: string, names: readonly string[]): string | undefined => {

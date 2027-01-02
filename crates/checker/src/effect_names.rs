@@ -2,36 +2,36 @@
 
 use std::borrow::Cow;
 
-use indexmap::IndexSet;
-use pure_analysis::{EFFECTS, effect_name, effect_named};
+use pure_analysis::{EFFECTS, EffectNames, effect_name, effect_named};
 use pure_core::Effect;
 use serde::Deserialize;
 use serde_json::Value;
 
 /// Otherwise, a typing error would only show as an error about something else, or not at all.
 pub fn check_names<'n>(
-    mut names: impl Iterator<Item = &'n str>,
-    named_effects: &IndexSet<String>,
+    names: impl Iterator<Item = &'n str>,
+    named_effects: &EffectNames,
 ) -> Result<(), String> {
-    let known: Vec<Cow<str>> = EFFECTS
-        .iter()
-        .map(effect_name)
-        .chain(named_effects.iter().map(|name| name.into()))
-        .collect();
-    match names.find(|name| !known.iter().any(|known| known == name)) {
-        Some(unknown) => Err(format!(
+    let names: Vec<_> = names.collect();
+    let mistake = named_effects.check(|named| {
+        let known: Vec<Cow<str>> = EFFECTS
+            .iter()
+            .map(effect_name)
+            .chain(named.iter().map(|name| name.into()))
+            .collect();
+        let unknown = names
+            .iter()
+            .find(|name| !known.iter().any(|known| known == *name))?;
+        Some(format!(
             "it allows the effect \"{unknown}\", but nothing in the settings has it. These exist: {}",
             known.join(", ")
-        )),
-        None => Ok(()),
-    }
+        ))
+    });
+    mistake.map_or(Ok(()), Err)
 }
 
 /// For a list of effects that are not about an argument.
-pub fn read_effects(
-    list: &[Value],
-    named_effects: &IndexSet<String>,
-) -> Result<Vec<Effect>, String> {
+pub fn read_effects(list: &[Value], named_effects: &EffectNames) -> Result<Vec<Effect>, String> {
     let read = |value: &Value| match value {
         Value::String(name) => Some(effect_named(name)),
         value => Effect::deserialize(value).ok(),

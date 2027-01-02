@@ -1,0 +1,6 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Effects of one version of a library",
+  "description": "What the functions of a library do besides returning a value. `pure-program generate` writes such a file for each version.",
+  "allOf": [{ "$ref": "effects.schema.json#/definitions/library" }]
+}

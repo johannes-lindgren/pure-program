@@ -31,7 +31,7 @@ const repo = createRepo({
 
 describe("generate", () => {
   repo.generate("later");
-  const { later } = repo.json("effects/index.json") as Record<"later", LibraryEffects>;
+  const { later } = repo.effects() as Record<"later", LibraryEffects>;
   test.each(functions)("%s: %s", (name, _, effects, returns) => {
     const entry = later.functions![name]!;
     expect(entry.effects).toEqual(effects);

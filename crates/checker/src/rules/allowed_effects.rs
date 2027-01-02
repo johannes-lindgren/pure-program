@@ -3,10 +3,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use indexmap::IndexSet;
 use pure_analysis::{
-    DeclaredEffect, EffectList, PromiseFrom, Requirement, Tag, declared_name, effect_name,
-    effect_named,
+    DeclaredEffect, EffectList, EffectNames, PromiseFrom, Requirement, Tag, declared_name,
+    effect_name, effect_named,
 };
 use pure_core::Effect;
 use pure_typescript::{Node, SyntaxKind as K};
@@ -37,7 +36,7 @@ pub struct AllowedEffects(Vec<Allowed>);
 
 impl AllowedEffects {
     /// Reads the options. They come from a config, which can have anything.
-    pub fn read(options: &Value, named_effects: &IndexSet<String>) -> Result<Self, String> {
+    pub fn read(options: &Value, named_effects: &EffectNames) -> Result<Self, String> {
         let list = options
             .as_array()
             .ok_or("it needs a list, such as [{ functions: /^use/, allow: [] }]")?;
@@ -46,7 +45,7 @@ impl AllowedEffects {
     }
 }
 
-fn read_entry(entry: &Value, named_effects: &IndexSet<String>) -> Result<Allowed, String> {
+fn read_entry(entry: &Value, named_effects: &EffectNames) -> Result<Allowed, String> {
     let functions = entry.get("functions").map(read_expression).transpose()?;
     let is_text = |value: &Value| value.as_str().map(str::to_owned);
     let wrappers = entry.get("wrappers").map_or(Some(vec![]), |wrappers| {

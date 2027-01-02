@@ -51,7 +51,7 @@ try {
   console.log("✓ shows the code of the errors");
 
   command("generate", "nanoid", "--out", "effects");
-  assert.deepEqual(Object.keys(read(root, "effects/index.json").nanoid.functions).sort(), ["customAlphabet", "customRandom", "nanoid", "random"]);
+  assert.deepEqual(Object.keys(read(root, "effects/nanoid", readdirSync(join(root, "effects/nanoid"))[0]).functions).sort(), ["customAlphabet", "customRandom", "nanoid", "random"]);
   console.log("✓ writes effect files");
 
   // Both need another program.

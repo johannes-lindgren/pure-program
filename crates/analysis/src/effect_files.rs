@@ -1,7 +1,7 @@
 //! Finds what an import leads to in `effects` of the config.
 //!
-//! What a person wrote there goes before what `pure-program generate` made, and only
-//! the latter has to fit what is installed. A package of the repository that has a
+//! What a person wrote there goes before what `pure-program generate` made. The latter
+//! has to fit the code that is installed, whatever its version is. A package of the repository that has a
 //! build step names its own files in `exports`.
 
 use std::collections::BTreeMap;
@@ -17,12 +17,12 @@ use crate::digest::{Digests, package_folder_of};
 use crate::effect_mistakes::parse_library_effects;
 use crate::effects::{
     Completed, EffectMemory, FORMAT, FunctionEffects, ImportEffects, LibraryEffects, Reason,
-    is_action,
+    Reviewed, Same, is_action,
 };
 use crate::library_source::{Reference, is_script_name};
 use crate::paths::{find_package_file, folder_of, installed_at, relative};
 use crate::resolve::{ScriptResolver, Target, package_id_of};
-use crate::trust::{Libraries, Settings, Versions};
+use crate::trust::{Declared, Libraries, Settings, Source, Versions, read_library_file};
 
 /// The name of the package in an import such as `@scope/name/part`.
 pub fn package_name_of(specifier: &str) -> Option<&str> {
@@ -90,12 +90,12 @@ fn missing(library: &str, what: &str, todo: &str, message: Option<String>) -> Pr
     }
 }
 
-/// An entry that a person wrote. One for another version makes the function unknown.
+/// An entry that a person wrote. One for other code makes the function unknown.
 #[derive(Clone, Debug)]
 pub struct Written<Entry> {
     pub entry: Entry,
-    /// The version that is installed, if the entry is for another one.
-    pub installed: Option<String>,
+    /// What it was reviewed for, compared with what is installed, if that is something else.
+    pub outdated: Option<String>,
     /// What it does not say, if that is not known either.
     pub missing: Rc<[String]>,
     /// The import path for which `pure-program generate` can find that.
@@ -106,7 +106,7 @@ impl<Entry> Written<Entry> {
     fn of(entry: Entry) -> Self {
         Self {
             entry,
-            installed: None,
+            outdated: None,
             missing: [].into(),
             to_generate: None,
         }
@@ -163,6 +163,8 @@ struct Declarations {
     listed: Memory<String, Rc<[Versions]>>,
     /// The files of the project and of packages, with whether there is something about them.
     has: Memory<String, bool>,
+    /// What is in files of their own, by path, or what is wrong with those.
+    read: Memory<String, Result<Rc<LibraryEffects>, String>>,
 }
 
 impl Declarations {
@@ -172,42 +174,66 @@ impl Declarations {
 
     fn find<'l>(
         &'l self,
-        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Versions>>,
-    ) -> Rc<[Versions]> {
-        self.layers
-            .iter()
-            .flat_map(keys_in)
-            .map_while(Option::clone)
-            .collect()
+        keys_in: impl Fn(&'l Libraries) -> Vec<&'l Option<Declared>>,
+    ) -> impl Iterator<Item = Result<Versions, String>> {
+        let found = self.layers.iter().flat_map(keys_in);
+        found
+            .map_while(Option::as_ref)
+            .map(|declared| self.read(declared))
     }
 
-    /// Those for an import path.
+    fn read(&self, declared: &Declared) -> Result<Versions, String> {
+        let sources = match declared {
+            Declared::Here(versions) => return Ok(versions.clone()),
+            Declared::InFiles(sources) => sources,
+        };
+        let versions = sources.iter().map(|source| match source {
+            Source::Here(library) => Ok(library.clone()),
+            Source::File(file) => {
+                let read = || read_library_file(file).map(Rc::new);
+                self.read.get(file.clone(), read)
+            }
+        });
+        versions.collect()
+    }
+
+    /// Those for an import path. One that has a mistake is left out, and [`Self::mistake_in`] tells about it.
     fn of(&self, specifier: &str) -> Rc<[Versions]> {
         self.listed.get(specifier.to_owned(), || {
-            let name = without_node(specifier);
-            self.find(|layer| {
-                let exact = layer
-                    .0
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| without_node(key) == name && !name.contains('*'));
-                let patterns = layer
-                    .0
-                    .iter()
-                    .rev()
-                    .filter(|(key, _)| key.contains('*') && fits(key, specifier));
-                exact
-                    .into_iter()
-                    .chain(patterns)
-                    .map(|(_, library)| library)
-                    .collect()
-            })
+            self.all_of(specifier).filter_map(Result::ok).collect()
+        })
+    }
+
+    fn mistake_in(&self, specifier: &str) -> Option<String> {
+        self.all_of(specifier).find_map(Result::err)
+    }
+
+    fn all_of(&self, specifier: &str) -> impl Iterator<Item = Result<Versions, String>> {
+        let name = without_node(specifier);
+        self.find(move |layer| {
+            let exact = layer
+                .0
+                .iter()
+                .rev()
+                .find(|(key, _)| without_node(key) == name && !name.contains('*'));
+            let patterns = layer
+                .0
+                .iter()
+                .rev()
+                .filter(|(key, _)| key.contains('*') && fits(key, specifier));
+            exact
+                .into_iter()
+                .chain(patterns)
+                .map(|(_, library)| library)
+                .collect()
         })
     }
 
     /// Those for a file of the project.
     fn of_file(&self, file_name: &str) -> Rc<[Versions]> {
         self.find(|layer| layer.0.get(file_name).into_iter().collect())
+            .filter_map(Result::ok)
+            .collect()
     }
 
     /// Whether there are any for a file or its package.
@@ -261,6 +287,8 @@ pub struct EffectFiles {
     /// Without it, a library that has no file is an error.
     generator: Option<Arc<dyn Generator>>,
     found: Memory<(String, String), Option<Found>>,
+    /// What [`changes`](EffectFiles::changes) says about declarations in the settings.
+    changed: Memory<(Same<LibraryEffects>, String), Option<String>>,
     unknown: Rc<FunctionEffects>,
     pub entries: EffectMemory,
 }
@@ -281,12 +309,14 @@ impl EffectFiles {
                 layers: settings.effects.iter().rev().cloned().collect(),
                 listed: Memory::default(),
                 has: Memory::default(),
+                read: Memory::default(),
             },
             with_effects: scripts.with_options(with_effects),
             scripts,
             digests: Digests::default(),
             generator: None,
             found: Memory::default(),
+            changed: Memory::default(),
             unknown: Rc::new(FunctionEffects::unknown()),
             entries: EffectMemory::default(),
         }
@@ -302,7 +332,13 @@ impl EffectFiles {
         self.scripts.resolve(specifier, from_file, None)
     }
 
-    /// The declaration for the version that is installed, or if there is none, the first.
+    /// The declarations that the settings have for an import path. `None` if its files have a mistake, which is reported where it is used.
+    pub fn versions_in(&self, declared: &Declared) -> Option<Versions> {
+        self.declarations.read(declared).ok()
+    }
+
+    /// The declaration for the code that is installed. If there is none, it is the one for
+    /// that version, or the first.
     pub fn installed(
         &self,
         versions: &Versions,
@@ -316,39 +352,68 @@ impl EffectFiles {
         let Some(library) = self.find_library(specifier, from_file) else {
             return first;
         };
+        let fits = |one: &&Rc<LibraryEffects>| {
+            one.is_made()
+                && self.other_way(one).is_none()
+                && self.changes_in(one, &library).is_none()
+        };
         let installed = package_id_of(&library).version;
         let is_same = |one: &&Rc<LibraryEffects>| one.version.as_ref() == Some(&installed);
-        let same: Vec<_> = versions.iter().filter(is_same).collect();
-        // The same version can be there with other versions of what it uses.
-        let fits = |one: &&&Rc<LibraryEffects>| {
-            same.len() > 1 && one.is_made() && self.staleness(one, &library).is_none()
-        };
-        let found = same.iter().find(fits).or(same.first());
-        found.map_or(first, |&one| one.clone())
+        let found = versions.iter().find(fits);
+        found
+            .or_else(|| versions.iter().find(is_same))
+            .cloned()
+            .unwrap_or(first)
     }
 
-    /// Which other version is installed, or nothing if an entry counts. The outer `None` is for one that no person wrote.
+    /// The same as [`changes`](Self::changes), for a declaration in the settings.
+    fn changes_in(&self, made: &Rc<LibraryEffects>, library: &ResolvedModule) -> Option<String> {
+        let key = (Same(made.clone()), library.resolved_file_name.clone());
+        self.changed.get(key, || self.changes(made, library))
+    }
+
+    /// Why an entry does not count, or nothing if it does. The outer `None` is for one that no person wrote.
     fn review(
         &self,
-        library: &LibraryEffects,
-        reviewed: Option<&String>,
+        library: &Rc<LibraryEffects>,
+        reviewed: Option<&Reviewed>,
         specifier: &str,
         from_file: &str,
     ) -> Option<Option<String>> {
-        let reviewed = match reviewed.filter(|reviewed| !reviewed.is_empty()) {
-            Some(reviewed) => reviewed.as_str(),
-            None if library.is_made() => return None,
-            None => library.version.as_deref().unwrap_or("*"),
+        let own;
+        let reviewed = match reviewed {
+            Some(reviewed) if *reviewed != Reviewed::Version(String::new()) => reviewed,
+            _ if library.is_made() => return None,
+            _ => {
+                let version = library.version.as_deref().unwrap_or("*");
+                own = Reviewed::Version(version.to_owned());
+                &own
+            }
         };
-        if reviewed == "*" {
+        if *reviewed == Reviewed::Version("*".to_owned()) {
             return Some(None);
         }
-        let installed = self
-            .find_library(specifier, from_file)
-            .map(|found| package_id_of(&found).version)
+        let found = self.find_library(specifier, from_file);
+        let installed = found
+            .as_ref()
+            .map(|found| package_id_of(found).version)
             .filter(|version| !version.is_empty())
             .unwrap_or("none".to_owned());
-        Some((reviewed != installed).then_some(installed))
+        let is_about_this = match reviewed {
+            Reviewed::Version(version) => {
+                *version == installed
+                    || (library.is_made() && library.version.as_ref() == Some(version))
+            }
+            Reviewed::Code { digest, .. } => library.digest().as_ref() == Some(digest),
+        };
+        if !is_about_this && matches!(reviewed, Reviewed::Version(_)) {
+            return Some(Some(format!("another version than {installed}")));
+        }
+        // Without the files that were read, there is only the version.
+        let is_same_code = !library.is_made()
+            || found.is_some_and(|found| self.changes_in(library, &found).is_none());
+        let other = || format!("other code than that of {installed}, which is installed");
+        Some((!is_about_this || !is_same_code).then(other))
     }
 
     /// What people wrote about a function, with what counts most first. The next one tells what that leaves out.
@@ -363,15 +428,15 @@ impl EffectFiles {
             let library = &self.installed(versions, specifier, from_file);
             names.iter().chain(&["*"]).find_map(|name| {
                 let entry = library.function(name)?;
-                let installed =
+                let outdated =
                     self.review(library, entry.reviewed.as_ref(), specifier, from_file)?;
-                let entry = if installed.is_some() {
+                let entry = if outdated.is_some() {
                     self.unknown.clone()
                 } else {
                     entry
                 };
                 Some(Written {
-                    installed,
+                    outdated,
                     ..Written::of(entry)
                 })
             })
@@ -384,53 +449,71 @@ impl EffectFiles {
         if let Some(other) = self.other_way(made) {
             return Some(other);
         }
-        let id = package_id_of(library);
-        let (package, version) = (
-            made.package.as_deref().unwrap_or_default(),
-            made.version.as_deref().unwrap_or_default(),
-        );
-        if id.name != package || id.version != version {
-            return Some(format!(
-                "was described for `{package}` {version} instead of {}",
-                id.version
-            ));
-        }
-        self.changes(made, library, &id.name)
+        self.changes(made, library)
             .map(|change| format!("was described {change}"))
     }
 
-    /// What is different from when a declaration was made, in the library and in what it uses.
-    fn changes(
+    /// What is different from when a declaration was made, in the code of the library and of what it
+    /// uses. Their versions do not matter, but tell people what changed.
+    pub fn changes(&self, made: &LibraryEffects, library: &ResolvedModule) -> Option<String> {
+        let (name, package) = (
+            package_id_of(library).name,
+            made.package.as_deref().unwrap_or_default(),
+        );
+        if name != package {
+            return Some(format!("for `{package}` instead of `{name}`"));
+        }
+        self.changed_code(made, library, &name)
+    }
+
+    fn changed_code(
         &self,
         made: &LibraryEffects,
         library: &ResolvedModule,
         name: &str,
     ) -> Option<String> {
-        for (path, version) in &made.dependencies {
+        let version_at = |path: &str| {
             let found = self.follow(library, path);
-            let installed = found
-                .as_ref()
-                .map(|found| package_id_of(found).version)
-                .unwrap_or_default();
-            if found.is_none() || installed != *version {
-                let installed = if installed.is_empty() {
-                    "none"
-                } else {
-                    &installed
-                };
+            found.map(|found| package_id_of(&found).version)
+        };
+        let or_none = |version: Option<String>| {
+            let known = version.filter(|version| !version.is_empty());
+            known.unwrap_or("none".to_owned())
+        };
+        for (path, version) in &made.dependencies {
+            // If none of its files were read, only its version can tell that something changed.
+            if made.files.contains_key(path) {
+                continue;
+            }
+            let installed = version_at(path);
+            if installed.as_ref() != Some(version) {
+                let installed = or_none(installed);
                 return Some(format!("with `{path}` {version} instead of {installed}"));
             }
         }
         for (path, files) in &made.files {
-            let digest = self
-                .follow(library, path)
-                .and_then(|found| self.digests.of(&found.resolved_file_name, &files.names));
-            if digest.as_ref() != Some(&files.digest) {
-                let path = if path == "." { name } else { path };
-                return Some(format!(
-                    "with other files of `{path}` than those that are installed"
-                ));
+            let found = self.follow(library, path);
+            let digest =
+                found.and_then(|found| self.digests.of(&found.resolved_file_name, &files.names));
+            if digest.as_ref() == Some(&files.digest) {
+                continue;
             }
+            let (name, version) = if path == "." {
+                (name, made.version.as_ref())
+            } else {
+                (path.as_str(), made.dependencies.get(path))
+            };
+            let version = version.map_or("", String::as_str);
+            return Some(match version_at(path) {
+                None => format!("with `{name}` {version} instead of none"),
+                Some(installed) if installed != version => format!(
+                    "with the code of `{name}` {version}, which is not the same in {}",
+                    or_none(Some(installed))
+                ),
+                Some(_) => {
+                    format!("with other files of `{name}` than those that are installed")
+                }
+            });
         }
         None
     }
@@ -513,6 +596,9 @@ impl EffectFiles {
                 is_unusable: false,
             }))
         };
+        if let Some(mistake) = self.declarations.mistake_in(specifier) {
+            return Err(mistake);
+        }
         let declared = self.declarations.of(specifier);
         let made = declared
             .iter()
@@ -583,7 +669,7 @@ impl EffectFiles {
         if own.is_none_or(|own| self.digests.of(effect_file, &own.names) != Some(own.digest)) {
             return Some("was made from other source files".to_owned());
         }
-        self.changes(&others, library, "")
+        self.changed_code(&others, library, "")
             .map(|change| format!("was described {change}"))
     }
 
@@ -742,15 +828,15 @@ impl EffectFiles {
             .find_map(|versions| {
                 let library = self.installed(versions, specifier, from_file);
                 let entry = library.import.as_ref()?;
-                let installed =
+                let outdated =
                     self.review(&library, entry.reviewed.as_ref(), specifier, from_file)?;
-                let entry = if installed.is_some() {
+                let entry = if outdated.is_some() {
                     ImportEffects::unknown()
                 } else {
                     entry.clone()
                 };
                 Some(Written {
-                    installed,
+                    outdated,
                     ..Written::of(entry)
                 })
             })

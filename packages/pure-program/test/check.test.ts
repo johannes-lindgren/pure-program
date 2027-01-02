@@ -185,14 +185,31 @@ test.runIf(isChecker)("with a folder in the config and --frozen, someone has to 
   expect(checkIn(".", "--frozen")).toEqual([expect.stringContaining(notCompared("math")), expect.stringContaining("No effects are known for `math`"), RANDOM]);
 }, 60_000);
 
-test.runIf(isChecker)("without a folder, --frozen names the command that makes an effect file", () => {
+test.runIf(isChecker)("without a folder, --frozen names the command that makes an effect file", async () => {
   const repo = start(withLibraries);
+  const generate = async (...names: string[]): Promise<void> => {
+    repo.generate(...names);
+    // In one process, a change of the config is not seen at once.
+    await new Promise((resolve) => setTimeout(resolve, 110));
+  };
   expect(repo.checkIn(".", "--frozen")).toEqual([
     "src/a.ts:3:18 No effects are known for `math` 1.0.0. Run `pure-program generate math`. The code here calls `add` (src/a.ts:3). So does code at 2 other places. [require-pure]",
     "src/b.ts:6:18 No effects are known for `tools/one` 2.0.0. Run `pure-program generate tools/one`. The code here calls `one` (src/b.ts:6). [require-pure]",
   ]);
-  repo.generate("math", "tools/one");
-  expect(repo.checkIn(".", "--frozen")).toHaveLength(1);
+  // What only the cache has does not count, because CI does not have it.
+  expect(repo.checkIn()).toEqual([RANDOM]);
+  expect(repo.checkIn(".", "--frozen")).toHaveLength(2);
+  await generate("math", "tools/one");
+  expect(repo.checkIn(".", "--frozen")).toEqual([RANDOM]);
+
+  // A new version with the same code needs nothing, and other code does, also if a check has read it.
+  repo.write({ "node_modules/math/package.json": { ...repo.json("node_modules/math/package.json"), version: "1.1.0" } });
+  expect(repo.checkIn(".", "--frozen")).toEqual([RANDOM]);
+  repo.write({ "node_modules/math/index.js": `export const add = () => 2;` });
+  expect(repo.checkIn()).toEqual([RANDOM]);
+  expect(repo.checkIn(".", "--frozen")).toEqual([expect.stringContaining("The effect file of `math` is out of date: it was described with the code of `math` 1.0.0, which is not the same in 1.1.0. Run `pure-program generate math`."), RANDOM]);
+  await generate("--all");
+  expect(repo.checkIn(".", "--frozen")).toEqual([RANDOM]);
 }, 60_000);
 
 test.runIf(isChecker)("follows references to other projects", async () => {

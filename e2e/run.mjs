@@ -7,7 +7,7 @@
  *     pnpm e2e npm --keep    With one of them, and leave the folder there
  */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pack, read, run, write } from "./packages.mjs";
@@ -91,8 +91,8 @@ const test = (manager, folder, files) => {
 
   const output = step("generates", () => generate(".", "--all", "--out", "packages/effects"));
   assert.match(output, /so that your packages can import @repo\/effects/);
-  assert.deepEqual(read(root, "packages/effects/index.json").clsx.map(({ version }) => version), ["2.1.1", "2.0.0"]);
-  assert.deepEqual(read(root, "packages/effects/package.json").exports, { types: "./index.d.ts", default: "./index.json" });
+  assert.deepEqual(readdirSync(join(root, "packages/effects/clsx")).map((name) => name.replace(/-[0-9a-f]{8}\.json$/, "")).sort(), ["2.0.0", "2.1.1"]);
+  assert.deepEqual(read(root, "packages/effects/package.json").exports, "./index.js");
 
   // What the output says to do, in each package.
   for (const app of ["web", "old"]) {
@@ -126,7 +126,7 @@ const test = (manager, folder, files) => {
     // Without the file, the command reads the libraries itself.
     const file = join(root, "apps/web/pure-program.config.ts");
     const config = readFileSync(file, "utf8");
-    write(config.replace("{ ...effects, ", "{ "), file);
+    write(config.replace('import effects from "@repo/effects";\n', "").replace("      effects,\n", ""), file);
     check("checks the app without effect files", step("reads the libraries", problemsNow), impure);
     assert(existsSync(join(root, "apps/web/node_modules/.cache/pure-program/clsx.json")));
     assert(!existsSync(join(root, "node_modules/.cache/pure-program")));
@@ -139,7 +139,7 @@ const test = (manager, folder, files) => {
   // Someone can change a package without a new version. With Plug'n'Play, those are in zip files.
   const library = ["apps/web", "."].map((path) => join(root, path, "node_modules/@floating-ui/core")).find((path) => existsSync(path));
   if (library !== undefined) {
-    const [name] = read(root, "packages/effects/index.json")["@floating-ui/core"].files["."].names;
+    const [name] = read(root, "packages/effects/@floating-ui/core", readdirSync(join(root, "packages/effects/@floating-ui/core"))[0]).files["."].names;
     const file = join(realpathSync(library), name);
     const code = readFileSync(file, "utf8");
     // pnpm shares the file with other projects, so it has to be a new one.
@@ -156,7 +156,7 @@ const test = (manager, folder, files) => {
 
   // The app can have files of its own.
   generate("apps/old", "--all", "--out", "effects");
-  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace(/^import effects.*\n/, "").replace("packages: effects", 'packages: "./effects/index.json"'), root, "apps/old/pure-program.config.ts");
+  write(readFileSync(join(root, "apps/old/pure-program.config.ts"), "utf8").replace("@repo/effects", "./effects/index.js"), root, "apps/old/pure-program.config.ts");
   check("lints an app with other versions", lint("apps/old"), expected.old);
   step("type checks them", () => run(join(root, "apps/old"), ...exec("tsc", "--noEmit")));
 
@@ -170,8 +170,8 @@ const test = (manager, folder, files) => {
   // The settings of ESLint can have the same map.
   rmSync(join(root, "pure-program.config.ts"));
   const file = join(root, "apps/web/eslint.config.js");
-  const settings = '{ ...react, effects: { platform: browser, packages: { ...effects, ...react.effects.packages, "*.css": pure, mitt: pure, "fp-ts/function": pure } } }';
-  write(`import effects from "@repo/effects" with { type: "json" };\nimport { browser, react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
+  const settings = '{ ...react, effects: { platform: browser, packages: [effects, { ...react.effects.packages, "*.css": pure, mitt: pure, "fp-ts/function": pure }] } }';
+  write(`import effects from "@repo/effects";\nimport { browser, react } from "pure-program";\nconst pure = { import: { effects: [] }, functions: { "*": { effects: [] } } };\n${readFileSync(file, "utf8").replace("(import.meta.dirname)", `(import.meta.dirname, ${settings})`)}`, file);
   check("lints with the map in the settings of ESLint", lint("apps/web"), expected.web);
 };
 

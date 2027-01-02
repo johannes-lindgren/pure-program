@@ -22,6 +22,7 @@ import {
   tagNamesIn,
   TAGS,
   unknownEffectIn,
+  type EffectNames,
   type AcceptedImport,
   type Call,
   type DeclaredEffect,
@@ -78,7 +79,7 @@ export interface PurityServices {
    */
   effectsBesides(node: TSESTree.Node, allowed: readonly Effect[]): { effect: Effect; reason: string }[];
   /** The names that the settings give to effects, such as `react:hook`. */
-  namedEffects: ReadonlySet<string>;
+  namedEffects: EffectNames;
   /**
    * Why a function is not pure, to use in a message after "it". For example:
    * "calls `total` → `Math.random` (src/pricing.ts:20)". With an effect, it

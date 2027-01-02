@@ -6,6 +6,7 @@ use std::rc::Rc;
 use regex::Regex;
 use std::sync::LazyLock;
 
+use indexmap::IndexSet;
 use pure_core::{Effect, Outside};
 
 use crate::effects::{EFFECTS, Place, effect_name, effect_named, is_allowed};
@@ -175,7 +176,7 @@ pub fn resolve_list(list: &WrittenList, parameters: &[Option<&str>]) -> EffectLi
 }
 
 /// An effect that nothing has is a mistake in the name.
-pub fn mistake_in(list: &EffectList, named: &[String]) -> Option<String> {
+pub fn mistake_in(list: &EffectList, named: &IndexSet<String>) -> Option<String> {
     if list.mistake.is_some() {
         return list.mistake.clone();
     }
@@ -342,7 +343,7 @@ mod tests {
     fn suggests_similar_names() {
         let list = resolve_list(&parse_list("thows"), &[]);
         assert_eq!(
-            mistake_in(&list, &[]).unwrap(),
+            mistake_in(&list, &IndexSet::new()).unwrap(),
             "There is no effect `thows`. Did you mean `throws`?"
         );
     }

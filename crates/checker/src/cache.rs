@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ahead::Ahead;
-use crate::effect_index::write_lines;
+use crate::effect_folder::write_lines;
 use crate::generate::{ask_apart, content_of, read_apart, workers_for};
 use crate::project::{Input, read_input};
 
@@ -316,6 +316,10 @@ impl Cache {
     }
 
     fn read(&self, files: &EffectFiles, name: &str, library: &ResolvedModule) -> Option<Value> {
+        // Nobody else has what is only in this cache.
+        if self.is_frozen && !self.is_committed() {
+            return None;
+        }
         let text = System::read_file(&join(&self.options.folder, name))?;
         // One that is damaged is made again.
         let content: Value = serde_json::from_str(&text).ok()?;

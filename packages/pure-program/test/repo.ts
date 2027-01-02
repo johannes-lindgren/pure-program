@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -64,8 +64,34 @@ export const createRepo = (files: Files) => {
     return { code, output: lines.join("\n") };
   };
 
+  /** The effect files for an import path, sorted by name. */
+  const effectFiles = (specifier: string, folder = "effects"): string[] =>
+    readdirSync(join(root, folder, specifier)).filter((name) => name.endsWith(".json")).sort().map((name) => `${folder}/${specifier}/${name}`);
+
   return {
     root,
+    effectFiles,
+    /** The path of the only effect file for an import path. */
+    effectFile: (specifier: string, folder?: string): string => {
+      const [file, ...others] = effectFiles(specifier, folder);
+      expect(others).toEqual([]);
+      return file!;
+    },
+    /** What the effect files say, by import path. Several versions are a list. */
+    effects: (folder = "effects"): Record<string, any> => {
+      const names = readdirSync(join(root, folder), { recursive: true, encoding: "utf8" }).map((name) => name.replaceAll("\\", "/")).filter((name) => /^(?!node_modules).*\/.*\.json$/.test(name));
+      const specifiers = [...new Set(names.map((name) => dirname(name)))].sort();
+      return Object.fromEntries(
+        specifiers.map((specifier) => {
+          const all = effectFiles(specifier, folder).map((file) => {
+            const { $schema, ...effects } = JSON.parse(readFileSync(join(root, file), "utf8"));
+            expect($schema).toMatch(/^(?:\.\.\/)+node_modules\/pure-program\/library\.schema\.json$/);
+            return effects;
+          });
+          return [specifier, all.length === 1 ? all[0] : all];
+        }),
+      );
+    },
     write,
     read: (path: string): string => readFileSync(join(root, path), "utf8"),
     json: (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")),
@@ -80,9 +106,9 @@ export const createRepo = (files: Files) => {
     run,
     /** Runs `pure-program generate`, and does what it says is left to do. */
     generate: (...names: string[]): string => {
-      const result = run(["generate", ...names, ...(existsSync(join(root, "effects/index.json")) ? [] : ["--out", "effects"])]);
+      const result = run(["generate", ...names, ...(readFileSync(join(root, CONFIG), "utf8").includes("./effects/index.js") ? [] : ["--out", "effects"])]);
       expect(result, result.output).toMatchObject({ code: 0 });
-      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import { browser } from "pure-program"; import effects from "./effects/index.json"; export default { effects: { platform: browser, packages: effects } };` });
+      if (readFileSync(join(root, CONFIG), "utf8") === DEFAULT_CONFIG) write({ [CONFIG]: `import effects from "./effects/index.js"; import { browser } from "pure-program"; export default { effects: { platform: browser, packages: effects } };` });
       return result.output;
     },
     /** Lints a file whose top-level code must be pure, and returns what is reported. */
